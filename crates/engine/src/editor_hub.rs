@@ -783,7 +783,7 @@ impl Session {
             if parsing.load(Ordering::Relaxed) >= MAX_PARSERS {
                 return;
             }
-            let Some(syntax) = doc.syntax.as_ref() else {
+            let Some(syntax) = doc.syntax.as_mut() else {
                 continue;
             };
             if doc.phase == Phase::Loading

@@ -191,7 +191,16 @@ pub struct Syntax {
     tree: Option<Tree>,
     /// Buffer version the tree was parsed from (before later edits were noted).
     parsed_version: Option<u64>,
+    /// Edits noted since the last job started, with the buffer version each produced. A
+    /// finished parse predates them, so they are replayed on its tree when it installs.
+    edits: Vec<(u64, InputEdit)>,
+    /// More edits than `MAX_PENDING_EDITS` arrived while a parse ran: its tree cannot be
+    /// brought up to date and is dropped instead.
+    edits_lost: bool,
 }
+
+/// Edits kept for replay while a parse runs.
+const MAX_PENDING_EDITS: usize = 10_000;
 
 impl Syntax {
     pub fn new(lang: Lang) -> Result<Self, SyntaxError> {
@@ -202,6 +211,8 @@ impl Syntax {
             lang,
             tree: None,
             parsed_version: None,
+            edits: Vec::new(),
+            edits_lost: false,
         })
     }
 
@@ -220,13 +231,24 @@ impl Syntax {
 
     /// Records an edit that was just applied to `buf`, shifting the tree's ranges.
     pub fn note_edit(&mut self, buf: &Buffer, rec: &EditRecord) {
-        if let (Some(tree), Some(edit)) = (self.tree.as_mut(), input_edit(buf, rec)) {
+        let Some(edit) = input_edit(buf, rec) else {
+            return;
+        };
+        if let Some(tree) = self.tree.as_mut() {
             tree.edit(&edit);
+        }
+        if self.edits.len() >= MAX_PENDING_EDITS {
+            self.edits_lost = true;
+        } else {
+            self.edits.push((buf.version(), edit));
         }
     }
 
     /// A job that parses the buffer as it is now, reusing the (edited) previous tree.
-    pub fn job(&self, buf: &Buffer, budget: Option<Duration>) -> ParseJob {
+    pub fn job(&mut self, buf: &Buffer, budget: Option<Duration>) -> ParseJob {
+        // The job's tree already carries every edit up to this version.
+        self.edits.clear();
+        self.edits_lost = false;
         ParseJob {
             lang: self.lang,
             old: self.tree.clone(),
@@ -243,6 +265,21 @@ impl Syntax {
     /// Installs a finished parse, unless a newer one is already in.
     pub fn install(&mut self, tree: Tree, version: u64) {
         if self.parsed_version.is_none_or(|v| v <= version) {
+            let mut tree = tree;
+            if self.edits_lost {
+                // Not reusable: the next parse starts from scratch.
+                self.tree = None;
+                self.parsed_version = Some(version);
+                self.edits_lost = false;
+                self.edits.clear();
+                return;
+            }
+            // Edits made while the parse ran: without them the tree's positions would
+            // not match the text and the next incremental parse would reuse wrong nodes.
+            self.edits.retain(|(v, _)| *v > version);
+            for (_, edit) in &self.edits {
+                tree.edit(edit);
+            }
             self.tree = Some(tree);
             self.parsed_version = Some(version);
         }
@@ -492,6 +529,30 @@ mod tests {
     }
 
     #[test]
+    fn edits_made_while_a_parse_runs_survive_its_install() {
+        let mut b = Buffer::from_text("fn a() {\n    let x = 1;\n}\n");
+        let mut s = Syntax::new(Lang::Rust).expect("grammar");
+        let ctl = ParseCtl::default();
+        s.parse_now(&b, &ctl).expect("parse");
+        let rec = b.insert(21, "'").expect("edit");
+        s.note_edit(&b, &rec);
+        let job = s.job(&b, None);
+        // Typed while the worker parses.
+        let rec = b.insert(22, "\n    ").expect("edit");
+        s.note_edit(&b, &rec);
+        let (tree, version) = job.run(&ctl).expect("parse");
+        s.install(tree, version);
+        s.parse_now(&b, &ctl).expect("reparse");
+        let mut fresh = Syntax::new(Lang::Rust).expect("grammar");
+        fresh.parse_now(&b, &ctl).expect("parse");
+        assert_eq!(
+            s.highlight(&b, 0..b.len_lines()),
+            fresh.highlight(&b, 0..b.len_lines())
+        );
+        assert!(s.is_current(&b));
+    }
+
+    #[test]
     fn stale_tree_keeps_colouring_after_an_edit() {
         let mut b = Buffer::from_text("let a = 1;\nlet b = \"x\";\n");
         let mut s = Syntax::new(Lang::Rust).expect("grammar");
@@ -510,7 +571,7 @@ mod tests {
     fn cancel_and_budget_are_honoured() {
         let big = "fn f() { let x = (1 + 2) * 3; }\n".repeat(200_000);
         let b = Buffer::from_text(&big);
-        let s = Syntax::new(Lang::Rust).expect("grammar");
+        let mut s = Syntax::new(Lang::Rust).expect("grammar");
         let ctl = ParseCtl::default();
         assert_eq!(
             s.job(&b, Some(Duration::from_millis(1))).run(&ctl).err(),

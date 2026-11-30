@@ -115,7 +115,7 @@ mod tests {
 
     fn tree_of(lang: Lang, text: &str) -> (Buffer, Tree) {
         let buf = Buffer::from_text(text);
-        let syn = Syntax::new(lang).expect("lang");
+        let mut syn = Syntax::new(lang).expect("lang");
         let (tree, _) = syn
             .job(&buf, None)
             .run(&ParseCtl::default())
