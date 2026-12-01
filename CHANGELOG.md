@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.4.1] - 2026-12-01
+## [0.4.2] - 2026-12-01
 
 ### Changed
 
@@ -427,8 +427,8 @@ First public release (beta).
 
 - macOS install notes: clear the quarantine flag on the downloaded `.dmg` (`xattr -d com.apple.quarantine`), as the app is not yet signed or notarized.
 
-[Unreleased]: https://github.com/FileManagerUltra/FileManagerUltra/compare/v0.4.1...HEAD
-[0.4.1]: https://github.com/FileManagerUltra/FileManagerUltra/compare/v0.4.0...v0.4.1
+[Unreleased]: https://github.com/FileManagerUltra/FileManagerUltra/compare/v0.4.2...HEAD
+[0.4.2]: https://github.com/FileManagerUltra/FileManagerUltra/compare/v0.4.0...v0.4.2
 [0.4.0]: https://github.com/FileManagerUltra/FileManagerUltra/compare/v0.3.2...v0.4.0
 [0.3.2]: https://github.com/FileManagerUltra/FileManagerUltra/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/FileManagerUltra/FileManagerUltra/compare/v0.3.0...v0.3.1
