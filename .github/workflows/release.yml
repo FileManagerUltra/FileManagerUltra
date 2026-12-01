@@ -100,6 +100,15 @@ jobs:
           printf %s "$ASC_KEY_P8" | base64 --decode > "$RUNNER_TEMP/AuthKey.p8"
           echo "APPLE_API_KEY_PATH=$RUNNER_TEMP/AuthKey.p8" >> "$GITHUB_ENV"
           echo "APPLE_SIGNING_IDENTITY=Developer ID Application" >> "$GITHUB_ENV"
+      # The new appimagetool rejects an AppRun that is not world-executable, and cargo-packager
+      # downloads it as 0744. Pre-seed its cache with the right mode (it skips existing files).
+      - name: Linux AppRun permissions
+        if: runner.os == 'Linux'
+        run: |
+          mkdir -p ~/.cache/.cargo-packager/AppImage
+          curl -fsSL -o ~/.cache/.cargo-packager/AppImage/AppRun-x86_64 \
+            https://github.com/tauri-apps/binary-releases/releases/download/apprun-old/AppRun-x86_64
+          chmod 755 ~/.cache/.cargo-packager/AppImage/AppRun-x86_64
       - name: Package
         env:
           APPLE_CERTIFICATE: ${{ runner.os == 'macOS' && secrets.DEVID_CERT_P12 || '' }}
