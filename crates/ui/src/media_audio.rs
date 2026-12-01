@@ -1,6 +1,7 @@
 //! Audio extras of the Media pane: equalizer, A-B loop and sleep timer. Everything dispatches
 //! engine commands; the widgets only read session state.
 
+use crate::kit::{self, Glyph};
 use egui::Ui;
 use fm_engine::Session;
 use fm_media::{BAND_HZ, MAX_BAND_DB, PRESETS};
@@ -10,7 +11,11 @@ type Actions = Vec<(&'static str, Value)>;
 
 /// The submenus for the audio extras, inside the Options menu.
 pub(crate) fn menus(ui: &mut Ui, s: &Session, actions: &mut Actions) {
-    if ui.button("Equalizer…").clicked() {
+    if ui
+        .button("Equalizer…")
+        .on_hover_text("Open the equalizer to shape the sound")
+        .clicked()
+    {
         let id = eq_open_id(ui);
         ui.data_mut(|d| d.insert_temp(id, true));
         ui.close();
@@ -39,6 +44,7 @@ pub(crate) fn equalizer_window(ui: &Ui, s: &Session, actions: &mut Actions) {
     if !open {
         return;
     }
+    crate::dialog_style::close_on_escape(ui.ctx(), &mut open);
     egui::Window::new("Equalizer")
         .id(egui::Id::NULL.with("media-eq-window"))
         .open(&mut open)
@@ -61,7 +67,11 @@ fn equalizer(ui: &mut Ui, s: &Session, actions: &mut Actions) {
             .unwrap_or_else(|| "Custom".into());
         ui.horizontal(|ui| {
             let mut enabled = eq.enabled;
-            if ui.toggle_value(&mut enabled, "Enabled").changed() {
+            if ui
+                .toggle_value(&mut enabled, "Enabled")
+                .on_hover_text("Turn the equalizer on or off")
+                .changed()
+            {
                 actions.push(("media.eq", json!({"enabled": enabled})));
             }
             ui.add_space(8.0);
@@ -71,7 +81,11 @@ fn equalizer(ui: &mut Ui, s: &Session, actions: &mut Actions) {
                 .show_ui(ui, |ui| {
                     for (name, _) in PRESETS {
                         let selected = s.media.extras.eq_preset.as_deref() == Some(*name);
-                        if ui.selectable_label(selected, *name).clicked() {
+                        if ui
+                            .selectable_label(selected, *name)
+                            .on_hover_text("Apply this equalizer preset")
+                            .clicked()
+                        {
                             actions.push(("media.eq", json!({"preset": name})));
                         }
                     }
@@ -79,10 +93,16 @@ fn equalizer(ui: &mut Ui, s: &Session, actions: &mut Actions) {
                         ui.horizontal(|ui| {
                             let selected =
                                 s.media.extras.eq_preset.as_deref() == Some(&preset.name);
-                            if ui.selectable_label(selected, &preset.name).clicked() {
+                            if ui
+                                .selectable_label(selected, &preset.name)
+                                .on_hover_text("Apply your saved preset")
+                                .clicked()
+                            {
                                 actions.push(("media.eq", json!({"preset": preset.name})));
                             }
-                            if ui.small_button("Delete").clicked() {
+                            if kit::icon_only(ui, true, Glyph::Trash, "Delete this saved preset")
+                                .clicked()
+                            {
                                 actions.push(("media.eq", json!({"delete": preset.name})));
                             }
                         });
@@ -133,9 +153,14 @@ fn equalizer(ui: &mut Ui, s: &Session, actions: &mut Actions) {
                     .hint_text("Preset name")
                     .desired_width(120.0),
             );
-            if ui
-                .add_enabled(!name.trim().is_empty(), egui::Button::new("Save"))
-                .clicked()
+            if kit::button_enabled(
+                ui,
+                !name.trim().is_empty(),
+                Glyph::Save,
+                "Save",
+                "Save the current equalizer settings as a preset with this name",
+            )
+            .clicked()
             {
                 actions.push(("media.eq", json!({"save_as": name.trim()})));
                 name.clear();
@@ -157,7 +182,11 @@ fn loop_menu(ui: &mut Ui, s: &Session, actions: &mut Actions) {
         _ => "A-B loop".to_string(),
     };
     ui.menu_button(label, |ui| {
-        if ui.button("Set start (A) here").clicked() {
+        if ui
+            .button("Set start (A) here")
+            .on_hover_text("Mark the current position as the start of the repeated section")
+            .clicked()
+        {
             actions.push(("media.loop", json!({"point": "a"})));
             ui.close();
         }
@@ -166,6 +195,7 @@ fn loop_menu(ui: &mut Ui, s: &Session, actions: &mut Actions) {
                 extras.loop_a.is_some(),
                 egui::Button::new("Set end (B) here"),
             )
+            .on_hover_text("Mark the current position as the end of the repeated section")
             .clicked()
         {
             actions.push(("media.loop", json!({"point": "b"})));
@@ -173,6 +203,7 @@ fn loop_menu(ui: &mut Ui, s: &Session, actions: &mut Actions) {
         }
         if ui
             .add_enabled(extras.loop_a.is_some(), egui::Button::new("Clear loop"))
+            .on_hover_text("Stop repeating the A-B section")
             .clicked()
         {
             actions.push(("media.loop", json!({"point": "clear"})));
@@ -184,17 +215,26 @@ fn loop_menu(ui: &mut Ui, s: &Session, actions: &mut Actions) {
 fn sleep_menu(ui: &mut Ui, s: &Session, actions: &mut Actions) {
     ui.menu_button("Sleep timer", |ui| {
         for minutes in [15, 30, 45, 60, 90] {
-            if ui.button(format!("{minutes} minutes")).clicked() {
+            if ui
+                .button(format!("{minutes} minutes"))
+                .on_hover_text("Stop playback after this long")
+                .clicked()
+            {
                 actions.push(("media.sleep", json!({"minutes": minutes})));
                 ui.close();
             }
         }
-        if ui.button("End of item").clicked() {
+        if ui
+            .button("End of item")
+            .on_hover_text("Stop playback when the current item finishes")
+            .clicked()
+        {
             actions.push(("media.sleep", json!({"end_of_item": true})));
             ui.close();
         }
         if ui
             .add_enabled(s.media.extras.sleep.is_some(), egui::Button::new("Cancel"))
+            .on_hover_text("Cancel the sleep timer")
             .clicked()
         {
             actions.push(("media.sleep", json!({"cancel": true})));

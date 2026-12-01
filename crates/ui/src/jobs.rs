@@ -162,6 +162,7 @@ pub fn indicator(ui: &mut Ui, s: &Session, tokens: &Tokens) {
             )
             .frame(false),
         )
+        .on_hover_text("Show or hide the Activity panel with running jobs")
         .clicked()
     {
         let ctx = ui.ctx().clone();
@@ -359,7 +360,14 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
         })
         .collect();
     let mut message_action: Option<(u64, usize)> = None;
-    let mut clear_messages = false;
+    let mut clear_all = false;
+    let mut message_dismiss: Option<u64> = None;
+    let anything_to_clear = !messages.is_empty()
+        || rows.iter().any(|r| !r.running)
+        || sync_lines
+            .iter()
+            .any(|l| !l.watching && !l.running && !l.confirming)
+        || search_row.as_ref().is_some_and(|r| !r.2);
     let mut open = true;
     // While the pointer is over the panel it keeps its height: it is anchored at the bottom,
     // so shrinking (Clear all, a dismissed card) would move every card above under the pointer.
@@ -373,8 +381,7 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
         .show(ctx, |ui| {
             use crate::activity_card::{self as card, Tone};
             crate::dialog_style::apply(ui, tokens);
-            ui.set_min_width(340.0);
-            ui.set_max_width(420.0);
+            ui.set_width(420.0);
             if let Some(h) = held {
                 ui.set_min_height(h);
             }
@@ -390,6 +397,25 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
             {
                 crate::dialog_style::hint(ui, tokens, "No jobs or messages");
             }
+            if anything_to_clear {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new("Recent")
+                            .font(egui::FontId::proportional(tokens.font_size - 1.0))
+                            .color(tokens.text_muted),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if card::quiet(ui, tokens, "Clear all")
+                            .on_hover_text(
+                                "Remove every finished job, message and report; running work keeps going",
+                            )
+                            .clicked()
+                        {
+                            clear_all = true;
+                        }
+                    });
+                });
+            }
             for line in &sync_lines {
                 let tone = if line.attention {
                     Tone::Error
@@ -401,7 +427,9 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
                 } else {
                     "Sync"
                 };
-                card::card(ui, tokens, tone, heading, None, |ui| {
+                let closable = !line.watching && !line.running && !line.confirming;
+                let mut closed = false;
+                card::card_with(ui, tokens, tone, heading, None, closable.then_some(&mut closed), |ui| {
                     ui.add(
                         egui::Label::new(RichText::new(&line.name).color(tokens.text)).truncate(),
                     );
@@ -451,18 +479,16 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
                         if line.running && card::secondary(ui, "Cancel").clicked() {
                             sync_action = Some(("sync.cancel", json!({ "id": line.id })));
                         }
-                        if !line.watching && !line.running && !line.confirming {
-                            card::end(ui, |ui| {
-                                if card::quiet(ui, tokens, "Dismiss").clicked() {
-                                    sync_action = Some(("sync.close", serde_json::Value::Null));
-                                }
-                            });
-                        }
                     });
                 });
+                if closed {
+                    sync_action = Some(("sync.close", serde_json::Value::Null));
+                }
             }
             if let Some((label, status, running)) = &search_row {
-                card::card(ui, tokens, Tone::Info, "Search", None, |ui| {
+                let mut closed = false;
+                let heading = "Search";
+                card::card_with(ui, tokens, Tone::Info, heading, None, (!*running).then_some(&mut closed), |ui| {
                     ui.add(egui::Label::new(RichText::new(label).color(tokens.text)).truncate());
                     ui.horizontal(|ui| {
                         if *running {
@@ -485,33 +511,20 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
                         {
                             search_action = Some("search.restore");
                         }
-                        if *running {
-                            if card::secondary(ui, "Stop").clicked() {
-                                search_action = Some("search.stop");
-                            }
-                        } else {
-                            card::end(ui, |ui| {
-                                if card::quiet(ui, tokens, "Dismiss").clicked() {
-                                    search_action = Some("search.close");
-                                }
-                            });
+                        if *running
+                            && card::secondary(ui, "Stop")
+                                .on_hover_text("Stop searching")
+                                .clicked()
+                        {
+                            search_action = Some("search.stop");
                         }
                     });
                 });
+                if closed {
+                    search_action = Some("search.close");
+                }
             }
             if !messages.is_empty() {
-                ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new("Messages")
-                            .font(egui::FontId::proportional(tokens.font_size - 1.0))
-                            .color(tokens.text_muted),
-                    );
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if card::quiet(ui, tokens, "Clear all").clicked() {
-                            clear_messages = true;
-                        }
-                    });
-                });
                 egui::ScrollArea::vertical()
                     .max_height(260.0)
                     .id_salt("fm-jobs-messages")
@@ -526,7 +539,8 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
                                 (Tone::Error, "Error")
                             };
                             let age = format!("{} s ago", line.age);
-                            card::card(ui, tokens, tone, heading, Some(&age), |ui| {
+                            let mut closed = false;
+                            card::card_with(ui, tokens, tone, heading, Some(&age), Some(&mut closed), |ui| {
                                 card::text(ui, tokens, &line.text);
                                 if line.actions.is_empty() {
                                     return;
@@ -537,42 +551,38 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
                                     .enumerate()
                                     .filter(|(_, (_, dismiss))| !dismiss)
                                     .collect();
-                                let quiet: Vec<_> = line
-                                    .actions
-                                    .iter()
-                                    .enumerate()
-                                    .filter(|(_, (_, dismiss))| *dismiss)
-                                    .collect();
+                                if main.is_empty() {
+                                    return;
+                                }
                                 card::buttons(ui, |ui| {
                                     for (n, (index, (label, _))) in main.iter().enumerate() {
-                                        let clicked = if n == 0 {
+                                        let response = if n == 0 {
                                             card::primary(ui, tokens, label, true)
                                         } else {
                                             card::secondary(ui, label)
-                                        }
-                                        .clicked();
+                                        };
+                                        let clicked = response.on_hover_text(label.as_str()).clicked();
                                         if clicked {
                                             message_action = Some((line.id, *index));
                                         }
                                     }
-                                    if !quiet.is_empty() {
-                                        card::end(ui, |ui| {
-                                            for (index, (label, _)) in quiet.iter().rev() {
-                                                if card::quiet(ui, tokens, label).clicked() {
-                                                    message_action = Some((line.id, *index));
-                                                }
-                                            }
-                                        });
-                                    }
                                 });
                             });
+                            if closed {
+                                // A tip's own dismiss action also remembers that it was seen.
+                                match line.actions.iter().position(|(_, dismiss)| *dismiss) {
+                                    Some(index) => message_action = Some((line.id, index)),
+                                    None => message_dismiss = Some(line.id),
+                                }
+                            }
                         }
                     });
             }
             for row in &rows {
                 let failed = row.status.starts_with("Failed") || !row.failures.is_empty();
                 let tone = if failed { Tone::Error } else { Tone::Info };
-                card::card(ui, tokens, tone, &row.label, None, |ui| {
+                let mut closed = false;
+                card::card_with(ui, tokens, tone, &row.label, None, (!row.running).then_some(&mut closed), |ui| {
                     if row.running {
                         let bar = egui::ProgressBar::new(row.fraction.unwrap_or(0.0) as f32)
                             .fill(tokens.accent);
@@ -582,7 +592,10 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
                         }
                         card::detail(ui, tokens, &row.current, None);
                         card::buttons(ui, |ui| {
-                            if card::secondary(ui, "Cancel").clicked() {
+                            if card::secondary(ui, "Cancel")
+                                .on_hover_text("Stop this job")
+                                .clicked()
+                            {
                                 cancel.push(row.id);
                             }
                         });
@@ -599,15 +612,11 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
                                 Some(tokens.text_muted),
                             );
                         }
-                        card::buttons(ui, |ui| {
-                            card::end(ui, |ui| {
-                                if card::quiet(ui, tokens, "Dismiss").clicked() {
-                                    dismiss.push(row.id);
-                                }
-                            });
-                        });
                     }
                 });
+                if closed {
+                    dismiss.push(row.id);
+                }
             }
             content_h = ui.min_rect().height();
         });
@@ -636,8 +645,23 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
             s.dispatch_or_notice(&command, &params);
         }
     }
-    if clear_messages {
+    if let Some(id) = message_dismiss {
+        s.dispatch_or_notice("messages.dismiss", &json!({ "id": id }));
+    }
+    if clear_all {
         s.dispatch_or_notice("messages.clear", &serde_json::Value::Null);
+        for row in rows.iter().filter(|r| !r.running) {
+            dismiss.push(row.id);
+        }
+        if sync_lines
+            .iter()
+            .any(|l| !l.watching && !l.running && !l.confirming)
+        {
+            sync_action = Some(("sync.close", serde_json::Value::Null));
+        }
+        if search_row.as_ref().is_some_and(|r| !r.2) {
+            search_action = Some("search.close");
+        }
     }
     for id in cancel {
         s.dispatch_or_notice("job.cancel", &json!({"job": id}));

@@ -117,6 +117,13 @@ impl MessageLog {
         self.items.len() != before
     }
 
+    /// Remove message `id`; `false` when it is already gone.
+    pub fn dismiss(&mut self, id: u64) -> bool {
+        let before = self.items.len();
+        self.items.retain(|m| m.id != id);
+        self.items.len() != before
+    }
+
     /// Newest first.
     pub fn recent(&self) -> impl Iterator<Item = &Message> {
         self.items.iter().rev()
@@ -140,23 +147,44 @@ impl MessageLog {
 }
 
 pub fn specs() -> Vec<CommandSpec> {
-    vec![CommandSpec {
-        id: "messages.clear",
-        label: "Clear Messages",
-        menu: &["Activity", "Clear Messages"],
-        shortcut: None,
-        params: "none",
-        enabled: |s| !s.messages.is_empty(),
-        run: |s, params| {
-            if !params.is_null() {
-                return Err(FmError::InvalidParams(
-                    "This command takes no parameters".into(),
-                ));
-            }
-            s.messages.clear();
-            Ok(())
+    vec![
+        CommandSpec {
+            id: "messages.dismiss",
+            label: "Dismiss Message",
+            menu: &["Activity", "Dismiss Message"],
+            shortcut: None,
+            params: "{id: integer}",
+            enabled: |s| !s.messages.is_empty(),
+            run: |s, params| {
+                let id = params
+                    .get("id")
+                    .and_then(serde_json::Value::as_u64)
+                    .ok_or_else(|| FmError::InvalidParams("id: integer is required".into()))?;
+                if s.messages.dismiss(id) {
+                    Ok(())
+                } else {
+                    Err(FmError::NotFound(format!("message {id}")))
+                }
+            },
         },
-    }]
+        CommandSpec {
+            id: "messages.clear",
+            label: "Clear Messages",
+            menu: &["Activity", "Clear Messages"],
+            shortcut: None,
+            params: "none",
+            enabled: |s| !s.messages.is_empty(),
+            run: |s, params| {
+                if !params.is_null() {
+                    return Err(FmError::InvalidParams(
+                        "This command takes no parameters".into(),
+                    ));
+                }
+                s.messages.clear();
+                Ok(())
+            },
+        },
+    ]
 }
 
 #[cfg(test)]
@@ -229,6 +257,24 @@ mod tests {
         s.dispatch("messages.clear", &serde_json::Value::Null)
             .expect("clear");
         assert!(s.messages.is_empty());
+    }
+
+    #[test]
+    fn dismiss_command_removes_one_message_and_rejects_bad_params() {
+        let mut s = crate::Session::new().expect("session");
+        s.messages.push("one");
+        s.messages.push("two");
+        let id = s.messages.recent().next().map(|m| m.id).expect("message");
+        for bad in [
+            serde_json::Value::Null,
+            serde_json::json!({"id": "x"}),
+            serde_json::json!({"id": 9999}),
+        ] {
+            assert!(s.dispatch("messages.dismiss", &bad).is_err(), "{bad}");
+        }
+        s.dispatch("messages.dismiss", &serde_json::json!({ "id": id }))
+            .expect("dismiss");
+        assert_eq!(s.messages.len(), 1);
     }
 
     #[test]

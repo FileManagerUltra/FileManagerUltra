@@ -40,10 +40,18 @@ pub fn host_key_dialog(ctx: &Context, s: &mut Session, tokens: &Tokens) {
             ui.label("Compare the fingerprint with one you know to be correct. Trusting it saves the key, and a later change will be refused.");
             ui.add_space(tokens.padding);
             ui.horizontal(|ui| {
-                if ui.button("Trust and continue").clicked() {
+                if crate::kit::primary(
+                    ui,
+                    true,
+                    crate::kit::Glyph::Shield,
+                    "Trust and continue",
+                    "Save this host key as trusted and connect",
+                )
+                .clicked()
+                {
                     answer = Some(true);
                 }
-                if ui.button("Cancel").clicked() {
+                if crate::kit::cancel(ui, "Cancel", "Do not connect to this host (Esc)").clicked() {
                     answer = Some(false);
                 }
             });
@@ -132,6 +140,7 @@ pub fn login_dialog(ctx: &Context, s: &mut Session, tokens: &Tokens) {
                             for p in smb_profiles {
                                 if ui
                                     .selectable_label(form.profile == p.name, &p.name)
+                                    .on_hover_text("Fill in the form from this saved connection")
                                     .clicked()
                                 {
                                     form.profile = p.name.clone();
@@ -226,13 +235,18 @@ pub fn login_dialog(ctx: &Context, s: &mut Session, tokens: &Tokens) {
             });
             ui.add_space(tokens.padding);
             ui.horizontal(|ui| {
-                if ui.button("Cancel").clicked() {
+                if crate::kit::cancel(ui, "Cancel", "Close without connecting (Esc)").clicked() {
                     cancel = true;
                 }
                 let ready = !form.user.is_empty() && (!prompt.manual || !form.host.is_empty());
-                if ui
-                    .add_enabled(ready, egui::Button::new("Connect"))
-                    .clicked()
+                if crate::kit::primary(
+                    ui,
+                    ready,
+                    crate::kit::Glyph::Plug,
+                    "Connect",
+                    "Connect to the share with these details (Enter)",
+                )
+                .clicked()
                 {
                     connect = true;
                 }
@@ -314,7 +328,8 @@ pub fn host_key_alert(ctx: &Context, s: &mut Session, tokens: &Tokens) {
                  host in Preferences (Trusted hosts) and connect again.",
             );
             ui.add_space(tokens.padding);
-            if ui.button("Close").clicked() {
+            if crate::kit::cancel(ui, "Close", "Dismiss this warning without connecting").clicked()
+            {
                 dismiss = true;
             }
         });
@@ -408,11 +423,26 @@ pub fn stale_banner(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens)
                         .color(tokens.error),
                 )
                 .on_hover_text(why);
-                if can_reconnect && ui.button("Reconnect").clicked() {
+                if can_reconnect
+                    && crate::kit::button(
+                        ui,
+                        crate::kit::Glyph::Refresh,
+                        "Reconnect",
+                        "Try to connect to this server again",
+                    )
+                    .clicked()
+                {
                     let _ = s.layout.focus_pane(pane);
                     s.dispatch_or_notice("remote.reconnect", &Value::Null);
                 }
-                if ui.button("Disconnect").clicked() {
+                if crate::kit::button(
+                    ui,
+                    crate::kit::Glyph::Unplug,
+                    "Disconnect",
+                    "Drop the connection and leave this pane's listing as it is",
+                )
+                .clicked()
+                {
                     let _ = s.layout.focus_pane(pane);
                     s.dispatch_or_notice("remote.disconnect", &Value::Null);
                 }

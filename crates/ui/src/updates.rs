@@ -27,11 +27,17 @@ pub fn show(ui: &mut egui::Ui, session: &mut Session, tokens: &Tokens) {
         );
         card::buttons(ui, |ui| {
             let enabled = session.command_enabled("app.updates.download");
-            if card::primary(ui, tokens, "Download update…", enabled).clicked() {
+            if card::primary(ui, tokens, "Download update…", enabled)
+                .on_hover_text("Open the download page for the new version")
+                .clicked()
+            {
                 session.dispatch_or_notice("app.updates.download", &Params::Null);
             }
             card::end(ui, |ui| {
-                if card::quiet(ui, tokens, "Dismiss update").clicked() {
+                if card::quiet(ui, tokens, "Dismiss update")
+                    .on_hover_text("Hide this notice until the next version")
+                    .clicked()
+                {
                     session.dispatch_or_notice("app.updates.dismiss", &Params::Null);
                 }
             });

@@ -319,7 +319,9 @@ fn show_popup(
                             .font(tokens.font())
                             .color(tokens.text_muted),
                     };
-                    let row = ui.selectable_label(selected == Some(i), label);
+                    let row = ui
+                        .selectable_label(selected == Some(i), label)
+                        .on_hover_text("Go to this location");
                     if selected == Some(i) {
                         row.scroll_to_me(None);
                     }

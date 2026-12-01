@@ -19,6 +19,7 @@ use fm_pdf::{LinkTarget, MAX_PIXELS};
 use serde_json::{Value, json};
 
 use super::Action;
+use crate::kit;
 use crate::theme::Tokens;
 
 /// Space between pages and around the column, in points.
@@ -99,11 +100,7 @@ pub(super) fn toolbar_options(
     let info = shown.doc.info();
     let n = shown.doc.page_count();
     let page = view.page.min(n.saturating_sub(1));
-    if ui
-        .add_enabled(page > 0, egui::Button::new("‹"))
-        .on_hover_text("Previous page")
-        .clicked()
-    {
+    if kit::icon_only(ui, page > 0, kit::Glyph::Back, "Previous page").clicked() {
         actions.push(("preview.pdf.prev", json!({})));
     }
     let key = id(pane, "page-field");
@@ -140,11 +137,7 @@ pub(super) fn toolbar_options(
         format!("of {n}")
     };
     ui.label(RichText::new(total).color(tokens.text_muted));
-    if ui
-        .add_enabled(page + 1 < n, egui::Button::new("›"))
-        .on_hover_text("Next page")
-        .clicked()
-    {
+    if kit::icon_only(ui, page + 1 < n, kit::Glyph::Forward, "Next page").clicked() {
         actions.push(("preview.pdf.next", json!({})));
     }
     egui::ComboBox::from_id_salt(id(pane, "fit"))
@@ -152,7 +145,11 @@ pub(super) fn toolbar_options(
         .width(84.0)
         .show_ui(ui, |ui| {
             for f in PdfFit::ALL {
-                if ui.selectable_label(view.fit == f, f.label()).clicked() {
+                if ui
+                    .selectable_label(view.fit == f, f.label())
+                    .on_hover_text("Size pages this way")
+                    .clicked()
+                {
                     actions.push(("preview.pdf.fit", json!({ "mode": f.id() })));
                 }
             }
@@ -164,7 +161,11 @@ pub(super) fn toolbar_options(
         .width(104.0)
         .show_ui(ui, |ui| {
             for c in PdfColors::ALL {
-                if ui.selectable_label(view.colors == c, c.label()).clicked() {
+                if ui
+                    .selectable_label(view.colors == c, c.label())
+                    .on_hover_text("Show pages in these colours")
+                    .clicked()
+                {
                     actions.push(("preview.pdf.colors", json!({ "mode": c.id() })));
                 }
             }
@@ -402,12 +403,14 @@ fn password_card(
         );
         let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
         ui.add_space(4.0);
-        let submit = ui
-            .add_enabled(
-                !view.unlocking && !text.is_empty(),
-                egui::Button::new("Open"),
-            )
-            .clicked()
+        let submit = kit::primary(
+            ui,
+            !view.unlocking && !text.is_empty(),
+            kit::Glyph::Lock,
+            "Open",
+            "Unlock the document with this password",
+        )
+        .clicked()
             || (enter && !text.is_empty() && !view.unlocking);
         if view.unlocking {
             ui.add(crate::spinner::Spinner::new());
@@ -472,7 +475,7 @@ fn signatures(
                 .color(tokens.text_muted)
                 .strong(),
         );
-        if ui.small_button("×").on_hover_text("Close").clicked() {
+        if kit::icon_only(ui, true, kit::Glyph::Cross, "Close the signatures panel").clicked() {
             actions.push(("preview.pdf.signatures.toggle", json!({})));
         }
     });
@@ -1227,7 +1230,11 @@ fn fields(
                         ui.set_min_width(r.width().max(140.0));
                         for o in options {
                             let on = selected.contains(&o.export);
-                            if ui.selectable_label(on, &o.label).clicked() {
+                            if ui
+                                .selectable_label(on, &o.label)
+                                .on_hover_text("Choose this value for the field")
+                                .clicked()
+                            {
                                 let value = if multi {
                                     let mut v = selected.clone();
                                     if on {
@@ -1245,7 +1252,14 @@ fn fields(
                                 ));
                             }
                         }
-                        if combo_editable && ui.button("Type a value…").clicked() {
+                        if combo_editable
+                            && ui
+                                .button("Type a value…")
+                                .on_hover_text(
+                                    "Enter a custom value instead of choosing from the list",
+                                )
+                                .clicked()
+                        {
                             ui.data_mut(|d| {
                                 d.insert_temp(
                                     edit_key,
@@ -1477,7 +1491,7 @@ fn fill_strip(
         FillState::Failed(why) => {
             ui.horizontal_wrapped(|ui| {
                 ui.label(RichText::new(why).color(tokens.error));
-                if ui.button("Close").clicked() {
+                if kit::cancel(ui, "Close", "Dismiss this error and close the form").clicked() {
                     actions.push(("pdf.discard", json!({})));
                 }
             });
@@ -1537,7 +1551,15 @@ fn fill_strip(
                     .color(tokens.warning),
                 );
             }
-            if ui.button("Save anyway").clicked() {
+            if kit::primary(
+                ui,
+                true,
+                kit::Glyph::Save,
+                "Save anyway",
+                "Save even though existing digital signatures will be marked as changed",
+            )
+            .clicked()
+            {
                 match &p.target {
                     SaveTarget::Copy => actions.push(("pdf.save", json!({ "confirm": true }))),
                     SaveTarget::As(uri) => actions.push((
@@ -1561,10 +1583,18 @@ fn fill_strip(
                     )
                     .color(tokens.warning),
                 );
-                if ui.button("Replace").clicked() {
+                if kit::danger(
+                    ui,
+                    true,
+                    kit::Glyph::Save,
+                    "Replace",
+                    "Overwrite the original file with the filled version",
+                )
+                .clicked()
+                {
                     actions.push(("pdf.save_overwrite", json!({ "confirm": true })));
                     confirm = Confirm::None;
-                } else if ui.button("Cancel").clicked() {
+                } else if kit::cancel(ui, "Cancel", "Keep the original file unchanged").clicked() {
                     confirm = Confirm::None;
                 }
             });
@@ -1576,10 +1606,19 @@ fn fill_strip(
                 ui.add(
                     egui::TextEdit::singleline(path).desired_width(ui.available_width() - 140.0),
                 );
-                if ui.button("Save").clicked() && !path.trim().is_empty() {
+                if kit::primary(
+                    ui,
+                    true,
+                    kit::Glyph::Save,
+                    "Save",
+                    "Save the filled form under this name",
+                )
+                .clicked()
+                    && !path.trim().is_empty()
+                {
                     done = Some(true);
                 }
-                if ui.button("Cancel").clicked() {
+                if kit::cancel(ui, "Cancel", "Close without saving a copy").clicked() {
                     done = Some(false);
                 }
             });

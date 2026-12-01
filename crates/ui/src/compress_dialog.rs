@@ -176,7 +176,8 @@ pub fn show(
                         .selected_text(form.choice().label)
                         .show_ui(ui, |ui| {
                             for (i, f) in FORMATS.iter().enumerate() {
-                                ui.selectable_value(&mut form.format, i, f.label);
+                                ui.selectable_value(&mut form.format, i, f.label)
+                                    .on_hover_text("Use this archive format");
                             }
                         });
                     ui.end_row();
@@ -247,10 +248,17 @@ pub fn show(
             }
             ui.separator();
             ui.horizontal(|ui| {
-                go = ui
-                    .add_enabled(verdict.is_ok(), egui::Button::new("Compress"))
-                    .clicked();
-                cancel = ui.button("Cancel").clicked();
+                go = crate::kit::primary(
+                    ui,
+                    verdict.is_ok(),
+                    crate::kit::Glyph::Save,
+                    "Compress",
+                    "Create the archive from the selected items (Enter)",
+                )
+                .clicked();
+                cancel =
+                    crate::kit::cancel(ui, "Cancel", "Close without creating an archive (Esc)")
+                        .clicked();
             });
         });
     if !open || cancel || esc {

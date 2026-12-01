@@ -11,6 +11,7 @@ use fm_engine::trash_cmds::{TrashChild, TrashChildren, TrashEntry};
 use fm_layout::PaneId;
 use serde_json::json;
 
+use crate::kit::{self, Glyph};
 use crate::listing::human_size;
 use crate::theme::Tokens;
 
@@ -166,12 +167,24 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) {
     let in_view = s.trash.view.is_some();
     ui.horizontal(|ui| {
         if in_view {
-            if ui.button("Back").clicked() {
+            if kit::button(
+                ui,
+                Glyph::Back,
+                "Back",
+                "Return to the list of trashed items",
+            )
+            .clicked()
+            {
                 cmds.push(("trash.leave", json!({})));
             }
-            if ui
-                .add_enabled(idle && picked > 0, egui::Button::new("Restore"))
-                .clicked()
+            if kit::button_enabled(
+                ui,
+                idle && picked > 0,
+                Glyph::Restore,
+                "Restore",
+                "Put the selected items back where they were deleted from",
+            )
+            .clicked()
             {
                 cmds.push(("trash.restore_children", restore_items(s)));
             }
@@ -184,12 +197,25 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) {
             }
             return;
         }
-        if ui.add_enabled(idle, egui::Button::new("Refresh")).clicked() {
+        if kit::button_enabled(
+            ui,
+            idle,
+            Glyph::Refresh,
+            "Refresh",
+            "Reload the list of trashed items",
+        )
+        .clicked()
+        {
             cmds.push(("trash.refresh", json!({})));
         }
-        if ui
-            .add_enabled(idle && selected + picked > 0, egui::Button::new("Restore"))
-            .clicked()
+        if kit::button_enabled(
+            ui,
+            idle && selected + picked > 0,
+            Glyph::Restore,
+            "Restore",
+            "Put the selected items back where they were deleted from",
+        )
+        .clicked()
         {
             if picked > 0 {
                 cmds.push(("trash.restore_children", restore_items(s)));
@@ -197,18 +223,25 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) {
                 cmds.push(("trash.restore", json!({"ids": sorted(&s.trash.selected)})));
             }
         }
-        if ui
-            .add_enabled(
-                idle && selected > 0,
-                egui::Button::new("Delete Permanently"),
-            )
-            .clicked()
+        if kit::danger(
+            ui,
+            idle && selected > 0,
+            Glyph::Trash,
+            "Delete Permanently",
+            "Permanently delete the selected items; this cannot be undone",
+        )
+        .clicked()
         {
             pending = Some(Pending::Purge);
         }
-        if ui
-            .add_enabled(idle && count > 0, egui::Button::new("Empty Trash"))
-            .clicked()
+        if kit::danger(
+            ui,
+            idle && count > 0,
+            Glyph::Trash,
+            "Empty Trash",
+            "Permanently delete everything in the trash; this cannot be undone",
+        )
+        .clicked()
         {
             pending = Some(Pending::Empty);
         }
@@ -220,7 +253,15 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) {
                 Pending::Empty => format!("Permanently delete all {count} items?"),
             };
             ui.label(RichText::new(text).color(tokens.error).font(tokens.font()));
-            if ui.button("Confirm").clicked() {
+            if kit::danger(
+                ui,
+                true,
+                Glyph::Check,
+                "Confirm",
+                "Yes, permanently delete; this cannot be undone",
+            )
+            .clicked()
+            {
                 match kind {
                     Pending::Purge => cmds.push((
                         "trash.purge",
@@ -230,7 +271,7 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) {
                 }
                 pending = None;
             }
-            if ui.button("Cancel").clicked() {
+            if kit::cancel(ui, "Cancel", "Keep the items and close this question").clicked() {
                 pending = None;
             }
         });

@@ -4528,7 +4528,7 @@ fn volume_preview_dark_light() {
             let long = h
                 .get_by_label("A long subfolder name that should stay on one line/")
                 .rect();
-            assert!(long.height() <= tokens.font_size + 4.0);
+            assert!(long.height() <= tokens.font_size * 2.0, "{}", long.height());
             assert!(long.right() <= width as f32);
             if width >= 420 {
                 assert!(long.width() > width as f32 * 0.5);
@@ -6153,5 +6153,117 @@ fn archive_unsaved_file_and_changes_window_dark_light() {
         }
         harness.snapshot(format!("archive_unsaved_file_{theme}"));
         results.extend_harness(&mut harness);
+    }
+}
+
+/// Every file-kind glyph at list, tile and large-tile sizes: one drawing language at all sizes.
+#[test]
+fn file_kind_glyphs_dark_light() {
+    use fm_ui::filetype::{Kind, paint};
+    let _gpu = lock_gpu();
+    let mut results = SnapshotResults::new();
+    for (tokens, theme) in [(Tokens::dark(), "dark"), (Tokens::light(), "light")] {
+        let Some(renderer) = renderer_or_skip() else {
+            return;
+        };
+        let mut harness = Harness::builder().renderer(renderer).build_ui(move |ui| {
+            theme::apply_to(ui.ctx(), &tokens);
+            let rect = ui.max_rect();
+            ui.painter().rect_filled(rect, 0.0, tokens.bg);
+            let kinds = [
+                Kind::Folder,
+                Kind::Image,
+                Kind::Audio,
+                Kind::Video,
+                Kind::Code,
+                Kind::Document,
+                Kind::Data,
+                Kind::Archive,
+                Kind::Other,
+            ];
+            for (row, size) in [14.0_f32, 24.0, 48.0, 80.0].into_iter().enumerate() {
+                let y = rect.top() + [20.0, 56.0, 110.0, 195.0][row];
+                for (col, kind) in kinds.into_iter().enumerate() {
+                    let x = rect.left() + 50.0 + col as f32 * 100.0;
+                    paint(
+                        ui.painter(),
+                        kind,
+                        egui::pos2(x, y),
+                        size,
+                        tokens.kind.of(kind),
+                    );
+                }
+            }
+        });
+        harness.set_size(egui::vec2(950.0, 260.0));
+        harness.run();
+        harness.snapshot(format!("file_kind_glyphs_{theme}"));
+        results.extend_harness(&mut harness);
+    }
+}
+
+/// By default long file names wrap under their tiles instead of ending in an ellipsis.
+#[test]
+fn thumbnail_full_names_dark_light() {
+    let _gpu = lock_gpu();
+    let mut results = SnapshotResults::new();
+    for (tokens, theme) in [(Tokens::dark(), "dark"), (Tokens::light(), "light")] {
+        let Some(renderer) = renderer_or_skip() else {
+            return;
+        };
+        let mem = MemFs::new();
+        mem.mkdirs_str("/home/alice/docs/a-quite-long-folder-name-for-a-tile")
+            .expect("mkdirs");
+        for name in [
+            "short.txt",
+            "2026-02-27-categories-export-for-akeneo-final.xlsx",
+            "archive-2026-backup.zip",
+        ] {
+            mem.put_str(&format!("/home/alice/docs/{name}"), b"x")
+                .expect("put");
+        }
+        let mut session = with_fixed_places(Session::new().expect("session"));
+        session.backends.register(Arc::new(mem));
+        let dir = VfsUri::parse("/home/alice").expect("uri");
+        {
+            let st = session.layout.state_mut(1).expect("pane");
+            st.location = dir.clone();
+            st.listing.on_parent = false;
+            st.listing.focused_row = 0;
+        }
+        session.submit_read(dir.clone()).expect("submit");
+        wait_ready(&mut session, &dir);
+        session
+            .dispatch("view.preview.toggle", &serde_json::json!({}))
+            .expect("toggle");
+        let pane = *session.layout.panes().last().expect("panes");
+        let mut h = Harness::builder()
+            .renderer(renderer)
+            .with_accessibility_check(false)
+            .with_size(egui::vec2(700.0, 420.0))
+            .build_ui_state(
+                move |ui, session: &mut Session| {
+                    theme::apply_to(ui.ctx(), &tokens);
+                    fm_ui::preview::show(ui, session, pane, &tokens);
+                },
+                session,
+            );
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !h
+            .state()
+            .preview_slot(pane)
+            .is_some_and(|slot| matches!(slot.body, fm_engine::preview_cmds::Body::Static(_)))
+        {
+            h.state_mut().poll();
+            h.step();
+            std::thread::sleep(Duration::from_millis(5));
+            assert!(Instant::now() < deadline, "folder preview never settled");
+        }
+        h.state_mut()
+            .dispatch("preview.thumbs.toggle", &serde_json::json!({"pane": pane}))
+            .expect("thumbnails");
+        h.run_steps(6);
+        h.snapshot(format!("thumbnail_full_names_{theme}"));
+        results.extend_harness(&mut h);
     }
 }

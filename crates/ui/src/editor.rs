@@ -15,6 +15,7 @@ use fm_engine::editor_doc::{Conflict, EditorDoc, Phase};
 use fm_layout::PaneId;
 use serde_json::{Value, json};
 
+use crate::kit::{self, Glyph};
 use crate::theme::Tokens;
 
 /// Lines longer than this (in characters) are laid out as a window around the view.
@@ -317,10 +318,24 @@ fn blocked_card(
         ui.label(egui::RichText::new(message).color(tokens.text));
         ui.add_space(8.0);
         ui.horizontal(|ui| {
-            if ui.button("Open in External Editor").clicked() {
+            if kit::button(
+                ui,
+                Glyph::External,
+                "Open in External Editor",
+                "Open this file in the editor configured in Preferences",
+            )
+            .clicked()
+            {
                 actions.push(("editor.open_external", json!({ "pane": pane })));
             }
-            if ui.button("Back to Preview").clicked() {
+            if kit::button(
+                ui,
+                Glyph::Back,
+                "Back to Preview",
+                "Leave the editor and show the read-only preview again",
+            )
+            .clicked()
+            {
                 actions.push(("editor.toggle", json!({ "pane": pane })));
             }
         });
@@ -371,21 +386,34 @@ fn bars(
                 }
                 Conflict::Deleted => "The file was deleted or moved; nothing was saved.",
             });
-            if ui
-                .button("Reload")
-                .on_hover_text("Discard your edits and read the file again")
-                .clicked()
+            if kit::button(
+                ui,
+                Glyph::Refresh,
+                "Reload",
+                "Discard your edits and read the file again",
+            )
+            .clicked()
             {
                 actions.push(resolve("reload"));
             }
-            if ui
-                .button("Overwrite")
-                .on_hover_text("Save your text over the file")
-                .clicked()
+            if kit::button(
+                ui,
+                Glyph::Save,
+                "Overwrite",
+                "Save your text over the file on disk",
+            )
+            .clicked()
             {
                 actions.push(resolve("overwrite"));
             }
-            if ui.button("Save As…").clicked() {
+            if kit::button(
+                ui,
+                Glyph::Save,
+                "Save As…",
+                "Save your text under a new name next to this file",
+            )
+            .clicked()
+            {
                 view.save_as = Some(copy_name(&doc.name));
             }
         });
@@ -396,7 +424,15 @@ fn bars(
             ui.label("Save as");
             let edit = ui.add(egui::TextEdit::singleline(name).desired_width(220.0));
             let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-            if (ui.button("Save").clicked() || enter)
+            let save_clicked = kit::primary(
+                ui,
+                true,
+                Glyph::Save,
+                "Save",
+                "Save your text under this name",
+            )
+            .clicked();
+            if (save_clicked || enter)
                 && let Some(parent) = doc.uri.parent()
                 && let Ok(target) = parent.join(name.trim())
             {
@@ -406,7 +442,7 @@ fn bars(
                 ));
                 close = true;
             }
-            if ui.button("Cancel").clicked() {
+            if kit::cancel(ui, "Cancel", "Close this bar without saving a copy").clicked() {
                 close = true;
             }
         });
@@ -417,13 +453,23 @@ fn bars(
     if doc.changed_on_disk && doc.conflict.is_none() {
         bar_frame(ui, tokens, tokens.warning, |ui| {
             ui.label("The file changed on disk while you were editing it.");
-            if ui.button("Reload").clicked() {
+            if kit::button(
+                ui,
+                Glyph::Refresh,
+                "Reload",
+                "Discard your edits and read the changed file again",
+            )
+            .clicked()
+            {
                 actions.push(resolve("reload"));
             }
-            if ui
-                .button("Keep Mine")
-                .on_hover_text("Keep your text; saving replaces the file on disk")
-                .clicked()
+            if kit::button(
+                ui,
+                Glyph::Check,
+                "Keep Mine",
+                "Keep your text; saving replaces the file on disk",
+            )
+            .clicked()
             {
                 actions.push(resolve("keep"));
             }
@@ -432,7 +478,14 @@ fn bars(
     if let Some(err) = &doc.save_error {
         bar_frame(ui, tokens, tokens.error, |ui| {
             ui.label(format!("Not saved: {err}"));
-            if ui.button("Try Again").clicked() {
+            if kit::button(
+                ui,
+                Glyph::Refresh,
+                "Try Again",
+                "Attempt to save the file again",
+            )
+            .clicked()
+            {
                 actions.push(("editor.save", json!({ "pane": pane })));
             }
         });
@@ -495,9 +548,12 @@ fn leave_prompt(
             ui.label("If you don't save, they are lost.");
             ui.add_space(2.0);
             ui.horizontal(|ui| {
-                let save = ui.add(
-                    egui::Button::new(egui::RichText::new("Save").color(tokens.bg).strong())
-                        .fill(tokens.accent),
+                let save = kit::primary(
+                    ui,
+                    true,
+                    Glyph::Save,
+                    "Save",
+                    "Save your changes, then continue",
                 );
                 // Save has the focus when the dialog opens: Enter saves.
                 let focus_id = id.with("focused");
@@ -508,10 +564,20 @@ fn leave_prompt(
                 if save.clicked() {
                     actions.push(resolve("save"));
                 }
-                if ui.button("Don't save").clicked() {
+                if kit::danger(
+                    ui,
+                    true,
+                    Glyph::Trash,
+                    "Don't save",
+                    "Discard your changes and continue without saving",
+                )
+                .clicked()
+                {
                     actions.push(resolve("discard"));
                 }
-                if ui.button("Cancel").clicked() {
+                if kit::cancel(ui, "Cancel", "Keep editing; nothing is closed or discarded")
+                    .clicked()
+                {
                     actions.push(resolve("cancel"));
                 }
             });
@@ -682,17 +748,25 @@ fn find_bar(
                         set = Some(json!({ "replacement": replacement, "pane": pane }));
                     }
                     let enabled = editable && !find.matches.is_empty();
-                    if ui
-                        .add_enabled(enabled, egui::Button::new("Replace"))
-                        .on_hover_text("Replace this match and go to the next")
-                        .clicked()
+                    if kit::button_enabled(
+                        ui,
+                        enabled,
+                        Glyph::Pencil,
+                        "Replace",
+                        "Replace this match and go to the next",
+                    )
+                    .clicked()
                     {
                         actions.push(("editor.replace", p.clone()));
                     }
-                    if ui
-                        .add_enabled(enabled, egui::Button::new("Replace All"))
-                        .on_hover_text("Replace every match; one undo step")
-                        .clicked()
+                    if kit::button_enabled(
+                        ui,
+                        enabled,
+                        Glyph::Pencil,
+                        "Replace All",
+                        "Replace every match; one undo step",
+                    )
+                    .clicked()
                     {
                         actions.push(("editor.replace", json!({ "all": true, "pane": pane })));
                     }
@@ -734,7 +808,15 @@ fn goto_bar(
             view.goto_focus = true;
         }
         let (enter, esc) = ui.input(|i| (i.key_pressed(Key::Enter), i.key_pressed(Key::Escape)));
-        if (edit.lost_focus() && enter) || ui.button("Go").clicked() {
+        if (edit.lost_focus() && enter)
+            || kit::button(
+                ui,
+                Glyph::Forward,
+                "Go",
+                "Jump to the line number typed here",
+            )
+            .clicked()
+        {
             let text = view.goto_text.trim().to_string();
             if !text.is_empty() {
                 actions.push(("editor.goto_line", json!({ "text": text, "pane": pane })));
@@ -1681,6 +1763,7 @@ fn context_menu(ui: &mut Ui, s: &mut Session, pane: PaneId) {
     let p = json!({ "pane": pane });
     if ui
         .add_enabled(has_sel && editable, egui::Button::new("Cut"))
+        .on_hover_text("Move the selected text to the clipboard")
         .clicked()
     {
         if let Some(text) = doc.selected_text() {
@@ -1688,19 +1771,27 @@ fn context_menu(ui: &mut Ui, s: &mut Session, pane: PaneId) {
         }
         action = Some(("editor.input", json!({"op": "cut", "pane": pane})));
     }
-    if ui.add_enabled(has_sel, egui::Button::new("Copy")).clicked()
+    if ui
+        .add_enabled(has_sel, egui::Button::new("Copy"))
+        .on_hover_text("Copy the selected text to the clipboard")
+        .clicked()
         && let Some(text) = doc.selected_text()
     {
         ui.ctx().copy_text(text);
     }
     if ui
         .add_enabled(editable, egui::Button::new("Paste"))
+        .on_hover_text("Insert the clipboard text at the caret")
         .clicked()
     {
         ui.ctx()
             .send_viewport_cmd(egui::ViewportCommand::RequestPaste);
     }
-    if ui.button("Select All").clicked() {
+    if ui
+        .button("Select All")
+        .on_hover_text("Select the whole document")
+        .clicked()
+    {
         action = Some(("editor.input", json!({"op": "select_all", "pane": pane})));
     }
     ui.separator();
@@ -1709,6 +1800,7 @@ fn context_menu(ui: &mut Ui, s: &mut Session, pane: PaneId) {
             editable && comment,
             egui::Button::new("Toggle Comment").shortcut_text("Ctrl+/"),
         )
+        .on_hover_text("Comment or uncomment the selected lines")
         .clicked()
     {
         action = Some((
@@ -1721,6 +1813,7 @@ fn context_menu(ui: &mut Ui, s: &mut Session, pane: PaneId) {
             editable,
             egui::Button::new("Duplicate Line").shortcut_text("Alt+Shift+Down"),
         )
+        .on_hover_text("Copy the current line(s) below themselves")
         .clicked()
     {
         action = Some((
@@ -1733,19 +1826,41 @@ fn context_menu(ui: &mut Ui, s: &mut Session, pane: PaneId) {
             editable,
             egui::Button::new("Delete Line").shortcut_text("Ctrl+Shift+K"),
         )
+        .on_hover_text("Delete the current line(s)")
         .clicked()
     {
         action = Some(("editor.input", json!({"op": "delete_lines", "pane": pane})));
     }
     ui.separator();
-    for (label, id, keys) in [
-        ("Fold", "editor.fold", "Ctrl+Shift+["),
-        ("Unfold", "editor.unfold", "Ctrl+Shift+]"),
-        ("Fold All", "editor.fold_all", ""),
-        ("Unfold All", "editor.unfold_all", ""),
+    for (label, id, keys, tip) in [
+        (
+            "Fold",
+            "editor.fold",
+            "Ctrl+Shift+[",
+            "Collapse the block at the caret",
+        ),
+        (
+            "Unfold",
+            "editor.unfold",
+            "Ctrl+Shift+]",
+            "Expand the collapsed block at the caret",
+        ),
+        (
+            "Fold All",
+            "editor.fold_all",
+            "",
+            "Collapse every foldable block",
+        ),
+        (
+            "Unfold All",
+            "editor.unfold_all",
+            "",
+            "Expand every collapsed block",
+        ),
     ] {
         if ui
             .add(egui::Button::new(label).shortcut_text(keys))
+            .on_hover_text(tip)
             .clicked()
         {
             action = Some((id, p.clone()));
@@ -1757,11 +1872,16 @@ fn context_menu(ui: &mut Ui, s: &mut Session, pane: PaneId) {
             doc.dirty() && doc.savable(),
             egui::Button::new("Save").shortcut_text("Ctrl+S"),
         )
+        .on_hover_text("Write your changes to the file")
         .clicked()
     {
         action = Some(("editor.save", p.clone()));
     }
-    if ui.button("Open in External Editor").clicked() {
+    if ui
+        .button("Open in External Editor")
+        .on_hover_text("Open this file in the editor configured in Preferences")
+        .clicked()
+    {
         action = Some(("editor.open_external", p));
     }
     if let Some((id, params)) = action {
@@ -1807,7 +1927,11 @@ fn status_line(
         ui.add_enabled_ui(editable, |ui| {
             ui.menu_button(eol, |ui| {
                 for (label, key) in [("LF (Unix, macOS)", "lf"), ("CRLF (Windows)", "crlf")] {
-                    if ui.button(label).clicked() {
+                    if ui
+                        .button(label)
+                        .on_hover_text("Write this line ending when saving")
+                        .clicked()
+                    {
                         actions.push(("editor.set_eol", json!({ "eol": key, "pane": pane })));
                         ui.close();
                     }
@@ -1823,7 +1947,11 @@ fn status_line(
                     ("UTF-16 BE", "utf-16be"),
                     ("Latin-1", "latin-1"),
                 ] {
-                    if ui.button(label).clicked() {
+                    if ui
+                        .button(label)
+                        .on_hover_text("Write the file in this encoding when saving")
+                        .clicked()
+                    {
                         actions.push((
                             "editor.set_encoding",
                             json!({ "encoding": key, "pane": pane }),

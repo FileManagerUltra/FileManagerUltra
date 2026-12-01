@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Panes that lose focus are no longer dimmed.
+- Dark mode is a little darker and light mode a little whiter.
+- Every dialog (About, Licences, Equalizer, Find…) now closes with Esc.
+- Thumbnail rows only grow as tall as their own names need, and section headings in the sidebar are slightly spaced out.
+- A new look, "Sumi & Washi": a night-indigo dark theme with gold accents, and a warm paper light theme with ink-black text and a vermilion accent.
+- Buttons now carry a small drawn icon next to their label, and the main action of a dialog is highlighted.
+- Every button now explains what it does when you hover over it.
+- Thumbnail tiles show the whole file name, wrapped over several lines; "Compact thumbnail names" in Preferences cuts them to one line again.
+- Thumbnail tiles without a preview now show a large colour-coded file-type icon with the extension below it.
+- Files show colour-coded icons by type, selected rows are soft ink-wash pills, the active pane has a bold accent stripe while the other pane fades back, and sidebar sections have small-caps headings.
+- Sidebar section headings ("Places", "Bookmarks") are larger and easier to read.
+- The Activity panel is now uniform: every card has the same width (long names are shortened), a cross in the same corner dismisses it, and one "Clear all" removes all finished jobs, messages and reports while running work continues.
+
 ### Fixed
 
 - The editor could crash when keys were typed in quick succession (for example a quote and Enter together) while syntax colouring was still catching up.

@@ -786,10 +786,13 @@ pub(crate) fn folder_field(
             .horizontal(|ui| {
                 sync_icons::icon(ui, tokens, Icon::Folder, 16.0);
                 let cap = caption(ui, tokens, label);
-                if ui
-                    .small_button("Browse…")
-                    .on_hover_text("Choose the folder from a list instead of typing it")
-                    .clicked()
+                if crate::kit::button(
+                    ui,
+                    crate::kit::Glyph::Folder,
+                    "Browse…",
+                    "Choose the folder from a list instead of typing it",
+                )
+                .clicked()
                 {
                     commands.push((
                         "picker.open",
@@ -834,6 +837,7 @@ impl RowFilterBar {
             ] {
                 if ui
                     .selectable_label(state.filter == f, format!("{name} {n}"))
+                    .on_hover_text(format!("Show {} rows only", name.to_lowercase()))
                     .clicked()
                 {
                     commands.push(("sync.filter", json!({ "show": show })));
@@ -875,8 +879,13 @@ pub(crate) fn row_counts(state: &SyncState) -> [usize; 4] {
 }
 
 /// A primary button with a painted check mark (no glyph needed from the font).
-pub(crate) fn check_button(ui: &mut egui::Ui, tokens: &Tokens, label: &str) -> egui::Response {
-    sync_icons::button(ui, tokens, Icon::Check, label, true)
+pub(crate) fn check_button(
+    ui: &mut egui::Ui,
+    tokens: &Tokens,
+    label: &str,
+    tip: &str,
+) -> egui::Response {
+    sync_icons::button(ui, tokens, Icon::Check, label, true).on_hover_text(tip)
 }
 
 /// The question that must be answered before deletes that cannot be undone (or a mass delete)
@@ -920,10 +929,17 @@ fn confirm_dialog(ctx: &Context, tokens: &Tokens, state: &SyncState, commands: &
             });
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                if ui.button("Cancel").clicked() {
+                if crate::kit::cancel(
+                    ui,
+                    "Cancel",
+                    "Go back without deleting or synchronizing anything",
+                )
+                .clicked()
+                {
                     commands.push(("sync.confirm.dismiss", Value::Null));
                 }
                 if sync_icons::button(ui, tokens, Icon::Trash, "Delete and synchronize", true)
+                    .on_hover_text("Run the synchronization, including the deletions listed above")
                     .clicked()
                 {
                     commands.push(("sync.run", json!({ "confirmed": true })));
@@ -964,15 +980,26 @@ fn close_dialog(ctx: &Context, tokens: &Tokens, state: &SyncState, commands: &mu
             });
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                if ui.button("Cancel").clicked() {
+                if crate::kit::cancel(ui, "Cancel", "Keep the window open and decide later")
+                    .clicked()
+                {
                     commands.push(("sync.close.cancel", Value::Null));
                 }
-                if ui.button("Close without saving").clicked() {
+                if crate::kit::danger(
+                    ui,
+                    true,
+                    crate::kit::Glyph::Trash,
+                    "Close without saving",
+                    "Close and forget this sync's folders, settings and comparison",
+                )
+                .clicked()
+                {
                     commands.push(("sync.close", json!({ "discard": true })));
                 }
                 let valid = state.profile.validate().is_ok();
                 ui.add_enabled_ui(valid, |ui| {
                     if sync_icons::button(ui, tokens, Icon::Save, "Save and close", true)
+                        .on_hover_text("Save this sync to the list of saved syncs, then close")
                         .on_disabled_hover_text("Choose two folders first")
                         .clicked()
                     {
@@ -1102,7 +1129,14 @@ pub(crate) fn grid_reserving(
     inner.vertical_centered(|ui| {
         ui.add_space(24.0);
         ui.label(RichText::new("The list is open in the large window.").color(tokens.text));
-        if ui.button("Show it here again").clicked() {
+        if crate::kit::button(
+            ui,
+            crate::kit::Glyph::Restore,
+            "Show it here again",
+            "Close the large window and show the list in this window again",
+        )
+        .clicked()
+        {
             set_expanded(ui.ctx(), false);
         }
     });
@@ -1165,10 +1199,13 @@ pub(crate) fn status_bar(
             ui.horizontal(|ui| {
                 ui.add(crate::spinner::Spinner::new());
                 ui.label(format!("Scanning… {left} / {right}"));
-                if ui
-                    .button("Cancel scan")
-                    .on_hover_text("Stop scanning; nothing is changed")
-                    .clicked()
+                if crate::kit::button(
+                    ui,
+                    crate::kit::Glyph::Cross,
+                    "Cancel scan",
+                    "Stop scanning; nothing is changed",
+                )
+                .clicked()
                 {
                     commands.push(("sync.cancel", Value::Null));
                 }

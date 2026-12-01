@@ -655,13 +655,14 @@ impl eframe::App for App {
         fm_ui::picker::show(&ctx, &mut self.session, &tokens);
         fm_ui::remote::host_key_alert(&ctx, &mut self.session, &tokens);
 
+        // Licences first, so Esc closes it before the About window beneath it.
+        fm_ui::about::licenses_dialog(&ctx, &tokens, &mut self.session.licenses_open);
         fm_ui::about::dialog(
             &ctx,
             &tokens,
             &mut self.session.about_open,
             &mut self.session.licenses_open,
         );
-        fm_ui::about::licenses_dialog(&ctx, &tokens, &mut self.session.licenses_open);
 
         if !self.session.running {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);

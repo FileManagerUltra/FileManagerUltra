@@ -171,7 +171,14 @@ pub fn sftp_prompt_dialog(ctx: &Context, s: &mut Session, tokens: &Tokens) {
                                     )
                                     .labelled_by(caption.id);
                                 enter |= r.lost_focus();
-                                if ui.button("Browse…").clicked() {
+                                if crate::kit::button(
+                                    ui,
+                                    crate::kit::Glyph::Folder,
+                                    "Browse…",
+                                    "Choose the private key file from a list",
+                                )
+                                .clicked()
+                                {
                                     browse = Some(key_start(&form.key_path));
                                 }
                             });
@@ -209,13 +216,18 @@ pub fn sftp_prompt_dialog(ctx: &Context, s: &mut Session, tokens: &Tokens) {
                 }
             });
             ui.horizontal(|ui| {
-                if ui
-                    .add_enabled(!busy, egui::Button::new("Connect"))
-                    .clicked()
+                if crate::kit::primary(
+                    ui,
+                    !busy,
+                    crate::kit::Glyph::Plug,
+                    "Connect",
+                    "Connect to the server with these details (Enter)",
+                )
+                .clicked()
                 {
                     submit = true;
                 }
-                if ui.button("Cancel").clicked() {
+                if crate::kit::cancel(ui, "Cancel", "Close without connecting (Esc)").clicked() {
                     cancel = true;
                 }
             });

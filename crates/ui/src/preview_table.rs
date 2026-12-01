@@ -14,6 +14,7 @@ use fm_preview::table::query::Op;
 use serde_json::json;
 
 use super::Action;
+use crate::kit::{self, Glyph};
 use crate::theme::Tokens;
 
 /// Narrowest and widest automatic column width, in characters.
@@ -132,6 +133,7 @@ pub(super) fn toolbar_options(ui: &mut Ui, v: &TableView, source: bool, actions:
             ] {
                 if ui
                     .selectable_label(d.options.delimiter == value, label)
+                    .on_hover_text("Split fields on this separator")
                     .clicked()
                 {
                     actions.push(("preview.table.dialect", json!({ "delimiter": id })));
@@ -156,6 +158,7 @@ pub(super) fn toolbar_options(ui: &mut Ui, v: &TableView, source: bool, actions:
             ] {
                 if ui
                     .selectable_label(d.options.header == value, label)
+                    .on_hover_text("Choose whether the first row holds column names")
                     .clicked()
                 {
                     actions.push(("preview.table.dialect", json!({ "header": id })));
@@ -205,6 +208,7 @@ pub(super) fn filter_bar(
             .show_ui(ui, |ui| {
                 if ui
                     .selectable_label(st.column.is_none(), "All columns")
+                    .on_hover_text("Search every visible column")
                     .clicked()
                 {
                     st.column = None;
@@ -213,6 +217,7 @@ pub(super) fn filter_bar(
                 for c in (0..columns).filter(|c| !v.hidden.contains(c)) {
                     if ui
                         .selectable_label(st.column == Some(c), v.doc.column_name(c))
+                        .on_hover_text("Search only this column")
                         .clicked()
                     {
                         st.column = Some(c);
@@ -268,10 +273,7 @@ pub(super) fn filter_bar(
             }
         }
         if !v.filter.is_empty()
-            && ui
-                .button("Clear")
-                .on_hover_text("Remove every filter")
-                .clicked()
+            && kit::button(ui, Glyph::Reset, "Clear", "Remove every filter").clicked()
         {
             st.query.clear();
             st.pattern_error = None;
@@ -312,14 +314,22 @@ pub(super) fn filter_bar(
                 submit = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             }
             let ready = !op.takes_value() || !value.is_empty();
-            if ui.add_enabled(ready, egui::Button::new("Add")).clicked() || (submit && ready) {
+            let add_clicked = kit::primary(
+                ui,
+                ready,
+                Glyph::Plus,
+                "Add",
+                "Add this condition to the table filter",
+            )
+            .clicked();
+            if add_clicked || (submit && ready) {
                 actions.push((
                     "preview.table.condition.add",
                     json!({ "column": column, "op": op.id(), "value": value }),
                 ));
                 close = true;
             }
-            if ui.button("Cancel").clicked() {
+            if kit::cancel(ui, "Cancel", "Close without adding a condition").clicked() {
                 close = true;
             }
         });
@@ -809,18 +819,31 @@ fn grid(
                 }
             ));
             resp.context_menu(|ui| {
-                if ui.button("Sort ascending").clicked() {
+                if ui
+                    .button("Sort ascending")
+                    .on_hover_text("Sort rows by this column, smallest first")
+                    .clicked()
+                {
                     actions.push(("preview.table.sort", json!({ "column": c, "order": "asc" })));
                     ui.close();
                 }
-                if ui.button("Sort descending").clicked() {
+                if ui
+                    .button("Sort descending")
+                    .on_hover_text("Sort rows by this column, largest first")
+                    .clicked()
+                {
                     actions.push((
                         "preview.table.sort",
                         json!({ "column": c, "order": "desc" }),
                     ));
                     ui.close();
                 }
-                if sort_pos.is_some() && ui.button("Remove from sort").clicked() {
+                if sort_pos.is_some()
+                    && ui
+                        .button("Remove from sort")
+                        .on_hover_text("Stop sorting by this column")
+                        .clicked()
+                {
                     actions.push((
                         "preview.table.sort",
                         json!({ "column": c, "order": "none", "add": true }),
@@ -828,7 +851,11 @@ fn grid(
                     ui.close();
                 }
                 ui.separator();
-                if ui.button("Filter this column…").clicked() {
+                if ui
+                    .button("Filter this column…")
+                    .on_hover_text("Build a condition such as “greater than” for this column")
+                    .clicked()
+                {
                     ui.data_mut(|d| {
                         let mut bar: BarUi = d.get_temp(bar_id(pane)).unwrap_or_default();
                         bar.cond = Some((
@@ -844,7 +871,11 @@ fn grid(
                     });
                     ui.close();
                 }
-                if ui.button("Quick filter in this column").clicked() {
+                if ui
+                    .button("Quick filter in this column")
+                    .on_hover_text("Limit the text search to this column")
+                    .clicked()
+                {
                     ui.data_mut(|d| {
                         let mut bar: BarUi = d.get_temp(bar_id(pane)).unwrap_or_default();
                         bar.column = Some(*c);
@@ -854,15 +885,28 @@ fn grid(
                     ui.close();
                 }
                 ui.separator();
-                if ui.button("Hide column").clicked() {
+                if ui
+                    .button("Hide column")
+                    .on_hover_text("Hide this column from the table")
+                    .clicked()
+                {
                     actions.push(("preview.table.column.hide", json!({ "column": c })));
                     ui.close();
                 }
-                if !v.hidden.is_empty() && ui.button("Show all columns").clicked() {
+                if !v.hidden.is_empty()
+                    && ui
+                        .button("Show all columns")
+                        .on_hover_text("Bring back every hidden column")
+                        .clicked()
+                {
                     actions.push(("preview.table.columns.show_all", json!({})));
                     ui.close();
                 }
-                if ui.button("Copy column names").clicked() {
+                if ui
+                    .button("Copy column names")
+                    .on_hover_text("Copy the header row to the clipboard")
+                    .clicked()
+                {
                     actions.push(("preview.table.copy", json!({ "what": "header" })));
                     ui.close();
                 }
@@ -935,6 +979,8 @@ fn grid(
         let selected = v.selected.is_some();
         if ui
             .add_enabled(selected, egui::Button::new("Copy cell"))
+            .on_hover_text("Copy the selected cell to the clipboard")
+            .on_disabled_hover_text("Select a cell first")
             .clicked()
         {
             actions.push(("preview.table.copy", json!({ "what": "cell" })));
@@ -942,6 +988,8 @@ fn grid(
         }
         if ui
             .add_enabled(selected, egui::Button::new("Copy row"))
+            .on_hover_text("Copy the selected row to the clipboard")
+            .on_disabled_hover_text("Select a cell first")
             .clicked()
         {
             actions.push(("preview.table.copy", json!({ "what": "row" })));
@@ -953,6 +1001,9 @@ fn grid(
             } else {
                 "Show record"
             })
+            .on_hover_text(
+                "Show the selected row as a vertical list of fields, or go back to the table",
+            )
             .clicked()
         {
             actions.push(("preview.table.record", json!({})));

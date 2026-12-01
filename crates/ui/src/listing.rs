@@ -311,7 +311,27 @@ struct Columns {
 }
 
 /// Space before every name reserved for the row icon (link arrow).
-const ICON_GUTTER: f32 = 16.0;
+/// A row's background: an ink-wash pill inset from the edges. A selected or focused row also
+/// gets a short accent spine on its left, like the vertical stroke of a seal.
+fn paint_row_bg(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    fill: egui::Color32,
+    spine: Option<egui::Color32>,
+    tokens: &Tokens,
+) {
+    let pill = rect.shrink2(egui::vec2(2.0, 1.0));
+    painter.rect_filled(pill, tokens.corner_radius, fill);
+    if let Some(color) = spine {
+        let bar = egui::Rect::from_min_size(
+            egui::pos2(pill.left(), pill.top() + 3.0),
+            egui::vec2(3.0, (pill.height() - 6.0).max(2.0)),
+        );
+        painter.rect_filled(bar, 1.5, color);
+    }
+}
+
+const ICON_GUTTER: f32 = 22.0;
 
 /// A small bent arrow drawn with strokes, so it never depends on font glyphs.
 fn paint_link_icon(painter: &egui::Painter, origin: egui::Pos2, color: egui::Color32) {
@@ -325,24 +345,20 @@ fn paint_link_icon(painter: &egui::Painter, origin: egui::Pos2, color: egui::Col
     painter.line_segment([tip, egui::pos2(x0 + 5.5, y0)], stroke);
 }
 
-/// A small box with a zipper line: the badge of an archive file (colour is never the only
+/// The archive glyph at gutter size: the badge of an archive file (colour is never the only
 /// cue, D14).
 pub(crate) fn paint_archive_icon(
     painter: &egui::Painter,
     origin: egui::Pos2,
     color: egui::Color32,
 ) {
-    let stroke = egui::Stroke::new(1.0, color);
-    let rect = egui::Rect::from_min_size(
-        egui::pos2(origin.x + 1.0, origin.y - 4.5),
-        egui::vec2(8.0, 9.0),
+    crate::filetype::paint(
+        painter,
+        crate::filetype::Kind::Archive,
+        origin + egui::vec2(7.0, 0.0),
+        15.0,
+        color,
     );
-    painter.rect_stroke(rect, 1.0, stroke, egui::StrokeKind::Inside);
-    let x = rect.center().x;
-    for i in 0..3 {
-        let y = rect.top() + 2.0 + i as f32 * 2.0;
-        painter.line_segment([egui::pos2(x - 1.0, y), egui::pos2(x + 1.0, y)], stroke);
-    }
 }
 
 /// A small padlock: the badge of an encrypted entry inside an archive (add-archive-vfs
@@ -984,9 +1000,7 @@ fn filter_bar(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) {
         if let Some(n) = shown {
             ui.label(tokens.muted(format!("{n} shown")));
         }
-        if ui
-            .small_button("×")
-            .on_hover_text("Clear the filter (Esc)")
+        if crate::kit::icon_only(ui, true, crate::kit::Glyph::Cross, "Clear the filter (Esc)")
             .clicked()
         {
             clear = true;
@@ -1046,9 +1060,15 @@ fn current_row(
     response.clone().on_hover_text("Current folder");
     crate::context_menu::attach_folder(&response, s, pane, None);
     if focused {
-        ui.painter().rect_filled(rect, 0.0, tokens.selection_bg);
+        paint_row_bg(
+            ui.painter(),
+            rect,
+            tokens.selection_bg,
+            Some(tokens.accent),
+            tokens,
+        );
     } else if response.hovered() {
-        ui.painter().rect_filled(rect, 0.0, tokens.hover_bg);
+        paint_row_bg(ui.painter(), rect, tokens.hover_bg, None, tokens);
     }
     ui.painter().text(
         name_origin(rect, widths, tokens),
@@ -1089,9 +1109,15 @@ fn parent_row(
         *focus_parent = true;
     }
     if focused {
-        ui.painter().rect_filled(rect, 0.0, tokens.selection_bg);
+        paint_row_bg(
+            ui.painter(),
+            rect,
+            tokens.selection_bg,
+            Some(tokens.accent),
+            tokens,
+        );
     } else if response.hovered() {
-        ui.painter().rect_filled(rect, 0.0, tokens.hover_bg);
+        paint_row_bg(ui.painter(), rect, tokens.hover_bg, None, tokens);
     }
     ui.painter().text(
         name_origin(rect, widths, tokens),
@@ -1199,7 +1225,8 @@ fn entry_row_ui(
     // With a selection, an unselected cursor row (after a Ctrl-click deselect) only gets an
     // outline, so it does not look selected.
     let cursor_only = !selected && focused && pane_focused && state_selected_count > 0;
-    let bg = if selected || (focused && pane_focused && !cursor_only) {
+    let highlighted = selected || (focused && pane_focused && !cursor_only);
+    let bg = if highlighted {
         Some(tokens.selection_bg)
     } else if response.hovered() {
         Some(tokens.hover_bg)
@@ -1207,7 +1234,8 @@ fn entry_row_ui(
         None
     };
     if let Some(bg) = bg {
-        ui.painter().rect_filled(rect, 0.0, bg);
+        let spine = highlighted.then_some(tokens.accent);
+        paint_row_bg(ui.painter(), rect, bg, spine, tokens);
     }
     if cursor_only {
         ui.painter().rect_stroke(
@@ -1283,10 +1311,18 @@ fn entry_row_ui(
             paint_link_icon(ui.painter(), origin, text_color);
         } else if archive_file {
             let origin = cols.name.left_center() + egui::vec2(tokens.padding, 0.0);
-            paint_archive_icon(ui.painter(), origin, text_color);
+            paint_archive_icon(ui.painter(), origin, tokens.kind.archive);
         } else if encrypted {
             let origin = cols.name.left_center() + egui::vec2(tokens.padding, 0.0);
             paint_lock_icon(ui.painter(), origin, text_color);
+        } else {
+            let kind = if entry.is_dir_like() {
+                crate::filetype::Kind::Folder
+            } else {
+                crate::filetype::kind_of_name(&entry.name)
+            };
+            let center = cols.name.left_center() + egui::vec2(tokens.padding + 7.0, 0.0);
+            crate::filetype::paint(ui.painter(), kind, center, 15.0, tokens.kind.of(kind));
         }
         cell.min.x += ICON_GUTTER;
         paint_cell(

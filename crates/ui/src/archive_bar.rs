@@ -8,6 +8,7 @@ use fm_engine::Session;
 use fm_layout::PaneId;
 use serde_json::json;
 
+use crate::kit::{self, Glyph};
 use crate::theme::Tokens;
 
 fn plural(n: usize) -> &'static str {
@@ -62,6 +63,9 @@ pub fn changes_window(ctx: &egui::Context, s: &mut Session, tokens: &Tokens) {
     let mut open = true;
     let mut close = false;
     let mut act: Option<(&str, serde_json::Value)> = None;
+    if crate::dialog_style::close_on_escape(ctx, &mut open) {
+        close = true;
+    }
     crate::dialog_style::window(ctx, tokens, &format!("Changes to {name}"), &mut open)
         .id(Id::NULL.with("fm-archive-changes-window"))
         .show(ctx, |ui| {
@@ -90,14 +94,36 @@ pub fn changes_window(ctx: &egui::Context, s: &mut Session, tokens: &Tokens) {
                     ui.label(RichText::new("Saving…").color(tokens.text_muted));
                     return;
                 }
-                if ui.button("Save").clicked() {
+                if kit::primary(
+                    ui,
+                    true,
+                    Glyph::Save,
+                    "Save",
+                    "Write the changes back into the archive",
+                )
+                .clicked()
+                {
                     act = Some(("archive.save", json!({ "uri": root_s })));
                 }
-                if ui.button("Save as Copy…").clicked() {
+                if kit::button(
+                    ui,
+                    Glyph::Copy,
+                    "Save as Copy…",
+                    "Write the changed archive to a new file and leave the original untouched",
+                )
+                .clicked()
+                {
                     act = Some(("archive.save_as", json!({ "uri": root_s })));
                     close = true;
                 }
-                if ui.button("Discard…").clicked() {
+                if kit::button(
+                    ui,
+                    Glyph::Trash,
+                    "Discard…",
+                    "Throw away all unsaved changes to the archive (asks first)",
+                )
+                .clicked()
+                {
                     crate::dialogs::queue(
                         ui.ctx(),
                         crate::dialogs::Dialog::ConfirmArchiveDiscard {
@@ -107,7 +133,9 @@ pub fn changes_window(ctx: &egui::Context, s: &mut Session, tokens: &Tokens) {
                     );
                     close = true;
                 }
-                if ui.button("Close").clicked() {
+                if kit::cancel(ui, "Close", "Close this list and keep the changes pending")
+                    .clicked()
+                {
                     close = true;
                 }
             });
@@ -185,11 +213,26 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) {
                         ))
                         .color(tokens.text),
                     );
-                    if ui.button("Discard").clicked() {
+                    if kit::danger(
+                        ui,
+                        true,
+                        Glyph::Trash,
+                        "Discard",
+                        "Yes, throw away all unsaved changes to the archive",
+                    )
+                    .clicked()
+                    {
                         act = Some(("archive.discard", json!({"uri": root_s, "confirm": true})));
                         ui.ctx().data_mut(|d| d.remove::<bool>(confirm_id));
                     }
-                    if ui.button("Keep").clicked() {
+                    if kit::button(
+                        ui,
+                        Glyph::Check,
+                        "Keep",
+                        "Keep the unsaved changes and do not discard",
+                    )
+                    .clicked()
+                    {
                         ui.ctx().data_mut(|d| d.remove::<bool>(confirm_id));
                     }
                     return;
@@ -220,17 +263,35 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) {
                     ui.label(RichText::new("Saving…").color(tokens.text_muted));
                     return;
                 }
-                if ui.button("Save").clicked() {
+                if kit::primary(
+                    ui,
+                    true,
+                    Glyph::Save,
+                    "Save",
+                    "Write the changes back into the archive",
+                )
+                .clicked()
+                {
                     act = Some(("archive.save", json!({"uri": root_s})));
                 }
-                if ui
-                    .button("Save as copy…")
-                    .on_hover_text("Write the changed archive to another folder")
-                    .clicked()
+                if kit::button(
+                    ui,
+                    Glyph::Copy,
+                    "Save as copy…",
+                    "Write the changed archive to another folder",
+                )
+                .clicked()
                 {
                     act = Some(("archive.save_as", json!({"uri": root_s})));
                 }
-                if ui.button("Discard").clicked() {
+                if kit::button(
+                    ui,
+                    Glyph::Trash,
+                    "Discard",
+                    "Throw away all unsaved changes to the archive (asks first)",
+                )
+                .clicked()
+                {
                     ui.ctx().data_mut(|d| d.insert_temp(confirm_id, true));
                 }
             });
@@ -276,17 +337,24 @@ fn show_backups(
                     RichText::new(format!("An earlier save of {name} was interrupted"))
                         .color(tokens.text),
                 );
-                if ui
-                    .button("Restore previous version")
-                    .on_hover_text("Put back the parts the save set aside")
-                    .clicked()
+                if kit::button(
+                    ui,
+                    Glyph::Restore,
+                    "Restore previous version",
+                    "Put back the parts the save set aside",
+                )
+                .clicked()
                 {
                     act = Some("archive.backup.restore");
                 }
-                if ui
-                    .button("Delete backups")
-                    .on_hover_text("Keep the parts now in place and delete the set-aside ones")
-                    .clicked()
+                if kit::danger(
+                    ui,
+                    true,
+                    Glyph::Trash,
+                    "Delete backups",
+                    "Keep the parts now in place and delete the set-aside ones",
+                )
+                .clicked()
                 {
                     act = Some("archive.backup.discard");
                 }

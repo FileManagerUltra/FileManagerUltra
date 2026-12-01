@@ -77,11 +77,19 @@ pub fn tab_bar(ui: &mut Ui, s: &mut Session, tokens: &Tokens, dialogs: &mut Dial
                     }
                     resp.context_menu(|ui| {
                         let saved = s.workspaces.saved_for(uid);
-                        if ui.button("Rename…").clicked() {
+                        if ui
+                            .button("Rename…")
+                            .on_hover_text("Give this workspace another name")
+                            .clicked()
+                        {
                             rename = Some(ix);
                             ui.close();
                         }
-                        if ui.button("Save").clicked() {
+                        if ui
+                            .button("Save")
+                            .on_hover_text("Save this workspace so it can be restored later")
+                            .clicked()
+                        {
                             actions.push(("workspace.save", json!({ "tab": ix })));
                             ui.close();
                         }
@@ -104,12 +112,28 @@ pub fn tab_bar(ui: &mut Ui, s: &mut Session, tokens: &Tokens, dialogs: &mut Dial
                             ),
                         ];
                         for (text, id, mut on) in flags {
-                            if ui.checkbox(&mut on, text).changed() {
+                            if ui
+                                .checkbox(&mut on, text)
+                                .on_hover_text(match id {
+                                    "workspace.autosave" => {
+                                        "Save this workspace automatically when it changes"
+                                    }
+                                    "workspace.startup" => {
+                                        "Open this workspace when the app starts"
+                                    }
+                                    _ => "Open this workspace when no other is set for startup",
+                                })
+                                .changed()
+                            {
                                 actions.push((id, json!({ "tab": ix, "on": on })));
                             }
                         }
                         ui.separator();
-                        if ui.button("Close").clicked() {
+                        if ui
+                            .button("Close")
+                            .on_hover_text("Close this workspace tab")
+                            .clicked()
+                        {
                             actions.push(("workspace.close", json!({ "tab": ix })));
                             ui.close();
                         }
@@ -188,7 +212,15 @@ pub fn prefs_section(ui: &mut Ui, s: &mut Session, tokens: &Tokens) {
                         actions.push((id, json!({ "name": w.name, "on": on })));
                     }
                 }
-                if ui.small_button("Delete").clicked() {
+                if crate::kit::danger(
+                    ui,
+                    true,
+                    crate::kit::Glyph::Trash,
+                    "Delete",
+                    "Delete this saved workspace",
+                )
+                .clicked()
+                {
                     actions.push(("workspace.delete", json!({ "name": w.name })));
                 }
                 ui.end_row();

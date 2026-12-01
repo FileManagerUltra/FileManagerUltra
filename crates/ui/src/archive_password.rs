@@ -59,9 +59,14 @@ pub fn prompt(ui: &mut Ui, s: &mut Session, location: &VfsUri, message: &str, to
             field.request_focus();
         }
         submit |= field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-        submit |= ui
-            .add_enabled(!text.is_empty(), egui::Button::new("Open"))
-            .clicked();
+        submit |= crate::kit::primary(
+            ui,
+            !text.is_empty(),
+            crate::kit::Glyph::Key,
+            "Open",
+            "Open the archive with this password (Enter)",
+        )
+        .clicked();
     });
     if submit && !text.is_empty() {
         s.dispatch_or_notice(

@@ -6,6 +6,7 @@ use jiff::{Timestamp, tz::TimeZone};
 use serde_json::{Value, json};
 
 use super::Action;
+use crate::kit::{self, Glyph};
 use crate::theme::Tokens;
 
 #[derive(Clone)]
@@ -254,6 +255,7 @@ impl TimePicker {
         actions: &mut Vec<Action>,
     ) {
         let mut open = self.open;
+        crate::dialog_style::close_on_escape(ctx, &mut open);
         crate::dialog_style::window(ctx, tokens, "Log time range", &mut open)
             .id(Id::NULL.with(("pv-time", pane)))
             .show(ctx, |ui| {
@@ -267,6 +269,7 @@ impl TimePicker {
                         for (label, seconds) in QUICK_RANGES {
                             if ui
                                 .selectable_label(self.relative == Some(seconds), label)
+                                .on_hover_text("Show only records from this recent period")
                                 .clicked()
                                 && let Err(error) = self.select_relative(seconds, Timestamp::now())
                             {
@@ -276,6 +279,7 @@ impl TimePicker {
                         ui.separator();
                         if ui
                             .selectable_label(self.relative.is_none(), "Custom range")
+                            .on_hover_text("Pick exact From and To dates and times")
                             .clicked()
                         {
                             self.relative = None;
@@ -316,10 +320,14 @@ impl TimePicker {
                     ui.label(RichText::new(error).color(tokens.error));
                 }
                 ui.horizontal(|ui| {
-                    if ui
-                        .button("Apply")
-                        .on_hover_text("Apply these UTC time bounds to the preview.")
-                        .clicked()
+                    if kit::primary(
+                        ui,
+                        true,
+                        Glyph::Check,
+                        "Apply",
+                        "Apply these UTC time bounds to the preview.",
+                    )
+                    .clicked()
                     {
                         match self.params() {
                             Ok(params) => {
@@ -329,18 +337,23 @@ impl TimePicker {
                             Err(error) => self.error = Some(error),
                         }
                     }
-                    if ui
-                        .button("Clear")
-                        .on_hover_text("Remove both time bounds; keep the other filters.")
-                        .clicked()
+                    if kit::button(
+                        ui,
+                        Glyph::Reset,
+                        "Clear",
+                        "Remove both time bounds; keep the other filters.",
+                    )
+                    .clicked()
                     {
                         actions.push(("preview.log.time_range", json!({})));
                         self.open = false;
                     }
-                    if ui
-                        .button("Cancel")
-                        .on_hover_text("Close without changing the applied time bounds.")
-                        .clicked()
+                    if kit::cancel(
+                        ui,
+                        "Cancel",
+                        "Close without changing the applied time bounds.",
+                    )
+                    .clicked()
                     {
                         self.open = false;
                     }

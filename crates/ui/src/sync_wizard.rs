@@ -309,7 +309,11 @@ fn goal(ui: &mut egui::Ui, tokens: &Tokens, state: &SyncState, commands: &mut Ve
                 (Side::Left, "Left folder to right folder", "Left"),
                 (Side::Right, "Right folder to left folder", "Right"),
             ] {
-                if ui.selectable_label(p.source == side, label).clicked() {
+                if ui
+                    .selectable_label(p.source == side, label)
+                    .on_hover_text("Copy changes in this direction")
+                    .clicked()
+                {
                     set_profile(commands, json!({ "source": key }));
                 }
             }
@@ -441,7 +445,10 @@ fn footer(
     let anchor = ui.cursor().top();
     ui.horizontal(|ui| {
         ui.add_enabled_ui(step > 0 && !state.busy(), |ui| {
-            if sync_icons::button(ui, tokens, Icon::Back, "Back", false).clicked() {
+            if sync_icons::button(ui, tokens, Icon::Back, "Back", false)
+                .on_hover_text("Return to the previous question; your answers are kept")
+                .clicked()
+            {
                 commands.push(("sync.wizard.go", json!({ "step": step.saturating_sub(1) })));
             }
         });
@@ -457,7 +464,14 @@ fn footer(
             } else {
                 Icon::Next
             };
-            if sync_icons::button(ui, tokens, icon, label, true).clicked() {
+            if sync_icons::button(ui, tokens, icon, label, true)
+                .on_hover_text(if step + 1 == WIZARD_REVIEW {
+                    "Scan both folders and review what would change"
+                } else {
+                    "Go on to the next question"
+                })
+                .clicked()
+            {
                 commands.push(("sync.wizard.go", json!({ "step": step + 1 })));
             }
         });
@@ -519,6 +533,7 @@ fn save_card(
                         let label = if state.saved { "Saved" } else { "Save profile" };
                         ui.add_enabled_ui(!state.busy(), |ui| {
                             if sync_icons::button(ui, tokens, Icon::Save, label, !state.saved)
+                                .on_hover_text("Keep this sync in the list of saved syncs")
                                 .clicked()
                             {
                                 if draft.name != state.profile.name {
@@ -579,30 +594,59 @@ fn review(
     let anchor = ui.cursor().top();
     ui.horizontal(|ui| {
         if working {
-            if ui.button("Cancel").clicked() {
+            if crate::kit::cancel(ui, "Cancel", "Stop the running scan or synchronization")
+                .clicked()
+            {
                 commands.push(("sync.cancel", Value::Null));
             }
         } else {
-            if sync_icons::button(ui, tokens, Icon::Back, "Back", false).clicked() {
+            if sync_icons::button(ui, tokens, Icon::Back, "Back", false)
+                .on_hover_text("Return to the previous question")
+                .clicked()
+            {
                 commands.push(("sync.wizard.go", json!({ "step": WIZARD_REVIEW - 1 })));
             }
-            if sync_icons::button(ui, tokens, Icon::Compare, "Compare again", false).clicked() {
+            if sync_icons::button(ui, tokens, Icon::Compare, "Compare again", false)
+                .on_hover_text("Scan both folders again and refresh the list")
+                .clicked()
+            {
                 commands.push(("sync.wizard.go", json!({ "step": WIZARD_REVIEW })));
             }
             // The action that changes files sits alone in the far corner, away from Next/Back.
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if state.watching() {
-                    if check_button(ui, tokens, "Stop syncing").clicked() {
+                    if check_button(
+                        ui,
+                        tokens,
+                        "Stop syncing",
+                        "Stop keeping the two folders in sync; files stay as they are",
+                    )
+                    .clicked()
+                    {
                         commands.push(("sync.watch.stop", Value::Null));
                     }
                 } else if keep && !comparing && state.plan.is_some() {
                     // Also after Stop syncing or a switch of view, which end the wait for
                     // Start but keep the list: Start picks it up again.
-                    if check_button(ui, tokens, "Start and keep in sync").clicked() {
+                    if check_button(
+                        ui,
+                        tokens,
+                        "Start and keep in sync",
+                        "Apply the listed changes now, then apply later ones automatically",
+                    )
+                    .clicked()
+                    {
                         commands.push(("sync.watch.confirm", Value::Null));
                     }
                 } else if !keep && has_work && !comparing {
-                    if check_button(ui, tokens, "Start: synchronize now").clicked() {
+                    if check_button(
+                        ui,
+                        tokens,
+                        "Start: synchronize now",
+                        "Carry out the listed actions once",
+                    )
+                    .clicked()
+                    {
                         commands.push(("sync.run", Value::Null));
                     }
                 } else if !comparing && state.plan.is_some() {

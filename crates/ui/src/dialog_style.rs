@@ -16,6 +16,19 @@ pub fn window<'a>(ctx: &Context, tokens: &Tokens, title: &str, open: &'a mut boo
         .frame(crate::dialogs::frame(tokens))
 }
 
+/// Esc closes the dialog (clearing `open`), unless an open drop-down or menu needs the key
+/// first. The key is consumed so a dialog underneath is not closed by the same press.
+pub fn close_on_escape(ctx: &Context, open: &mut bool) -> bool {
+    if !*open || egui::Popup::is_any_open(ctx) {
+        return false;
+    }
+    let pressed = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+    if pressed {
+        *open = false;
+    }
+    pressed
+}
+
 /// A dialog that other dialogs (a chooser, say) can open: it lives on the Foreground layer so it
 /// is always above the dialog that asked for it, whatever order the windows were used in.
 pub fn sign_in_window<'a>(
@@ -95,4 +108,39 @@ pub fn section_heading(ui: &mut Ui, tokens: &Tokens, title: &str) {
         );
     });
     ui.add_space(2.0);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run_with_escape(open: &mut bool) {
+        let ctx = Context::default();
+        let mut input = egui::RawInput::default();
+        input.events.push(egui::Event::Key {
+            key: egui::Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        });
+        let mut out = ctx.run_ui(input, |ui| {
+            close_on_escape(ui.ctx(), open);
+        });
+        out.textures_delta.clear();
+    }
+
+    #[test]
+    fn escape_closes_an_open_dialog() {
+        let mut open = true;
+        run_with_escape(&mut open);
+        assert!(!open);
+    }
+
+    #[test]
+    fn escape_leaves_a_closed_dialog_alone() {
+        let mut open = false;
+        run_with_escape(&mut open);
+        assert!(!open);
+    }
 }

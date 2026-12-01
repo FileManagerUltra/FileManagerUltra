@@ -8,6 +8,7 @@ use fm_engine::{DateFormat, Density, Params, Session, SizeUnits, TerminalShell, 
 
 use crate::dialog_style::{hint, section_heading};
 use crate::focus_nav::{self, Face, Lock, Tab};
+use crate::kit::{self, Glyph};
 use crate::theme::Tokens;
 
 #[path = "preferences_shortcuts.rs"]
@@ -213,7 +214,9 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
                                 None => {}
                             }
                         }
-                        let response = ui.add_sized([88.0, 30.0], egui::Button::new("Close"));
+                        let response = ui
+                            .add_sized([88.0, 30.0], egui::Button::new("Close"))
+                            .on_hover_text("Close the preferences");
                         focus_nav::claim(ui, &response);
                         ui.data_mut(|data| data.insert_temp(close_widget_key(), response.id));
                         if response.clicked() {
@@ -680,12 +683,13 @@ fn settings(ui: &mut egui::Ui, s: &mut Session, tokens: &Tokens, topic: Topic) {
                 "Diagrams",
                 Some("Drawn Mermaid diagrams are kept in memory while the app runs."),
                 |ui| {
-                    if ui
-                        .button("Clear diagram cache")
-                        .on_hover_text(
-                            "Forget every drawn Mermaid diagram; open documents draw them again.",
-                        )
-                        .clicked()
+                    if kit::button(
+                        ui,
+                        Glyph::Trash,
+                        "Clear diagram cache",
+                        "Forget every drawn Mermaid diagram; open documents draw them again.",
+                    )
+                    .clicked()
                     {
                         s.dispatch_or_notice("preview.md_diagrams.clear_cache", &Params::Null);
                     }
@@ -850,12 +854,13 @@ fn settings(ui: &mut egui::Ui, s: &mut Session, tokens: &Tokens, topic: Topic) {
                             }
                         });
                     }
-                    if ui
-                        .button("Forget remembered positions")
-                        .on_hover_text(
-                            "Clears saved positions, bookmarks and finished marks of audiobooks and videos",
-                        )
-                        .clicked()
+                    if kit::button(
+                        ui,
+                        Glyph::Trash,
+                        "Forget remembered positions",
+                        "Clears saved positions, bookmarks and finished marks of audiobooks and videos",
+                    )
+                    .clicked()
                     {
                         s.dispatch_or_notice("media.resume_clear", &serde_json::Value::Null);
                     }
@@ -938,6 +943,16 @@ fn settings(ui: &mut egui::Ui, s: &mut Session, tokens: &Tokens, topic: Topic) {
                 );
             if response.changed() {
                 s.dispatch_or_notice("prefs.preview.recursive", &json!({"value": recursive}));
+            }
+            let mut compact = s.prefs.compact_thumb_names;
+            let response = ui
+                .checkbox(&mut compact, "Compact thumbnail names")
+                .on_hover_text(
+                    "Cut long file names to one line under thumbnails. \
+                     Off: the whole name is always shown, wrapped over several lines.",
+                );
+            if response.changed() {
+                s.dispatch_or_notice("prefs.preview.compact_names", &json!({"value": compact}));
             }
             ui.add_space(18.0);
             section_heading(ui, tokens, "Markdown");
@@ -1156,7 +1171,14 @@ fn settings(ui: &mut egui::Ui, s: &mut Session, tokens: &Tokens, topic: Topic) {
                                     for host in hosts {
                                         ui.add(egui::Label::new(&host).truncate())
                                             .on_hover_text(&host);
-                                        if ui.button("Forget").clicked() {
+                                        if kit::button(
+                                            ui,
+                                            Glyph::Trash,
+                                            "Forget",
+                                            "Forget this host's saved key; you will be asked to trust it again on the next connection",
+                                        )
+                                        .clicked()
+                                        {
                                             s.dispatch_or_notice(
                                                 "remote.hostkey.forget",
                                                 &json!({"host": host}),
@@ -1206,15 +1228,26 @@ fn cache_location(ui: &mut egui::Ui, s: &mut Session, tokens: &Tokens) {
             )
             .labelled_by(caption.id);
         let enter = response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-        if ui.button("Apply").clicked() || enter {
+        if kit::primary(
+            ui,
+            true,
+            Glyph::Check,
+            "Apply",
+            "Store thumbnails in this folder",
+        )
+        .clicked()
+            || enter
+        {
             set(s, "thumb_cache_dir", json!(text.trim()));
         }
-        if ui
-            .add_enabled(
-                s.prefs.thumb_cache_dir.is_some(),
-                egui::Button::new("Use default"),
-            )
-            .clicked()
+        if kit::button_enabled(
+            ui,
+            s.prefs.thumb_cache_dir.is_some(),
+            Glyph::Reset,
+            "Use default",
+            "Go back to the default thumbnail cache location",
+        )
+        .clicked()
         {
             set(s, "thumb_cache_dir", json!("default"));
             text.clear();
@@ -1226,10 +1259,13 @@ fn cache_location(ui: &mut egui::Ui, s: &mut Session, tokens: &Tokens) {
         "Thumbnails go in a \"thumbs\" folder inside it. Existing thumbnails stay in the old place.",
     );
     ui.add_space(4.0);
-    if ui
-        .button("Clear thumbnail cache")
-        .on_hover_text("Delete every stored thumbnail, in memory and on disk.")
-        .clicked()
+    if kit::button(
+        ui,
+        Glyph::Trash,
+        "Clear thumbnail cache",
+        "Delete every stored thumbnail, in memory and on disk.",
+    )
+    .clicked()
     {
         s.dispatch_or_notice("preview.thumbs.clear_cache", &Params::Null);
     }
@@ -1653,7 +1689,16 @@ fn rar_tool_row(ui: &mut egui::Ui, s: &mut Session, tokens: &Tokens) {
             )
             .labelled_by(caption.id);
         let enter = response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-        if ui.button("Apply").clicked() || enter {
+        if kit::primary(
+            ui,
+            true,
+            Glyph::Check,
+            "Apply",
+            "Use this program to open RAR archives",
+        )
+        .clicked()
+            || enter
+        {
             set(s, "archives_rar_tool", json!(text.trim()));
             ui.data_mut(|d| d.remove::<Option<String>>(found_id));
         }
@@ -1699,7 +1744,16 @@ fn patterns_row(ui: &mut egui::Ui, s: &mut Session, tokens: &Tokens) {
                  rar, gz, bz2, xz or zst. Separate them with commas.",
             );
         let enter = response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-        if ui.button("Apply").clicked() || enter {
+        if kit::primary(
+            ui,
+            true,
+            Glyph::Check,
+            "Apply",
+            "Use these file name endings as archives",
+        )
+        .clicked()
+            || enter
+        {
             set(s, "archives_patterns", json!(text.trim()));
             // Show the stored, tidied form; refused text stays for correcting.
             if fm_engine::archive_cmds::check_patterns(&text).is_ok() {
@@ -1808,9 +1862,14 @@ fn accent_row(ui: &mut egui::Ui, s: &mut Session, tokens: &Tokens) {
         {
             set(s, "accent", json!(hex));
         }
-        if ui
-            .add_enabled(current.is_some(), egui::Button::new("Default"))
-            .clicked()
+        if kit::button_enabled(
+            ui,
+            current.is_some(),
+            Glyph::Reset,
+            "Default",
+            "Go back to the theme's default accent colour",
+        )
+        .clicked()
         {
             set(s, "accent", json!("default"));
         }
@@ -1905,12 +1964,14 @@ fn ffmpeg_section(ui: &mut egui::Ui, s: &mut Session, tokens: &Tokens) {
             "Download a separate copy".to_string()
         };
         let enabled = s.command_enabled("tools.ffmpeg.install");
-        if ui
-            .add_enabled(enabled, egui::Button::new(label))
-            .on_hover_text(
-                "Downloads a pinned build over https and verifies its checksum before installing",
-            )
-            .clicked()
+        if kit::button_enabled(
+            ui,
+            enabled,
+            Glyph::Download,
+            &label,
+            "Downloads a pinned build over https and verifies its checksum before installing",
+        )
+        .clicked()
         {
             s.dispatch_or_notice("tools.ffmpeg.install", &serde_json::Value::Null);
         }
@@ -2353,7 +2414,8 @@ mod tests {
                 .memory(|m| m.area_rect(Id::NULL.with("fm-preferences")))
                 .expect("window");
             assert!(rect.min.x >= 0.0 && rect.max.x <= 560.0, "{rect:?}");
-            assert!(rect.min.y >= 0.0 && rect.max.y <= 320.0, "{rect:?}");
+            // One point of slack: proportional text has fractional line heights.
+            assert!(rect.min.y >= 0.0 && rect.max.y <= 321.0, "{rect:?}");
             let close = h.get_by_label("Close").rect();
             assert!(rect.contains_rect(close), "Close is clipped: {close:?}");
         }

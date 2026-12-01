@@ -74,13 +74,29 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
                                 close_button(ui, s, pane);
                                 kind_menu(ui, s, pane, kind);
                                 zoom_control(ui, s, pane, kind, tokens);
-                                if kind == PaneKind::Sftp && ui.button("Connect…").clicked() {
+                                if kind == PaneKind::Sftp
+                                    && crate::kit::button(
+                                        ui,
+                                        crate::kit::Glyph::Plug,
+                                        "Connect…",
+                                        "Open the SFTP connection dialog to connect to a server",
+                                    )
+                                    .clicked()
+                                {
                                     s.dispatch_or_notice(
                                         "remote.connect.dialog",
                                         &serde_json::Value::Null,
                                     );
                                 }
-                                if kind == PaneKind::Network && ui.button("Connect…").clicked() {
+                                if kind == PaneKind::Network
+                                    && crate::kit::button(
+                                        ui,
+                                        crate::kit::Glyph::Plug,
+                                        "Connect…",
+                                        "Open the network share dialog to connect to an SMB server",
+                                    )
+                                    .clicked()
+                                {
                                     s.dispatch_or_notice(
                                         "network.connect.dialog",
                                         &serde_json::Value::Null,
@@ -210,14 +226,7 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
             });
         });
     s.layout.state(pane)?;
-    if focused {
-        ui.painter().rect_stroke(
-            frame.response.rect,
-            0.0,
-            egui::Stroke::new(tokens.border_width.max(2.5), tokens.accent),
-            egui::StrokeKind::Inside,
-        );
-    }
+    paint_focus(ui, tokens, frame.response.rect, focused);
     border_grip(ui, tokens, pane, frame.response.rect);
     if kind.is_files() {
         number_overlay(ui, s, pane, frame.response.rect, tokens);
@@ -581,7 +590,10 @@ fn kind_menu(ui: &mut Ui, s: &mut Session, pane: PaneId, current: PaneKind) {
             } else {
                 format!("{} (soon)", kind.label())
             };
-            let resp = ui.add_enabled(supported, egui::Button::selectable(kind == current, label));
+            let resp = ui
+                .add_enabled(supported, egui::Button::selectable(kind == current, label))
+                .on_hover_text(format!("Show {} in this pane", kind.label()))
+                .on_disabled_hover_text(format!("{} is not available yet", kind.label()));
             if resp.clicked() {
                 s.dispatch_or_notice(
                     "pane.kind.set",
@@ -592,6 +604,7 @@ fn kind_menu(ui: &mut Ui, s: &mut Session, pane: PaneId, current: PaneKind) {
         }
     });
     paint_dropdown_triangle(ui, &button.response);
+    button.response.on_hover_text("Change what this pane shows");
 }
 
 /// The dropdown triangle painted at the right edge of a button (the bundled fonts lack ▾).
@@ -678,6 +691,22 @@ fn number_overlay(ui: &Ui, s: &Session, pane: PaneId, rect: egui::Rect, tokens: 
         egui::FontId::proportional(size * 0.7),
         tokens.bg,
     );
+}
+
+/// The active pane carries a bold ink stripe along its top edge and a fine accent outline;
+/// the others are left untouched so their content stays fully readable.
+fn paint_focus(ui: &Ui, tokens: &Tokens, rect: egui::Rect, focused: bool) {
+    let painter = ui.painter();
+    if focused {
+        painter.rect_stroke(
+            rect,
+            0.0,
+            egui::Stroke::new(tokens.border_width, tokens.accent),
+            egui::StrokeKind::Inside,
+        );
+        let stripe = egui::Rect::from_min_size(rect.min, egui::vec2(rect.width(), 4.0));
+        painter.rect_filled(stripe, 0.0, tokens.accent);
+    }
 }
 
 #[cfg(test)]

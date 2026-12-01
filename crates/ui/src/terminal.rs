@@ -750,7 +750,14 @@ fn banner(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens, rect: Rec
         |ui| {
             ui.horizontal_centered(|ui| {
                 ui.label(tokens.muted(format!("process exited (code {code})")));
-                if ui.button("Restart").clicked() {
+                if crate::kit::button(
+                    ui,
+                    crate::kit::Glyph::Refresh,
+                    "Restart",
+                    "Start a new shell in this terminal",
+                )
+                .clicked()
+                {
                     restart = true;
                 }
             });

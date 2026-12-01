@@ -8,6 +8,7 @@ use fm_engine::diff_cmds::{DiffStatus, Outcome, Row, Tag};
 use fm_layout::{DiffMode, PaneId};
 use serde_json::json;
 
+use crate::kit::{self, Glyph};
 use crate::theme::Tokens;
 
 /// Below this width the split view falls back to the unified list.
@@ -197,24 +198,26 @@ fn find_bar(ui: &mut Ui, s: &mut Session, pane: PaneId) {
         row,
         egui::Layout::right_to_left(egui::Align::Center),
         |ui| {
-            if ui.button("Close").clicked() {
+            if kit::cancel(ui, "Close", "Close find in the diff (Escape)").clicked() {
                 actions.push(("preview.find.close", json!({"pane": pane})));
             }
             // Laid out right to left: Previous ends up before Next, as in the Preview's Find
             // bar. Words, not arrows: the arrow glyphs are not in every UI font.
-            for (label, id, tip) in [
-                ("Next", "preview.find.next", "Next match (Enter, F3)"),
+            for (label, id, glyph, tip) in [
+                (
+                    "Next",
+                    "preview.find.next",
+                    Glyph::Down,
+                    "Next match (Enter, F3)",
+                ),
                 (
                     "Previous",
                     "preview.find.previous",
+                    Glyph::Up,
                     "Previous match (Shift+Enter, Shift+F3)",
                 ),
             ] {
-                if ui
-                    .add_enabled(count > 0, egui::Button::new(label))
-                    .on_hover_text(tip)
-                    .clicked()
-                {
+                if kit::button_enabled(ui, count > 0, glyph, label, tip).clicked() {
                     actions.push((id, json!({"pane": pane})));
                 }
             }
@@ -318,7 +321,14 @@ fn inline_controls(
     pane: PaneId,
     diff: &fm_engine::diff_cmds::PaneDiff,
 ) {
-    if ui.button("Reload").clicked() {
+    if kit::button(
+        ui,
+        Glyph::Refresh,
+        "Reload",
+        "Recompute the diff from the files on disk",
+    )
+    .clicked()
+    {
         s.dispatch_or_notice("preview.diff.reload", &json!({"pane": pane}));
     }
     if ui
@@ -383,7 +393,15 @@ fn controls(ui: &mut Ui, s: &mut Session, pane: PaneId, diff: &fm_engine::diff_c
             if let Some(key) = s.registry.get(id).and_then(|spec| spec.shortcut) {
                 button = button.shortcut_text(key);
             }
-            if ui.add(button).clicked() {
+            let tip = match id {
+                "preview.diff.prev" => "Jump to the previous changed block",
+                "preview.diff.next" => "Jump to the next changed block",
+                "preview.diff.mode" => "Switch between one-column and side-by-side layout",
+                "preview.diff.eol" => "Treat CRLF and LF line endings as equal",
+                "preview.diff.reload" => "Recompute the diff from the files on disk",
+                _ => "Change how the diff is shown",
+            };
+            if ui.add(button).on_hover_text(tip).clicked() {
                 s.dispatch_or_notice(id, &json!({"pane": pane}));
                 ui.close();
             }
@@ -491,6 +509,7 @@ fn picker(
                                                     diff.rev() == "HEAD",
                                                     "HEAD (last commit)",
                                                 )
+                                                .on_hover_text("Compare with the last commit")
                                                 .clicked()
                                         {
                                             chosen = Some("HEAD".to_string());
@@ -607,7 +626,11 @@ fn names_tree(
         } else {
             egui::RichText::new(text)
         };
-        if ui.selectable_label(selected == name, label).clicked() {
+        if ui
+            .selectable_label(selected == name, label)
+            .on_hover_text("Compare with this revision")
+            .clicked()
+        {
             *chosen = Some(name.to_string());
         }
     };

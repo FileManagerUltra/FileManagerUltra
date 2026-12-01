@@ -149,7 +149,15 @@ pub(crate) fn show(
                 if fits {
                     block(ui, tools_w, &mut |ui| tools(ui, false));
                 } else {
-                    let menu = icons::button(ui, tokens, Icon::Menu, "View options", true, false);
+                    let menu = icons::tool_button(
+                        ui,
+                        tokens,
+                        Icon::Menu,
+                        "View options",
+                        "Show the view options that do not fit in this bar",
+                        true,
+                        false,
+                    );
                     egui::Popup::menu(&menu).show(|ui| tools(ui, true));
                 }
             }

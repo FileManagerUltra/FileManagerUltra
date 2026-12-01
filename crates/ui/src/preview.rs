@@ -14,6 +14,7 @@ use fm_preview::log::{Level, LogDoc, LogRecord};
 use fm_preview::{DirDoc, HexDoc, ImageDoc, MetaDoc, Preview, Span, StructDoc, SvgDoc, TextDoc};
 use serde_json::{Value, json};
 
+use crate::kit::{self, Glyph};
 use crate::theme::Tokens;
 
 #[path = "preview_find.rs"]
@@ -306,6 +307,7 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
                                 slot.thumb_size,
                                 slot.thumb_sort,
                                 slot.thumb_group,
+                                !s.prefs.compact_thumb_names,
                                 slot.thumb_window,
                                 &mut actions,
                                 &mut open,
@@ -956,6 +958,7 @@ fn source_picker(ui: &mut Ui, s: &Session, pane: PaneId, actions: &mut Vec<Actio
                     state.preview_source == PreviewSource::Follow,
                     "Active pane (follows focus)",
                 )
+                .on_hover_text("Preview whichever file pane has focus")
                 .clicked()
             {
                 actions.push(("pane.preview.source", json!({ "source": "focus" })));
@@ -967,9 +970,11 @@ fn source_picker(ui: &mut Ui, s: &Session, pane: PaneId, actions: &mut Vec<Actio
                 } else {
                     format!("Pane {}", number(id))
                 };
-                if ui.selectable_label(on, label).clicked() {
-                    actions.push(("pane.preview.source", json!({ "source": id })));
-                }
+                if ui
+                    .selectable_label(on, label)
+                    .on_hover_text("Always preview the selected file of this pane")
+                    .clicked()
+                {}
             }
             if s.editor(pane).is_none() {
                 for (id, name) in &editors {
@@ -1012,6 +1017,7 @@ fn svg_background_picker(
         for background in SvgBackground::ALL {
             if ui
                 .selectable_label(background == current, background.label())
+                .on_hover_text("Use this backdrop behind the drawing")
                 .clicked()
             {
                 if background != current {
@@ -1044,7 +1050,7 @@ fn zoom_buttons(ui: &mut Ui, actions: &mut Vec<(&'static str, Value)>) {
         ("Fit", "fit", "Fit the picture in the pane"),
         ("100%", "actual", "Show the picture at its own size"),
     ] {
-        if ui.button(label).on_hover_text(hint).clicked() {
+        if kit::button(ui, Glyph::Search, label, hint).clicked() {
             actions.push(("preview.zoom", json!({ "mode": mode })));
         }
     }
@@ -2139,6 +2145,7 @@ fn thumb_toolbar(
                 for (choice, name) in ThumbSort::ALL {
                     if ui
                         .selectable_label(sort == choice, label_of(choice))
+                        .on_hover_text("Order the thumbnails by this property")
                         .clicked()
                     {
                         actions.push(("preview.thumbs.sort", json!({ "by": name })));
@@ -2235,7 +2242,12 @@ struct GridPlan {
 }
 
 impl GridPlan {
-    fn new(a: &fm_preview::arrange::Arranged, cols: usize, row_h: f32, head_h: f32) -> Self {
+    fn new(
+        a: &fm_preview::arrange::Arranged,
+        cols: usize,
+        row_h: &dyn Fn(usize, usize) -> f32,
+        head_h: f32,
+    ) -> Self {
         let len = a.items.len();
         let mut plan = Self {
             rows: Vec::new(),
@@ -2269,7 +2281,7 @@ impl GridPlan {
                 for slot in plan.pos_of.iter_mut().take(next).skip(at) {
                     *slot = plan.cell_rows.len() - 1;
                 }
-                plan.push(row_h, RowKind::Cells(at, next));
+                plan.push(row_h(at, next), RowKind::Cells(at, next));
                 at = next;
             }
         }
@@ -2389,6 +2401,7 @@ fn thumb_grid(
     size: usize,
     sort: ThumbSort,
     group: bool,
+    full_names: bool,
     asked: Option<(usize, usize)>,
     actions: &mut Vec<Action>,
     open: &mut Option<fm_vfs::VfsUri>,
@@ -2406,13 +2419,41 @@ fn thumb_grid(
     }
     let edge = EDGES.get(size).copied().unwrap_or(EDGES[0]);
     let gap = tokens.padding;
-    let label_h = ui.fonts_mut(|f| f.row_height(&tokens.font())) + 2.0;
+    let line_h = ui.fonts_mut(|f| f.row_height(&tokens.font()));
     let width = ui.available_width();
     let cell = (edge as f32 * content_scale(ui)).min((width - gap).max(32.0));
+    // The interface font is monospace, so the wrapped height of every name follows from its
+    // length; each tile row is as tall as its own longest name.
+    let per_row = if full_names {
+        let char_w = ui
+            .fonts_mut(|f| f.glyph_width(&tokens.font(), 'M'))
+            .max(1.0);
+        (((cell - 2.0 * gap) / char_w).floor() as usize).max(1)
+    } else {
+        usize::MAX
+    };
+    let max_label_rows = if full_names { 8 } else { 1 };
+    let lines_of = |e: &fm_vfs::Entry| {
+        if full_names {
+            fm_preview::arrange::base_name(&e.name)
+                .chars()
+                .count()
+                .div_ceil(per_row)
+                .clamp(1, max_label_rows)
+        } else {
+            1
+        }
+    };
     let cols = (((width + gap) / (cell + gap)).floor() as usize).max(1);
-    let row_h = cell + label_h + gap;
-    let head_h = label_h + gap * 5.5;
-    let plan = GridPlan::new(&arranged, cols, row_h, head_h);
+    let one_row_h = cell + line_h + gap * 2.0;
+    let head_h = line_h + 2.0 + gap * 5.5;
+    let row_height = |first: usize, last: usize| {
+        let rows = items
+            .get(first..last)
+            .map_or(1, |r| r.iter().map(&lines_of).max().unwrap_or(1));
+        cell + line_h * rows as f32 + gap * 2.0
+    };
+    let plan = GridPlan::new(&arranged, cols, &row_height, head_h);
 
     let ctx = ui.ctx().clone();
     let cache_id = Id::NULL.with(("pv-thumb-tex", pane));
@@ -2475,7 +2516,9 @@ fn thumb_grid(
     });
     ctx.data_mut(|dt| dt.insert_temp(Id::NULL.with("pv-grid-active"), active));
     if active {
-        let page_rows = ((view_h / row_h).floor() as usize).saturating_sub(1).max(1);
+        let page_rows = ((view_h / one_row_h).floor() as usize)
+            .saturating_sub(1)
+            .max(1);
         let step = |from: usize, rows: isize| plan.step_rows(from, rows);
         let mut target = cursor;
         ui.input_mut(|i| {
@@ -2521,7 +2564,7 @@ fn thumb_grid(
             sel.click(items, cursor, ui.input(|i| i.modifiers.shift), false);
             // Minimal scroll: only move when the cursor row leaves the viewport.
             let top = plan.top_of(cursor);
-            let bottom = top + row_h - gap;
+            let bottom = top + plan.cell_row(cursor).map_or(one_row_h, |r| r.h) - gap;
             if top < offset {
                 scroll_to = Some(top);
             } else if bottom > offset + view_h {
@@ -2597,7 +2640,7 @@ fn thumb_grid(
                 let col = index - first;
                 let rect = egui::Rect::from_min_size(
                     origin + vec2(col as f32 * (cell + gap), row.top),
-                    vec2(cell, row_h - gap),
+                    vec2(cell, row.h - gap),
                 );
                 let resp = ui.interact(
                     rect,
@@ -2689,31 +2732,55 @@ fn thumb_grid(
                             egui::Stroke::new(tokens.border_width, tokens.border),
                             egui::StrokeKind::Inside,
                         );
-                        let text = if matches!(state, ThumbState::Pending) {
-                            "…".to_string()
+                        if matches!(state, ThumbState::Pending) {
+                            ui.painter().text(
+                                inner.center(),
+                                egui::Align2::CENTER_CENTER,
+                                "…",
+                                tokens.font(),
+                                tokens.text_muted,
+                            );
                         } else {
-                            tile_label(entry)
-                        };
-                        ui.painter().text(
-                            inner.center(),
-                            egui::Align2::CENTER_CENTER,
-                            text,
-                            tokens.font(),
-                            tokens.text_muted,
-                        );
+                            let kind = if entry.is_dir_like() {
+                                crate::filetype::Kind::Folder
+                            } else {
+                                crate::filetype::kind_of_name(&entry.name)
+                            };
+                            let colour = tokens.kind.of(kind);
+                            let size = (inner.width().min(inner.height()) * 0.6).max(12.0);
+                            let label = tile_label(entry);
+                            let up = if label == "Folder" { 0.0 } else { size * 0.14 };
+                            crate::filetype::paint(
+                                ui.painter(),
+                                kind,
+                                inner.center() - vec2(0.0, up),
+                                size,
+                                colour,
+                            );
+                            if label != "Folder" && inner.height() >= 56.0 {
+                                ui.painter().text(
+                                    egui::pos2(inner.center().x, inner.bottom() - 6.0),
+                                    egui::Align2::CENTER_BOTTOM,
+                                    label,
+                                    tokens.font(),
+                                    tokens.text_muted,
+                                );
+                            }
+                        }
                     }
                 }
                 let mut job = LayoutJob::simple(
                     fm_preview::arrange::base_name(&entry.name).to_string(),
                     tokens.font(),
                     tokens.text,
-                    cell,
+                    (cell - 2.0 * gap).max(16.0),
                 );
-                job.wrap.max_rows = 1;
+                job.wrap.max_rows = max_label_rows;
                 job.wrap.break_anywhere = true;
+                job.halign = egui::Align::Center;
                 let galley = ui.fonts_mut(|f| f.layout_job(job));
                 let pos = egui::pos2(
-                    rect.center().x - galley.size().x / 2.0,
+                    rect.center().x - galley.rect.center().x,
                     rect.min.y + cell + 1.0,
                 );
                 ui.painter().galley(pos, galley, tokens.text);
@@ -2902,7 +2969,11 @@ fn log_toolbar(ui: &mut Ui, pane: PaneId, v: &LogView, actions: &mut Vec<Action>
                     ("Concatenate", "concatenate", !v.chronological),
                     ("Chronological", "chronological", v.chronological),
                 ] {
-                    if ui.selectable_label(on, label).clicked() {
+                    if ui
+                        .selectable_label(on, label)
+                        .on_hover_text("Choose how the selected logs are combined")
+                        .clicked()
+                    {
                         actions.push(("preview.log.order", json!({ "mode": mode })));
                     }
                 }
@@ -2920,6 +2991,7 @@ fn log_toolbar(ui: &mut Ui, pane: PaneId, v: &LogView, actions: &mut Vec<Action>
         .show_ui(ui, |ui| {
             if ui
                 .selectable_label(v.filter.min_level.is_none(), "All")
+                .on_hover_text("Show records of every severity")
                 .clicked()
             {
                 actions.push(("preview.log.level", json!({ "level": null })));
@@ -2927,6 +2999,7 @@ fn log_toolbar(ui: &mut Ui, pane: PaneId, v: &LogView, actions: &mut Vec<Action>
             for l in Level::ALL {
                 if ui
                     .selectable_label(v.filter.min_level == Some(l), l.label())
+                    .on_hover_text("Show this severity and anything more severe")
                     .clicked()
                 {
                     actions.push((
@@ -2985,10 +3058,13 @@ fn log_toolbar(ui: &mut Ui, pane: PaneId, v: &LogView, actions: &mut Vec<Action>
             json!({ "query": st.query, "regex": st.regex }),
         ));
     }
-    if ui
-        .button("Time")
-        .on_hover_text("Choose a quick range or custom From and To dates and times (UTC).")
-        .clicked()
+    if kit::button(
+        ui,
+        Glyph::Search,
+        "Time",
+        "Choose a quick range or custom From and To dates and times (UTC).",
+    )
+    .clicked()
     {
         st.time = Some(time::TimePicker::new(v));
     }
@@ -3002,11 +3078,14 @@ fn log_toolbar(ui: &mut Ui, pane: PaneId, v: &LogView, actions: &mut Vec<Action>
         Err(_) => (false, false, false),
     };
     if !v.sources.is_empty() {
-        if ui
-            .add_enabled(!v.is_busy(), egui::Button::new("Refresh"))
-            .on_hover_text("Reload the selected files with their latest changes, keeping filters, ordering and display settings.")
-            .on_disabled_hover_text("Wait for the current preview operation to finish.")
-            .clicked()
+        if kit::button_enabled(
+            ui,
+            !v.is_busy(),
+            Glyph::Refresh,
+            "Refresh",
+            "Reload the selected files with their latest changes, keeping filters, ordering and display settings. Disabled while a preview operation is running.",
+        )
+        .clicked()
         {
             actions.push(("preview.reload", json!({})));
         }
@@ -3053,32 +3132,35 @@ fn log_toolbar(ui: &mut Ui, pane: PaneId, v: &LogView, actions: &mut Vec<Action>
             json!({ "mode": if v.expand_all { "collapse" } else { "expand" } }),
         ));
     }
-    if ui
-        .button("Mark")
-        .on_hover_text("Set a marker below the last record (Ctrl+Shift+M)")
-        .clicked()
+    if kit::button(
+        ui,
+        Glyph::Plus,
+        "Mark",
+        "Set a marker below the last record (Ctrl+Shift+M)",
+    )
+    .clicked()
     {
         actions.push(("preview.log.mark", json!({})));
     }
     if more
-        && ui
-            .add_enabled(
-                v.sources.is_empty() || v.window_bytes < fm_engine::preview_multi::MAX_WINDOW,
-                egui::Button::new("Load earlier"),
-            )
-            .on_hover_text("Load an older bounded chunk of records from the selected files.")
-            .on_disabled_hover_text("The maximum preview window is already loaded.")
-            .clicked()
+        && kit::button_enabled(
+            ui,
+            v.sources.is_empty() || v.window_bytes < fm_engine::preview_multi::MAX_WINDOW,
+            Glyph::Up,
+            "Load earlier",
+            "Load an older bounded chunk of records from the selected files. Disabled once the maximum preview window is loaded.",
+        )
+        .clicked()
     {
         actions.push(("preview.log.earlier", json!({})));
     }
-    let clear_help = "Clear all filters: reset severity, search, regex and time bounds. Ordering and display options stay unchanged.";
-    if ui
-        .add_enabled(!v.filter.is_empty(), egui::Button::new("Clear"))
-        .on_hover_text(clear_help)
-        .on_disabled_hover_text("No active filters to clear.")
-        .clicked()
-    {
+    let clear_help = if v.filter.is_empty() {
+        "No active filters to clear."
+    } else {
+        "Clear all filters: reset severity, search, regex and time bounds. Ordering and display options stay unchanged."
+    };
+    let clear = kit::button_enabled(ui, !v.filter.is_empty(), Glyph::Reset, "Clear", clear_help);
+    if clear.clicked() {
         st.query.clear();
         st.regex = false;
         st.time = None;
@@ -3313,6 +3395,11 @@ fn log_row(
                     vec2(18.0, row_h),
                     egui::Button::new(if folded { ">" } else { "v" }).frame(false),
                 )
+                .on_hover_text(if folded {
+                    "Show every line of this record"
+                } else {
+                    "Collapse this record to its first line"
+                })
                 .clicked()
             {
                 actions.push(("preview.log.fold", json!({ "record": record_key })));

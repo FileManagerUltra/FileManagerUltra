@@ -188,9 +188,14 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
                                 );
                                 let enter = edit.lost_focus()
                                     && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                                let clicked = ui
-                                    .add_enabled(valid.is_ok(), egui::Button::new("Create"))
-                                    .clicked();
+                                let clicked = crate::kit::primary(
+                                    ui,
+                                    valid.is_ok(),
+                                    crate::kit::Glyph::Plus,
+                                    "Create",
+                                    "Create the new folder here (Enter)",
+                                )
+                                .clicked();
                                 if (clicked || enter) && valid.is_ok() {
                                     create = Some(name.trim().to_string());
                                 }
@@ -199,7 +204,13 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
                                 {
                                     ui.colored_label(tokens.error, why);
                                 }
-                                if ui.button("Cancel").clicked() {
+                                if crate::kit::cancel(
+                                    ui,
+                                    "Cancel",
+                                    "Close the new folder row without creating it (Esc)",
+                                )
+                                .clicked()
+                                {
                                     escape_used = true;
                                 }
                             });
@@ -315,6 +326,11 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
                             if ui
                                 .add_enabled_ui(ready, |ui| {
                                     sync_icons::button(ui, tokens, Icon::Check, label, true)
+                                        .on_hover_text(if folder_kind {
+                                            "Use the current folder"
+                                        } else {
+                                            "Use the selected file"
+                                        })
                                         .clicked()
                                 })
                                 .inner

@@ -10,6 +10,7 @@ use fm_layout::PaneId;
 use fm_vfs::VfsUri;
 use serde_json::json;
 
+use crate::kit::{self, Glyph};
 use crate::theme::Tokens;
 
 enum Act {
@@ -46,17 +47,34 @@ pub fn show(
             )));
             ui.add_space(4.0);
             ui.horizontal_wrapped(|ui| {
-                if ui.button("Try again").clicked() {
+                if kit::button(
+                    ui,
+                    Glyph::Refresh,
+                    "Try again",
+                    "Look for 7-Zip or unrar again after installing it",
+                )
+                .clicked()
+                {
                     act = Some(Act::Retry);
                 }
-                if ui.button("Choose program…").clicked() {
+                if kit::button(
+                    ui,
+                    Glyph::Folder,
+                    "Choose program…",
+                    "Pick the 7-Zip or unrar program yourself in Preferences",
+                )
+                .clicked()
+                {
                     act = Some(Act::ChooseProgram);
                 }
                 if let Some(c) = &container
-                    && ui
-                        .button("Open with Default App")
-                        .on_hover_text("Open the archive with the program the system uses for it")
-                        .clicked()
+                    && kit::button(
+                        ui,
+                        Glyph::External,
+                        "Open with Default App",
+                        "Open the archive with the program the system uses for it",
+                    )
+                    .clicked()
                 {
                     act = Some(Act::OpenWithApp(c.clone()));
                 }
@@ -70,10 +88,13 @@ pub fn show(
                 fm_engine::archive_cmds::MAX_NESTING
             )));
             ui.add_space(4.0);
-            if ui
-                .button("Show the archive file")
-                .on_hover_text("Go to the folder holding it, to copy it out")
-                .clicked()
+            if kit::button(
+                ui,
+                Glyph::Folder,
+                "Show the archive file",
+                "Go to the folder holding it, to copy it out",
+            )
+            .clicked()
             {
                 act = Some(Act::Up);
             }
@@ -86,11 +107,24 @@ pub fn show(
             ));
             ui.add_space(4.0);
             ui.horizontal_wrapped(|ui| {
-                if ui.button("Back").clicked() {
+                if kit::button(
+                    ui,
+                    Glyph::Back,
+                    "Back",
+                    "Go back to the folder that holds this file",
+                )
+                .clicked()
+                {
                     act = Some(Act::Up);
                 }
                 if let Some(c) = &container
-                    && ui.button("Open with Default App").clicked()
+                    && kit::button(
+                        ui,
+                        Glyph::External,
+                        "Open with Default App",
+                        "Open the file with the program the system uses for it",
+                    )
+                    .clicked()
                 {
                     act = Some(Act::OpenWithApp(c.clone()));
                 }

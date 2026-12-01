@@ -197,17 +197,25 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
                 permissions(ui, tokens, mode);
                 ui.horizontal(|ui| {
                     let changed = Some(*mode) != current;
-                    if ui
-                        .add_enabled(changed, egui::Button::new("Apply"))
-                        .on_hover_text("Change the permissions")
-                        .clicked()
+                    if crate::kit::primary(
+                        ui,
+                        changed,
+                        crate::kit::Glyph::Check,
+                        "Apply",
+                        "Change the permissions",
+                    )
+                    .clicked()
                     {
                         apply = Some(*mode);
                     }
-                    if ui
-                        .add_enabled(changed, egui::Button::new("Revert"))
-                        .on_hover_text("Undo the unapplied changes")
-                        .clicked()
+                    if crate::kit::button_enabled(
+                        ui,
+                        changed,
+                        crate::kit::Glyph::Reset,
+                        "Revert",
+                        "Undo the unapplied changes",
+                    )
+                    .clicked()
                     {
                         *mode = current.unwrap_or(*mode);
                     }
@@ -217,7 +225,7 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
             }
             ui.separator();
             ui.horizontal(|ui| {
-                if ui.button("Close").clicked() {
+                if crate::kit::cancel(ui, "Close", "Close the properties window (Esc)").clicked() {
                     close = true;
                 }
             });

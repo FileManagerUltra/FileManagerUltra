@@ -26,6 +26,20 @@ pub fn card<R>(
     meta: Option<&str>,
     body: impl FnOnce(&mut Ui) -> R,
 ) -> R {
+    card_with(ui, tokens, tone, heading, meta, None, body)
+}
+
+/// A card whose dismiss cross sits top-right, the same place on every kind of entry;
+/// clicking it sets `dismissed`.
+pub fn card_with<R>(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    tone: Tone,
+    heading: &str,
+    meta: Option<&str>,
+    dismissed: Option<&mut bool>,
+    body: impl FnOnce(&mut Ui) -> R,
+) -> R {
     let color = match tone {
         Tone::Info => tokens.accent,
         Tone::Error => tokens.error,
@@ -46,27 +60,44 @@ pub fn card<R>(
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = 6.0;
-            ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new(heading)
-                        .font(FontId::proportional(tokens.font_size - 1.0))
-                        .strong()
-                        .color(if tone == Tone::Info {
-                            tokens.accent_text
-                        } else {
-                            color
-                        }),
-                );
-                if let Some(meta) = meta {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            egui::Sides::new().shrink_left().truncate().show(
+                ui,
+                |ui| {
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(heading)
+                                .font(FontId::proportional(tokens.font_size - 1.0))
+                                .strong()
+                                .color(if tone == Tone::Info {
+                                    tokens.accent_text
+                                } else {
+                                    color
+                                }),
+                        )
+                        .truncate(),
+                    );
+                },
+                |ui| {
+                    if let Some(flag) = dismissed
+                        && crate::kit::icon_only(
+                            ui,
+                            true,
+                            crate::kit::Glyph::Cross,
+                            "Dismiss this entry",
+                        )
+                        .clicked()
+                    {
+                        *flag = true;
+                    }
+                    if let Some(meta) = meta {
                         ui.label(
                             RichText::new(meta)
                                 .font(FontId::proportional(tokens.font_size - 2.0))
                                 .color(tokens.text_muted),
                         );
-                    });
-                }
-            });
+                    }
+                },
+            );
             body(ui)
         });
     // The coloured edge, inside the rounded corners.

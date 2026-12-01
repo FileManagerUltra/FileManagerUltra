@@ -61,13 +61,18 @@ fn queue_id() -> Id {
 /// reported through `open`, like a double click.
 pub fn attach(response: &Response, s: &Session, uri: &VfsUri, open: &mut Option<VfsUri>) {
     response.context_menu(|ui| {
-        if ui.button("Open").clicked() {
+        if ui
+            .button("Open")
+            .on_hover_text("Open this item (folders open in the pane)")
+            .clicked()
+        {
             *open = Some(uri.clone());
             ui.close();
         }
         if let Some(spec) = s.registry.get("preview.open")
             && ui
                 .add_enabled((spec.enabled)(s), egui::Button::new(spec.label))
+                .on_hover_text(spec_tip(spec))
                 .clicked()
         {
             ui.ctx().data_mut(|d| {
@@ -106,6 +111,7 @@ pub fn attach(response: &Response, s: &Session, uri: &VfsUri, open: &mut Option<
             && let Some(spec) = s.registry.get("media.play_folder")
             && ui
                 .add_enabled((spec.enabled)(s), egui::Button::new(spec.label))
+                .on_hover_text(spec_tip(spec))
                 .clicked()
         {
             ui.ctx().data_mut(|d| {
@@ -174,7 +180,17 @@ fn archive_file_items(ui: &mut Ui, uri: &VfsUri) {
         if id == "archive.join" && !joinable {
             continue;
         }
-        if ui.button(label).clicked() {
+        if ui
+            .button(label)
+            .on_hover_text(match id {
+                "archive.enter" => "Open the archive and browse its contents",
+                "archive.extract" => "Extract everything next to the archive",
+                "archive.extract_to" => "Choose where to extract the archive",
+                "archive.join" => "Join the split parts back into one file",
+                _ => "Open the archive with the system's default application",
+            })
+            .clicked()
+        {
             ui.ctx().data_mut(|d| {
                 d.insert_temp(
                     Id::NULL.with("folder-context-command"),
@@ -200,7 +216,12 @@ fn compress_items(ui: &mut Ui, s: &Session) {
     };
     if let Some(stem) = stem {
         for (id, suffix) in [("archive.add_zip", ".zip"), ("archive.add_7z", ".7z")] {
-            if s.command_enabled(id) && ui.button(format!("Add to {stem}{suffix}")).clicked() {
+            if s.command_enabled(id)
+                && ui
+                    .button(format!("Add to {stem}{suffix}"))
+                    .on_hover_text("Compress the selection into this new archive")
+                    .clicked()
+            {
                 ui.ctx()
                     .data_mut(|d| d.insert_temp::<&'static str>(queue_id(), id));
                 ui.close();
@@ -234,7 +255,9 @@ fn flyout_items(ui: &mut Ui, s: &Session, file: &VfsUri) {
             spec.label
         };
         let enabled = mount.as_ref().is_some_and(|m| enabled_on(id, m));
-        let mut resp = ui.add_enabled(enabled, egui::Button::new(label));
+        let mut resp = ui
+            .add_enabled(enabled, egui::Button::new(label))
+            .on_hover_text(spec_tip(spec));
         if mount.is_none() {
             resp = resp.on_disabled_hover_text(
                 "Browse inside the archive first: these act on an opened archive",
@@ -272,7 +295,11 @@ fn flyout_items(ui: &mut Ui, s: &Session, file: &VfsUri) {
 /// "Copy Image" for an image file: the original pixels go to the system clipboard. The
 /// request carries the uri, so it works from any view (listing, thumbnail, single preview).
 pub fn copy_image_item(ui: &mut Ui, uri: &VfsUri) {
-    if ui.button("Copy Image").clicked() {
+    if ui
+        .button("Copy Image")
+        .on_hover_text("Copy the image's pixels to the clipboard")
+        .clicked()
+    {
         ui.ctx().data_mut(|d| {
             d.insert_temp(
                 Id::NULL.with("folder-context-command"),
@@ -335,7 +362,11 @@ pub fn attach_folder(response: &Response, s: &mut Session, pane: PaneId, folder:
     response.context_menu(|ui| {
         // An archive's own tree row: take it out of the tree (and free its memory).
         if folder.archive_handle().is_some() && folder.path_str() == "/" {
-            if ui.button("Close Archive").clicked() {
+            if ui
+                .button("Close Archive")
+                .on_hover_text("Close this archive and free its memory")
+                .clicked()
+            {
                 ui.ctx().data_mut(|d| {
                     d.insert_temp(
                         Id::NULL.with("folder-context-command"),
@@ -368,7 +399,9 @@ pub fn attach_folder(response: &Response, s: &mut Session, pane: PaneId, folder:
                         && (*id != "media.play_folder" || folder.local_path().is_some())
                         && !(virtual_folder
                             && matches!(*id, "file.mkdir" | "file.newfile" | "file.clip_paste"));
-                    let mut resp = ui.add_enabled(enabled, button);
+                    let mut resp = ui
+                        .add_enabled(enabled, button)
+                        .on_hover_text(spec_tip(spec));
                     if !enabled && let Some(why) = read_only_hint(s, id) {
                         resp = resp.on_disabled_hover_text(why);
                     }
@@ -403,19 +436,38 @@ pub fn attach_server(
     open: &mut Option<VfsUri>,
 ) {
     response.context_menu(|ui| {
-        if ui.button("Connect").clicked() {
+        if ui
+            .button("Connect")
+            .on_hover_text("Open this saved server in the pane")
+            .clicked()
+        {
             *open = Some(uri.clone());
             ui.close();
         }
-        if ui.button("Edit…").clicked() {
+        if ui
+            .button("Edit…")
+            .on_hover_text("Change this saved server's settings")
+            .clicked()
+        {
             s.dispatch_or_notice("servers.edit", &serde_json::json!({"name": name}));
             ui.close();
         }
-        if ui.button("Delete").clicked() {
+        if ui
+            .button("Delete")
+            .on_hover_text("Delete this saved server profile")
+            .clicked()
+        {
             s.dispatch_or_notice("remote.profile.delete", &serde_json::json!({"name": name}));
             ui.close();
         }
     });
+}
+
+fn spec_tip(spec: &fm_engine::CommandSpec) -> String {
+    match spec.shortcut {
+        Some(shortcut) => format!("{} ({shortcut})", spec.label.trim_end_matches('…')),
+        None => spec.label.trim_end_matches('…').to_string(),
+    }
 }
 
 fn command_item(ui: &mut Ui, s: &Session, id: &str) {
@@ -427,7 +479,9 @@ fn command_item(ui: &mut Ui, s: &Session, id: &str) {
         button = button.shortcut_text(shortcut);
     }
     let enabled = (spec.enabled)(s);
-    let mut resp = ui.add_enabled(enabled, button);
+    let mut resp = ui
+        .add_enabled(enabled, button)
+        .on_hover_text(spec_tip(spec));
     if !enabled && let Some(why) = read_only_hint(s, id) {
         resp = resp.on_disabled_hover_text(why);
     }

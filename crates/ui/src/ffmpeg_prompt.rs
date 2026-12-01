@@ -47,7 +47,15 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
                 tokens,
                 "The app downloads a pinned build over https and verifies its checksum before installing it.",
             );
-            if ui.button("Download ffmpeg").clicked() {
+            if crate::kit::primary(
+                ui,
+                true,
+                crate::kit::Glyph::Download,
+                "Download ffmpeg",
+                "Download a verified ffmpeg build and install it for the app",
+            )
+            .clicked()
+            {
                 s.dispatch_or_notice("tools.ffmpeg.install", &Params::Null);
             }
         }

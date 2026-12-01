@@ -49,7 +49,11 @@ pub(super) fn show(ui: &mut Ui, s: &mut Session, tokens: &Tokens) {
     super::section(ui, tokens, "Subtitle presets", None, |ui| {
         ui.horizontal_wrapped(|ui| {
             for (name, label) in PRESETS {
-                if ui.button(label).clicked() {
+                if ui
+                    .button(label)
+                    .on_hover_text("Use this subtitle look as a starting point")
+                    .clicked()
+                {
                     style(s, json!({"preset": name}));
                 }
             }
@@ -205,12 +209,14 @@ pub(super) fn show(ui: &mut Ui, s: &mut Session, tokens: &Tokens) {
         );
     });
 
-    if ui
-        .add_enabled(
-            current != SubtitleStyle::default(),
-            egui::Button::new("Reset subtitle appearance"),
-        )
-        .clicked()
+    if crate::kit::button_enabled(
+        ui,
+        current != SubtitleStyle::default(),
+        crate::kit::Glyph::Reset,
+        "Reset subtitle appearance",
+        "Put every subtitle setting back to its default",
+    )
+    .clicked()
     {
         style(s, json!({"preset": "default"}));
     }
@@ -338,6 +344,7 @@ fn color_row(
         if allow_default
             && ui
                 .add_enabled(current != "default", egui::Button::new("Default"))
+                .on_hover_text("Use the automatic default for this setting")
                 .clicked()
         {
             style(s, json!({ key: "default" }));

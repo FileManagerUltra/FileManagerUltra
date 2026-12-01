@@ -70,10 +70,14 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
             ui.label(RichText::new(format!("Compare \"{name}\" with:")).color(tokens.text));
             ui.horizontal(|ui| {
                 let parent = picker.folder.parent();
-                if ui
-                    .add_enabled(parent.is_some(), egui::Button::new("Up"))
-                    .on_hover_text("Parent folder")
-                    .clicked()
+                if crate::kit::button_enabled(
+                    ui,
+                    parent.is_some(),
+                    crate::kit::Glyph::Up,
+                    "Up",
+                    "Go to the parent folder",
+                )
+                .clicked()
                 {
                     go = parent;
                 }
@@ -134,14 +138,18 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
                 });
             ui.separator();
             ui.horizontal(|ui| {
-                if ui
-                    .add_enabled(picker.selected.is_some(), egui::Button::new("Compare"))
-                    .on_hover_text("Show the two files as a diff in the Preview pane")
-                    .clicked()
+                if crate::kit::primary(
+                    ui,
+                    picker.selected.is_some(),
+                    crate::kit::Glyph::Check,
+                    "Compare",
+                    "Show the two files as a diff in the Preview pane",
+                )
+                .clicked()
                 {
                     run = true;
                 }
-                if ui.button("Cancel").on_hover_text("Close (Esc)").clicked() {
+                if crate::kit::cancel(ui, "Cancel", "Close without comparing (Esc)").clicked() {
                     cancel = true;
                 }
             });

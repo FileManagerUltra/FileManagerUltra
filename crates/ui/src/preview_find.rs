@@ -11,6 +11,7 @@ use fm_layout::PaneId;
 use serde_json::json;
 
 use super::{Action, Body};
+use crate::kit::{self, Glyph};
 use crate::theme::Tokens;
 
 #[derive(Clone)]
@@ -125,14 +126,21 @@ pub(super) fn bar(
             )
         };
         ui.label(tokens.muted(status));
-        for (label, id) in [
-            ("Previous", "preview.find.previous"),
-            ("Next", "preview.find.next"),
+        for (label, id, glyph, tip) in [
+            (
+                "Previous",
+                "preview.find.previous",
+                Glyph::Up,
+                "Go to the previous match",
+            ),
+            (
+                "Next",
+                "preview.find.next",
+                Glyph::Down,
+                "Go to the next match",
+            ),
         ] {
-            if ui
-                .add_enabled(count > 0, egui::Button::new(label))
-                .clicked()
-            {
+            if kit::button_enabled(ui, count > 0, glyph, label, tip).clicked() {
                 actions.push((id, json!({})));
             }
         }
@@ -142,11 +150,7 @@ pub(super) fn bar(
             .on_hover_text("Whole words only (Unicode word boundaries)");
         ui.checkbox(&mut options.regex, ".*")
             .on_hover_text("Use a regular expression");
-        if ui
-            .button("Close")
-            .on_hover_text("Close find (Escape)")
-            .clicked()
-        {
+        if kit::cancel(ui, "Close", "Close find (Escape)").clicked() {
             actions.push(("preview.find.close", json!({})));
             response.surrender_focus();
         }

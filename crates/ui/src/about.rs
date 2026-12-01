@@ -49,16 +49,20 @@ pub fn dialog_with_version(
     if !*open {
         return;
     }
+    crate::dialog_style::close_on_escape(ctx, open);
     crate::dialog_style::window(ctx, tokens, "About", open).show(ctx, |ui| {
         crate::dialog_style::apply(ui, tokens);
         ui.set_width(WIDTH);
         identity(ui, tokens, version);
         ui.add_space(tokens.padding * 2.0);
         ui.horizontal(|ui| {
-            if ui
-                .button("Third-party licences…")
-                .on_hover_text("Fonts and other parts built into the app, with their licences")
-                .clicked()
+            if crate::kit::button(
+                ui,
+                crate::kit::Glyph::Info,
+                "Third-party licences…",
+                "Fonts and other parts built into the app, with their licences",
+            )
+            .clicked()
             {
                 *licenses = true;
             }
@@ -71,6 +75,7 @@ pub fn licenses_dialog(ctx: &Context, tokens: &Tokens, open: &mut bool) {
     if !*open {
         return;
     }
+    crate::dialog_style::close_on_escape(ctx, open);
     crate::dialog_style::window(ctx, tokens, "Third-party Licences", open)
         .id(Id::NULL.with("fm-licenses-window"))
         .show(ctx, |ui| {

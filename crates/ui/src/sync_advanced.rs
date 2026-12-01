@@ -112,18 +112,27 @@ fn name_row(
             {
                 commands.push(("sync.profile.save", Value::Null));
             }
-            if ui
-                .button("Duplicate")
-                .on_hover_text("Make a copy of this sync to change")
-                .clicked()
+            let enabled = ui.is_enabled();
+            if crate::kit::button_enabled(
+                ui,
+                enabled,
+                crate::kit::Glyph::Copy,
+                "Duplicate",
+                "Make a copy of this sync to change",
+            )
+            .clicked()
             {
                 commands.push(("sync.profile.duplicate", Value::Null));
             }
             if state.saved
-                && ui
-                    .button("Delete")
-                    .on_hover_text("Delete this saved sync and its history")
-                    .clicked()
+                && crate::kit::danger(
+                    ui,
+                    enabled,
+                    crate::kit::Glyph::Trash,
+                    "Delete",
+                    "Delete this saved sync and its history",
+                )
+                .clicked()
             {
                 commands.push(("sync.profile.delete", Value::Null));
             }
@@ -296,7 +305,15 @@ fn goal(ui: &mut egui::Ui, tokens: &Tokens, state: &SyncState, commands: &mut Ve
                     (SyncMode::Mirror, "Mirror"),
                     (SyncMode::TwoWay, "TwoWay"),
                 ] {
-                    if ui.selectable_label(p.mode == m, name(m)).clicked() {
+                    if ui
+                        .selectable_label(p.mode == m, name(m))
+                        .on_hover_text(match m {
+                            SyncMode::Update => "Copy new and changed files one way; never delete",
+                            SyncMode::Mirror => "Make the target an exact copy of the source",
+                            SyncMode::TwoWay => "Carry changes in both directions",
+                        })
+                        .clicked()
+                    {
                         set_profile(commands, json!({ "mode": key }));
                     }
                 }
@@ -330,11 +347,16 @@ fn deleting(ui: &mut egui::Ui, state: &SyncState, label: egui::Id, commands: &mu
         })
         .width(270.0)
         .show_ui(ui, |ui| {
-            if ui.selectable_label(!permanent, "Move to trash").clicked() {
+            if ui
+                .selectable_label(!permanent, "Move to trash")
+                .on_hover_text("Deleted files go to the trash and can be restored")
+                .clicked()
+            {
                 set_profile(commands, json!({ "delete": Value::Null }));
             }
             if ui
                 .selectable_label(permanent, "Delete permanently")
+                .on_hover_text("Deleted files are removed for good")
                 .clicked()
             {
                 set_profile(commands, json!({ "delete": "Permanent" }));
@@ -360,7 +382,17 @@ fn compare_by(ui: &mut egui::Ui, state: &SyncState, label: egui::Id, commands: &
                 (CompareMethod::Checksum, "Checksum"),
                 (CompareMethod::ChecksumAlways, "ChecksumAlways"),
             ] {
-                if ui.selectable_label(p.compare == m, name(m)).clicked() {
+                if ui
+                    .selectable_label(p.compare == m, name(m))
+                    .on_hover_text(match m {
+                        CompareMethod::SizeMtime => "Treat files as equal when size and date match",
+                        CompareMethod::Checksum => {
+                            "Also read file contents when size and date disagree"
+                        }
+                        CompareMethod::ChecksumAlways => "Always compare file contents (slowest)",
+                    })
+                    .clicked()
+                {
                     set_profile(commands, json!({ "compare": key }));
                 }
             }
@@ -438,7 +470,9 @@ fn keep_in_sync(
 fn actions(ui: &mut egui::Ui, tokens: &Tokens, state: &SyncState, commands: &mut Vec<Command>) {
     ui.horizontal(|ui| {
         if state.busy() {
-            if ui.button("Cancel").clicked() {
+            if crate::kit::cancel(ui, "Cancel", "Stop the running scan or synchronization")
+                .clicked()
+            {
                 commands.push(("sync.cancel", Value::Null));
             }
             return;
@@ -463,6 +497,11 @@ fn actions(ui: &mut egui::Ui, tokens: &Tokens, state: &SyncState, commands: &mut
                 },
                 false,
             )
+            .on_hover_text(if open {
+                "Hide the sync settings"
+            } else {
+                "Show the sync settings: mode, deletions and comparison"
+            })
             .clicked()
             {
                 ui.data_mut(|d| d.insert_temp(settings_key(state), !open));
@@ -496,42 +535,65 @@ fn synchronize_row(
         |ui| {
             let has_work = state.plan.as_ref().is_some_and(|pl| !pl.is_empty_work());
             if state.watching() {
-                if sync::check_button(ui, tokens, "Stop syncing").clicked() {
+                if sync::check_button(
+                    ui,
+                    tokens,
+                    "Stop syncing",
+                    "Stop keeping the two folders in sync; files stay as they are",
+                )
+                .clicked()
+                {
                     commands.push(("sync.watch.stop", Value::Null));
                 }
             } else if keep {
                 let ready = state.arming == Arming::Confirm;
                 ui.add_enabled_ui(ready, |ui| {
-                    if sync::check_button(ui, tokens, "Start syncing")
-                        .on_hover_text(
-                            "Apply the listed changes now, then apply later ones automatically",
-                        )
-                        .clicked()
+                    if sync::check_button(
+                        ui,
+                        tokens,
+                        "Start syncing",
+                        "Apply the listed changes now, then apply later ones automatically",
+                    )
+                    .on_disabled_hover_text("Compare the folders first")
+                    .clicked()
                     {
                         commands.push(("sync.watch.confirm", Value::Null));
                     }
                 });
             } else {
                 ui.add_enabled_ui(!state.busy() && has_work, |ui| {
-                    if sync::check_button(ui, tokens, "Synchronize now")
-                        .on_hover_text("Carry out the listed actions")
-                        .clicked()
+                    if sync::check_button(
+                        ui,
+                        tokens,
+                        "Synchronize now",
+                        "Carry out the listed actions",
+                    )
+                    .on_disabled_hover_text("There is nothing to synchronize")
+                    .clicked()
                     {
                         commands.push(("sync.run", Value::Null));
                     }
                 });
             }
             if keep {
-                if ui
-                    .button("Minimize to Activity panel")
-                    .on_hover_text(
-                        "Keep syncing in the background; progress shows in the Activity panel",
-                    )
-                    .clicked()
+                if crate::kit::button(
+                    ui,
+                    crate::kit::Glyph::Minus,
+                    "Minimize to Activity panel",
+                    "Keep syncing in the background; progress shows in the Activity panel",
+                )
+                .clicked()
                 {
                     commands.push(("sync.minimize", Value::Null));
                 }
-                if state.arming == Arming::Confirm && ui.button("Cancel").clicked() {
+                if state.arming == Arming::Confirm
+                    && crate::kit::cancel(
+                        ui,
+                        "Cancel",
+                        "Do not start; keep the folders as they are",
+                    )
+                    .clicked()
+                {
                     commands.push(("sync.watch.cancel", Value::Null));
                 }
             }

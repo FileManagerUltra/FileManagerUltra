@@ -659,28 +659,50 @@ fn workspace_lists(ui: &mut egui::Ui, session: &mut Session) {
         .collect();
     ui.separator();
     ui.add_enabled_ui(tabs.len() > 1, |ui| {
-        ui.menu_button("Switch to", |ui| {
-            for (ix, name) in tabs.iter().enumerate() {
-                let active = ix == session.workspaces.active;
-                if ui.selectable_label(active, name).clicked() {
-                    run = Some(("workspace.switch", serde_json::json!({ "n": ix + 1 })));
-                    ui.close();
+        submenu(
+            ui,
+            "Switch to",
+            "Switch to another open workspace tab",
+            |ui| {
+                for (ix, name) in tabs.iter().enumerate() {
+                    let active = ix == session.workspaces.active;
+                    if ui
+                        .selectable_label(active, name)
+                        .on_hover_text(format!("Switch to the workspace \"{name}\""))
+                        .clicked()
+                    {
+                        run = Some(("workspace.switch", serde_json::json!({ "n": ix + 1 })));
+                        ui.close();
+                    }
                 }
-            }
-        });
+            },
+        );
     });
     ui.add_enabled_ui(!saved.is_empty(), |ui| {
-        ui.menu_button("Open saved", |ui| {
-            for name in &saved {
-                if ui.button(name).clicked() {
-                    run = Some(("workspace.open", serde_json::json!({ "name": name })));
-                    ui.close();
+        submenu(
+            ui,
+            "Open saved",
+            "Open a saved workspace in a new tab",
+            |ui| {
+                for name in &saved {
+                    if ui
+                        .button(name)
+                        .on_hover_text(format!("Open the saved workspace \"{name}\""))
+                        .clicked()
+                    {
+                        run = Some(("workspace.open", serde_json::json!({ "name": name })));
+                        ui.close();
+                    }
                 }
-            }
-        });
-        ui.menu_button("Delete saved", |ui| {
+            },
+        );
+        submenu(ui, "Delete saved", "Delete a saved workspace", |ui| {
             for name in &saved {
-                if ui.button(name).clicked() {
+                if ui
+                    .button(name)
+                    .on_hover_text(format!("Delete the saved workspace \"{name}\""))
+                    .clicked()
+                {
                     run = Some(("workspace.delete", serde_json::json!({ "name": name })));
                     ui.close();
                 }
@@ -690,6 +712,14 @@ fn workspace_lists(ui: &mut egui::Ui, session: &mut Session) {
     if let Some((id, params)) = run {
         session.dispatch_or_notice(id, &params);
     }
+}
+
+/// A menu button with a tooltip; the tooltip also shows while the entry is disabled.
+fn submenu(ui: &mut egui::Ui, title: &str, tip: &str, add: impl FnOnce(&mut egui::Ui)) {
+    ui.menu_button(title, add)
+        .response
+        .on_hover_text(tip)
+        .on_disabled_hover_text(tip);
 }
 
 fn item(ui: &mut egui::Ui, session: &mut Session, dialogs: &mut Dialogs, id: &str) {
@@ -730,7 +760,14 @@ fn item(ui: &mut egui::Ui, session: &mut Session, dialogs: &mut Dialogs, id: &st
         // Right-aligned, weak-styled after the label (egui menu convention).
         button = button.shortcut_text(shortcut);
     }
-    let mut resp = ui.add_enabled(enabled, button);
+    let tip = match spec.shortcut {
+        Some(shortcut) => format!("{} ({shortcut})", spec.label.trim_end_matches('…')),
+        None => spec.label.trim_end_matches('…').to_string(),
+    };
+    let mut resp = ui
+        .add_enabled(enabled, button)
+        .on_hover_text(&tip)
+        .on_disabled_hover_text(&tip);
     if !enabled && let Some(why) = fm_ui::context_menu::read_only_hint(session, id) {
         resp = resp.on_disabled_hover_text(why);
     }
@@ -762,7 +799,15 @@ fn check_item(ui: &mut egui::Ui, session: &mut Session, dialogs: &mut Dialogs, i
     if let Some(sc) = shortcut {
         text = egui::RichText::new(format!("{}    {sc}", text.text()));
     }
-    if ui.checkbox(&mut checked, text).clicked() {
+    let tip = spec.label;
+    if ui
+        .checkbox(&mut checked, text)
+        .on_hover_text(match shortcut {
+            Some(sc) => format!("Toggle: {tip} ({sc})"),
+            None => format!("Toggle: {tip}"),
+        })
+        .clicked()
+    {
         dispatch(session, dialogs, id);
         ui.close();
     }
@@ -781,7 +826,11 @@ fn theme_radio(
         ThemePreference::Dark => "Dark",
         ThemePreference::Light => "Light",
     };
-    if ui.selectable_label(selected, label).clicked() {
+    if ui
+        .selectable_label(selected, label)
+        .on_hover_text(format!("Use the {} theme", label.to_lowercase()))
+        .clicked()
+    {
         dispatch(session, dialogs, id);
     }
 }
@@ -789,26 +838,31 @@ fn theme_radio(
 /// Go → Places: the standard folders and bookmarks, opened in the focused pane.
 fn places_menu(ui: &mut egui::Ui, session: &mut Session) {
     let places = session.places();
-    ui.menu_button("Places", |ui| {
-        let mut bookmarks = false;
-        for place in places {
-            if place.bookmark && !bookmarks {
-                bookmarks = true;
-                ui.separator();
+    submenu(
+        ui,
+        "Places",
+        "Open a standard folder or bookmark in the focused pane",
+        |ui| {
+            let mut bookmarks = false;
+            for place in places {
+                if place.bookmark && !bookmarks {
+                    bookmarks = true;
+                    ui.separator();
+                }
+                if ui
+                    .button(&place.name)
+                    .on_hover_text(fm_engine::item_cmds::display_path(&place.uri))
+                    .clicked()
+                {
+                    session.dispatch_or_notice(
+                        "place.open",
+                        &serde_json::json!({ "uri": place.uri.to_string() }),
+                    );
+                    ui.close();
+                }
             }
-            if ui
-                .button(&place.name)
-                .on_hover_text(fm_engine::item_cmds::display_path(&place.uri))
-                .clicked()
-            {
-                session.dispatch_or_notice(
-                    "place.open",
-                    &serde_json::json!({ "uri": place.uri.to_string() }),
-                );
-                ui.close();
-            }
-        }
-    });
+        },
+    );
 }
 
 fn devices_menu(ui: &mut egui::Ui, session: &mut Session) {
@@ -816,252 +870,314 @@ fn devices_menu(ui: &mut egui::Ui, session: &mut Session) {
     if devices.is_empty() {
         return;
     }
-    ui.menu_button("Devices", |ui| {
-        for device in &devices {
-            ui.menu_button(fm_engine::devices::display_label(&device.name), |ui| {
-                ui.label(fm_engine::devices::display_label(
-                    &fm_engine::item_cmds::display_path(&device.mount),
-                ));
-                if ui.button("Open").clicked() {
-                    session.dispatch_or_notice(
-                        "nav.open",
-                        &serde_json::json!({"uri": device.mount.to_string()}),
-                    );
-                    ui.close();
-                }
-                if fm_ui::places::device_removal(ui, session, device) {
-                    ui.close();
-                }
-            });
-        }
-        ui.separator();
-        if ui
-            .add_enabled(
-                !session.volumes.scanning() && !session.volumes.removing(),
-                egui::Button::new("Refresh Devices"),
-            )
-            .clicked()
-        {
-            session.dispatch_or_notice("devices.refresh", &serde_json::Value::Null);
-            ui.close();
-        }
-    });
+    submenu(
+        ui,
+        "Devices",
+        "Browse or safely remove drives and mounted volumes",
+        |ui| {
+            for device in &devices {
+                let name = fm_engine::devices::display_label(&device.name);
+                submenu(ui, &name, "Open or safely remove this volume", |ui| {
+                    ui.label(fm_engine::devices::display_label(
+                        &fm_engine::item_cmds::display_path(&device.mount),
+                    ));
+                    if ui
+                        .button("Open")
+                        .on_hover_text("Browse this volume in the focused pane")
+                        .clicked()
+                    {
+                        session.dispatch_or_notice(
+                            "nav.open",
+                            &serde_json::json!({"uri": device.mount.to_string()}),
+                        );
+                        ui.close();
+                    }
+                    if fm_ui::places::device_removal(ui, session, device) {
+                        ui.close();
+                    }
+                });
+            }
+            ui.separator();
+            if ui
+                .add_enabled(
+                    !session.volumes.scanning() && !session.volumes.removing(),
+                    egui::Button::new("Refresh Devices"),
+                )
+                .on_hover_text("Scan again for drives and mounted volumes")
+                .on_disabled_hover_text("Wait for the current scan or removal to finish")
+                .clicked()
+            {
+                session.dispatch_or_notice("devices.refresh", &serde_json::Value::Null);
+                ui.close();
+            }
+        },
+    );
 }
 
 /// The top menu bar (File / Panes / View / Help).
 pub fn menu_bar(ui: &mut egui::Ui, session: &mut Session, dialogs: &mut Dialogs) {
     egui::menu::MenuBar::new().ui(ui, |ui| {
-        ui.menu_button("File", |ui| {
-            item(ui, session, dialogs, FILE_COPY);
-            item(ui, session, dialogs, FILE_MOVE);
-            item(ui, session, dialogs, FILE_MKDIR);
-            item(ui, session, dialogs, FILE_NEWFILE);
-            item(ui, session, dialogs, FILE_RENAME);
-            item(ui, session, dialogs, FILE_DUPLICATE);
-            ui.separator();
-            item(ui, session, dialogs, EDITOR_TOGGLE);
-            item(ui, session, dialogs, EDITOR_SAVE);
-            item(ui, session, dialogs, EDITOR_EXTERNAL);
-            item(ui, session, dialogs, OPEN_WITH);
-            item(ui, session, dialogs, COMPARE_WITH);
-            item(ui, session, dialogs, PROPERTIES);
-            item(ui, session, dialogs, FIND_FILES);
-            item(ui, session, dialogs, FIND_EVERYWHERE);
-            item(ui, session, dialogs, SYNC_OPEN);
-            // The same list as the archive file's context menu (archive_edit_cmds::FLYOUT).
-            ui.menu_button("Archive", |ui| {
-                for entry in fm_engine::archive_edit_cmds::FLYOUT {
-                    match entry {
-                        Some(id) => item(ui, session, dialogs, id),
-                        None => {
-                            ui.separator();
+        submenu(
+            ui,
+            "File",
+            "Copy, move, rename, delete, connect and other file actions",
+            |ui| {
+                item(ui, session, dialogs, FILE_COPY);
+                item(ui, session, dialogs, FILE_MOVE);
+                item(ui, session, dialogs, FILE_MKDIR);
+                item(ui, session, dialogs, FILE_NEWFILE);
+                item(ui, session, dialogs, FILE_RENAME);
+                item(ui, session, dialogs, FILE_DUPLICATE);
+                ui.separator();
+                item(ui, session, dialogs, EDITOR_TOGGLE);
+                item(ui, session, dialogs, EDITOR_SAVE);
+                item(ui, session, dialogs, EDITOR_EXTERNAL);
+                item(ui, session, dialogs, OPEN_WITH);
+                item(ui, session, dialogs, COMPARE_WITH);
+                item(ui, session, dialogs, PROPERTIES);
+                item(ui, session, dialogs, FIND_FILES);
+                item(ui, session, dialogs, FIND_EVERYWHERE);
+                item(ui, session, dialogs, SYNC_OPEN);
+                // The same list as the archive file's context menu (archive_edit_cmds::FLYOUT).
+                submenu(ui, "Archive", "Edit and protect the opened archive", |ui| {
+                    for entry in fm_engine::archive_edit_cmds::FLYOUT {
+                        match entry {
+                            Some(id) => item(ui, session, dialogs, id),
+                            None => {
+                                ui.separator();
+                            }
                         }
                     }
+                });
+                ui.separator();
+                item(ui, session, dialogs, REMOTE_CONNECT);
+                item(ui, session, dialogs, NETWORK_CONNECT);
+                item(ui, session, dialogs, NETWORK_OPEN);
+                item(ui, session, dialogs, REMOTE_RECONNECT);
+                item(ui, session, dialogs, REMOTE_DISCONNECT);
+                ui.separator();
+                item(ui, session, dialogs, FILE_DELETE);
+                item(ui, session, dialogs, FILE_DELETE_PERMANENT);
+                item(ui, session, dialogs, TRASH_OPEN);
+                ui.separator();
+                item(ui, session, dialogs, PREFERENCES);
+                ui.separator();
+                item(ui, session, dialogs, QUIT);
+            },
+        );
+        submenu(
+            ui,
+            "Edit",
+            "Undo, clipboard, copy path and selection",
+            |ui| {
+                item(ui, session, dialogs, EDIT_UNDO);
+                ui.separator();
+                item(ui, session, dialogs, FILE_CLIP_CUT);
+                item(ui, session, dialogs, FILE_CLIP_COPY);
+                item(ui, session, dialogs, FILE_CLIP_PASTE);
+                ui.separator();
+                item(ui, session, dialogs, COPY_PATH);
+                item(ui, session, dialogs, COPY_NAME);
+                item(ui, session, dialogs, IMAGE_COPY);
+                ui.separator();
+                item(ui, session, dialogs, SELECT_ALL);
+                item(ui, session, dialogs, SELECT_NONE);
+                item(ui, session, dialogs, SELECT_INVERT);
+                item(ui, session, dialogs, SELECT_PATTERN);
+            },
+        );
+        submenu(
+            ui,
+            "Go",
+            "Navigate: go to a path, back, forward, places and devices",
+            |ui| {
+                item(ui, session, dialogs, NAV_GOTO);
+                ui.separator();
+                item(ui, session, dialogs, NAV_UP);
+                item(ui, session, dialogs, NAV_BACK);
+                item(ui, session, dialogs, NAV_FORWARD);
+                item(ui, session, dialogs, NAV_REFRESH);
+                ui.separator();
+                item(ui, session, dialogs, BOOKMARK_ADD);
+                places_menu(ui, session);
+                devices_menu(ui, session);
+            },
+        );
+        submenu(
+            ui,
+            "Workspace",
+            "Manage workspace tabs and saved workspaces",
+            |ui| {
+                item(ui, session, dialogs, WS_NEW);
+                item(ui, session, dialogs, WS_RENAME);
+                item(ui, session, dialogs, WS_SAVE);
+                item(ui, session, dialogs, WS_CLOSE);
+                workspace_lists(ui, session);
+            },
+        );
+        submenu(
+            ui,
+            "Panes",
+            "Split, swap, resize, zoom and close panes",
+            |ui| {
+                item(ui, session, dialogs, PANE_SPLIT_H);
+                item(ui, session, dialogs, PANE_SPLIT_V);
+                ui.separator();
+                item(ui, session, dialogs, PANE_SWAP);
+                item(ui, session, dialogs, PANE_FOCUS_NEXT);
+                ui.separator();
+                item(ui, session, dialogs, PANE_ZOOM);
+                item(ui, session, dialogs, PANE_EQUALIZE);
+                item(ui, session, dialogs, PANE_ROTATE);
+                submenu(ui, "Resize", "Move the focused pane's edges", |ui| {
+                    item(ui, session, dialogs, PANE_RESIZE_LEFT);
+                    item(ui, session, dialogs, PANE_RESIZE_RIGHT);
+                    item(ui, session, dialogs, PANE_RESIZE_UP);
+                    item(ui, session, dialogs, PANE_RESIZE_DOWN);
+                });
+                ui.separator();
+                item(ui, session, dialogs, PANE_CLOSE);
+            },
+        );
+        submenu(
+            ui,
+            "Terminal",
+            "Copy, paste and control the embedded terminal",
+            |ui| {
+                item(ui, session, dialogs, TERM_COPY);
+                item(ui, session, dialogs, TERM_PASTE);
+                ui.separator();
+                item(ui, session, dialogs, TERM_CD_HERE);
+                item(ui, session, dialogs, TERM_CLEAR);
+                item(ui, session, dialogs, TERM_RESTART);
+            },
+        );
+        submenu(
+            ui,
+            "View",
+            "Hidden files, filter, zoom, preview, theme and sorting",
+            |ui| {
+                // Unlike Ctrl+H and the status bar (this session only), the menu item also saves
+                // the choice as the startup default.
+                let mut shown = session.show_hidden;
+                if ui
+                    .checkbox(&mut shown, "Show Hidden Files (remember)")
+                    .on_hover_text("Ctrl+H toggles for this session only")
+                    .clicked()
+                {
+                    session.dispatch_or_notice(
+                        "prefs.set",
+                        &serde_json::json!({"key": "show_hidden", "value": shown}),
+                    );
+                    ui.close();
                 }
-            });
-            ui.separator();
-            item(ui, session, dialogs, REMOTE_CONNECT);
-            item(ui, session, dialogs, NETWORK_CONNECT);
-            item(ui, session, dialogs, NETWORK_OPEN);
-            item(ui, session, dialogs, REMOTE_RECONNECT);
-            item(ui, session, dialogs, REMOTE_DISCONNECT);
-            ui.separator();
-            item(ui, session, dialogs, FILE_DELETE);
-            item(ui, session, dialogs, FILE_DELETE_PERMANENT);
-            item(ui, session, dialogs, TRASH_OPEN);
-            ui.separator();
-            item(ui, session, dialogs, PREFERENCES);
-            ui.separator();
-            item(ui, session, dialogs, QUIT);
-        });
-        ui.menu_button("Edit", |ui| {
-            item(ui, session, dialogs, EDIT_UNDO);
-            ui.separator();
-            item(ui, session, dialogs, FILE_CLIP_CUT);
-            item(ui, session, dialogs, FILE_CLIP_COPY);
-            item(ui, session, dialogs, FILE_CLIP_PASTE);
-            ui.separator();
-            item(ui, session, dialogs, COPY_PATH);
-            item(ui, session, dialogs, COPY_NAME);
-            item(ui, session, dialogs, IMAGE_COPY);
-            ui.separator();
-            item(ui, session, dialogs, SELECT_ALL);
-            item(ui, session, dialogs, SELECT_NONE);
-            item(ui, session, dialogs, SELECT_INVERT);
-            item(ui, session, dialogs, SELECT_PATTERN);
-        });
-        ui.menu_button("Go", |ui| {
-            item(ui, session, dialogs, NAV_GOTO);
-            ui.separator();
-            item(ui, session, dialogs, NAV_UP);
-            item(ui, session, dialogs, NAV_BACK);
-            item(ui, session, dialogs, NAV_FORWARD);
-            item(ui, session, dialogs, NAV_REFRESH);
-            ui.separator();
-            item(ui, session, dialogs, BOOKMARK_ADD);
-            places_menu(ui, session);
-            devices_menu(ui, session);
-        });
-        ui.menu_button("Workspace", |ui| {
-            item(ui, session, dialogs, WS_NEW);
-            item(ui, session, dialogs, WS_RENAME);
-            item(ui, session, dialogs, WS_SAVE);
-            item(ui, session, dialogs, WS_CLOSE);
-            workspace_lists(ui, session);
-        });
-        ui.menu_button("Panes", |ui| {
-            item(ui, session, dialogs, PANE_SPLIT_H);
-            item(ui, session, dialogs, PANE_SPLIT_V);
-            ui.separator();
-            item(ui, session, dialogs, PANE_SWAP);
-            item(ui, session, dialogs, PANE_FOCUS_NEXT);
-            ui.separator();
-            item(ui, session, dialogs, PANE_ZOOM);
-            item(ui, session, dialogs, PANE_EQUALIZE);
-            item(ui, session, dialogs, PANE_ROTATE);
-            ui.menu_button("Resize", |ui| {
-                item(ui, session, dialogs, PANE_RESIZE_LEFT);
-                item(ui, session, dialogs, PANE_RESIZE_RIGHT);
-                item(ui, session, dialogs, PANE_RESIZE_UP);
-                item(ui, session, dialogs, PANE_RESIZE_DOWN);
-            });
-            ui.separator();
-            item(ui, session, dialogs, PANE_CLOSE);
-        });
-        ui.menu_button("Terminal", |ui| {
-            item(ui, session, dialogs, TERM_COPY);
-            item(ui, session, dialogs, TERM_PASTE);
-            ui.separator();
-            item(ui, session, dialogs, TERM_CD_HERE);
-            item(ui, session, dialogs, TERM_CLEAR);
-            item(ui, session, dialogs, TERM_RESTART);
-        });
-        ui.menu_button("View", |ui| {
-            // Unlike Ctrl+H and the status bar (this session only), the menu item also saves
-            // the choice as the startup default.
-            let mut shown = session.show_hidden;
-            if ui
-                .checkbox(&mut shown, "Show Hidden Files (remember)")
-                .on_hover_text("Ctrl+H toggles for this session only")
-                .clicked()
-            {
-                session.dispatch_or_notice(
-                    "prefs.set",
-                    &serde_json::json!({"key": "show_hidden", "value": shown}),
-                );
-                ui.close();
-            }
-            check_item(ui, session, dialogs, VIEW_LINKS, session.show_link_targets);
-            ui.separator();
-            item(ui, session, dialogs, VIEW_FILTER);
-            item(ui, session, dialogs, VIEW_FILTER_CLEAR);
-            ui.separator();
-            item(ui, session, dialogs, ZOOM_IN);
-            item(ui, session, dialogs, ZOOM_OUT);
-            item(ui, session, dialogs, ZOOM_RESET);
-            ui.separator();
-            item(ui, session, dialogs, VIEW_PREVIEW);
-            ui.menu_button("Diff", |ui| {
-                for id in [
-                    "preview.diff.toggle",
-                    DIFF_NEXT,
-                    DIFF_PREV,
-                    "preview.diff.mode",
-                    "preview.diff.eol",
-                    "preview.diff.reload",
-                ] {
-                    item(ui, session, dialogs, id);
-                }
-                item(ui, session, dialogs, "git.refresh");
-            });
-            ui.menu_button("Preview", |ui| {
-                item(ui, session, dialogs, PREVIEW_SELECT_ALL);
-                item(ui, session, dialogs, PREVIEW_COPY_TEXT);
-                item(ui, session, dialogs, PREVIEW_SCALE_IN);
-                item(ui, session, dialogs, PREVIEW_SCALE_OUT);
-                item(ui, session, dialogs, PREVIEW_SCALE_RESET);
-                item(ui, session, dialogs, PREVIEW_PRETTY);
-                item(ui, session, dialogs, PREVIEW_SOURCE);
-                item(ui, session, dialogs, PREVIEW_WRAP);
-                item(ui, session, dialogs, PREVIEW_FIND);
-                ui.menu_button("PDF", |ui| {
+                check_item(ui, session, dialogs, VIEW_LINKS, session.show_link_targets);
+                ui.separator();
+                item(ui, session, dialogs, VIEW_FILTER);
+                item(ui, session, dialogs, VIEW_FILTER_CLEAR);
+                ui.separator();
+                item(ui, session, dialogs, ZOOM_IN);
+                item(ui, session, dialogs, ZOOM_OUT);
+                item(ui, session, dialogs, ZOOM_RESET);
+                ui.separator();
+                item(ui, session, dialogs, VIEW_PREVIEW);
+                submenu(ui, "Diff", "Compare files and Git changes", |ui| {
                     for id in [
-                        PDF_FIRST,
-                        PDF_PREV,
-                        PDF_NEXT,
-                        PDF_LAST,
-                        PDF_FIT,
-                        PDF_COLORS,
-                        PDF_OUTLINE,
-                        PDF_SIGNATURES,
+                        "preview.diff.toggle",
+                        DIFF_NEXT,
+                        DIFF_PREV,
+                        "preview.diff.mode",
+                        "preview.diff.eol",
+                        "preview.diff.reload",
                     ] {
                         item(ui, session, dialogs, id);
                     }
+                    item(ui, session, dialogs, "git.refresh");
+                });
+                submenu(ui, "Preview", "Controls for the preview pane", |ui| {
+                    item(ui, session, dialogs, PREVIEW_SELECT_ALL);
+                    item(ui, session, dialogs, PREVIEW_COPY_TEXT);
+                    item(ui, session, dialogs, PREVIEW_SCALE_IN);
+                    item(ui, session, dialogs, PREVIEW_SCALE_OUT);
+                    item(ui, session, dialogs, PREVIEW_SCALE_RESET);
+                    item(ui, session, dialogs, PREVIEW_PRETTY);
+                    item(ui, session, dialogs, PREVIEW_SOURCE);
+                    item(ui, session, dialogs, PREVIEW_WRAP);
+                    item(ui, session, dialogs, PREVIEW_FIND);
+                    submenu(
+                        ui,
+                        "PDF",
+                        "Page navigation, forms and signatures of a PDF",
+                        |ui| {
+                            for id in [
+                                PDF_FIRST,
+                                PDF_PREV,
+                                PDF_NEXT,
+                                PDF_LAST,
+                                PDF_FIT,
+                                PDF_COLORS,
+                                PDF_OUTLINE,
+                                PDF_SIGNATURES,
+                            ] {
+                                item(ui, session, dialogs, id);
+                            }
+                            ui.separator();
+                            item(ui, session, dialogs, PDF_FILL);
+                            item(ui, session, dialogs, PDF_SAVE);
+                            item(ui, session, dialogs, PDF_DISCARD);
+                        },
+                    );
                     ui.separator();
-                    item(ui, session, dialogs, PDF_FILL);
-                    item(ui, session, dialogs, PDF_SAVE);
-                    item(ui, session, dialogs, PDF_DISCARD);
+                    item(ui, session, dialogs, THUMBS_TOGGLE);
+                    item(ui, session, dialogs, THUMBS_SIZE);
+                    item(ui, session, dialogs, THUMBS_CLEAR);
+                    item(ui, session, dialogs, DIAGRAMS_CLEAR);
+                    item(ui, session, dialogs, VIDEO_PLAY);
+                    item(ui, session, dialogs, VIDEO_MUTE);
+                    item(ui, session, dialogs, AUDIO_PLAY);
+                    item(ui, session, dialogs, AUDIO_MUTE);
+                    ui.separator();
+                    item(ui, session, dialogs, LOG_FOLLOW);
+                    item(ui, session, dialogs, LOG_COLUMNS);
+                    item(ui, session, dialogs, LOG_MARK);
+                    item(ui, session, dialogs, LOG_EARLIER);
                 });
                 ui.separator();
-                item(ui, session, dialogs, THUMBS_TOGGLE);
-                item(ui, session, dialogs, THUMBS_SIZE);
-                item(ui, session, dialogs, THUMBS_CLEAR);
-                item(ui, session, dialogs, DIAGRAMS_CLEAR);
-                item(ui, session, dialogs, VIDEO_PLAY);
-                item(ui, session, dialogs, VIDEO_MUTE);
-                item(ui, session, dialogs, AUDIO_PLAY);
-                item(ui, session, dialogs, AUDIO_MUTE);
+                submenu(ui, "Theme", "Choose the light or dark colour theme", |ui| {
+                    theme_radio(ui, session, dialogs, THEME_SYSTEM, ThemePreference::System);
+                    theme_radio(ui, session, dialogs, THEME_DARK, ThemePreference::Dark);
+                    theme_radio(ui, session, dialogs, THEME_LIGHT, ThemePreference::Light);
+                    ui.separator();
+                    item(ui, session, dialogs, THEME_TOGGLE);
+                });
+                submenu(
+                    ui,
+                    "Sort",
+                    "Choose how the focused pane orders its items",
+                    |ui| {
+                        item(ui, session, dialogs, SORT_NAME);
+                        item(ui, session, dialogs, SORT_SIZE);
+                        item(ui, session, dialogs, SORT_MTIME);
+                        item(ui, session, dialogs, SORT_TYPE);
+                        ui.separator();
+                        item(ui, session, dialogs, SORT_DIRS_FIRST);
+                    },
+                );
                 ui.separator();
-                item(ui, session, dialogs, LOG_FOLLOW);
-                item(ui, session, dialogs, LOG_COLUMNS);
-                item(ui, session, dialogs, LOG_MARK);
-                item(ui, session, dialogs, LOG_EARLIER);
-            });
-            ui.separator();
-            ui.menu_button("Theme", |ui| {
-                theme_radio(ui, session, dialogs, THEME_SYSTEM, ThemePreference::System);
-                theme_radio(ui, session, dialogs, THEME_DARK, ThemePreference::Dark);
-                theme_radio(ui, session, dialogs, THEME_LIGHT, ThemePreference::Light);
-                ui.separator();
-                item(ui, session, dialogs, THEME_TOGGLE);
-            });
-            ui.menu_button("Sort", |ui| {
-                item(ui, session, dialogs, SORT_NAME);
-                item(ui, session, dialogs, SORT_SIZE);
-                item(ui, session, dialogs, SORT_MTIME);
-                item(ui, session, dialogs, SORT_TYPE);
-                ui.separator();
-                item(ui, session, dialogs, SORT_DIRS_FIRST);
-            });
-            ui.separator();
-            item(ui, session, dialogs, WINDOW_FULLSCREEN);
-        });
-        ui.menu_button("Help", |ui| {
-            item(ui, session, dialogs, CHECK_UPDATES);
-            item(ui, session, dialogs, DIAGNOSTICS_FOLDER);
-            item(ui, session, dialogs, LICENSES);
-            item(ui, session, dialogs, ABOUT);
-        });
+                item(ui, session, dialogs, WINDOW_FULLSCREEN);
+            },
+        );
+        submenu(
+            ui,
+            "Help",
+            "Updates, diagnostics, licences and About",
+            |ui| {
+                item(ui, session, dialogs, CHECK_UPDATES);
+                item(ui, session, dialogs, DIAGNOSTICS_FOLDER);
+                item(ui, session, dialogs, LICENSES);
+                item(ui, session, dialogs, ABOUT);
+            },
+        );
     });
 }
 

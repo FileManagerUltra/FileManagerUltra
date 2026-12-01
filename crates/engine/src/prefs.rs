@@ -255,6 +255,9 @@ pub struct Prefs {
     /// A folder in the preview pane counts (and thumbnails) every file below it.
     #[serde(default)]
     pub recursive_preview: bool,
+    /// Thumbnail tiles cut long file names to one line (default: the whole name is shown).
+    #[serde(default)]
+    pub compact_thumb_names: bool,
     /// Markdown previews may fetch `http`/`https` images (capability `preview-pane`).
     #[serde(default)]
     pub preview_remote_images: bool,
@@ -682,6 +685,7 @@ impl Default for Prefs {
             last_dir: None,
             retarget_links: true,
             recursive_preview: false,
+            compact_thumb_names: false,
             preview_remote_images: false,
             preview_mermaid: true,
             preview_audio_autoplay: false,
@@ -1191,6 +1195,7 @@ mod tests {
                 "archives_spool_gib",
                 "bookmarks",
                 "check_updates",
+                "compact_thumb_names",
                 "confirm_delete",
                 "confirm_run",
                 "date_format",

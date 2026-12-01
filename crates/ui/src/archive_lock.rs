@@ -121,7 +121,16 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
             ui.horizontal(|ui| {
                 let enter = ui.input(|i| i.key_pressed(Key::Enter));
                 let button = if form.change { "Change" } else { "Set" };
-                if ui.button(button).clicked() || enter {
+                if crate::kit::primary(
+                    ui,
+                    true,
+                    crate::kit::Glyph::Lock,
+                    button,
+                    "Encrypt the archive with this password when you save it (Enter)",
+                )
+                .clicked()
+                    || enter
+                {
                     if form.password.0.is_empty() {
                         form.error = Some("Type a password".into());
                     } else if form.password.0 != form.confirm.0 {
@@ -141,9 +150,9 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
                         }
                     }
                 }
-                if ui.button("Cancel").clicked() {
-                    done = true;
-                }
+                if crate::kit::cancel(ui, "Cancel", "Close without changing the password (Esc)")
+                    .clicked()
+                {}
             });
         });
     if !open || done || ctx.input(|i| i.key_pressed(Key::Escape)) {

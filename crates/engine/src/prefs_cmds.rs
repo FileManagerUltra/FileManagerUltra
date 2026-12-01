@@ -153,6 +153,28 @@ pub fn remote_images() -> CommandSpec {
     }
 }
 
+/// `prefs.preview.compact_names` — thumbnail tiles cut long file names to one line. Off by
+/// default (the whole name is shown); without `value` the setting is toggled.
+pub fn compact_thumb_names() -> CommandSpec {
+    CommandSpec {
+        id: "prefs.preview.compact_names",
+        label: "Compact Thumbnail Names",
+        menu: &["File", "Preferences", "Compact thumbnail names"],
+        shortcut: None,
+        params: "value?: bool",
+        enabled: |_session| true,
+        run: |session, params| {
+            session.prefs.compact_thumb_names = match object(params)?.and_then(|m| m.get("value")) {
+                None => !session.prefs.compact_thumb_names,
+                Some(v) => v.as_bool().ok_or_else(|| {
+                    FmError::InvalidParams("value must be true or false".to_string())
+                })?,
+            };
+            Ok(())
+        },
+    }
+}
+
 /// `prefs.preview.mermaid` — whether Markdown previews draw Mermaid code blocks as
 /// diagrams. On by default; without `value` the setting is toggled.
 pub fn mermaid() -> CommandSpec {

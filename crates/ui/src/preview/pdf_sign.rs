@@ -12,6 +12,7 @@ use fm_pdf::visual::VisualKind;
 use serde_json::json;
 
 use super::Action;
+use crate::kit::{self, Glyph};
 use crate::theme::Tokens;
 
 /// Drawing pad size in points (also the pad size sent with the strokes).
@@ -195,7 +196,18 @@ fn use_button(ui: &mut Ui, enabled: bool, field: bool) -> bool {
     } else {
         "Use and place"
     };
-    ui.add_enabled(enabled, egui::Button::new(label)).clicked()
+    kit::primary(
+        ui,
+        enabled,
+        Glyph::Check,
+        label,
+        if field {
+            "Use this signature for the selected signature field"
+        } else {
+            "Use this signature and place it on a page"
+        },
+    )
+    .clicked()
 }
 
 fn draw_tab(ui: &mut Ui, tokens: &Tokens, st: &mut State) -> Option<serde_json::Value> {
@@ -254,15 +266,25 @@ fn draw_tab(ui: &mut Ui, tokens: &Tokens, st: &mut State) -> Option<serde_json::
     }
     let mut out = None;
     ui.horizontal(|ui| {
-        if ui
-            .add_enabled(!st.strokes.is_empty(), egui::Button::new("Undo stroke"))
-            .clicked()
+        if kit::button_enabled(
+            ui,
+            !st.strokes.is_empty(),
+            Glyph::Back,
+            "Undo stroke",
+            "Remove the last stroke you drew",
+        )
+        .clicked()
         {
             st.strokes.pop();
         }
-        if ui
-            .add_enabled(!st.strokes.is_empty(), egui::Button::new("Clear"))
-            .clicked()
+        if kit::button_enabled(
+            ui,
+            !st.strokes.is_empty(),
+            Glyph::Reset,
+            "Clear",
+            "Erase the whole drawing and start again",
+        )
+        .clicked()
         {
             st.strokes.clear();
         }
@@ -317,7 +339,14 @@ fn image_tab(
     );
     ui.horizontal(|ui| {
         ui.add(egui::TextEdit::singleline(&mut st.image).hint_text("Image file").desired_width(PAD.0 - 90.0));
-        if ui.button("Browse…").clicked() {
+        if kit::button(
+            ui,
+            Glyph::Folder,
+            "Browse…",
+            "Choose the signature image file",
+        )
+        .clicked()
+        {
             actions.push((
                 "picker.open",
                 json!({ "purpose": IMAGE_PURPOSE, "kind": "file", "title": "Signature image", "start": st.image }),
@@ -402,7 +431,15 @@ fn saved_tab(
             if use_button(ui, true, st.field.is_some()) {
                 out = Some(json!({ "kind": "saved", "id": saved.id }));
             }
-            if ui.button("Forget").clicked() {
+            if kit::danger(
+                ui,
+                true,
+                Glyph::Trash,
+                "Forget",
+                "Delete this saved signature from this computer",
+            )
+            .clicked()
+            {
                 actions.push(("pdf.sign.saved.delete", json!({ "id": saved.id })));
             }
         });
@@ -428,7 +465,14 @@ fn digital_tab(
         ui.label("Certificate");
         ui.horizontal(|ui| {
             ui.add(egui::TextEdit::singleline(&mut st.cert).desired_width(240.0));
-            if ui.button("Browse…").clicked() {
+            if kit::button(
+                ui,
+                Glyph::Folder,
+                "Browse…",
+                "Choose the certificate file used to sign",
+            )
+            .clicked()
+            {
                 actions.push((
                     "picker.open",
                     json!({ "purpose": CERT_PURPOSE, "kind": "file", "title": "Certificate file", "start": st.cert }),
@@ -479,9 +523,14 @@ fn digital_tab(
     }
     let ready = !st.cert.trim().is_empty() && !st.password.is_empty() && !fill.is_saving();
     let mut started = false;
-    if ui
-        .add_enabled(ready, egui::Button::new("Sign and save copy"))
-        .clicked()
+    if kit::primary(
+        ui,
+        ready,
+        Glyph::Key,
+        "Sign and save copy",
+        "Sign the document with this certificate and save the result as a new copy",
+    )
+    .clicked()
     {
         let appearance = match st.look {
             Look::NameDate => "name_date",

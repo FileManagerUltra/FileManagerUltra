@@ -33,6 +33,7 @@ pub fn specs() -> Vec<CommandSpec> {
         prefs_cmds::archives_browse(),
         prefs_cmds::archives_in_tree(),
         prefs_cmds::recursive_preview(),
+        prefs_cmds::compact_thumb_names(),
         prefs_cmds::remote_images(),
         prefs_cmds::mermaid(),
         prefs_cmds::terminal_shell(),

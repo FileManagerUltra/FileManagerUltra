@@ -127,10 +127,13 @@ pub(crate) fn controls(ui: &mut Ui, s: &Session, tokens: &Tokens, actions: &mut 
                                 .push(("media.bookmark", json!({"action": "jump", "index": at})));
                             ui.close();
                         }
-                        if ui
-                            .small_button("x")
-                            .on_hover_text("Remove bookmark")
-                            .clicked()
+                        if crate::kit::icon_only(
+                            ui,
+                            true,
+                            crate::kit::Glyph::Cross,
+                            "Remove this bookmark",
+                        )
+                        .clicked()
                         {
                             actions
                                 .push(("media.bookmark", json!({"action": "remove", "index": at})));

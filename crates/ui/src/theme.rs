@@ -7,6 +7,7 @@
 
 use egui::{Color32, Context, FontId, RichText, Stroke, Vec2, Visuals};
 
+use crate::filetype::KindColors;
 use fm_engine::ThemePreference;
 
 /// Semantic colours + metrics. Exhaustive constructors: adding a field means updating
@@ -57,6 +58,8 @@ pub struct Tokens {
     /// Archives and everything inside them (name tint in the tree, listing and
     /// breadcrumb; add-archive-vfs D14). Readable on `bg`, `panel` and `hover_bg`.
     pub archive: Color32,
+    /// File-kind glyph colours in listing rows (3:1 on every row surface, tested).
+    pub kind: KindColors,
     /// Diff pane row backgrounds and the stronger intra-line highlights.
     pub diff_add_bg: Color32,
     pub diff_del_bg: Color32,
@@ -160,7 +163,7 @@ impl CodePalette {
     /// The app's palette, dark.
     pub const fn app_dark() -> Self {
         Self {
-            bg: rgb(0x14161a),
+            bg: rgb(0x070a14),
             line_bg: rgb(0x242932),
             text: rgb(0xe6e8eb),
             gutter: rgb(0x7d8594),
@@ -182,7 +185,7 @@ impl CodePalette {
     /// The app's palette, light.
     pub const fn app_light() -> Self {
         Self {
-            bg: rgb(0xf7f8fa),
+            bg: rgb(0xfaf8f3),
             line_bg: rgb(0xe9ecf0),
             text: rgb(0x1b1e23),
             gutter: rgb(0x6e7681),
@@ -388,16 +391,16 @@ impl Tokens {
     pub fn dark() -> Self {
         Self {
             dark: true,
-            bg: Color32::from_rgb(0x14, 0x16, 0x1a),
-            panel: Color32::from_rgb(0x1c, 0x1f, 0x25),
-            text: Color32::from_rgb(0xe6, 0xe8, 0xeb),
-            text_muted: Color32::from_rgb(0x9a, 0xa0, 0xa8),
-            accent: Color32::from_rgb(0x5c, 0xb2, 0xff),
-            accent_text: Color32::from_rgb(0x5c, 0xb2, 0xff),
-            border: Color32::from_rgb(0x33, 0x38, 0x42),
-            selection_bg: Color32::from_rgb(0x2b, 0x4a, 0x6e),
+            bg: Color32::from_rgb(0x07, 0x0a, 0x14),
+            panel: Color32::from_rgb(0x0d, 0x12, 0x20),
+            text: Color32::from_rgb(0xec, 0xe6, 0xd6),
+            text_muted: Color32::from_rgb(0x9c, 0xa5, 0xba),
+            accent: Color32::from_rgb(0xe3, 0xb6, 0x5a),
+            accent_text: Color32::from_rgb(0xe3, 0xb6, 0x5a),
+            border: Color32::from_rgb(0x1e, 0x27, 0x3c),
+            selection_bg: Color32::from_rgb(0x2f, 0x3f, 0x66),
             selection_text: Color32::from_rgb(0xff, 0xff, 0xff),
-            hover_bg: Color32::from_rgb(0x24, 0x29, 0x32),
+            hover_bg: Color32::from_rgb(0x14, 0x1c, 0x33),
             error: Color32::from_rgb(0xff, 0x6b, 0x6b),
             warning: Color32::from_rgb(0xff, 0xc8, 0x57),
             editing: Color32::from_rgb(0xf5, 0xa0, 0x4a),
@@ -409,6 +412,17 @@ impl Tokens {
             git_untracked: Color32::from_rgb(0x6f, 0xe3, 0xd0),
             git_ignored: Color32::from_rgb(0x7a, 0x80, 0x88),
             git_conflict: Color32::from_rgb(0xff, 0x8f, 0xd0),
+            kind: KindColors {
+                folder: Color32::from_rgb(0xe3, 0xb6, 0x5a),
+                image: Color32::from_rgb(0xf2, 0x9b, 0xb4),
+                audio: Color32::from_rgb(0xa5, 0xd4, 0x87),
+                video: Color32::from_rgb(0xff, 0x94, 0x70),
+                code: Color32::from_rgb(0x62, 0xd2, 0xc9),
+                document: Color32::from_rgb(0xd9, 0xd1, 0xbb),
+                data: Color32::from_rgb(0x9b, 0xb0, 0xff),
+                archive: Color32::from_rgb(0xc9, 0xa4, 0xf2),
+                other: Color32::from_rgb(0x8d, 0x96, 0xaa),
+            },
             archive: Color32::from_rgb(0xb9, 0xa3, 0xff),
             diff_add_bg: Color32::from_rgb(0x1d, 0x3a, 0x26),
             diff_del_bg: Color32::from_rgb(0x44, 0x22, 0x26),
@@ -421,10 +435,10 @@ impl Tokens {
                 Color32::from_rgb(0xd4, 0xd6, 0xda),
                 Color32::from_rgb(0xb4, 0xb8, 0xbe),
             ],
-            pdf_gap: Color32::from_rgb(0x0e, 0x10, 0x13),
+            pdf_gap: Color32::from_rgb(0x09, 0x0d, 0x18),
             pdf_page_border: Color32::from_rgb(0x44, 0x4a, 0x55),
-            field_fill: Color32::from_rgba_unmultiplied(0x5c, 0xb2, 0xff, 0x38),
-            field_focus: Color32::from_rgb(0x5c, 0xb2, 0xff),
+            field_fill: Color32::from_rgba_unmultiplied(0xe3, 0xb6, 0x5a, 0x38),
+            field_focus: Color32::from_rgb(0xe3, 0xb6, 0x5a),
             sig_valid: Color32::from_rgb(0x63, 0xc1, 0x74),
             sig_changed: Color32::from_rgb(0xff, 0xc8, 0x57),
             sig_broken: Color32::from_rgb(0xff, 0x6b, 0x6b),
@@ -442,15 +456,15 @@ impl Tokens {
             pdf_contrast_bg: Color32::from_rgb(0x00, 0x00, 0x00),
             row_height: 24.0,
             padding: 6.0,
-            corner_radius: 6.0,
+            corner_radius: 5.0,
             border_width: 1.0,
             font_size: 14.0,
             term_font_size: 14.0,
             zoom: 1.0,
-            term_bg: Color32::from_rgb(0x0f, 0x11, 0x14),
+            term_bg: Color32::from_rgb(0x05, 0x08, 0x10),
             term_fg: Color32::from_rgb(0xd7, 0xda, 0xde),
-            term_cursor: Color32::from_rgb(0x5c, 0xb2, 0xff),
-            term_selection: Color32::from_rgb(0x2b, 0x4a, 0x6e),
+            term_cursor: Color32::from_rgb(0xe3, 0xb6, 0x5a),
+            term_selection: Color32::from_rgb(0x2f, 0x3f, 0x66),
             ansi: [
                 // Normal colours follow the Tango palette (GNOME Terminal's default) so
                 // curses/dialog backgrounds look as they do elsewhere.
@@ -488,16 +502,16 @@ impl Tokens {
     pub fn light() -> Self {
         Self {
             dark: false,
-            bg: Color32::from_rgb(0xf7, 0xf8, 0xfa),
-            panel: Color32::from_rgb(0xff, 0xff, 0xff),
-            text: Color32::from_rgb(0x1b, 0x1e, 0x23),
-            text_muted: Color32::from_rgb(0x63, 0x69, 0x73),
-            accent: Color32::from_rgb(0x0b, 0x62, 0xd6),
-            accent_text: Color32::from_rgb(0x0b, 0x62, 0xd6),
-            border: Color32::from_rgb(0xd5, 0xd9, 0xdf),
-            selection_bg: Color32::from_rgb(0xcf, 0xe4, 0xff),
-            selection_text: Color32::from_rgb(0x10, 0x14, 0x18),
-            hover_bg: Color32::from_rgb(0xe9, 0xec, 0xf0),
+            bg: Color32::from_rgb(0xfa, 0xf8, 0xf3),
+            panel: Color32::from_rgb(0xff, 0xfe, 0xfb),
+            text: Color32::from_rgb(0x23, 0x20, 0x1c),
+            text_muted: Color32::from_rgb(0x6a, 0x63, 0x58),
+            accent: Color32::from_rgb(0xb3, 0x31, 0x1f),
+            accent_text: Color32::from_rgb(0xb3, 0x31, 0x1f),
+            border: Color32::from_rgb(0xe2, 0xdc, 0xcd),
+            selection_bg: Color32::from_rgb(0xec, 0xd3, 0xc4),
+            selection_text: Color32::from_rgb(0x1c, 0x14, 0x10),
+            hover_bg: Color32::from_rgb(0xf0, 0xeb, 0xdf),
             error: Color32::from_rgb(0xc2, 0x2b, 0x2b),
             warning: Color32::from_rgb(0x9a, 0x67, 0x00),
             editing: Color32::from_rgb(0xa0, 0x4e, 0x00),
@@ -509,6 +523,17 @@ impl Tokens {
             git_untracked: Color32::from_rgb(0x0a, 0x7d, 0x7d),
             git_ignored: Color32::from_rgb(0x80, 0x86, 0x90),
             git_conflict: Color32::from_rgb(0xa8, 0x2a, 0x8a),
+            kind: KindColors {
+                folder: Color32::from_rgb(0x9a, 0x6a, 0x08),
+                image: Color32::from_rgb(0xb8, 0x3a, 0x64),
+                audio: Color32::from_rgb(0x3f, 0x7a, 0x22),
+                video: Color32::from_rgb(0xb8, 0x48, 0x1c),
+                code: Color32::from_rgb(0x0a, 0x6f, 0x69),
+                document: Color32::from_rgb(0x6a, 0x60, 0x49),
+                data: Color32::from_rgb(0x3f, 0x55, 0xb8),
+                archive: Color32::from_rgb(0x7a, 0x42, 0xb0),
+                other: Color32::from_rgb(0x6a, 0x63, 0x58),
+            },
             archive: Color32::from_rgb(0x5b, 0x3c, 0xc4),
             diff_add_bg: Color32::from_rgb(0xdf, 0xf5, 0xe3),
             diff_del_bg: Color32::from_rgb(0xfd, 0xe3, 0xe3),
@@ -522,10 +547,10 @@ impl Tokens {
                 Color32::from_rgb(0xff, 0xff, 0xff),
                 Color32::from_rgb(0xe2, 0xe4, 0xe8),
             ],
-            pdf_gap: Color32::from_rgb(0xdc, 0xdf, 0xe4),
+            pdf_gap: Color32::from_rgb(0xdc, 0xd5, 0xc4),
             pdf_page_border: Color32::from_rgb(0xb4, 0xb9, 0xc1),
-            field_fill: Color32::from_rgba_unmultiplied(0x0b, 0x62, 0xd6, 0x26),
-            field_focus: Color32::from_rgb(0x0b, 0x62, 0xd6),
+            field_fill: Color32::from_rgba_unmultiplied(0xb3, 0x31, 0x1f, 0x26),
+            field_focus: Color32::from_rgb(0xb3, 0x31, 0x1f),
             sig_valid: Color32::from_rgb(0x1f, 0x7a, 0x33),
             sig_changed: Color32::from_rgb(0x9a, 0x67, 0x00),
             sig_broken: Color32::from_rgb(0xc2, 0x2b, 0x2b),
@@ -543,15 +568,15 @@ impl Tokens {
             pdf_contrast_bg: Color32::from_rgb(0xff, 0xff, 0xff),
             row_height: 24.0,
             padding: 6.0,
-            corner_radius: 6.0,
+            corner_radius: 5.0,
             border_width: 1.0,
             font_size: 14.0,
             term_font_size: 14.0,
             zoom: 1.0,
-            term_bg: Color32::from_rgb(0xff, 0xff, 0xff),
-            term_fg: Color32::from_rgb(0x1b, 0x1e, 0x23),
-            term_cursor: Color32::from_rgb(0x0b, 0x62, 0xd6),
-            term_selection: Color32::from_rgb(0xcf, 0xe4, 0xff),
+            term_bg: Color32::from_rgb(0xfb, 0xf8, 0xf0),
+            term_fg: Color32::from_rgb(0x23, 0x20, 0x1c),
+            term_cursor: Color32::from_rgb(0xb3, 0x31, 0x1f),
+            term_selection: Color32::from_rgb(0xec, 0xd3, 0xc4),
             ansi: [
                 Color32::from_rgb(0x24, 0x29, 0x2f),
                 Color32::from_rgb(0xc2, 0x2b, 0x2b),
@@ -575,8 +600,8 @@ impl Tokens {
                 Color32::from_rgb(0x8a, 0x3f, 0xbf),
                 Color32::from_rgb(0x0b, 0x5c, 0xc4),
                 Color32::from_rgb(0x2a, 0x6e, 0x0e),
-                Color32::from_rgb(0xa6, 0x4a, 0x0a),
-                Color32::from_rgb(0x00, 0x72, 0x7a),
+                Color32::from_rgb(0x94, 0x40, 0x08),
+                Color32::from_rgb(0x00, 0x62, 0x6a),
             ],
             code: CodePalette::app_light(),
         }
@@ -808,7 +833,7 @@ fn luminance(color: Color32) -> f64 {
     0.2126 * linear(color.r()) + 0.7152 * linear(color.g()) + 0.0722 * linear(color.b())
 }
 
-fn contrast(a: Color32, b: Color32) -> f64 {
+pub(crate) fn contrast(a: Color32, b: Color32) -> f64 {
     let a = luminance(a);
     let b = luminance(b);
     (a.max(b) + 0.05) / (a.min(b) + 0.05)
@@ -1417,6 +1442,7 @@ mod tests {
                 git_ignored,
                 git_conflict,
                 archive,
+                kind,
                 diff_add_bg,
                 diff_del_bg,
                 diff_add_word,
@@ -1526,6 +1552,7 @@ mod tests {
             assert_eq!(zoom, 1.0);
             assert!(corner_radius >= 0.0 && border_width > 0.0);
             let _ = dark;
+            let _ = kind;
             assert!(ansi.iter().all(|c| c.a() == 255));
             assert!(rainbow.iter().all(|c| c.a() == 255));
             assert_ne!(ansi[1], ansi[2], "ANSI colours must be distinct");
@@ -1539,9 +1566,11 @@ mod tests {
     #[test]
     fn archive_colour_follows_the_accent_for_every_accent_in_both_themes() {
         let dark = Tokens::dark();
+        // A warm accent sits close to the warm text, so the archive colour may go either
+        // way in lightness as long as it is clearly apart from the accent.
         assert!(
-            luminance(dark.archive) > luminance(dark.accent_text),
-            "lighter on dark"
+            delta_e(dark.archive, dark.accent_text) >= 8.0,
+            "apart from the accent on dark"
         );
         // The reported case: the light-blue default accent in the light theme.
         let prefs = fm_engine::Prefs {

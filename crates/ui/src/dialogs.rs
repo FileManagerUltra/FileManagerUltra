@@ -630,10 +630,13 @@ fn name_dialog_browse(
                 .horizontal(|ui| {
                     let edit = ui.add(egui::TextEdit::singleline(text).desired_width(280.0));
                     if can_browse
-                        && ui
-                            .button("Browse…")
-                            .on_hover_text("Choose it from a list instead of typing it")
-                            .clicked()
+                        && crate::kit::button(
+                            ui,
+                            crate::kit::Glyph::Folder,
+                            "Browse…",
+                            "Choose it from a list instead of typing it",
+                        )
+                        .clicked()
                     {
                         browse = true;
                     }
@@ -662,13 +665,20 @@ fn name_dialog_browse(
                 }
             }
             ui.horizontal(|ui| {
-                if ui
-                    .add_enabled(verdict.is_ok(), egui::Button::new("OK"))
-                    .clicked()
+                if crate::kit::primary(
+                    ui,
+                    verdict.is_ok(),
+                    crate::kit::Glyph::Check,
+                    "OK",
+                    "Confirm the name and continue (Enter)",
+                )
+                .clicked()
                 {
                     go = true;
                 }
-                if ui.button("Cancel").clicked() {
+                if crate::kit::cancel(ui, "Cancel", "Close without making any change (Esc)")
+                    .clicked()
+                {
                     cancel = true;
                 }
             });
@@ -722,13 +732,20 @@ fn pattern_dialog(
                 }
             }
             ui.horizontal(|ui| {
-                if ui
-                    .add_enabled(verdict.is_ok(), egui::Button::new("OK"))
-                    .clicked()
+                if crate::kit::primary(
+                    ui,
+                    verdict.is_ok(),
+                    crate::kit::Glyph::Check,
+                    "OK",
+                    "Apply the pattern to the selection (Enter)",
+                )
+                .clicked()
                 {
                     go = true;
                 }
-                if ui.button("Cancel").clicked() {
+                if crate::kit::cancel(ui, "Cancel", "Close without changing the selection (Esc)")
+                    .clicked()
+                {
                     cancel = true;
                 }
             });
@@ -827,7 +844,15 @@ fn unsaved_dialog(ctx: &Context, s: &mut Session, tokens: &Tokens) {
                     } else {
                         "Save and close"
                     };
-                    if ui.button(save).clicked() {
+                    if crate::kit::primary(
+                        ui,
+                        true,
+                        crate::kit::Glyph::Save,
+                        save,
+                        "Save the unsaved workspaces first, then continue",
+                    )
+                    .clicked()
+                    {
                         choice = Some("save");
                     }
                     let skip = if quitting {
@@ -835,17 +860,42 @@ fn unsaved_dialog(ctx: &Context, s: &mut Session, tokens: &Tokens) {
                     } else {
                         "Close without saving"
                     };
-                    if ui.button(skip).clicked() {
+                    if crate::kit::danger(
+                        ui,
+                        true,
+                        crate::kit::Glyph::Trash,
+                        skip,
+                        "Continue and lose the unsaved workspace changes",
+                    )
+                    .clicked()
+                    {
                         choice = Some("discard");
                     }
-                    if ui.button("Cancel").clicked() {
+                    if crate::kit::cancel(ui, "Cancel", "Stay here and keep everything open (Esc)")
+                        .clicked()
+                    {
                         choice = Some("cancel");
                     }
                 } else {
-                    if ui.button("Keep running").clicked() {
+                    if crate::kit::button(
+                        ui,
+                        crate::kit::Glyph::Back,
+                        "Keep running",
+                        "Do not quit; let the running jobs finish (Esc)",
+                    )
+                    .clicked()
+                    {
                         choice = Some("cancel");
                     }
-                    if ui.button("Quit anyway").clicked() {
+                    if crate::kit::danger(
+                        ui,
+                        true,
+                        crate::kit::Glyph::Cross,
+                        "Quit anyway",
+                        "Quit now and stop the running jobs",
+                    )
+                    .clicked()
+                    {
                         choice = Some("discard");
                     }
                 }
@@ -898,13 +948,29 @@ fn confirm_archive_close(
                     .color(tokens.text_muted),
             );
             ui.horizontal(|ui| {
-                if ui.button("Save and Close").clicked() {
+                if crate::kit::primary(
+                    ui,
+                    true,
+                    crate::kit::Glyph::Save,
+                    "Save and Close",
+                    "Write the changes into the archive, then close it",
+                )
+                .clicked()
+                {
                     choice = Some("save");
                 }
-                if ui.button("Discard and Close").clicked() {
+                if crate::kit::danger(
+                    ui,
+                    true,
+                    crate::kit::Glyph::Trash,
+                    "Discard and Close",
+                    "Throw away the unsaved archive changes and close it",
+                )
+                .clicked()
+                {
                     choice = Some("discard");
                 }
-                if ui.button("Cancel").clicked() {
+                if crate::kit::cancel(ui, "Cancel", "Keep the archive open (Esc)").clicked() {
                     choice = Some("cancel");
                 }
             });
@@ -930,10 +996,25 @@ fn confirm_archive_discard(ctx: &Context, tokens: &Tokens, name: &str) -> (bool,
                     .color(tokens.text_muted),
             );
             ui.horizontal(|ui| {
-                if ui.button("Discard").clicked() {
+                if crate::kit::danger(
+                    ui,
+                    true,
+                    crate::kit::Glyph::Restore,
+                    "Discard",
+                    "Throw away the unsaved changes and reload the archive from disk",
+                )
+                .clicked()
+                {
                     go = true;
                 }
-                if ui.button("Keep").clicked() {
+                if crate::kit::button(
+                    ui,
+                    crate::kit::Glyph::Check,
+                    "Keep",
+                    "Keep the unsaved changes",
+                )
+                .clicked()
+                {
                     cancel = true;
                 }
             });
@@ -990,10 +1071,15 @@ fn confirm_delete(
                 } else {
                     "Delete"
                 };
-                if ui.button(label).clicked() {
+                let tip = if archive.is_some() {
+                    "Remove the items from the archive when it is saved"
+                } else {
+                    "Delete the items for good, without using the trash"
+                };
+                if crate::kit::danger(ui, true, crate::kit::Glyph::Trash, label, tip).clicked() {
                     go = true;
                 }
-                if ui.button("Cancel").clicked() {
+                if crate::kit::cancel(ui, "Cancel", "Keep the items and close (Esc)").clicked() {
                     cancel = true;
                 }
             });
@@ -1026,29 +1112,39 @@ fn confirm_run(
             ui.label(RichText::new(format!("\"{name}\" is a program.")).color(tokens.text));
             ui.label(RichText::new("Only run programs you trust.").color(tokens.warning));
             ui.horizontal(|ui| {
-                if ui
-                    .button("Run")
-                    .on_hover_text("Start the program")
-                    .clicked()
+                if crate::kit::danger(
+                    ui,
+                    true,
+                    crate::kit::Glyph::Play,
+                    "Run",
+                    "Start the program",
+                )
+                .clicked()
                 {
                     choice = Some(RunChoice::Run);
                 }
-                if ui
-                    .button("Open")
-                    .on_hover_text("Open it with its default application")
-                    .clicked()
+                if crate::kit::button(
+                    ui,
+                    crate::kit::Glyph::External,
+                    "Open",
+                    "Open it with its default application",
+                )
+                .clicked()
                 {
                     choice = Some(RunChoice::Open);
                 }
                 if editable
-                    && ui
-                        .button("Edit")
-                        .on_hover_text("Edit it in the built-in editor")
-                        .clicked()
+                    && crate::kit::button(
+                        ui,
+                        crate::kit::Glyph::Pencil,
+                        "Edit",
+                        "Edit it in the built-in editor",
+                    )
+                    .clicked()
                 {
                     choice = Some(RunChoice::Edit);
                 }
-                if ui.button("Cancel").clicked() {
+                if crate::kit::cancel(ui, "Cancel", "Do not run anything (Esc)").clicked() {
                     cancel = true;
                 }
             });
@@ -1077,10 +1173,18 @@ fn kind_switch_dialog(ctx: &Context, s: &mut Session, tokens: &Tokens) {
                 .color(tokens.error),
             );
             ui.horizontal(|ui| {
-                if ui.button("End and switch").clicked() {
+                if crate::kit::danger(
+                    ui,
+                    true,
+                    crate::kit::Glyph::Check,
+                    "End and switch",
+                    "End the running command and switch the pane type",
+                )
+                .clicked()
+                {
                     go = true;
                 }
-                if ui.button("Cancel").clicked() {
+                if crate::kit::cancel(ui, "Cancel", "Keep the command running (Esc)").clicked() {
                     cancel = true;
                 }
             });
@@ -1117,7 +1221,7 @@ fn archive_password_dialog(ctx: &Context, s: &mut Session, tokens: &Tokens) {
         .show(ctx, |ui| {
             crate::dialog_style::apply(ui, tokens);
             crate::archive_password::prompt(ui, s, &ask.uri, &message, tokens);
-            if ui.button("Cancel").clicked() {
+            if crate::kit::cancel(ui, "Cancel", "Stop trying to open the archive (Esc)").clicked() {
                 cancel = true;
             }
         });
@@ -1148,10 +1252,18 @@ fn question_dialog(ctx: &Context, s: &mut Session, tokens: &Tokens) {
             ui.label(RichText::new(&job.label).color(tokens.text).strong());
             ui.label(RichText::new(question).color(tokens.text));
             ui.horizontal(|ui| {
-                if ui.button("Continue").clicked() {
+                if crate::kit::primary(
+                    ui,
+                    true,
+                    crate::kit::Glyph::Check,
+                    "Continue",
+                    "Answer yes and let the job continue",
+                )
+                .clicked()
+                {
                     answer = Some(true);
                 }
-                if ui.button("Cancel").clicked() {
+                if crate::kit::cancel(ui, "Cancel", "Answer no and stop the job (Esc)").clicked() {
                     answer = Some(false);
                 }
             });
@@ -1203,13 +1315,34 @@ fn conflict_dialog(ctx: &Context, s: &mut Session, tokens: &Tokens) {
             }
             ui.checkbox(&mut all, "Apply to all");
             ui.horizontal(|ui| {
-                for (text, value) in [
-                    ("Overwrite", "overwrite"),
-                    ("Keep both", "keep_both"),
-                    ("Skip", "skip"),
-                    ("Cancel", "cancel"),
+                use crate::kit::Glyph;
+                for (text, value, glyph, tip) in [
+                    (
+                        "Overwrite",
+                        "overwrite",
+                        Glyph::Restore,
+                        "Replace the existing file with the incoming one",
+                    ),
+                    (
+                        "Keep both",
+                        "keep_both",
+                        Glyph::Copy,
+                        "Keep both files; the incoming one gets a new name",
+                    ),
+                    (
+                        "Skip",
+                        "skip",
+                        Glyph::Forward,
+                        "Leave the existing file and skip the incoming one",
+                    ),
+                    (
+                        "Cancel",
+                        "cancel",
+                        Glyph::Cross,
+                        "Stop the whole operation (Esc)",
+                    ),
                 ] {
-                    if ui.button(text).clicked() {
+                    if crate::kit::button(ui, glyph, text, tip).clicked() {
                         choice = Some(value);
                     }
                 }

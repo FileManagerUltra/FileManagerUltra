@@ -93,15 +93,21 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
             ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
                 ui.horizontal(|ui| {
                     let some = draft.selected.is_some();
-                    if ui
-                        .add_enabled(some, egui::Button::new("Open"))
-                        .on_hover_text("Open the file with the selected application (Enter)")
-                        .clicked()
+                    if crate::kit::primary(
+                        ui,
+                        some,
+                        crate::kit::Glyph::External,
+                        "Open",
+                        "Open the file with the selected application (Enter)",
+                    )
+                    .clicked()
                         || (enter && some)
                     {
                         launch = draft.selected.clone();
                     }
-                    if ui.button("Cancel").on_hover_text("Close (Esc)").clicked() {
+                    if crate::kit::cancel(ui, "Cancel", "Close without opening the file (Esc)")
+                        .clicked()
+                    {
                         cancel = true;
                     }
                 });

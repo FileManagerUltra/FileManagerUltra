@@ -61,6 +61,9 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
     let mut command: Option<(&'static str, serde_json::Value)> = None;
     let mut start = false;
     let mut close_requested = false;
+    if crate::dialog_style::close_on_escape(ctx, &mut open) {
+        close_requested = true;
+    }
     crate::dialog_style::window(ctx, tokens, "Find Files", &mut open)
         .id(Id::NULL.with("fm-search"))
         .resizable(true)
@@ -160,33 +163,35 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let ready = !draft.name.trim().is_empty() || !draft.content.is_empty();
                     if status.running {
-                        if ui.button("Stop").on_hover_text("Stop searching").clicked() {
+                        if crate::kit::button(
+                            ui,
+                            crate::kit::Glyph::Cross,
+                            "Stop",
+                            "Stop searching",
+                        )
+                        .clicked()
+                        {
                             command = Some(("search.stop", serde_json::Value::Null));
                         }
-                    } else if {
-                        // The theme forces one text colour; the filled button needs its own.
-                        ui.visuals_mut().override_text_color = Some(tokens.bg);
-                        let clicked = ui
-                            .add_enabled(
-                                ready,
-                                egui::Button::new(RichText::new("Search").strong())
-                                    .fill(tokens.accent)
-                                    .min_size(egui::vec2(88.0, 0.0)),
-                            )
-                            .on_hover_text("Search (Enter)")
-                            .clicked();
-                        ui.visuals_mut().override_text_color = Some(tokens.text);
-                        clicked
-                    } || (submit && ready)
+                    } else if crate::kit::primary(
+                        ui,
+                        ready,
+                        crate::kit::Glyph::Search,
+                        "Search",
+                        "Start searching with these criteria (Enter)",
+                    )
+                    .clicked()
+                        || (submit && ready)
                     {
                         start = true;
                     }
-                    if ui
-                        .button("Minimize")
-                        .on_hover_text(
-                            "Hide this window; a running search continues in the Activity panel",
-                        )
-                        .clicked()
+                    if crate::kit::button(
+                        ui,
+                        crate::kit::Glyph::Minus,
+                        "Minimize",
+                        "Hide this window; a running search continues in the Activity panel",
+                    )
+                    .clicked()
                     {
                         command = Some(("search.minimize", serde_json::Value::Null));
                     }
@@ -194,7 +199,11 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
                     ui.add_enabled_ui(!recent.is_empty() && !status.running, |ui| {
                         ui.menu_button("Recent", |ui| {
                             for (index, saved) in recent.iter().enumerate() {
-                                if ui.button(saved.label()).clicked() {
+                                if ui
+                                    .button(saved.label())
+                                    .on_hover_text("Run this search again")
+                                    .clicked()
+                                {
                                     draft.root = saved.root.clone();
                                     draft.synced_root = Some(saved.root.clone());
                                     draft.name = saved.name.clone();
@@ -206,7 +215,11 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
                                 }
                             }
                             ui.separator();
-                            if ui.button("Clear recent searches").clicked() {
+                            if ui
+                                .button("Clear recent searches")
+                                .on_hover_text("Forget all saved recent searches")
+                                .clicked()
+                            {
                                 command = Some(("search.history.clear", serde_json::Value::Null));
                                 ui.close();
                             }
@@ -316,7 +329,11 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
                                         if matches!(n, 3 | 5) {
                                             ui.separator();
                                         }
-                                        if ui.button(label).clicked() {
+                                        if ui
+                                            .button(label)
+                                            .on_hover_text(format!("{label} for this result"))
+                                            .clicked()
+                                        {
                                             command = Some((id, params));
                                             ui.close();
                                         }

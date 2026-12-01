@@ -143,7 +143,11 @@ fn device_row(
             response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &name));
             clicked = response.clicked();
             response.context_menu(|ui| {
-                if ui.button("Open").clicked() {
+                if ui
+                    .button("Open")
+                    .on_hover_text("Browse this volume in the focused pane")
+                    .clicked()
+                {
                     clicked = true;
                     ui.close();
                 }
@@ -268,7 +272,6 @@ fn section(
         }
     }
     let painter = ui.painter();
-    let color = tokens.accent;
     chevron(
         painter,
         Pos2::new(
@@ -277,22 +280,32 @@ fn section(
         ),
         tokens.font_size * 0.35,
         expanded,
-        color,
+        tokens.accent,
     );
-    let galley = egui::WidgetText::from(egui::RichText::new(title).color(color).strong())
-        .into_galley(
-            ui,
-            Some(egui::TextWrapMode::Extend),
-            f32::INFINITY,
-            egui::TextStyle::Button,
+    // Quiet editorial small caps with a hairline running on to the edge.
+    // egui has no letter-spacing, so each letter is placed with extra room.
+    let font = egui::FontId::monospace(tokens.font_size * 0.92);
+    let tracking = tokens.font_size * 0.12;
+    let mut x = rect.left() + tokens.padding * 2.0 + tokens.font_size * 0.7;
+    for ch in title.to_uppercase().chars() {
+        let galley = painter.layout_no_wrap(ch.to_string(), font.clone(), tokens.text);
+        let width = galley.size().x;
+        let pos = egui::pos2(x, rect.center().y - galley.size().y * 0.5);
+        painter.galley(pos, galley, tokens.text);
+        x += width + tracking;
+    }
+    let rule_from = x + tokens.padding;
+    // The hairline runs right up to the plus button.
+    let rule_to = plus.map_or(rect.right() - tokens.padding, |r| {
+        r.center().x - tokens.font_size * 0.5 - tokens.padding * 0.5
+    });
+    if rule_to > rule_from {
+        painter.hline(
+            rule_from..=rule_to,
+            rect.center().y,
+            Stroke::new(1.0, tokens.border),
         );
-    let pos = egui::pos2(
-        rect.left() + tokens.padding * 2.0 + tokens.font_size * 0.7,
-        rect.center().y - galley.size().y * 0.5,
-    );
-    // The bundled monospace font has no bold face; a small overstrike adds weight.
-    painter.galley(pos, galley.clone(), color);
-    painter.galley(pos + vec2(0.6, 0.0), galley, color);
+    }
     if let (Some(r), Some(enabled)) = (plus, add) {
         let color = match (enabled, on_plus) {
             (false, _) => tokens.border,
@@ -406,7 +419,11 @@ fn row(
     } else {
         let bookmarked = s.is_bookmarked(&place.uri);
         response.context_menu(|ui| {
-            if ui.button("Open").clicked() {
+            if ui
+                .button("Open")
+                .on_hover_text("Browse this place in the focused pane")
+                .clicked()
+            {
                 s.dispatch_or_notice(
                     "place.open",
                     &json!({ "uri": place.uri.to_string(), "pane": pane }),
@@ -415,6 +432,8 @@ fn row(
             }
             if ui
                 .add_enabled(!bookmarked, egui::Button::new("Add to bookmarks"))
+                .on_hover_text("Pin this place to the Bookmarks list in the sidebar")
+                .on_disabled_hover_text("This place is already bookmarked")
                 .clicked()
             {
                 s.dispatch_or_notice(
@@ -423,7 +442,11 @@ fn row(
                 );
                 ui.close();
             }
-            if ui.button("Copy path").clicked() {
+            if ui
+                .button("Copy path")
+                .on_hover_text("Copy this place's full path to the clipboard")
+                .clicked()
+            {
                 s.dispatch_or_notice(
                     "file.copy_path",
                     &json!({ "sources": [place.uri.to_string()] }),
@@ -439,7 +462,11 @@ fn bookmark_menu(response: &egui::Response, s: &mut Session, place: &Place, inde
     let uri = place.uri.to_string();
     let count = s.prefs.bookmarks.len();
     response.context_menu(|ui| {
-        if ui.button("Rename…").clicked() {
+        if ui
+            .button("Rename…")
+            .on_hover_text("Give this bookmark a different display name")
+            .clicked()
+        {
             queue(
                 ui.ctx(),
                 Dialog::RenameBookmark {
@@ -451,6 +478,8 @@ fn bookmark_menu(response: &egui::Response, s: &mut Session, place: &Place, inde
         }
         if ui
             .add_enabled(index > 0, egui::Button::new("Move up"))
+            .on_hover_text("Move this bookmark one position up")
+            .on_disabled_hover_text("This bookmark is already first")
             .clicked()
         {
             s.dispatch_or_notice("bookmark.move", &json!({"uri": uri, "by": -1}));
@@ -458,17 +487,27 @@ fn bookmark_menu(response: &egui::Response, s: &mut Session, place: &Place, inde
         }
         if ui
             .add_enabled(index + 1 < count, egui::Button::new("Move down"))
+            .on_hover_text("Move this bookmark one position down")
+            .on_disabled_hover_text("This bookmark is already last")
             .clicked()
         {
             s.dispatch_or_notice("bookmark.move", &json!({"uri": uri, "by": 1}));
             ui.close();
         }
-        if ui.button("Copy path").clicked() {
+        if ui
+            .button("Copy path")
+            .on_hover_text("Copy this bookmark's full path to the clipboard")
+            .clicked()
+        {
             s.dispatch_or_notice("file.copy_path", &json!({ "sources": [uri] }));
             ui.close();
         }
         ui.separator();
-        if ui.button("Remove bookmark").clicked() {
+        if ui
+            .button("Remove bookmark")
+            .on_hover_text("Remove this bookmark; the folder itself is untouched")
+            .clicked()
+        {
             s.dispatch_or_notice("bookmark.remove", &json!({ "uri": uri }));
             ui.close();
         }

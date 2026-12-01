@@ -410,6 +410,7 @@ fn options_menu(ui: &mut Ui, s: &Session, actions: &mut Vec<(&'static str, Value
                 let selected = (s.media.speed - speed).abs() < 0.01;
                 if ui
                     .add(egui::Button::selectable(selected, format!("{speed}×")))
+                    .on_hover_text("Play at this speed")
                     .clicked()
                 {
                     actions.push(("media.speed", json!({"value": speed})));
@@ -861,7 +862,11 @@ fn playlist(
                     actions.push(("media.play", json!({"index": index})));
                 }
                 row.context_menu(|ui| {
-                    if ui.button("Play").clicked() {
+                    if ui
+                        .button("Play")
+                        .on_hover_text("Play this item now")
+                        .clicked()
+                    {
                         actions.push(("media.play", json!({"index": index})));
                         ui.close();
                     }
@@ -890,7 +895,11 @@ fn playlist(
                     } else {
                         "Remove".to_string()
                     };
-                    if ui.button(label).clicked() {
+                    if ui
+                        .button(label)
+                        .on_hover_text("Remove from the playlist (the files stay on disk)")
+                        .clicked()
+                    {
                         let rows: Vec<usize> = if many {
                             pick.picked.iter().copied().collect()
                         } else {
@@ -901,7 +910,11 @@ fn playlist(
                         ui.close();
                     }
                     ui.separator();
-                    if ui.button("New folder from this").clicked() {
+                    if ui
+                        .button("New folder from this")
+                        .on_hover_text("Start a new playlist folder containing this item")
+                        .clicked()
+                    {
                         actions.push(("media.group_create", json!({"index": index})));
                         ui.data_mut(|d| d.insert_temp(fresh_id, true));
                         ui.close();
@@ -909,7 +922,11 @@ fn playlist(
                     if !found.is_empty() {
                         ui.menu_button("Move to folder", |ui| {
                             for group in &found {
-                                if ui.button(&group.name).clicked() {
+                                if ui
+                                    .button(&group.name)
+                                    .on_hover_text("Move this item into this folder")
+                                    .clicked()
+                                {
                                     actions.push((
                                         "media.group_add",
                                         json!({"index": index, "group": group.id}),
@@ -921,6 +938,7 @@ fn playlist(
                     }
                     if ui
                         .add_enabled(grouped, egui::Button::new("Remove from folder"))
+                        .on_hover_text("Take this item out of its folder")
                         .clicked()
                     {
                         actions.push(("media.ungroup", json!({"index": index})));
@@ -929,6 +947,7 @@ fn playlist(
                     ui.separator();
                     if ui
                         .add_enabled(index > 0, egui::Button::new("Move up"))
+                        .on_hover_text("Move this item one place up in the playlist")
                         .clicked()
                     {
                         actions.push((
@@ -939,6 +958,7 @@ fn playlist(
                     }
                     if ui
                         .add_enabled(index + 1 < count, egui::Button::new("Move down"))
+                        .on_hover_text("Move this item one place down in the playlist")
                         .clicked()
                     {
                         actions.push(("media.move", json!({"from": index, "to": index + 1})));
@@ -1415,6 +1435,7 @@ fn group_header(
     row.context_menu(|ui| {
         if ui
             .add_enabled(can_continue, egui::Button::new("Resume play"))
+            .on_hover_text("Continue from the remembered position")
             .clicked()
         {
             actions.push(("media.continue", json!({"index": group.start})));
@@ -1422,6 +1443,7 @@ fn group_header(
         }
         if ui
             .add_enabled(group.len > 0, egui::Button::new("Play from start"))
+            .on_hover_text("Play the folder from its first item")
             .clicked()
         {
             actions.push((
@@ -1441,7 +1463,11 @@ fn group_header(
             actions.push(("media.reveal", json!({"group": group.id})));
             ui.close();
         }
-        if ui.button("Rename…").clicked() {
+        if ui
+            .button("Rename…")
+            .on_hover_text("Give this folder a new name")
+            .clicked()
+        {
             *renaming = Some((group.id, group.name.clone(), false));
             ui.close();
         }
@@ -1471,6 +1497,7 @@ fn group_header(
         }
         if ui
             .add_enabled(group.len > 0, egui::Button::new("Remove folder and items"))
+            .on_hover_text("Delete the folder and take all its items out of the playlist")
             .clicked()
         {
             actions.push(("media.group_delete", json!({"id": group.id, "items": true})));
@@ -1533,7 +1560,11 @@ fn track_menus(ui: &mut Ui, s: &Session, actions: &mut Vec<(&'static str, Value)
                     format!("{} (unsupported)", track.label)
                 };
                 let button = egui::Button::new(label).selected(index == tracks.selected_audio);
-                if ui.add_enabled(usable, button).clicked() {
+                if ui
+                    .add_enabled(usable, button)
+                    .on_hover_text("Play this audio track")
+                    .clicked()
+                {
                     actions.push(("media.track.audio", json!({"index": index})));
                     ui.close();
                 }
@@ -1555,6 +1586,7 @@ fn subtitle_menu(
     let current = subs.selected;
     if ui
         .add(egui::Button::new("Off").selected(current.is_none()))
+        .on_hover_text("Hide subtitles")
         .clicked()
     {
         actions.push(("media.track.subtitle", json!({"index": null})));
@@ -1564,6 +1596,7 @@ fn subtitle_menu(
         let selected = current == Some(SubtitleSource::External(index));
         if ui
             .add(egui::Button::new(&sub.label).selected(selected))
+            .on_hover_text("Show this subtitle file")
             .clicked()
         {
             actions.push(("media.track.subtitle", json!({"external": index})));
@@ -1579,6 +1612,7 @@ fn subtitle_menu(
         };
         if ui
             .add(egui::Button::new(label).selected(selected))
+            .on_hover_text("Show this embedded subtitle track")
             .clicked()
         {
             actions.push(("media.track.subtitle", json!({"index": index})));
@@ -1589,7 +1623,11 @@ fn subtitle_menu(
         ui.label("Loading subtitles…");
     }
     ui.separator();
-    if ui.button("Load subtitle file…").clicked() {
+    if ui
+        .button("Load subtitle file…")
+        .on_hover_text("Choose a subtitle file from disk for this video")
+        .clicked()
+    {
         crate::dialogs::queue(ui.ctx(), crate::dialogs::subtitle_dialog(s));
         ui.close();
     }
@@ -1610,7 +1648,11 @@ fn subtitle_menu(
             {
                 actions.push(("media.subtitle.delay", json!({"step": 1})));
             }
-            if ui.small_button("Reset").clicked() {
+            if ui
+                .small_button("Reset")
+                .on_hover_text("Remove the subtitle delay")
+                .clicked()
+            {
                 actions.push(("media.subtitle.delay", json!({"ms": 0})));
             }
         });
@@ -1880,21 +1922,43 @@ fn decoding_label(decoding: fm_preview::player::Decoding) -> String {
 /// The player menu: transport, tracks and subtitles, audio extras, view, location.
 fn player_menu(ui: &mut Ui, s: &Session, actions: &mut Vec<(&'static str, Value)>) {
     let media = &s.media;
-    let item = |ui: &mut Ui, label: &str, keys: &str, command: &'static str| {
+    let item = |ui: &mut Ui, label: &str, keys: &str, command: &'static str, tip: &str| {
         let button = egui::Button::new(label).shortcut_text(keys);
-        ui.add_enabled(s.command_enabled(command), button).clicked()
+        ui.add_enabled(s.command_enabled(command), button)
+            .on_hover_text(tip)
+            .clicked()
     };
     let toggle = if media.playing { "Pause" } else { "Play" };
-    if item(ui, toggle, "Space", "media.toggle") {
+    let toggle_tip = if media.playing {
+        "Pause playback"
+    } else {
+        "Start or resume playback"
+    };
+    if item(ui, toggle, "Space", "media.toggle", toggle_tip) {
         actions.push(("media.toggle", Value::Null));
         ui.close();
     }
-    for (label, keys, command) in [
-        ("Stop", "", "media.stop"),
-        ("Previous", "P", "media.prev"),
-        ("Next", "N", "media.next"),
+    for (label, keys, command, tip) in [
+        (
+            "Stop",
+            "",
+            "media.stop",
+            "Stop playback and return to the start",
+        ),
+        (
+            "Previous",
+            "P",
+            "media.prev",
+            "Play the previous item in the playlist",
+        ),
+        (
+            "Next",
+            "N",
+            "media.next",
+            "Play the next item in the playlist",
+        ),
     ] {
-        if item(ui, label, keys, command) {
+        if item(ui, label, keys, command, tip) {
             actions.push((command, Value::Null));
             ui.close();
         }
@@ -1902,7 +1966,11 @@ fn player_menu(ui: &mut Ui, s: &Session, actions: &mut Vec<(&'static str, Value)
     if media.video.is_some() {
         ui.separator();
         track_menus(ui, s, actions);
-        if ui.button("Subtitle appearance…").clicked() {
+        if ui
+            .button("Subtitle appearance…")
+            .on_hover_text("Open the preferences for subtitle font, size and colours")
+            .clicked()
+        {
             ui.data_mut(|d| d.insert_temp(open_media_prefs_id(), true));
             ui.close();
         }
@@ -1918,6 +1986,7 @@ fn player_menu(ui: &mut Ui, s: &Session, actions: &mut Vec<(&'static str, Value)
                 let selected = (media.speed - speed).abs() < 0.01;
                 if ui
                     .add(egui::Button::selectable(selected, format!("{speed}×")))
+                    .on_hover_text("Play at this speed")
                     .clicked()
                 {
                     actions.push(("media.speed", json!({"value": speed})));
@@ -1928,7 +1997,13 @@ fn player_menu(ui: &mut Ui, s: &Session, actions: &mut Vec<(&'static str, Value)
     }
     if media.video.is_some() {
         ui.separator();
-        if item(ui, "Fullscreen", "F", "media.fullscreen") {
+        if item(
+            ui,
+            "Fullscreen",
+            "F",
+            "media.fullscreen",
+            "Show the video full screen",
+        ) {
             actions.push(("media.fullscreen", Value::Null));
             ui.close();
         }
@@ -1940,6 +2015,7 @@ fn player_menu(ui: &mut Ui, s: &Session, actions: &mut Vec<(&'static str, Value)
     ui.separator();
     if ui
         .add_enabled(current.is_some(), egui::Button::new("Show in folder"))
+        .on_hover_text("Open the playing file's folder in a Files pane")
         .clicked()
         && let Some(uri) = current
     {
