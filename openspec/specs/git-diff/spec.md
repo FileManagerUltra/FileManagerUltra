@@ -16,6 +16,12 @@ When exactly two files are selected, the pane offers a **Diff** toggle that comp
 open an in-app file picker; the chosen pair stays pinned until the selection moves. Files may be
 local or on SFTP/SMB; each side is size-capped and loaded on its backend's job lane.
 
+Each column has a header exactly as wide as the column below it, naming its side (the file name,
+or `file @ revision` and "Working copy"): red over the old left side, green over the new right
+side. A two-file comparison offers **Swap** (`preview.diff.swap`) to exchange the sides, so the
+newer file can sit on the right where additions are green; it is an error for a revision diff.
+Padding where the other side has no line is neutral, not red.
+
 #### Scenario: Modified file opens in Diff
 - **WHEN** the previewed file is Modified, Added, Renamed or Conflicted and its preview is text
 - **THEN** the pane shows the Diff view by default with changed lines highlighted
@@ -93,3 +99,17 @@ thread never diffs, and results are dropped when the pane goes away or the file 
 - **WHEN** the file does not exist at the chosen revision
 - **THEN** that side is shown empty, not as an error
 
+
+### Requirement: Compare state follows the pane and can be exported
+The compare toggle and its sides SHALL persist while the pane's workspace is not showing. A text diff
+SHALL be exportable as a unified `.patch` file (`preview.diff.save_patch`), written through the file's
+filesystem on a job lane; an existing file is only replaced when asked.
+
+#### Scenario: Workspace round trip
+- **WHEN** the user switches to another workspace and back
+- **THEN** the compare view is still on
+
+#### Scenario: Save as patch
+- **WHEN** the user chooses Save as patch in the compare bar and confirms a name
+- **THEN** a unified diff (3 lines of context) is written next to the compared file and a confirmation shows
+- **AND** binary or identical comparisons and existing files are refused with a message

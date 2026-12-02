@@ -475,6 +475,44 @@ fn finished_jobs_can_be_dismissed_but_running_ones_stay() {
 }
 
 #[test]
+fn retry_copies_only_the_items_that_failed() {
+    let mem = MemFs::new();
+    mem.put_str("/src/a.txt", b"aaa").expect("a");
+    mem.put_str("/src/b.txt", b"bbb").expect("b");
+    mem.mkdirs_str("/dst").expect("dst");
+    let fs = FaultFs::new(mem);
+    fs.faults().vanished.push(uri("/src/b.txt"));
+    let mut s = session_on(Arc::new(fs.clone()));
+    dispatch(
+        &mut s,
+        "file.copy",
+        json!({"sources": ["/src/a.txt", "/src/b.txt"], "dest": "/dst"}),
+    )
+    .expect("copy");
+    let id = only_job(&s.fileops);
+    finish(&mut s, id);
+    assert!(s.fileops.get(id).expect("job").can_retry());
+    assert!(dispatch(&mut s, "job.retry", json!({"job": 9999})).is_err());
+    assert!(dispatch(&mut s, "job.retry", json!({})).is_err());
+
+    fs.faults().vanished.clear();
+    dispatch(&mut s, "job.retry", json!({"job": id})).expect("retry");
+    assert!(s.fileops.get(id).is_none(), "old entry replaced");
+    let again = only_job(&s.fileops);
+    assert_eq!(finish(&mut s, again), OpState::Finished);
+    let summary = s
+        .fileops
+        .get(again)
+        .expect("job")
+        .summary
+        .clone()
+        .expect("summary");
+    assert_eq!((summary.skipped, summary.failed_count), (0, 0));
+    assert_eq!(fs.inner().get_str("/dst/b.txt").expect("b"), b"bbb");
+    assert!(!s.fileops.get(again).expect("job").can_retry());
+}
+
+#[test]
 fn fresh_session_has_no_jobs_or_undo() {
     let s = Session::new().expect("session");
     assert!(s.fileops.jobs().is_empty());

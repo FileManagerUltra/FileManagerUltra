@@ -5739,6 +5739,74 @@ fn table_header_sorts_and_record_shows_the_row() {
     h.get_by_label_contains("Row ");
 }
 
+/// Dragging over cells selects a block, the row numbers select whole rows, Ctrl+A selects
+/// everything and Ctrl+C copies the block as tab-separated text.
+#[test]
+fn table_drag_selects_a_block_and_copies_it() {
+    use egui_kittest::kittest::Queryable;
+    let _gpu = lock_gpu();
+    let mut results = SnapshotResults::new();
+    for (tokens, theme) in [(Tokens::dark(), "dark"), (Tokens::light(), "light")] {
+        let Some(renderer) = renderer_or_skip() else {
+            return;
+        };
+        let (session, pane) = preview_fixture("rates.csv", TABLE_CSV, false);
+        let mut h = Harness::builder()
+            .renderer(renderer)
+            .with_accessibility_check(false)
+            .with_size(egui::vec2(760.0, 360.0))
+            .build_ui_state(
+                move |ui, session: &mut Session| {
+                    theme::apply_to(ui.ctx(), &tokens);
+                    ui.ctx().set_theme(if tokens.dark {
+                        egui::Theme::Dark
+                    } else {
+                        egui::Theme::Light
+                    });
+                    fm_ui::preview::show(ui, session, pane, &tokens);
+                },
+                session,
+            );
+        settle_table(&mut h, pane);
+        let sel = |h: &Harness<'_, Session>| {
+            h.state()
+                .preview_slot(pane)
+                .and_then(|s| s.table())
+                .and_then(|t| t.sel)
+        };
+        let code = h.get_by_label("Sort by Code").rect();
+        let country = h.get_by_label("Sort by Country").rect();
+        let from = egui::pos2(code.center().x, code.max.y + 12.0);
+        let to = egui::pos2(country.center().x, code.max.y + 12.0 + 46.0);
+        h.drag_at(from);
+        h.run();
+        h.hover_at(to);
+        h.run();
+        h.drop_at(to);
+        settle_table(&mut h, pane);
+        let block = sel(&h).expect("a block is selected");
+        assert!(block.r1 > block.r0 && block.c1 > block.c0, "{block:?}");
+        settle_table(&mut h, pane);
+        results.add(h.try_snapshot(format!("preview_table_block_{theme}")));
+
+        h.state_mut().layout.focus_pane(pane).expect("focus");
+        h.run_steps(3);
+        h.input_mut().events.push(egui::Event::Copy);
+        settle_table(&mut h, pane);
+        let copied = h.state_mut().clipboard_out.take().expect("copied text");
+        assert_eq!(copied.lines().count() as u64, block.r1 - block.r0 + 1);
+        assert!(copied.lines().all(|l| l.contains('\t')), "{copied:?}");
+
+        h.state_mut()
+            .dispatch(
+                "preview.table.select",
+                &serde_json::json!({ "whole": "all" }),
+            )
+            .expect("all");
+        assert!(sel(&h).is_some_and(|s| s.whole_rows() && s.whole_columns()));
+    }
+}
+
 /// Finding 13: a filter that leaves few rows from far down the file keeps the row-number
 /// column wide enough for those numbers ("1,195"), so they are not cut on the left.
 #[test]

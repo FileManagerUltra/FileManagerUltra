@@ -221,3 +221,96 @@ fn commands_need_a_table() {
             .is_err()
     );
 }
+
+fn copied(s: &mut Session, params: serde_json::Value) -> String {
+    s.clipboard_out = None;
+    s.dispatch("preview.table.copy", &params).expect("copy");
+    s.clipboard_out.take().expect("clipboard text")
+}
+
+#[test]
+fn drag_extend_and_whole_selections_copy_as_every_format() {
+    let (mut s, pane) = session(RATES);
+    s.dispatch("preview.table.select", &json!({"row": 1, "column": 0}))
+        .expect("select");
+    s.dispatch(
+        "preview.table.select",
+        &json!({"row": 3, "column": 1, "extend": true}),
+    )
+    .expect("extend");
+    let sel = view(&s, pane).sel.expect("selection");
+    assert_eq!((sel.r0, sel.r1, sel.c0, sel.c1), (1, 3, 0, 1));
+    let what = json!({"what": "selection"});
+    assert_eq!(copied(&mut s, what), "NL-low\tNL\nBE\tBE\nDE\tDE");
+    assert_eq!(
+        copied(&mut s, json!({"what": "selection", "format": "csv"})),
+        "Code,Country\nNL-low,NL\nBE,BE\nDE,DE"
+    );
+    let md = copied(&mut s, json!({"what": "selection", "format": "markdown"}));
+    assert!(md.starts_with("| Code | Country |\n| --- | --- |\n| NL-low | NL |"));
+    let html = copied(
+        &mut s,
+        json!({"what": "selection", "format": "html", "headers": false}),
+    );
+    assert!(html.contains("<td>NL-low</td>") && !html.contains("<th>"));
+
+    s.dispatch(
+        "preview.table.select",
+        &json!({"column": 2, "whole": "column"}),
+    )
+    .expect("column");
+    assert_eq!(
+        copied(&mut s, json!({"what": "selection", "headers": true})),
+        "Rate\n21\n9\n21\n19"
+    );
+    s.dispatch("preview.table.select", &json!({"row": 2, "whole": "row"}))
+        .expect("row");
+    assert_eq!(copied(&mut s, json!({"what": "selection"})), "BE\tBE\t21");
+    s.dispatch("preview.table.select", &json!({"whole": "all"}))
+        .expect("all");
+    let all = copied(&mut s, json!({"what": "selection", "format": "csv"}));
+    assert_eq!(all.lines().count(), 5);
+    s.dispatch("preview.table.column.hide", &json!({"column": 1}))
+        .expect("hide");
+    assert!(
+        copied(&mut s, json!({"what": "selection", "format": "csv"})).starts_with("Code,Rate\n")
+    );
+}
+
+#[test]
+fn a_single_cell_selection_copies_the_raw_value() {
+    let (mut s, _) = session(b"a,b\n\"x\ty\",2\n");
+    s.dispatch("preview.table.select", &json!({"row": 0, "column": 0}))
+        .expect("select");
+    assert_eq!(copied(&mut s, json!({"what": "selection"})), "x\ty");
+    assert_eq!(
+        copied(&mut s, json!({"what": "selection", "format": "csv"})),
+        "a\nx\ty"
+    );
+}
+
+#[test]
+fn bad_selection_and_copy_parameters_are_refused() {
+    let (mut s, pane) = session(RATES);
+    for (id, p) in [
+        ("preview.table.select", json!({"whole": "diagonal"})),
+        ("preview.table.select", json!({"whole": "row", "row": 99})),
+        (
+            "preview.table.select",
+            json!({"whole": "column", "column": 9}),
+        ),
+        (
+            "preview.table.select",
+            json!({"row": 0, "column": 0, "extend": "yes"}),
+        ),
+        ("preview.table.copy", json!({"what": "selection"})),
+        (
+            "preview.table.copy",
+            json!({"what": "cell", "format": "xml"}),
+        ),
+        ("preview.table.copy", json!({"what": "cell", "headers": 1})),
+    ] {
+        assert!(s.dispatch(id, &p).is_err(), "{id} {p}");
+    }
+    assert!(view(&s, pane).sel.is_none());
+}

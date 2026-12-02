@@ -152,6 +152,8 @@ fn hostile_params_are_rejected() {
         ("preview.diff.rev", json!({"rev": ""})),
         ("preview.diff.rev", json!({"rev": 5})),
         ("preview.diff.next", json!({"pane": 9999})),
+        ("preview.diff.swap", json!({})),
+        ("preview.diff.swap", json!({"pane": 9999})),
     ] {
         assert!(s.dispatch(id, &p).is_err(), "{id} {p}");
     }
@@ -281,6 +283,34 @@ fn two_selected_files_can_be_compared_without_git() {
 }
 
 #[test]
+fn swapping_a_pair_exchanges_its_sides_and_survives_a_reload() {
+    let tmp = plain_pair();
+    let mut s = Session::new().unwrap();
+    let pane = open_in_preview(&mut s, &tmp.path().join("a.txt"));
+    let a = fm_vfs::VfsUri::parse(&tmp.path().join("a.txt").to_string_lossy()).unwrap();
+    let b = fm_vfs::VfsUri::parse(&tmp.path().join("b.txt").to_string_lossy()).unwrap();
+    s.dispatch("file.compare_with", &json!({"uri": a.to_string()}))
+        .unwrap();
+    s.dispatch(
+        "preview.diff.compare",
+        &json!({"a": a.to_string(), "b": b.to_string()}),
+    )
+    .unwrap();
+    pump(&mut s, "diff shown", |s| {
+        s.pane_diff(pane).is_some_and(|d| d.active)
+    });
+    let before = s.pane_diff(pane).unwrap().state.clone();
+    let changes = diff_text_changes(&mut s, pane);
+    s.dispatch("preview.diff.swap", &json!({})).unwrap();
+    let after = s.pane_diff(pane).unwrap().state.clone();
+    assert_eq!((&after.left, &after.right), (&before.right, &before.left));
+    assert_eq!(diff_text_changes(&mut s, pane), changes);
+    s.dispatch("preview.diff.reload", &json!({})).unwrap();
+    pump(&mut s, "reloaded", |s| s.pane_diff(pane).is_some());
+    assert_eq!(s.pane_diff(pane).unwrap().state.left, before.right);
+}
+
+#[test]
 fn find_works_inside_the_diff() {
     let tmp = plain_pair();
     let mut s = Session::new().unwrap();
@@ -371,4 +401,94 @@ fn compare_with_rejects_bad_input() {
     ] {
         assert!(s.dispatch(id, &p).is_err(), "{id} {p}");
     }
+}
+
+#[test]
+fn the_compare_toggle_survives_a_workspace_round_trip() {
+    let tmp = plain_pair();
+    let mut s = Session::new().unwrap();
+    let pane = open_in_preview(&mut s, &tmp.path().join("a.txt"));
+    let files = s.layout.focused();
+    let row = {
+        let (entries, ix) = s.pane_view(files).unwrap();
+        ix.order
+            .iter()
+            .position(|i| entries[*i as usize].name == "b.txt")
+            .unwrap()
+    };
+    s.layout
+        .state_mut(files)
+        .unwrap()
+        .listing
+        .toggle("b.txt", row);
+    pump(&mut s, "pair target", |s| {
+        s.pane_diff(pane).is_some_and(|d| d.is_pair())
+    });
+    s.dispatch("preview.diff.toggle", &json!({"show": true}))
+        .unwrap();
+    assert!(s.pane_diff(pane).unwrap().active);
+    s.dispatch("workspace.new", &json!({})).unwrap();
+    for _ in 0..5 {
+        s.poll();
+    }
+    s.dispatch("workspace.switch", &json!({"n": 1})).unwrap();
+    pump(&mut s, "compare back on", |s| {
+        s.pane_diff(pane).is_some_and(|d| d.active)
+    });
+}
+
+#[test]
+fn save_patch_writes_a_unified_diff_and_refuses_to_overwrite() {
+    let tmp = plain_pair();
+    let mut s = Session::new().unwrap();
+    let pane = open_in_preview(&mut s, &tmp.path().join("a.txt"));
+    let a = fm_vfs::VfsUri::parse(&tmp.path().join("a.txt").to_string_lossy()).unwrap();
+    let b = fm_vfs::VfsUri::parse(&tmp.path().join("b.txt").to_string_lossy()).unwrap();
+    let out = tmp.path().join("out.patch");
+    let uri = fm_vfs::VfsUri::parse(&out.to_string_lossy())
+        .unwrap()
+        .to_string();
+
+    assert!(
+        s.dispatch("preview.diff.save_patch", &json!({"uri": uri}))
+            .is_err(),
+        "no diff is showing yet"
+    );
+    s.dispatch(
+        "preview.diff.compare",
+        &json!({"a": a.to_string(), "b": b.to_string()}),
+    )
+    .unwrap();
+    assert_eq!(diff_text_changes(&mut s, pane), 1);
+    for bad in [
+        json!({}),
+        json!({"uri": 3}),
+        json!({"uri": uri, "overwrite": "yes"}),
+    ] {
+        assert!(
+            s.dispatch("preview.diff.save_patch", &bad).is_err(),
+            "{bad}"
+        );
+    }
+    s.dispatch("preview.diff.save_patch", &json!({"uri": uri}))
+        .unwrap();
+    pump(&mut s, "patch written", |_| out.exists());
+    pump(&mut s, "confirmation", |s| s.info.is_some());
+    let text = std::fs::read_to_string(&out).unwrap();
+    assert!(text.contains("@@"), "{text}");
+    assert!(text.contains("-2\n+X\n"), "{text}");
+
+    std::fs::write(&out, "keep").unwrap();
+    s.dispatch("preview.diff.save_patch", &json!({"uri": uri}))
+        .unwrap();
+    pump(&mut s, "refusal", |s| s.notice.is_some());
+    assert_eq!(std::fs::read_to_string(&out).unwrap(), "keep");
+    s.dispatch(
+        "preview.diff.save_patch",
+        &json!({"uri": uri, "overwrite": true}),
+    )
+    .unwrap();
+    pump(&mut s, "overwritten", |_| {
+        std::fs::read_to_string(&out).is_ok_and(|t| t.contains("@@"))
+    });
 }

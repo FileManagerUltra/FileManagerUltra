@@ -1,5 +1,5 @@
 //! Job commands: cancel, resolve a parked conflict, answer a parked question, dismiss a
-//! finished job.
+//! finished job, retry a failed one.
 
 use fm_ops::{Choice, Decision};
 use fm_vfs::FmError;
@@ -113,6 +113,22 @@ pub fn dismiss() -> CommandSpec {
     }
 }
 
+/// `job.retry` — run a failed copy, move or delete again for the items that failed.
+pub fn retry() -> CommandSpec {
+    CommandSpec {
+        id: "job.retry",
+        label: "Retry Job",
+        menu: &["Activity", "Retry"],
+        shortcut: None,
+        params: "job: integer",
+        enabled: |s| s.fileops.jobs().iter().any(|j| j.can_retry()),
+        run: |s, params| {
+            let id = job_id(params)?;
+            s.retry_op(id).map(|_| ())
+        },
+    }
+}
+
 pub fn specs() -> Vec<CommandSpec> {
-    vec![cancel(), resolve_conflict(), answer(), dismiss()]
+    vec![cancel(), resolve_conflict(), answer(), dismiss(), retry()]
 }

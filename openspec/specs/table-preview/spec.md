@@ -131,6 +131,25 @@ hidden from the header menu and shown again with Show all columns.
 - **WHEN** the user runs Go to row with 120 000 on a file with 500 000 rows
 - **THEN** row 120 000 is selected and visible
 
+### Requirement: Selecting and copying blocks of cells
+The table SHALL support selecting a block of cells by dragging, Shift+click or
+Shift+arrow keys, whole rows by clicking or dragging the row numbers, whole columns by
+Ctrl+click on a header (or Select column in its menu) and everything by Ctrl+A or the
+corner cell; dragging past an edge SHALL scroll. Ctrl+C SHALL copy the selection as
+tab-separated text. The right-click menu SHALL copy the selection as CSV (values quoted
+where needed), a Markdown table (pipes escaped, numbers right-aligned), an HTML table
+(every value escaped), a Jira/Confluence wiki-markup table (`||head||`, `|cell|`, special characters escaped) or TSV, from a "Copy selection as" flyout, with or without the column names. Hidden columns SHALL
+stay out of the copy. Copies SHALL read their rows without blocking the UI, SHALL be
+capped (rows, cells and bytes) and SHALL report an error when the cap is exceeded.
+
+#### Scenario: Copy a block as Markdown
+- **WHEN** the user drags over three rows of two columns and chooses Copy selection as Markdown table
+- **THEN** the clipboard holds a pipe table with the two column names and the three rows
+
+#### Scenario: Hostile values
+- **WHEN** a cell contains `<script>` or a pipe or a line break
+- **THEN** the HTML copy escapes it, the Markdown copy escapes the pipe and turns the break into `<br>`
+
 ### Requirement: Table commands
 The table actions SHALL be commands: `preview.table.sort`, `preview.table.filter`,
 `preview.table.condition.add`, `preview.table.condition.remove`,

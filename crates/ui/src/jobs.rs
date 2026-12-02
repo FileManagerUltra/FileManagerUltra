@@ -253,6 +253,7 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
         status: String,
         failures: Vec<(String, String)>,
         left_out: Vec<(String, String)>,
+        retry: bool,
     }
     let rows: Vec<Row> = s
         .fileops
@@ -294,6 +295,7 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
                 status,
                 failures,
                 left_out,
+                retry: j.can_retry(),
             }
         })
         .collect();
@@ -328,6 +330,7 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
     let mut search_action: Option<&'static str> = None;
     let mut cancel = Vec::new();
     let mut dismiss = Vec::new();
+    let mut retry = Vec::new();
     struct Line {
         id: u64,
         text: String,
@@ -612,6 +615,16 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
                                 Some(tokens.text_muted),
                             );
                         }
+                        if row.retry {
+                            card::buttons(ui, |ui| {
+                                if card::primary(ui, tokens, "Retry", true)
+                                    .on_hover_text("Run the items that failed again")
+                                    .clicked()
+                                {
+                                    retry.push(row.id);
+                                }
+                            });
+                        }
                     }
                 });
                 if closed {
@@ -665,6 +678,9 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
     }
     for id in cancel {
         s.dispatch_or_notice("job.cancel", &json!({"job": id}));
+    }
+    for id in retry {
+        s.dispatch_or_notice("job.retry", &json!({"job": id}));
     }
     for id in dismiss {
         s.dispatch_or_notice("job.dismiss", &json!({"job": id}));

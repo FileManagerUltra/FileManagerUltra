@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- A failed copy, move or delete in the Activity panel now has a Retry button that runs only the items that failed again.
+- Comparing two files can swap the sides, so the newer file sits on the right with its additions in green.
+- The compare view can save the diff as a .patch file (Save icon in the compare bar), placed next to the compared file.
+- CSV tables: select blocks of cells by dragging, Shift+click or Shift+arrows, whole rows by clicking the row numbers, whole columns with Ctrl+click on a header, or everything with Ctrl+A. Copy the selection with Ctrl+C, or from the right-click menu from a "Copy selection as" flyout as CSV, a Markdown table, an HTML table, a Jira or Confluence table, or tab-separated text, with or without column names.
+
+### Changed
+
+- The CSV/table view bars are tidier: compact delimiter and header pickers, icon buttons with tooltips for Record, Regex and Add condition, and grouped sections with separators.
+- The compare view names each file above its own column (red for the left, green for the right), and the empty space beside added or removed lines is no longer red. The compare bar now uses clear icon buttons with tooltips, and the file headers are separate cards marked OLD and NEW, with a swap button between them.
+
+### Fixed
+
+- Compare stays switched on when you switch to another workspace and back.
+- Text in the compare view can be selected like in a text file (drag, double-click a word, triple-click a line, Shift+click, Ctrl+A; the line numbers select whole lines) and copied with Ctrl+C or the right-click menu.
+- The log filter row no longer shows above the compare view.
+
 ## [0.4.2] - 2026-12-01
 
 ### Changed
@@ -26,6 +44,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Copying text from the terminal no longer inserts line breaks where a long line was only wrapped by the window width.
 - The editor could crash when keys were typed in quick succession (for example a quote and Enter together) while syntax colouring was still catching up.
 - An archive with unsaved changes is now also marked in the folder tree (orange name, a dot and a tooltip with the number of changes), not only in the file list.
 

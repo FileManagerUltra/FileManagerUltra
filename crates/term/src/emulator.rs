@@ -108,6 +108,10 @@ impl Snapshot {
                     None => {}
                 }
             }
+            if row != end.0 && self.row_wraps(row) {
+                out.push_str(&line);
+                continue;
+            }
             out.push_str(line.trim_end());
             if row != end.0 {
                 out.push('\n');
@@ -262,6 +266,7 @@ impl Emulator {
         let (rows, cols) = self.size();
         let last = history + usize::from(rows) - 1;
         let mut out = String::new();
+        let mut prev_wrapped = false;
         for row in start.0..=end.0.min(last) {
             let screen_row = if row < history {
                 self.parser.screen_mut().set_scrollback(history - row);
@@ -288,10 +293,17 @@ impl Emulator {
                     }
                 }
             }
-            if row > start.0 {
+            // A soft-wrapped row continues on the next one: no newline, keep its blanks.
+            let wrapped = row < end.0 && self.parser.screen().row_wrapped(screen_row);
+            if row > start.0 && !prev_wrapped {
                 out.push('\n');
             }
-            out.push_str(line.trim_end());
+            if wrapped {
+                out.push_str(&line);
+            } else {
+                out.push_str(line.trim_end());
+            }
+            prev_wrapped = wrapped;
         }
         self.parser.screen_mut().set_scrollback(offset);
         out
@@ -403,6 +415,17 @@ mod tests {
             .to_string()
     }
 
+    /// Visual rows (soft wraps kept as separate lines).
+    fn rows_text(e: &Emulator) -> String {
+        let s = e.snapshot();
+        (0..s.rows)
+            .map(|r| s.text_between((r, 0), (r, s.cols - 1)))
+            .collect::<Vec<_>>()
+            .join("\n")
+            .trim_end()
+            .to_string()
+    }
+
     #[test]
     fn plain_text_and_colours_land_in_the_grid() {
         let mut e = Emulator::new(5, 20);
@@ -443,15 +466,21 @@ mod tests {
         let mut e = Emulator::new(8, 12);
         e.feed(b"abcdefghijklmnopqrst\r\nhard break\r\nnext");
         e.resize(8, 6);
-        assert_eq!(text(&e), "abcdef\nghijkl\nmnopqr\nst\nhard b\nreak\nnext");
+        assert_eq!(
+            rows_text(&e),
+            "abcdef\nghijkl\nmnopqr\nst\nhard b\nreak\nnext"
+        );
         e.resize(8, 20);
-        assert_eq!(text(&e), "abcdefghijklmnopqrst\nhard break\nnext");
+        assert_eq!(rows_text(&e), "abcdefghijklmnopqrst\nhard break\nnext");
         e.feed(b"!");
-        assert!(text(&e).ends_with("next!"), "cursor follows reflowed text");
+        assert!(
+            rows_text(&e).ends_with("next!"),
+            "cursor follows reflowed text"
+        );
         for width in [7, 30, 2, 12, 20] {
             e.resize(12, width);
         }
-        assert_eq!(text(&e), "abcdefghijklmnopqrst\nhard break\nnext!");
+        assert_eq!(rows_text(&e), "abcdefghijklmnopqrst\nhard break\nnext!");
     }
 
     #[test]
@@ -694,6 +723,16 @@ mod tests {
             "a漢b",
             "order does not matter"
         );
+    }
+
+    #[test]
+    fn selection_text_joins_soft_wrapped_rows() {
+        let mut e = Emulator::new(5, 10);
+        e.feed(b"0123456789abcde\r\nnext\r\n");
+        let want = "0123456789abcde\nnext";
+        assert_eq!(e.text_between((0, 0), (1, 9)), "0123456789abcde");
+        assert_eq!(e.text_between((0, 0), (2, 9)), want);
+        assert_eq!(e.snapshot().text_between((0, 0), (2, 9)), want);
     }
 
     proptest::proptest! {

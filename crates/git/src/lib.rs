@@ -5,6 +5,7 @@
 //! size) because repositories are untrusted input.
 
 pub mod diff;
+pub mod patch;
 pub mod refs;
 
 use std::collections::HashMap;

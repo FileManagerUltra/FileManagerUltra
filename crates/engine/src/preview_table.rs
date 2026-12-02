@@ -188,13 +188,55 @@ pub enum ViewStatus {
     Failed(String),
 }
 
+/// A block of selected cells: view rows and column indices, both inclusive. `u64::MAX`
+/// / `usize::MAX` mean "to the end" (whole rows or columns, whatever the size becomes).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Sel {
+    pub r0: u64,
+    pub r1: u64,
+    pub c0: usize,
+    pub c1: usize,
+}
+
+impl Sel {
+    pub fn between(a: (u64, usize), b: (u64, usize)) -> Self {
+        Sel {
+            r0: a.0.min(b.0),
+            r1: a.0.max(b.0),
+            c0: a.1.min(b.1),
+            c1: a.1.max(b.1),
+        }
+    }
+
+    pub fn contains(&self, row: u64, col: usize) -> bool {
+        (self.r0..=self.r1).contains(&row) && (self.c0..=self.c1).contains(&col)
+    }
+
+    pub fn is_single(&self) -> bool {
+        self.r0 == self.r1 && self.c0 == self.c1
+    }
+
+    pub fn whole_rows(&self) -> bool {
+        self.c1 == usize::MAX
+    }
+
+    pub fn whole_columns(&self) -> bool {
+        self.r1 == u64::MAX
+    }
+}
+
 /// A table preview with the user's view of it.
 pub struct TableView {
     pub doc: Arc<TableDoc>,
     pub sort: Vec<SortKey>,
     pub filter: Filter,
-    /// Selected cell: view row and column.
+    /// The cursor: view row and column of the active cell.
     pub selected: Option<(u64, usize)>,
+    /// Where a range selection started (the cursor is its other corner).
+    pub anchor: Option<(u64, usize)>,
+    /// The selected block of cells (always contains the cursor).
+    pub sel: Option<Sel>,
+    pub(crate) pending_copy: Option<crate::table_copy::PendingCopy>,
     pub hidden: BTreeSet<usize>,
     /// The Record panel is shown.
     pub record: bool,
@@ -263,6 +305,9 @@ impl TableView {
             sort: Vec::new(),
             filter: Filter::default(),
             selected: None,
+            anchor: None,
+            sel: None,
+            pending_copy: None,
             hidden: BTreeSet::new(),
             record: false,
             scroll_to: None,
@@ -460,6 +505,9 @@ impl TableView {
     pub(crate) fn refresh_view(&mut self) {
         self.rev += 1;
         self.selected = None;
+        self.anchor = None;
+        self.sel = None;
+        self.pending_copy = None;
         if !self.wants_view() {
             *lock(&self.shared.state) = JobState::default();
             *lock(&self.shared.job) = None;
@@ -479,6 +527,13 @@ impl TableView {
             spec,
         });
         self.shared.job_cv.notify_all();
+    }
+
+    /// Make `(row, column)` the only selected cell.
+    pub(crate) fn select_cell(&mut self, row: u64, column: usize) {
+        self.selected = Some((row, column));
+        self.anchor = Some((row, column));
+        self.sel = Some(Sel::between((row, column), (row, column)));
     }
 
     /// Ask the UI to scroll `row` into view.

@@ -159,6 +159,14 @@ pub enum Flag {
 }
 
 impl Workspaces {
+    /// Panes of the tabs that are not showing right now.
+    pub(crate) fn parked_panes(&self) -> impl Iterator<Item = PaneId> + '_ {
+        self.tabs
+            .iter()
+            .filter_map(|t| t.layout.as_ref())
+            .flat_map(|l| l.states.keys().copied())
+    }
+
     /// One ephemeral tab holding the session's first layout.
     pub(crate) fn new(first: &Layout) -> Self {
         let baseline = serde_json::to_value(Snapshot {

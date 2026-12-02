@@ -478,6 +478,7 @@ impl Session {
         changed |= self.pump_image_clip();
         changed |= self.pump_git();
         changed |= self.pump_diffs();
+        changed |= self.pump_table_copies();
         self.sync_servers();
         self.normalize_sftp_panes();
         self.remote_tick();

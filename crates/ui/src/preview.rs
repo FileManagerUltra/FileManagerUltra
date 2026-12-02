@@ -840,6 +840,7 @@ fn toolbar(ui: &mut Ui, s: &Session, pane: PaneId, tokens: &Tokens, actions: &mu
         table::filter_bar(ui, pane, tokens, v, actions);
     }
     if let Body::Log(v) = &slot.body
+        && !diff_active
         && ui
             .data(|d| d.get_temp::<LogUi>(Id::NULL.with(("pv-logui", pane))))
             .is_some_and(|st| st.filters_open)

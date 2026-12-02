@@ -13,6 +13,8 @@ use fm_git::{MAX_BLOB, Mark, Rev};
 use fm_layout::{DiffMode, DiffSide, DiffState, PaneId, PaneKind};
 use fm_vfs::{EntryKind, FmError, Scheme, Vfs, VfsUri};
 
+mod patch;
+
 use crate::file_cmds::object;
 use crate::jobs::JobLane;
 use crate::preview_cmds::Body;
@@ -107,6 +109,7 @@ pub struct DiffHub {
     pub(crate) finds: HashMap<PaneId, crate::diff_find_cmds::DiffFind>,
     done: Arc<Mutex<Done>>,
     refs_done: Arc<Mutex<RefsDone>>,
+    patch_done: Arc<Mutex<patch::PatchDone>>,
 }
 
 impl std::fmt::Debug for DiffHub {
@@ -304,6 +307,20 @@ impl Session {
                 changed = true;
             }
         }
+        let saved: patch::PatchDone = std::mem::take(
+            &mut *self
+                .diffs
+                .patch_done
+                .lock()
+                .unwrap_or_else(|p| p.into_inner()),
+        );
+        for result in saved {
+            match result {
+                Ok(name) => self.info = Some((format!("Saved {name}"), std::time::Instant::now())),
+                Err(e) => self.notice = Some(e),
+            }
+            changed = true;
+        }
         let listed: RefsDone = std::mem::take(
             &mut *self
                 .diffs
@@ -339,9 +356,12 @@ impl Session {
             .map(|(id, _)| *id)
             .collect();
         let mut changed = false;
-        self.diffs.panes.retain(|id, _| previews.contains(id));
-        self.diffs.sticky.retain(|id, _| previews.contains(id));
-        self.diffs.pins.retain(|id, _| previews.contains(id));
+        // Panes parked in other workspaces keep their compare state for when the tab returns.
+        let parked: std::collections::HashSet<PaneId> = self.workspaces.parked_panes().collect();
+        let keep = |id: &PaneId| previews.contains(id) || parked.contains(id);
+        self.diffs.panes.retain(|id, _| keep(id));
+        self.diffs.sticky.retain(|id, _| keep(id));
+        self.diffs.pins.retain(|id, _| keep(id));
         for pane in previews {
             if let Some(d) = self.diffs.panes.get(&pane)
                 && let DiffSide::Rev { repo, rev, .. } = &d.state.left
@@ -736,6 +756,37 @@ fn mode() -> CommandSpec {
     }
 }
 
+/// `preview.diff.swap {pane?}`: exchange the two files of a comparison, so the newer one can sit
+/// on the right where additions show in green.
+fn swap() -> CommandSpec {
+    CommandSpec {
+        id: "preview.diff.swap",
+        label: "Swap Diff Sides",
+        menu: &["View", "Preview Diff", "Swap Sides"],
+        shortcut: None,
+        params: "{pane?: number} (two-file comparison only)",
+        enabled: |s| {
+            s.preview_pane(&Params::Null).is_ok_and(|pane| {
+                s.diffs
+                    .panes
+                    .get(&pane)
+                    .is_some_and(|d| d.active && d.is_pair())
+            })
+        },
+        run: |s, p: &Params| {
+            let (_, d) = s.pane_diff_mut(p)?;
+            if !d.is_pair() {
+                return Err(FmError::InvalidParams(
+                    "only a comparison of two files has sides to swap".into(),
+                ));
+            }
+            std::mem::swap(&mut d.state.left, &mut d.state.right);
+            d.state.current = 0;
+            Ok(())
+        },
+    }
+}
+
 fn eol() -> CommandSpec {
     CommandSpec {
         id: "preview.diff.eol",
@@ -806,6 +857,8 @@ pub fn specs() -> Vec<CommandSpec> {
         next(),
         prev(),
         mode(),
+        swap(),
+        patch::spec(),
         eol(),
         reload(),
         rev(),

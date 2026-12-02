@@ -1,7 +1,7 @@
 //! Diff pane body: aligned side-by-side columns (or a unified list) over the engine's model.
 //! The UI only draws; actions dispatch `diff.*` commands.
 
-use egui::text::LayoutJob;
+use egui::text::{CCursor, LayoutJob};
 use egui::{Color32, FontId, ScrollArea, TextFormat, Ui, vec2};
 use fm_engine::Session;
 use fm_engine::diff_cmds::{DiffStatus, Outcome, Row, Tag};
@@ -15,29 +15,6 @@ use crate::theme::Tokens;
 const MIN_SPLIT: f32 = 480.0;
 const NUM_W: f32 = 44.0;
 
-fn base_name(side: &fm_layout::DiffSide) -> String {
-    let label = side.label();
-    label
-        .rsplit(['/', '\\'])
-        .find(|part| !part.is_empty())
-        .unwrap_or(&label)
-        .to_string()
-}
-
-/// "left vs right" for two compared files; full paths when the names alone are ambiguous.
-fn pair_title(diff: &fm_engine::diff_cmds::PaneDiff) -> String {
-    let (left, right) = (base_name(&diff.state.left), base_name(&diff.state.right));
-    if left == right {
-        format!(
-            "{}  vs  {}",
-            diff.state.left.label(),
-            diff.state.right.label()
-        )
-    } else {
-        format!("{left}  vs  {right}")
-    }
-}
-
 /// Draw the diff of a Preview pane. The pane toolbar (Preview/Diff toggle) is the
 /// preview's; this draws the revision line, the status and the rows.
 pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) {
@@ -49,30 +26,21 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) {
     let status = s.diff_view(pane).map(|v| v.status.clone());
     fm_engine::diff_find_cmds::prepare(s, pane);
 
+    let can_patch = diff.patch_dir().is_some();
     let anchor = ui
         .horizontal(|ui| {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 // Options sit inline when the bar is wide enough, else in a hamburger menu.
-                let inline = inline_width(ui);
+                let inline = inline_width(ui, diff.is_pair(), can_patch);
                 if ui.available_width() >= inline + MIN_LEAD {
-                    inline_controls(ui, s, pane, &diff);
+                    inline_controls(ui, s, pane, &diff, can_patch);
                 } else {
-                    controls(ui, s, pane, &diff);
+                    controls(ui, s, pane, &diff, can_patch);
                 }
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                     if diff.is_pair() {
-                        return ui
-                            .add(
-                                egui::Label::new(
-                                    egui::RichText::new(pair_title(&diff)).color(tokens.git_added),
-                                )
-                                .truncate(),
-                            )
-                            .on_hover_text(format!(
-                                "{}\nvs\n{}",
-                                diff.state.left.label(),
-                                diff.state.right.label()
-                            ));
+                        // The file names sit above their columns, not in this bar.
+                        return ui.label("");
                     }
                     let tail = 150.0;
                     let text = egui::WidgetText::from(diff.rev())
@@ -104,12 +72,6 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) {
                     if button.clicked() {
                         s.dispatch_or_notice("preview.diff.picker", &json!({"pane": pane}));
                     }
-                    ui.add(
-                        egui::Label::new(
-                            egui::RichText::new("vs Working copy").color(tokens.git_added),
-                        )
-                        .truncate(),
-                    );
                     button
                 })
                 .inner
@@ -121,6 +83,7 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) {
         picker(ui, s, pane, &diff, anchor.rect, tokens);
     }
     find_bar(ui, s, pane);
+    patch_bar(ui, s, pane, &diff);
     ui.separator();
 
     match status {
@@ -170,6 +133,9 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) {
                         .count();
                     start..start + len
                 });
+                if column_headers(ui, &diff, unified, tokens) {
+                    s.dispatch_or_notice("preview.diff.swap", &json!({"pane": pane}));
+                }
                 let find = s.diffs_find(pane).filter(|f| f.open && !f.hits.is_empty());
                 rows(
                     ui,
@@ -183,6 +149,143 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) {
             }
         },
     }
+}
+
+/// A side as a bold file name plus a muted line saying where it comes from.
+fn side_parts(side: &fm_layout::DiffSide) -> (String, String) {
+    use fm_layout::DiffSide;
+    let split = |path: &str| match path.trim_end_matches(['/', '\\']).rsplit_once(['/', '\\']) {
+        Some((dir, name)) => (name.to_string(), dir.to_string()),
+        None => (path.to_string(), String::new()),
+    };
+    match side {
+        DiffSide::File(p) | DiffSide::Uri(p) => split(p),
+        DiffSide::Rev { rel, rev, .. } => (split(rel).0, format!("at {rev}")),
+        DiffSide::Index { rel, .. } => (split(rel).0, "staged".to_string()),
+    }
+}
+
+/// What each side of the comparison is called above its column: (name, detail, full text).
+fn side_titles(diff: &fm_engine::diff_cmds::PaneDiff) -> [(String, String, String); 2] {
+    let (left, right) = (&diff.state.left, &diff.state.right);
+    let part = |side: &fm_layout::DiffSide| {
+        let (name, detail) = side_parts(side);
+        (name, detail, side.label())
+    };
+    let mut titles = [part(left), part(right)];
+    if !diff.is_pair() {
+        titles[1].1 = "Working copy".to_string();
+    }
+    titles
+}
+
+/// One header per column, exactly as wide as the column below it: red for the old (left)
+/// side, green for the new (right) one, so it is clear where additions will show. Each shows
+/// the file name in bold, where it lives underneath, and an OLD / NEW badge.
+fn column_headers(
+    ui: &mut Ui,
+    diff: &fm_engine::diff_cmds::PaneDiff,
+    unified: bool,
+    tokens: &Tokens,
+) -> bool {
+    let width = (ui.available_width() - ui.spacing().scroll.allocated_width()).max(0.0);
+    let height = ui.spacing().interact_size.y * 1.9;
+    // Air above and below keeps the cards visibly apart from the diff rows.
+    let (outer, _) = ui.allocate_exact_size(vec2(width, height + 16.0), egui::Sense::hover());
+    let rect = egui::Rect::from_min_size(outer.min + vec2(0.0, 6.0), vec2(width, height));
+    let half = ((width - 4.0) / 2.0).max(0.0);
+    let columns = [
+        (rect.min, tokens.hover_bg),
+        (rect.min + vec2(half + 4.0, 0.0), tokens.hover_bg),
+    ];
+    for ((((name, detail, full), (min, fill)), sign), role) in side_titles(diff)
+        .into_iter()
+        .zip(columns)
+        .zip(['-', '+'])
+        .zip(["OLD", "NEW"])
+    {
+        let column = egui::Rect::from_min_size(min, vec2(half, height));
+        let painter = ui.painter();
+        painter.rect_filled(column, 0.0, fill);
+        let accent = if sign == '-' {
+            tokens.error
+        } else {
+            tokens.success
+        };
+        painter.rect_filled(
+            egui::Rect::from_min_size(column.min, vec2(3.0, height)),
+            0.0,
+            accent,
+        );
+        // The badge keeps its width; the text gets the rest.
+        let badge = painter.layout_no_wrap(
+            role.to_string(),
+            FontId::proportional(tokens.font_size * 0.8),
+            accent,
+        );
+        let pill = egui::Rect::from_center_size(
+            column.right_center() - vec2(badge.size().x / 2.0 + 24.0, 0.0),
+            badge.size() + vec2(12.0, 6.0),
+        );
+        painter.rect_stroke(
+            pill,
+            pill.height() / 2.0,
+            egui::Stroke::new(1.0, accent),
+            egui::StrokeKind::Inside,
+        );
+        painter.galley(pill.center() - badge.size() / 2.0, badge, accent);
+        let room = (pill.left() - column.left() - NUM_W - 8.0).max(0.0);
+        let line = |text: String, size: f32, color: Color32, bold: bool| {
+            let text = if unified && bold {
+                format!("{sign} {text}")
+            } else {
+                text
+            };
+            let family = if bold {
+                egui::FontFamily::Name("bold".into())
+            } else {
+                egui::FontFamily::Proportional
+            };
+            let family = if ui.fonts(|f| f.families().contains(&family)) {
+                family
+            } else {
+                egui::FontFamily::Proportional
+            };
+            let mut job = LayoutJob::simple_singleline(text, FontId::new(size, family), color);
+            job.wrap.max_width = room;
+            job.wrap.max_rows = 1;
+            job.wrap.break_anywhere = true;
+            ui.fonts_mut(|f| f.layout_job(job))
+        };
+        let top = line(name, tokens.font_size * 1.1, tokens.text, true);
+        let sub = line(detail, tokens.font_size * 0.85, tokens.text_muted, false);
+        let gap = 1.0;
+        let y = column.center().y - (top.size().y + sub.size().y + gap) / 2.0;
+        let x = column.left() + NUM_W;
+        let sub_y = y + top.size().y + gap;
+        ui.painter().galley(egui::pos2(x, y), top, tokens.text);
+        ui.painter()
+            .galley(egui::pos2(x, sub_y), sub, tokens.text_muted);
+        ui.interact(
+            column,
+            ui.make_persistent_id(("diff-title", min.x as i32)),
+            egui::Sense::hover(),
+        )
+        .on_hover_text(full);
+    }
+    // The swap button straddles the seam between the two cards.
+    if !diff.is_pair() {
+        return false;
+    }
+    let size = ui.spacing().interact_size.y.max(26.0);
+    let at = egui::Rect::from_center_size(
+        egui::pos2(rect.min.x + half + 2.0, rect.center().y),
+        vec2(size, size),
+    );
+    ui.scope_builder(egui::UiBuilder::new().max_rect(at), |ui| {
+        kit::icon_only(ui, true, Glyph::Swap, SWAP_TIP).clicked()
+    })
+    .inner
 }
 
 /// Find row under the diff bar (Ctrl+F). All changes go through the `preview.find.*` commands.
@@ -289,104 +392,97 @@ fn find_bar(ui: &mut Ui, s: &mut Session, pane: PaneId) {
 }
 
 /// Room the revision button and "vs Working copy" need before the options go inline.
-const MIN_LEAD: f32 = 320.0;
-const LABELS: [&str; 3] = ["Reload", "Ignore EOL", "Unified"];
+const MIN_LEAD: f32 = 200.0;
+const SWAP_TIP: &str = "Swap the two files: the left side is the old one, the right side the new one (additions are green)";
+const PATCH_TIP: &str = "Save this diff as a .patch file (unified diff)";
 
-/// Width of the inline options: two arrow buttons plus the labelled buttons.
-fn inline_width(ui: &Ui) -> f32 {
-    let pad = ui.spacing().button_padding.x * 2.0;
-    let gap = ui.spacing().item_spacing.x;
-    let text: f32 = LABELS
-        .iter()
-        .map(|t| {
-            egui::WidgetText::from(*t)
-                .into_galley(
-                    ui,
-                    Some(egui::TextWrapMode::Extend),
-                    f32::INFINITY,
-                    egui::TextStyle::Button,
-                )
-                .size()
-                .x
-                + pad
-        })
-        .sum();
-    text + 2.0 * 22.0 + 6.0 * gap + 8.0
+/// Width of the inline icon buttons: one square per button plus the gaps.
+fn inline_width(ui: &Ui, pair: bool, can_patch: bool) -> f32 {
+    let count = 5 + usize::from(pair) + usize::from(can_patch);
+    let size = ui.spacing().interact_size.y.max(26.0);
+    count as f32 * (size + ui.spacing().item_spacing.x) + 8.0
 }
 
-/// The options as buttons, laid out right to left (Reload ends up rightmost).
+fn nav_tip(s: &Session, id: &str, tip: &str) -> String {
+    match s.registry.get(id).and_then(|spec| spec.shortcut) {
+        Some(key) => format!("{tip} ({key})"),
+        None => tip.to_string(),
+    }
+}
+
+/// Ask for the patch name: the diff bar shows a name row next to the file.
+fn ask_patch_name(ui: &Ui, pane: PaneId, diff: &fm_engine::diff_cmds::PaneDiff) {
+    let id = egui::Id::NULL.with(("diff-patch-name", pane));
+    ui.data_mut(|d| d.insert_temp(id, diff.patch_name()));
+}
+
+/// The options as icon buttons, laid out right to left (Reload ends up rightmost).
 fn inline_controls(
     ui: &mut Ui,
     s: &mut Session,
     pane: PaneId,
     diff: &fm_engine::diff_cmds::PaneDiff,
+    can_patch: bool,
 ) {
-    if kit::button(
+    if kit::icon_only(
         ui,
+        true,
         Glyph::Refresh,
-        "Reload",
-        "Recompute the diff from the files on disk",
+        "Reload - recompute the diff from the files on disk",
     )
     .clicked()
     {
         s.dispatch_or_notice("preview.diff.reload", &json!({"pane": pane}));
     }
-    if ui
-        .add(egui::Button::selectable(
-            diff.state.ignore_eol,
-            "Ignore EOL",
-        ))
-        .on_hover_text("Treat CRLF and LF line endings as equal")
-        .clicked()
+    if can_patch && kit::icon_only(ui, true, Glyph::Save, PATCH_TIP).clicked() {
+        ask_patch_name(ui, pane, diff);
+    }
+    ui.add_space(6.0);
+    if kit::icon_toggle(
+        ui,
+        diff.state.ignore_eol,
+        Glyph::LineEnd,
+        "Ignore line endings - treat CRLF and LF as equal",
+    )
+    .clicked()
     {
         s.dispatch_or_notice("preview.diff.eol", &json!({"pane": pane}));
     }
-    if ui
-        .add(egui::Button::selectable(
-            diff.state.mode == DiffMode::Unified,
-            "Unified",
-        ))
-        .on_hover_text("One column instead of side by side")
-        .clicked()
-    {
+    let unified = diff.state.mode == DiffMode::Unified;
+    let (glyph, tip) = if unified {
+        (Glyph::Rows, "Unified - one column (click for side by side)")
+    } else {
+        (Glyph::Columns, "Side by side (click for one column)")
+    };
+    if kit::icon_toggle(ui, unified, glyph, tip).clicked() {
         s.dispatch_or_notice("preview.diff.mode", &json!({"pane": pane}));
     }
-    ui.add_space(8.0);
-    for (up, id, tip) in [
-        (false, "preview.diff.next", "Next change"),
-        (true, "preview.diff.prev", "Previous change"),
+    if diff.is_pair() && kit::icon_only(ui, true, Glyph::Swap, SWAP_TIP).clicked() {
+        s.dispatch_or_notice("preview.diff.swap", &json!({"pane": pane}));
+    }
+    ui.add_space(6.0);
+    for (glyph, id, tip) in [
+        (Glyph::Down, "preview.diff.next", "Next change"),
+        (Glyph::Up, "preview.diff.prev", "Previous change"),
     ] {
-        let (rect, resp) = ui.allocate_exact_size(vec2(22.0, 20.0), egui::Sense::click());
-        let visuals = ui.style().interact(&resp);
-        ui.painter()
-            .rect_filled(rect, visuals.corner_radius, visuals.weak_bg_fill);
-        let c = rect.center();
-        let (w, h) = (4.5, 3.0);
-        let pts = if up {
-            vec![c + vec2(-w, h), c + vec2(w, h), c + vec2(0.0, -h)]
-        } else {
-            vec![c + vec2(-w, -h), c + vec2(w, -h), c + vec2(0.0, h)]
-        };
-        ui.painter().add(egui::Shape::convex_polygon(
-            pts,
-            visuals.fg_stroke.color,
-            egui::Stroke::NONE,
-        ));
-        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tip));
-        let hover = match s.registry.get(id).and_then(|spec| spec.shortcut) {
-            Some(key) => format!("{tip} ({key})"),
-            None => tip.to_string(),
-        };
-        if resp.on_hover_text(hover).clicked() {
+        let hover = nav_tip(s, id, tip);
+        if kit::icon_only(ui, true, glyph, &hover).clicked() {
             s.dispatch_or_notice(id, &json!({"pane": pane}));
         }
     }
 }
 
 /// Diff options in a hamburger menu so the bar never forces the pane wider: change
-/// navigation, layout, line endings and reload.
-fn controls(ui: &mut Ui, s: &mut Session, pane: PaneId, diff: &fm_engine::diff_cmds::PaneDiff) {
+/// navigation, layout, line endings, patch export and reload.
+fn controls(
+    ui: &mut Ui,
+    s: &mut Session,
+    pane: PaneId,
+    diff: &fm_engine::diff_cmds::PaneDiff,
+    can_patch: bool,
+) {
     let button = egui::Button::new("").min_size(vec2(28.0, 0.0));
+    let mut ask = false;
     let (response, _) = egui::containers::menu::MenuButton::from_button(button).ui(ui, |ui| {
         let mut run = |ui: &mut Ui, label: String, id: &str| {
             let mut button = egui::Button::new(label);
@@ -399,6 +495,7 @@ fn controls(ui: &mut Ui, s: &mut Session, pane: PaneId, diff: &fm_engine::diff_c
                 "preview.diff.mode" => "Switch between one-column and side-by-side layout",
                 "preview.diff.eol" => "Treat CRLF and LF line endings as equal",
                 "preview.diff.reload" => "Recompute the diff from the files on disk",
+                "preview.diff.swap" => SWAP_TIP,
                 _ => "Change how the diff is shown",
             };
             if ui.add(button).on_hover_text(tip).clicked() {
@@ -426,9 +523,24 @@ fn controls(ui: &mut Ui, s: &mut Session, pane: PaneId, diff: &fm_engine::diff_c
             ),
             "preview.diff.eol",
         );
+        if diff.is_pair() {
+            run(ui, "Swap sides".into(), "preview.diff.swap");
+        }
         ui.separator();
+        if can_patch
+            && ui
+                .button("Save as patch…")
+                .on_hover_text(PATCH_TIP)
+                .clicked()
+        {
+            ask = true;
+            ui.close();
+        }
         run(ui, "Reload".into(), "preview.diff.reload");
     });
+    if ask {
+        ask_patch_name(ui, pane, diff);
+    }
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Diff options"));
     // The bundled fonts have no hamburger glyph: draw it.
     let stroke = ui.style().interact(&response).fg_stroke;
@@ -437,6 +549,39 @@ fn controls(ui: &mut Ui, s: &mut Session, pane: PaneId, diff: &fm_engine::diff_c
         ui.painter().hline(c.x - 7.0..=c.x + 7.0, c.y + dy, stroke);
     }
     response.on_hover_text("Diff options");
+}
+
+/// Name row for "Save as patch": the patch lands in the folder of the compared file.
+fn patch_bar(ui: &mut Ui, s: &mut Session, pane: PaneId, diff: &fm_engine::diff_cmds::PaneDiff) {
+    let id = egui::Id::NULL.with(("diff-patch-name", pane));
+    let Some(mut name) = ui.data(|d| d.get_temp::<String>(id)) else {
+        return;
+    };
+    let dir = diff.patch_dir();
+    let mut close = false;
+    ui.horizontal(|ui| {
+        ui.label("Save patch as");
+        let edit = ui.add(egui::TextEdit::singleline(&mut name).desired_width(220.0));
+        let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        let go = kit::primary(ui, true, Glyph::Save, "Save", "Write the patch file").clicked();
+        if (go || enter)
+            && let Some(target) = dir.as_ref().and_then(|d| d.join(name.trim()).ok())
+        {
+            s.dispatch_or_notice(
+                "preview.diff.save_patch",
+                &json!({"uri": target.to_string(), "pane": pane}),
+            );
+            close = true;
+        }
+        if kit::cancel(ui, "Cancel", "Close this bar without saving a patch").clicked() {
+            close = true;
+        }
+    });
+    if close {
+        ui.data_mut(|d| d.remove_temp::<String>(id));
+    } else {
+        ui.data_mut(|d| d.insert_temp(id, name));
+    }
 }
 
 /// Branch and tag picker under the revision button: a search box, then Recent, Local, Remote and
@@ -831,6 +976,18 @@ fn rows(
             width + (measured - text_width).max(0.0),
             total as f32 * row_h,
         ));
+        let grid = Grid {
+            origin,
+            viewport,
+            row_h,
+            half,
+            total,
+            unified,
+            first,
+            end,
+            font: font.clone(),
+        };
+        select_text(ui, pane, &document, &grid, tokens);
     });
     ui.ctx().data_mut(|d| d.insert_temp(extent_id, extent));
     #[cfg(test)]
@@ -874,6 +1031,410 @@ fn match_marker(ui: &Ui, rect: egui::Rect, tokens: &Tokens) {
         egui::Stroke::new(2.0, tokens.accent),
         egui::StrokeKind::Inside,
     );
+}
+
+/// Where the rows sit on screen, for turning the pointer into a line and back.
+struct Grid {
+    origin: egui::Pos2,
+    viewport: egui::Rect,
+    row_h: f32,
+    half: f32,
+    total: usize,
+    unified: bool,
+    first: usize,
+    end: usize,
+    font: FontId,
+}
+
+/// A position in the text: a shown line (the row in a split view, the list line in the unified
+/// one) and a character index in it.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct Caret {
+    line: usize,
+    col: usize,
+}
+
+/// A text selection that works like in a text file. In a split view it stays on one side
+/// (`side`, true = right); the unified list is one continuous text.
+#[derive(Clone)]
+struct Sel {
+    document: std::sync::Arc<Outcome>,
+    unified: bool,
+    side: Option<bool>,
+    anchor: Caret,
+    head: Caret,
+    /// Selected from the line numbers: whole lines, kept whole while dragging.
+    whole: bool,
+}
+
+impl Sel {
+    fn ordered(&self) -> (Caret, Caret) {
+        if self.anchor <= self.head {
+            (self.anchor, self.head)
+        } else {
+            (self.head, self.anchor)
+        }
+    }
+}
+
+/// Calls `f(line, text, right)` for every shown line from `lo` to `hi` (inclusive) that exists.
+fn each_line<'a>(
+    rows: &'a [Row],
+    (unified, side): (bool, Option<bool>),
+    (lo, hi): (usize, usize),
+    mut f: impl FnMut(usize, &'a str, bool),
+) {
+    if !unified {
+        let right = side.unwrap_or(false);
+        for (index, row) in rows.iter().enumerate().take(hi.saturating_add(1)).skip(lo) {
+            let line = if right { &row.right } else { &row.left };
+            if let Some(line) = line {
+                f(index, &line.text, right);
+            }
+        }
+        return;
+    }
+    let mut at = 0;
+    for row in rows {
+        let n = unified_len(row);
+        if at > hi {
+            break;
+        }
+        if at + n > lo {
+            let left = row.left.as_ref().map(|l| l.text.as_str());
+            let right = row.right.as_ref().map(|l| l.text.as_str());
+            let parts: [(Option<&'a str>, bool); 2] = match row.tag {
+                Tag::Equal | Tag::Delete => [(left, false), (None, false)],
+                Tag::Insert => [(right, true), (None, false)],
+                Tag::Replace => [(left, false), (right, true)],
+            };
+            for (line, (part, right)) in (at..).zip(parts.into_iter().take(n)) {
+                if let Some(part) = part
+                    && (lo..=hi).contains(&line)
+                {
+                    f(line, part, right);
+                }
+            }
+        }
+        at += n;
+    }
+}
+
+/// The selected text; lines are separated by a newline.
+fn selected_text(rows: &[Row], sel: &Sel) -> String {
+    let (lo, hi) = sel.ordered();
+    if lo == hi {
+        return String::new();
+    }
+    let mut out: Vec<String> = Vec::new();
+    each_line(
+        rows,
+        (sel.unified, sel.side),
+        (lo.line, hi.line),
+        |line, text, _| {
+            let from = if line == lo.line { lo.col } else { 0 };
+            let to = if line == hi.line { hi.col } else { usize::MAX };
+            out.push(
+                text.chars()
+                    .skip(from)
+                    .take(to.saturating_sub(from))
+                    .collect(),
+            );
+        },
+    );
+    out.join("\n")
+}
+
+/// Word under `col`: a run of letters and digits, of blanks, or of punctuation.
+fn word_at(text: &str, col: usize) -> Option<(usize, usize)> {
+    let chars: Vec<char> = text.chars().collect();
+    let class = |c: char| match c {
+        c if c.is_alphanumeric() || c == '_' => 0,
+        c if c.is_whitespace() => 1,
+        _ => 2,
+    };
+    let at = col.min(chars.len().checked_sub(1)?);
+    let kind = class(*chars.get(at)?);
+    let mut from = at;
+    while from > 0 && chars.get(from - 1).is_some_and(|c| class(*c) == kind) {
+        from -= 1;
+    }
+    let mut to = at + 1;
+    while chars.get(to).is_some_and(|c| class(*c) == kind) {
+        to += 1;
+    }
+    Some((from, to))
+}
+
+/// Select text by dragging like in a text file: a click puts the caret, a drag selects, a
+/// double click takes a word, a triple click a line, Shift+click extends, the line numbers
+/// select whole lines and Ctrl+A everything on the side under the pointer. Ctrl+C or the context
+/// menu copies.
+fn select_text(
+    ui: &mut Ui,
+    pane: PaneId,
+    document: &std::sync::Arc<Outcome>,
+    g: &Grid,
+    tokens: &Tokens,
+) {
+    let Outcome::Text(model) = document.as_ref() else {
+        return;
+    };
+    let rows = &model.rows;
+    if rows.is_empty() || g.total == 0 {
+        return;
+    }
+    let id = ui.make_persistent_id(egui::IdSalt::new(("diff-sel", pane)));
+    let mut sel: Option<Sel> = ui
+        .ctx()
+        .data(|d| d.get_temp::<Sel>(id))
+        .filter(|s| std::sync::Arc::ptr_eq(&s.document, document) && s.unified == g.unified);
+    let visible = egui::Rect::from_min_size(g.origin + g.viewport.min.to_vec2(), g.viewport.size());
+    let resp = ui
+        .interact(visible, id.with("hit"), egui::Sense::click_and_drag())
+        .on_hover_cursor(egui::CursorIcon::Text);
+    let gutter = if g.unified { NUM_W + 16.0 } else { NUM_W };
+    let side_width = if g.unified {
+        g.viewport.width()
+    } else {
+        g.half
+    };
+    let side_left = |right: bool| {
+        g.origin.x
+            + g.viewport.left()
+            + if !g.unified && right {
+                g.half + 4.0
+            } else {
+                0.0
+            }
+    };
+    // Where the text of a side starts on screen: it scrolls, the gutter does not.
+    let text_left = |right: bool| side_left(right) + gutter - g.viewport.left();
+    let plain = |ui: &Ui, text: &str| {
+        ui.painter()
+            .layout_no_wrap(text.to_owned(), g.font.clone(), tokens.text)
+    };
+    let line_text = |line: usize, side: Option<bool>| {
+        let mut found = None;
+        each_line(rows, (g.unified, side), (line, line), |_, text, right| {
+            found = Some((text, right));
+        });
+        found
+    };
+    // The line, character, whether the pointer is over the line numbers, and the side.
+    let locate = |ui: &Ui, pos: egui::Pos2, side: Option<bool>| {
+        let line = ((pos.y - g.origin.y) / g.row_h).floor().max(0.0) as usize;
+        let line = line.min(g.total.saturating_sub(1));
+        let chosen = side.unwrap_or(pos.x - side_left(false) >= g.half + 2.0);
+        let query = (!g.unified).then_some(chosen);
+        match line_text(line, query) {
+            None => (Caret { line, col: 0 }, false, chosen),
+            Some((text, right)) => {
+                let galley = plain(ui, text);
+                let col = galley
+                    .cursor_from_pos(vec2(pos.x - text_left(right), 0.0))
+                    .index;
+                let over_numbers = pos.x < side_left(right) + gutter;
+                (
+                    Caret {
+                        line,
+                        col: col.into(),
+                    },
+                    over_numbers,
+                    right,
+                )
+            }
+        }
+    };
+    let (pressed, down, shift, select_all) = ui.input(|i| {
+        (
+            i.pointer.primary_pressed(),
+            i.pointer.primary_down(),
+            i.modifiers.shift,
+            i.modifiers.command && i.key_pressed(egui::Key::A),
+        )
+    });
+    if pressed && !resp.contains_pointer() {
+        sel = None;
+    }
+    if down
+        && resp.is_pointer_button_down_on()
+        && let Some(pos) = resp.interact_pointer_pos()
+    {
+        if pressed {
+            let (caret, numbers, right) = locate(ui, pos, None);
+            let side = (!g.unified).then_some(right);
+            sel = Some(match sel.take() {
+                Some(mut s) if shift && !numbers && s.side == side => {
+                    s.head = caret;
+                    s
+                }
+                _ if numbers => Sel {
+                    document: document.clone(),
+                    unified: g.unified,
+                    side,
+                    anchor: Caret {
+                        line: caret.line,
+                        col: 0,
+                    },
+                    head: Caret {
+                        line: caret.line,
+                        col: usize::MAX,
+                    },
+                    whole: true,
+                },
+                _ => Sel {
+                    document: document.clone(),
+                    unified: g.unified,
+                    side,
+                    anchor: caret,
+                    head: caret,
+                    whole: false,
+                },
+            });
+        } else if let Some(s) = sel.as_mut() {
+            let (caret, _, _) = locate(ui, pos, s.side);
+            if s.whole {
+                if caret.line >= s.anchor.line.min(s.head.line) && caret.line >= s.anchor.line {
+                    s.anchor.col = 0;
+                    s.head = Caret {
+                        line: caret.line,
+                        col: usize::MAX,
+                    };
+                } else {
+                    s.anchor.col = usize::MAX;
+                    s.head = Caret {
+                        line: caret.line,
+                        col: 0,
+                    };
+                }
+            } else {
+                s.head = caret;
+            }
+            // Dragging past an edge keeps scrolling.
+            let above = pos.y < visible.top();
+            let over = if above {
+                visible.top() - pos.y
+            } else {
+                (pos.y - visible.bottom()).max(0.0)
+            };
+            if over > 0.0 {
+                let sign = if above { 1.0 } else { -1.0 };
+                ui.scroll_with_delta(vec2(0.0, sign * (over * 0.3).clamp(4.0, 40.0)));
+                ui.ctx().request_repaint();
+            }
+        }
+    }
+    if (resp.double_clicked() || resp.triple_clicked())
+        && let Some(pos) = resp.interact_pointer_pos()
+    {
+        let (caret, numbers, right) = locate(ui, pos, None);
+        let side = (!g.unified).then_some(right);
+        if !numbers && let Some((text, _)) = line_text(caret.line, side) {
+            let span = if resp.triple_clicked() {
+                Some((0, usize::MAX))
+            } else {
+                word_at(text, caret.col)
+            };
+            if let Some((from, to)) = span {
+                sel = Some(Sel {
+                    document: document.clone(),
+                    unified: g.unified,
+                    side,
+                    anchor: Caret {
+                        line: caret.line,
+                        col: from,
+                    },
+                    head: Caret {
+                        line: caret.line,
+                        col: to,
+                    },
+                    whole: false,
+                });
+            }
+        }
+    }
+    if select_all
+        && resp.contains_pointer()
+        && let Some(pos) = resp.hover_pos()
+    {
+        let (_, _, right) = locate(ui, pos, None);
+        sel = Some(Sel {
+            document: document.clone(),
+            unified: g.unified,
+            side: (!g.unified).then_some(right),
+            anchor: Caret { line: 0, col: 0 },
+            head: Caret {
+                line: g.total.saturating_sub(1),
+                col: usize::MAX,
+            },
+            whole: false,
+        });
+    }
+    if let Some(s) = &sel {
+        let (lo, hi) = s.ordered();
+        if lo != hi {
+            let tint = tokens.selection_bg.gamma_multiply(0.6);
+            each_line(
+                rows,
+                (g.unified, s.side),
+                (lo.line.max(g.first), hi.line.min(g.end)),
+                |line, text, right| {
+                    let count = text.chars().count();
+                    let from = if line == lo.line {
+                        lo.col.min(count)
+                    } else {
+                        0
+                    };
+                    let to = if line == hi.line {
+                        hi.col.min(count)
+                    } else {
+                        count
+                    };
+                    let galley = plain(ui, text);
+                    let x0 = text_left(right) + galley.pos_from_cursor(CCursor::new(from)).min.x;
+                    let x1 = if line < hi.line || hi.col >= count {
+                        side_left(right) + side_width
+                    } else {
+                        text_left(right) + galley.pos_from_cursor(CCursor::new(to)).min.x
+                    };
+                    let area = egui::Rect::from_min_max(
+                        egui::pos2(side_left(right) + gutter, visible.top()),
+                        egui::pos2(side_left(right) + side_width, visible.bottom()),
+                    );
+                    let y = g.origin.y + line as f32 * g.row_h;
+                    let rect =
+                        egui::Rect::from_min_max(egui::pos2(x0, y), egui::pos2(x1, y + g.row_h));
+                    if rect.width() > 0.0 {
+                        ui.painter_at(area).rect_filled(rect, 0.0, tint);
+                    }
+                },
+            );
+        }
+    }
+    let selected = sel
+        .as_ref()
+        .map(|s| selected_text(rows, s))
+        .filter(|text| !text.is_empty());
+    let wants_copy = ui.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Copy)));
+    if wants_copy && let Some(text) = &selected {
+        ui.ctx().copy_text(text.clone());
+    }
+    resp.context_menu(|ui| {
+        let copy = ui.add_enabled(selected.is_some(), egui::Button::new("Copy"));
+        if copy.on_hover_text("Copy the selected text").clicked()
+            && let Some(text) = &selected
+        {
+            ui.ctx().copy_text(text.clone());
+            ui.close();
+        }
+    });
+    ui.ctx().data_mut(|d| match sel {
+        Some(s) => {
+            d.insert_temp(id, s);
+        }
+        None => d.remove::<Sel>(id),
+    });
 }
 
 fn unified_len(row: &Row) -> usize {
@@ -1006,7 +1567,7 @@ fn side(
             width
         }
         None => {
-            painter.rect_filled(rect, 0.0, tokens.diff_del_bg.gamma_multiply(0.3));
+            painter.rect_filled(rect, 0.0, tokens.hover_bg.gamma_multiply(0.5));
             0.0
         }
     }
@@ -1067,6 +1628,7 @@ fn unified_row(
 mod tests {
     use super::*;
     use egui_kittest::Harness;
+    use egui_kittest::kittest::Queryable;
     use std::time::{Duration, Instant};
 
     fn git(dir: &std::path::Path, args: &[&str]) {
@@ -1161,6 +1723,123 @@ mod tests {
     }
 
     /// The change Next/Previous lands on is centred in the view when the content allows it.
+    #[test]
+    fn the_header_swap_button_exchanges_the_two_files() {
+        let (dir, mut s, pane) = rig(&[0]);
+        std::fs::write(dir.path().join("b.txt"), "1\nX\n").expect("b");
+        let folder = fm_vfs::VfsUri::parse(&dir.path().to_string_lossy()).expect("uri");
+        s.refresh_read(folder).expect("read");
+        let files = s.layout.focused();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !s
+            .pane_view(files)
+            .is_some_and(|(e, _)| e.iter().any(|e| e.name == "b.txt"))
+        {
+            assert!(Instant::now() < deadline, "b.txt never listed");
+            s.poll();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let uri = |n: &str| {
+            fm_vfs::VfsUri::parse(&dir.path().join(n).to_string_lossy())
+                .expect("uri")
+                .to_string()
+        };
+        s.dispatch(
+            "preview.diff.compare",
+            &serde_json::json!({"a": uri("a.txt"), "b": uri("b.txt")}),
+        )
+        .expect("compare");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !s.pane_diff(pane).is_some_and(|d| d.is_pair() && d.active)
+            || !matches!(
+                s.diff_view(pane).map(|v| &v.status),
+                Some(DiffStatus::Ready(_))
+            )
+        {
+            assert!(Instant::now() < deadline, "pair never ready");
+            s.poll();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let before = s.pane_diff(pane).map(|d| d.state.left.clone());
+        let mut h = harness(s, pane);
+        h.run();
+        let buttons: Vec<_> = h.get_all_by_label(SWAP_TIP).collect();
+        assert_eq!(buttons.len(), 2, "bar button and header button");
+        buttons[1].click();
+        h.run();
+        let after = h.state().pane_diff(pane).map(|d| d.state.left.clone());
+        assert_ne!(before, after);
+    }
+
+    fn copied_after_drag(h: &mut Harness<Session>, start: egui::Pos2, end: egui::Pos2) -> String {
+        h.drag_at(start);
+        h.run();
+        h.hover_at(end);
+        h.run();
+        h.drop_at(end);
+        h.run();
+        h.input_mut().events.push(egui::Event::Copy);
+        h.step();
+        h.output()
+            .platform_output
+            .commands
+            .iter()
+            .find_map(|c| match c {
+                egui::OutputCommand::CopyText(t) => Some(t.clone()),
+                _ => None,
+            })
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn dragging_over_the_line_numbers_copies_whole_lines() {
+        let (_dir, s, pane) = rig(&[0]);
+        let mut h = harness(s, pane);
+        h.run();
+        let area = horizontal(&h).1;
+        let x = area.left() + 10.0;
+        let copied = copied_after_drag(
+            &mut h,
+            egui::pos2(x, area.top() + 9.0),
+            egui::pos2(x, area.top() + 45.0),
+        );
+        assert_eq!(copied, "line 0\nline 1\nline 2");
+    }
+
+    #[test]
+    fn dragging_over_text_selects_characters_like_a_text_file() {
+        let (_dir, s, pane) = rig(&[0]);
+        let mut h = harness(s, pane);
+        h.run();
+        let area = horizontal(&h).1;
+        let x = area.left() + NUM_W;
+        // Within one line: a prefix, not the whole line.
+        let part = copied_after_drag(
+            &mut h,
+            egui::pos2(x + 1.0, area.top() + 9.0),
+            egui::pos2(x + 35.0, area.top() + 9.0),
+        );
+        assert!(!part.is_empty() && part.len() < "line 0".len(), "{part:?}");
+        assert!("line 0".starts_with(&part), "{part:?}");
+        // Across lines: the tail of the first, the head of the last.
+        let across = copied_after_drag(
+            &mut h,
+            egui::pos2(x + 25.0, area.top() + 9.0),
+            egui::pos2(x + 25.0, area.top() + 27.0),
+        );
+        let (first, last) = across.split_once('\n').expect("two lines");
+        assert!(!first.is_empty() && "line 0".ends_with(first), "{across:?}");
+        assert!(!last.is_empty() && "line 1".starts_with(last), "{across:?}");
+    }
+
+    #[test]
+    fn words_are_found_by_class() {
+        assert_eq!(word_at("let foo_1 = 2;", 5), Some((4, 9)));
+        assert_eq!(word_at("let foo_1 = 2;", 3), Some((3, 4)));
+        assert_eq!(word_at("a == b", 3), Some((2, 4)));
+        assert_eq!(word_at("", 0), None);
+    }
+
     #[test]
     fn next_change_is_shown_in_the_middle_of_the_view() {
         let (_dir, s, pane) = rig(&[10, 150, 280]);

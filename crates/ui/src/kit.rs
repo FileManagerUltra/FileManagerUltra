@@ -43,6 +43,11 @@ pub enum Glyph {
     Shield,
     Key,
     Star,
+    Swap,
+    Columns,
+    Rows,
+    LineEnd,
+    Regex,
 }
 
 /// The visual weight of a button.
@@ -85,6 +90,21 @@ pub fn danger(ui: &mut Ui, enabled: bool, glyph: Glyph, label: &str, tip: &str) 
 /// A square button with only a glyph; `tip` is also its accessible name.
 pub fn icon_only(ui: &mut Ui, enabled: bool, glyph: Glyph, tip: &str) -> Response {
     styled(ui, glyph, None, tip, Tone::Neutral, enabled)
+}
+
+/// [`icon_only`] that shows an on/off state with an accent outline.
+pub fn icon_toggle(ui: &mut Ui, on: bool, glyph: Glyph, tip: &str) -> Response {
+    let response = icon_only(ui, true, glyph, tip);
+    if on {
+        let accent = ui.visuals().hyperlink_color;
+        ui.painter().rect_stroke(
+            response.rect,
+            ui.visuals().widgets.inactive.corner_radius,
+            Stroke::new(1.5, accent),
+            StrokeKind::Inside,
+        );
+    }
+    response
 }
 
 /// Cancel / Close style button: a cross and a word.
@@ -418,6 +438,33 @@ pub fn paint(p: &Painter, glyph: Glyph, c: Pos2, size: f32, color: Color32) {
                 .collect();
             closed(&pts);
         }
+        Glyph::Swap => {
+            line(&[(-6.5, -3.0), (6.5, -3.0)]);
+            line(&[(3.0, -6.5), (6.5, -3.0), (3.0, 0.0)]);
+            line(&[(6.5, 3.5), (-6.5, 3.5)]);
+            line(&[(-3.0, 0.5), (-6.5, 3.5), (-3.0, 6.5)]);
+        }
+        Glyph::Columns => {
+            rect(-7.0, -6.0, 7.0, 6.0);
+            line(&[(0.0, -6.0), (0.0, 6.0)]);
+        }
+        Glyph::Rows => {
+            rect(-7.0, -6.0, 7.0, 6.0);
+            line(&[(-4.0, -2.5), (4.0, -2.5)]);
+            line(&[(-4.0, 2.0), (4.0, 2.0)]);
+        }
+        Glyph::LineEnd => {
+            line(&[(6.5, -6.0), (6.5, 1.0), (-5.5, 1.0)]);
+            line(&[(-2.5, -2.0), (-6.0, 1.0), (-2.5, 4.0)]);
+            line(&[(-6.5, 6.0), (6.5, 6.0)]);
+        }
+        Glyph::Regex => {
+            // A dot and an asterisk: the `.*` of a pattern.
+            p.circle_filled(at(-5.0, 4.5), 1.4 * k, color);
+            line(&[(2.0, -6.0), (2.0, 2.0)]);
+            line(&[(-1.5, -4.0), (5.5, 0.0)]);
+            line(&[(-1.5, 0.0), (5.5, -4.0)]);
+        }
     }
 }
 
@@ -426,7 +473,7 @@ mod tests {
     use super::*;
     use egui_kittest::kittest::Queryable;
 
-    const ALL: [Glyph; 30] = [
+    const ALL: [Glyph; 35] = [
         Glyph::Check,
         Glyph::Cross,
         Glyph::Save,
@@ -457,6 +504,11 @@ mod tests {
         Glyph::Shield,
         Glyph::Key,
         Glyph::Star,
+        Glyph::Swap,
+        Glyph::Columns,
+        Glyph::Rows,
+        Glyph::LineEnd,
+        Glyph::Regex,
     ];
 
     /// Every glyph paints, in both palettes, enabled and disabled, with and without a label,

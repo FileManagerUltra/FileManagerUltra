@@ -8,7 +8,8 @@ use fm_preview::table::query::{Condition, MAX_CONDITIONS, MAX_QUERY, MAX_SORT_KE
 use fm_vfs::FmError;
 use serde_json::Map;
 
-use crate::preview_table::TableView;
+use crate::preview_table::{Sel, TableView};
+use crate::table_copy::{Format, MAX_COPY_CELLS, MAX_COPY_ROWS, PendingCopy};
 use crate::{CommandSpec, Params, Session};
 
 fn bad(message: impl Into<String>) -> FmError {
@@ -243,16 +244,82 @@ fn dialect(s: &mut Session, params: &Params) -> Result<(), FmError> {
 }
 
 fn select(s: &mut Session, params: &Params) -> Result<(), FmError> {
-    let map = object(params, &["row", "column"])?;
+    let map = object(params, &["row", "column", "extend", "whole"])?;
     let pane = table_pane(s, params)?;
-    let row = required_uint(map, "row")?;
+    let extend = flag(map, "extend")?.unwrap_or(false);
+    let whole = text(map, "whole")?;
     let view = view_mut(s, pane)?;
-    let column = column(view, map, "column")?;
-    if row >= view.row_count() {
-        return Err(bad("row is beyond the last row"));
+    if view.row_count() == 0 {
+        return Err(bad("there are no rows to select"));
     }
-    view.selected = Some((row, column));
-    view.scroll_to(row);
+    let last_row = view.row_count() - 1;
+    let first_col = (0..view.columns())
+        .find(|c| !view.hidden.contains(c))
+        .unwrap_or(0);
+    let (cur_row, cur_col) = view.selected.unwrap_or((0, first_col));
+    let row_of = |map: &Map<String, Params>| -> Result<u64, FmError> {
+        let row = required_uint(map, "row")?;
+        if row > last_row {
+            return Err(bad("row is beyond the last row"));
+        }
+        Ok(row)
+    };
+    match whole {
+        None => {
+            let row = row_of(map)?;
+            let col = column(view, map, "column")?;
+            let anchor = match view.anchor {
+                Some(a) if extend => a,
+                _ => (row, col),
+            };
+            view.selected = Some((row, col));
+            view.anchor = Some(anchor);
+            view.sel = Some(Sel::between(anchor, (row, col)));
+            view.scroll_to(row);
+        }
+        Some("row") => {
+            let row = row_of(map)?;
+            let from = match view.anchor {
+                Some((a, _)) if extend => a,
+                _ => row,
+            };
+            view.selected = Some((row, cur_col));
+            view.anchor = Some((from, cur_col));
+            view.sel = Some(Sel {
+                r0: from.min(row),
+                r1: from.max(row),
+                c0: 0,
+                c1: usize::MAX,
+            });
+            view.scroll_to(row);
+        }
+        Some("column") => {
+            let col = column(view, map, "column")?;
+            let from = match view.anchor {
+                Some((_, a)) if extend => a,
+                _ => col,
+            };
+            view.selected = Some((cur_row, col));
+            view.anchor = Some((cur_row, from));
+            view.sel = Some(Sel {
+                r0: 0,
+                r1: u64::MAX,
+                c0: from.min(col),
+                c1: from.max(col),
+            });
+        }
+        Some("all") => {
+            view.selected = Some((cur_row, cur_col));
+            view.anchor = Some((0, 0));
+            view.sel = Some(Sel {
+                r0: 0,
+                r1: u64::MAX,
+                c0: 0,
+                c1: usize::MAX,
+            });
+        }
+        Some(_) => return Err(bad("whole must be row, column or all")),
+    }
     Ok(())
 }
 
@@ -268,51 +335,60 @@ fn goto(s: &mut Session, params: &Params) -> Result<(), FmError> {
         )));
     }
     let column = view.selected.map_or(0, |(_, c)| c);
-    view.selected = Some((row - 1, column));
+    view.select_cell(row - 1, column);
     view.scroll_to(row - 1);
     Ok(())
 }
 
-/// Tab-separated text for a clipboard: tabs and line breaks inside a value become spaces.
-fn tsv_value(v: &str) -> String {
-    v.replace(['\t', '\n', '\r'], " ")
-}
-
 fn copy(s: &mut Session, params: &Params) -> Result<(), FmError> {
-    let map = object(params, &["what"])?;
+    let map = object(params, &["what", "format", "headers"])?;
     let pane = table_pane(s, params)?;
     let what = text(map, "what")?.unwrap_or("cell");
-    let view = s
-        .preview_slot(pane)
-        .and_then(|slot| slot.table())
-        .ok_or_else(no_table)?;
+    let format = match text(map, "format")? {
+        None => Format::Tsv,
+        Some(f) => Format::parse(f)
+            .ok_or_else(|| bad("format must be tsv, csv, markdown, html or jira"))?,
+    };
+    let headers = flag(map, "headers")?.unwrap_or(format != Format::Tsv);
+    let view = view_mut(s, pane)?;
     let visible: Vec<usize> = (0..view.columns())
         .filter(|c| !view.hidden.contains(c))
         .collect();
-    let out = match what {
-        "header" => visible
+    if what == "header" {
+        let names: Vec<String> = visible.iter().map(|c| view.doc.column_name(*c)).collect();
+        let text = names
             .iter()
-            .map(|c| tsv_value(&view.doc.column_name(*c)))
+            .map(|n| n.replace(['\t', '\n', '\r'], " "))
             .collect::<Vec<_>>()
-            .join("\t"),
-        "cell" | "row" => {
-            let (row, col) = view.selected.ok_or_else(|| bad("no cell is selected"))?;
-            let (_, data) = view
-                .row(row)
-                .ok_or_else(|| bad("the row is still being read; try again"))?;
-            if what == "cell" {
-                data.cell(col).to_string()
-            } else {
-                visible
-                    .iter()
-                    .map(|c| tsv_value(data.cell(*c)))
-                    .collect::<Vec<_>>()
-                    .join("\t")
-            }
+            .join("\t");
+        s.clipboard_out = Some(text);
+        return Ok(());
+    }
+    let (cursor_row, cursor_col) = view.selected.ok_or_else(|| bad("no cell is selected"))?;
+    let last_row = view.row_count().saturating_sub(1);
+    let (first, last, cols, single) = match what {
+        "cell" => (cursor_row, cursor_row, vec![cursor_col], true),
+        "row" => (cursor_row, cursor_row, visible, false),
+        "selection" => {
+            let sel = view.sel.ok_or_else(|| bad("nothing is selected"))?;
+            let cols: Vec<usize> = visible
+                .into_iter()
+                .filter(|c| (sel.c0..=sel.c1).contains(c))
+                .collect();
+            let single = sel.is_single() && format == Format::Tsv && !headers;
+            (sel.r0, sel.r1.min(last_row), cols, single)
         }
-        _ => return Err(bad("what must be cell, row or header")),
+        _ => return Err(bad("what must be cell, row, selection or header")),
     };
-    s.clipboard_out = Some(out);
+    if cols.is_empty() || first > last {
+        return Err(bad("nothing is selected"));
+    }
+    let rows = last - first + 1;
+    if rows > MAX_COPY_ROWS || rows.saturating_mul(cols.len() as u64) > MAX_COPY_CELLS {
+        return Err(bad("the selection is too large to copy"));
+    }
+    view.pending_copy = Some(PendingCopy::new(format, headers, single, cols, first, last));
+    s.pump_table_copies();
     Ok(())
 }
 
@@ -407,10 +483,10 @@ pub fn specs() -> Vec<CommandSpec> {
         },
         CommandSpec {
             id: "preview.table.select",
-            label: "Table: Select Cell",
-            menu: &["View", "Table", "Select Cell"],
+            label: "Table: Select",
+            menu: &["View", "Table", "Select"],
             shortcut: None,
-            params: "{row: number, column: number, pane?: number}: row is the position in the shown (filtered/sorted) rows, from 0",
+            params: "{row?: number, column?: number, extend?: bool, whole?: \"row\"|\"column\"|\"all\", pane?: number}: row is the position in the shown (filtered/sorted) rows, from 0; extend grows the selection from its anchor; whole selects the row, the column or everything",
             enabled: has_table,
             run: select,
         },
@@ -419,7 +495,7 @@ pub fn specs() -> Vec<CommandSpec> {
             label: "Table: Copy",
             menu: &["View", "Table", "Copy"],
             shortcut: None,
-            params: "{what?: \"cell\"|\"row\"|\"header\", pane?: number}: copy the selected cell, its row (tab-separated) or the column names",
+            params: "{what?: \"cell\"|\"row\"|\"selection\"|\"header\", format?: \"tsv\"|\"csv\"|\"markdown\"|\"html\"|\"jira\", headers?: bool, pane?: number}: copy the cell, its row, the selected block (as TSV by default, or a CSV, Markdown, HTML or Jira/Confluence table) or the column names",
             enabled: has_table,
             run: copy,
         },

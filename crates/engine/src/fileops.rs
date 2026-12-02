@@ -470,6 +470,65 @@ pub struct OpJob {
     retry: Option<OpRequest>,
     /// An archive save: the archive whose listings change when it finishes.
     request_root: Option<VfsUri>,
+    /// The request of a copy, move or delete, kept so a failed run can be retried.
+    rerun: Option<OpRequest>,
+    /// Every item that failed in the finished run (not capped like the summary).
+    failed_uris: Vec<VfsUri>,
+}
+
+impl OpJob {
+    /// A finished copy, move or delete that failed (wholly or for some items) can run again.
+    pub fn can_retry(&self) -> bool {
+        self.rerun.is_some()
+            && match &self.state {
+                OpState::Failed(_) => true,
+                OpState::Finished => !self.failed_uris.is_empty(),
+                _ => false,
+            }
+    }
+
+    /// The request that redoes only what did not work: sources that failed or contain a
+    /// failed item; a copy or move skips what already arrived.
+    fn retry_request(&self) -> Option<OpRequest> {
+        if !self.can_retry() {
+            return None;
+        }
+        let failed = |source: &VfsUri| {
+            self.failed_uris.is_empty()
+                || self
+                    .failed_uris
+                    .iter()
+                    .any(|f| f.is_same_or_descendant_of(source))
+        };
+        let pick = |sources: &[VfsUri]| -> Vec<VfsUri> {
+            sources.iter().filter(|s| failed(s)).cloned().collect()
+        };
+        let (OpRequest::Copy { sources, .. }
+        | OpRequest::Move { sources, .. }
+        | OpRequest::Trash { sources }
+        | OpRequest::DeletePermanent { sources }) = self.rerun.as_ref()?
+        else {
+            return None;
+        };
+        let sources = pick(sources);
+        if sources.is_empty() {
+            return None;
+        }
+        Some(match self.rerun.clone()? {
+            OpRequest::Copy { dest, .. } => OpRequest::Copy {
+                sources,
+                dest,
+                policy: ConflictPolicy::Skip,
+            },
+            OpRequest::Move { dest, .. } => OpRequest::Move {
+                sources,
+                dest,
+                policy: ConflictPolicy::Skip,
+            },
+            OpRequest::Trash { .. } => OpRequest::Trash { sources },
+            _ => OpRequest::DeletePermanent { sources },
+        })
+    }
 }
 
 impl OpJob {
@@ -895,6 +954,14 @@ impl Session {
             }
             _ => None,
         };
+        let rerun = matches!(
+            request,
+            OpRequest::Copy { .. }
+                | OpRequest::Move { .. }
+                | OpRequest::Trash { .. }
+                | OpRequest::DeletePermanent { .. }
+        )
+        .then(|| request.clone());
         let request_root = match &request {
             OpRequest::ArchiveSave(t) => Some(t.root()),
             OpRequest::Add { save: Some(t), .. } => Some(t.root()),
@@ -930,8 +997,24 @@ impl Session {
             resolver,
             retry,
             request_root,
+            rerun,
+            failed_uris: Vec::new(),
         });
         Ok(id)
+    }
+
+    /// Run a failed copy, move or delete again for the items that failed, and drop the
+    /// old entry from the Activity panel.
+    pub fn retry_op(&mut self, id: JobId) -> Result<JobId, FmError> {
+        let request = self
+            .fileops
+            .get(id)
+            .ok_or_else(|| FmError::NotFound(format!("job {id}")))?
+            .retry_request()
+            .ok_or_else(|| FmError::InvalidParams(format!("job {id} cannot be retried")))?;
+        let new = self.submit_op(request)?;
+        self.fileops.dismiss(id);
+        Ok(new)
     }
 
     /// Request cooperative cancellation of a file job (also frees a parked worker).
@@ -1080,6 +1163,10 @@ impl Session {
         job.conflict = None;
         job.question = None;
         job.summary = report.as_ref().map(OpSummary::from);
+        job.failed_uris = report
+            .as_ref()
+            .map(|r| r.failed.iter().map(|(uri, _)| uri.clone()).collect())
+            .unwrap_or_default();
         // Stopped because the archive needs a password: ask, and run it again after.
         let ask = match (&job.state, job.retry.take()) {
             (OpState::Failed(message), Some(retry))

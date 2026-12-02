@@ -48,6 +48,8 @@ struct GridUi {
     seen_scroll: u64,
     /// Rows the grid showed in the last frame (for Page Up/Down).
     page: u64,
+    /// The cell (or row) a selection drag last reached.
+    last_hit: Option<(u64, usize)>,
 }
 
 /// Filter bar text fields, per pane.
@@ -118,11 +120,12 @@ pub(super) fn toolbar_options(ui: &mut Ui, v: &TableView, source: bool, actions:
     }
     let d = &v.doc;
     let delimiter = match d.options.delimiter {
-        None => format!("Auto ({})", delimiter_label(d.detected.delimiter)),
+        None => format!("{} (auto)", delimiter_label(d.detected.delimiter)),
         Some(c) => delimiter_label(c).to_string(),
     };
+    ui.separator();
     let combo = egui::ComboBox::from_id_salt("pv-table-delimiter")
-        .selected_text(format!("Delimiter: {delimiter}"))
+        .selected_text(delimiter)
         .show_ui(ui, |ui| {
             for (label, id, value) in [
                 ("Auto", "auto", None),
@@ -142,11 +145,11 @@ pub(super) fn toolbar_options(ui: &mut Ui, v: &TableView, source: bool, actions:
         })
         .response;
     combo.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, "Delimiter"));
-    combo.on_hover_text("How fields are separated. Auto detects it from the file.");
+    combo.on_hover_text("Delimiter: how fields are separated. Auto detects it from the file.");
     let header = match d.options.header {
-        None => format!("Auto ({})", if d.detected_header { "yes" } else { "no" }),
-        Some(true) => "Yes".into(),
-        Some(false) => "No".into(),
+        None => format!("{} (auto)", if d.detected_header { "yes" } else { "no" }),
+        Some(true) => "yes".into(),
+        Some(false) => "no".into(),
     };
     let combo = egui::ComboBox::from_id_salt("pv-table-header")
         .selected_text(format!("Header: {header}"))
@@ -168,10 +171,14 @@ pub(super) fn toolbar_options(ui: &mut Ui, v: &TableView, source: bool, actions:
         .response;
     combo.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, "Header row"));
     combo.on_hover_text("Whether the first row holds the column names.");
-    if ui
-        .add(egui::Button::selectable(v.record, "Record"))
-        .on_hover_text("Show the selected row as name and value pairs (Enter)")
-        .clicked()
+    ui.separator();
+    if kit::icon_toggle(
+        ui,
+        v.record,
+        Glyph::Rows,
+        "Record: show the selected row as name and value pairs (Enter)",
+    )
+    .clicked()
     {
         actions.push(("preview.table.record", json!({})));
     }
@@ -228,13 +235,35 @@ pub(super) fn filter_bar(
             .response;
         combo
             .widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, "Filter column"));
-        if ui
-            .add(egui::Button::selectable(st.regex, "Regex"))
-            .on_hover_text("Match the text as a regular expression")
-            .clicked()
+        if kit::icon_toggle(
+            ui,
+            st.regex,
+            Glyph::Regex,
+            "Regex: match the text as a regular expression",
+        )
+        .clicked()
         {
             st.regex = !st.regex;
             changed = true;
+        }
+        if kit::icon_only(
+            ui,
+            true,
+            Glyph::Plus,
+            "Add a condition such as “greater than” for a column",
+        )
+        .clicked()
+        {
+            let c = st
+                .column
+                .or_else(|| (0..columns).find(|c| !v.hidden.contains(c)))
+                .unwrap_or(0);
+            let op = if v.doc.column_kind(c).numeric() {
+                Op::Greater
+            } else {
+                Op::Contains
+            };
+            st.cond = Some((c, op, String::new()));
         }
         if changed {
             st.pattern_error = if st.regex {
@@ -279,6 +308,7 @@ pub(super) fn filter_bar(
             st.pattern_error = None;
             actions.push(("preview.table.filter.clear", json!({})));
         }
+        ui.separator();
         let goto = ui.add(
             egui::TextEdit::singleline(&mut st.goto)
                 .hint_text("Go to row")
@@ -290,6 +320,7 @@ pub(super) fn filter_bar(
             }
             st.goto.clear();
         }
+        ui.separator();
         status(ui, tokens, v);
     });
     if let Some((column, op, value)) = &mut st.cond {
@@ -593,6 +624,8 @@ fn grid(
     painter.rect_filled(rect, 0.0, tokens.bg);
     let stripe = tokens.hover_bg.linear_multiply(0.45);
     let sel_row_bg = tokens.selection_bg.linear_multiply(0.35);
+    let sel_block_bg = tokens.selection_bg.linear_multiply(0.45);
+    let multi = v.sel.is_some_and(|s| !s.is_single());
     for (i, _) in rows.iter().enumerate() {
         let view_row = st.top + i as u64;
         let y = body_top + i as f32 * row_h;
@@ -603,7 +636,7 @@ fn grid(
             Pos2::new(rect.min.x, y),
             Pos2::new(rect.max.x - BAR, (y + row_h).min(body_bottom)),
         );
-        if v.selected.is_some_and(|(sr, _)| sr == view_row) {
+        if !multi && v.selected.is_some_and(|(sr, _)| sr == view_row) {
             painter.rect_filled(r, 0.0, sel_row_bg);
         } else if !view_row.is_multiple_of(2) {
             painter.rect_filled(r, 0.0, stripe);
@@ -638,6 +671,9 @@ fn grid(
             let view_row = st.top + i as u64;
             let cell_rect = Rect::from_min_size(Pos2::new(*cx, y), vec2(*w, row_h));
             let selected = v.selected == Some((view_row, *c));
+            if multi && v.sel.is_some_and(|s| s.contains(view_row, *c)) {
+                cells.rect_filled(cell_rect, 0.0, sel_block_bg);
+            }
             if selected {
                 cells.rect_filled(cell_rect.shrink(1.0), 2.0, tokens.selection_bg);
             }
@@ -696,6 +732,15 @@ fn grid(
             Some((n, _)) => count(n + 1),
             None => "…".into(),
         };
+        if v.sel
+            .is_some_and(|s| (s.r0..=s.r1).contains(&(st.top + i as u64)))
+        {
+            nums.rect_filled(
+                Rect::from_min_size(Pos2::new(num_rect.min.x, y), vec2(num_rect.width(), row_h)),
+                0.0,
+                sel_row_bg,
+            );
+        }
         nums.text(
             Pos2::new(data_left - pad, y + row_h / 2.0),
             Align2::RIGHT_CENTER,
@@ -723,9 +768,12 @@ fn grid(
         Pos2::new(rect.max.x - BAR, body_top),
     );
     let heads = painter.with_clip_rect(header_clip);
-    let shift = ui.input(|i| i.modifiers.shift);
+    let (shift, command) = ui.input(|i| (i.modifiers.shift, i.modifiers.command));
     for (c, cx, w) in &col_x {
         let cell = Rect::from_min_size(Pos2::new(*cx, rect.min.y), vec2(*w, header_h));
+        if v.sel.is_some_and(|s| (s.c0..=s.c1).contains(c)) {
+            heads.rect_filled(cell, 0.0, sel_row_bg);
+        }
         let name = v.doc.column_name(*c);
         let sort_pos = v.sort.iter().position(|k| k.column == *c);
         let arrow_w = if sort_pos.is_some() {
@@ -790,7 +838,12 @@ fn grid(
             resp.widget_info(|| {
                 egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Sort by {name}"))
             });
-            if resp.clicked() {
+            if resp.clicked() && command {
+                actions.push((
+                    "preview.table.select",
+                    json!({ "column": c, "whole": "column", "extend": shift }),
+                ));
+            } else if resp.clicked() {
                 let current = sort_pos.and_then(|p| v.sort.get(p));
                 let next = match current {
                     None => "asc",
@@ -811,7 +864,7 @@ fn grid(
             }
             let kind = v.doc.column_kind(*c);
             let resp = resp.on_hover_text(format!(
-                "{name}\n{}. Click to sort, Shift+click to add a sort column, right-click for more.",
+                "{name}\n{}. Click to sort, Shift+click to add a sort column, Ctrl+click to select the column, right-click for more.",
                 match kind.label() {
                     "text" => "Text",
                     "numbers" => "Numbers",
@@ -851,6 +904,17 @@ fn grid(
                     ui.close();
                 }
                 ui.separator();
+                if ui
+                    .button("Select column")
+                    .on_hover_text("Select every cell of this column (Ctrl+click)")
+                    .clicked()
+                {
+                    actions.push((
+                        "preview.table.select",
+                        json!({ "column": c, "whole": "column" }),
+                    ));
+                    ui.close();
+                }
                 if ui
                     .button("Filter this column…")
                     .on_hover_text("Build a condition such as “greater than” for this column")
@@ -947,52 +1011,210 @@ fn grid(
         tokens.panel,
     );
 
-    // Clicks on cells: select; double-click opens the Record panel; right-click menu.
-    let cells_resp = ui.interact(data_clip, id.with("cells"), Sense::click());
-    let hit = |pos: Pos2| -> Option<(u64, usize)> {
+    // Cells: click selects, drag selects a block, Shift+click extends it, double-click opens
+    // the Record panel, right-click opens the menu. The row numbers select whole rows and
+    // the corner selects everything.
+    let cells_resp = ui.interact(data_clip, id.with("cells"), Sense::click_and_drag());
+    let top = st.top;
+    let hit = |pos: Pos2, clamp: bool| -> Option<(u64, usize)> {
         let i = ((pos.y - body_top) / row_h).floor();
-        if i < 0.0 {
+        let shown = rows.len().min(page as usize + 1) as f32;
+        if !clamp && i < 0.0 {
             return None;
         }
-        let row = st.top + i as u64;
+        let row = top + i.clamp(0.0, (shown - 1.0).max(0.0)) as u64;
         if row >= rows_total {
             return None;
         }
-        let col = col_x
-            .iter()
-            .find(|(_, cx, w)| pos.x >= *cx && pos.x < cx + w)
-            .map(|(c, _, _)| *c)?;
+        let first = col_x.first()?;
+        let last = col_x.last()?;
+        let col = if clamp && pos.x < first.1 {
+            first.0
+        } else if clamp && pos.x >= last.1 + last.2 {
+            last.0
+        } else {
+            col_x
+                .iter()
+                .find(|(_, cx, w)| pos.x >= *cx && pos.x < cx + w)
+                .map(|(c, _, _)| *c)?
+        };
         Some((row, col))
     };
+    let origin = ui.input(|i| i.pointer.press_origin());
+    if cells_resp.drag_started()
+        && let Some((row, col)) = origin.and_then(|p| hit(p, false))
+    {
+        st.last_hit = Some((row, col));
+        actions.push((
+            "preview.table.select",
+            json!({ "row": row, "column": col, "extend": shift }),
+        ));
+    } else if cells_resp.dragged()
+        && let Some(pos) = cells_resp.interact_pointer_pos()
+    {
+        if let Some(cell) = hit(pos, true)
+            && st.last_hit != Some(cell)
+        {
+            st.last_hit = Some(cell);
+            actions.push((
+                "preview.table.select",
+                json!({ "row": cell.0, "column": cell.1, "extend": true }),
+            ));
+        }
+        // Dragging past an edge scrolls.
+        let mut scrolled = true;
+        if pos.y < body_top {
+            st.top = st.top.saturating_sub(1);
+        } else if pos.y > body_bottom {
+            st.top = (st.top + 1).min(max_top);
+        } else if pos.x < data_left {
+            st.x = (st.x - 14.0).max(0.0);
+        } else if pos.x > rect.max.x - BAR {
+            st.x = (st.x + 14.0).min((content_w - data_w).max(0.0));
+        } else {
+            scrolled = false;
+        }
+        if scrolled {
+            ui.ctx().request_repaint();
+        }
+    }
+    if cells_resp.drag_stopped() {
+        st.last_hit = None;
+    }
     if (cells_resp.clicked() || cells_resp.secondary_clicked() || cells_resp.double_clicked())
         && let Some(pos) = cells_resp.interact_pointer_pos()
-        && let Some((row, col)) = hit(pos)
+        && let Some((row, col)) = hit(pos, false)
     {
-        if v.selected != Some((row, col)) {
-            actions.push(("preview.table.select", json!({ "row": row, "column": col })));
+        let inside = v.sel.is_some_and(|s| s.contains(row, col));
+        if cells_resp.secondary_clicked() {
+            if !inside {
+                actions.push(("preview.table.select", json!({ "row": row, "column": col })));
+            }
+        } else if shift || v.selected != Some((row, col)) || multi {
+            actions.push((
+                "preview.table.select",
+                json!({ "row": row, "column": col, "extend": shift }),
+            ));
         }
         if cells_resp.double_clicked() && !v.record {
             actions.push(("preview.table.record", json!({ "show": true })));
         }
     }
+    let gutter = ui.interact(num_rect, id.with("gutter"), Sense::click_and_drag());
+    gutter.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::Role::Button, true, "Select rows".to_string())
+    });
+    if (gutter.drag_started() || gutter.dragged() || gutter.clicked())
+        && let Some(pos) = gutter.interact_pointer_pos()
+        && let Some((row, _)) = hit(Pos2::new(data_left + 1.0, pos.y), true)
+    {
+        let extend = shift || (gutter.dragged() && !gutter.drag_started());
+        if st.last_hit != Some((row, usize::MAX)) || gutter.clicked() {
+            st.last_hit = Some((row, usize::MAX));
+            actions.push((
+                "preview.table.select",
+                json!({ "row": row, "whole": "row", "extend": extend }),
+            ));
+        }
+        if gutter.dragged() {
+            if pos.y < body_top {
+                st.top = st.top.saturating_sub(1);
+                ui.ctx().request_repaint();
+            } else if pos.y > body_bottom {
+                st.top = (st.top + 1).min(max_top);
+                ui.ctx().request_repaint();
+            }
+        }
+    }
+    if gutter.drag_stopped() {
+        st.last_hit = None;
+    }
+    gutter.on_hover_text("Click or drag to select whole rows");
+    let corner = Rect::from_min_max(rect.min, Pos2::new(data_left, body_top));
+    let corner_resp = ui
+        .interact(corner, id.with("corner"), Sense::click())
+        .on_hover_text("Select everything (Ctrl+A)");
+    if corner_resp.clicked() && rows_total > 0 {
+        actions.push(("preview.table.select", json!({ "whole": "all" })));
+    }
     cells_resp.context_menu(|ui| {
         let selected = v.selected.is_some();
+        let hint = "Select a cell first";
+        let mut headers: bool = ui
+            .data(|d| d.get_temp(Id::NULL.with("tbl-copy-headers")))
+            .unwrap_or(true);
+        let mut copy = |ui: &mut Ui, label: &str, tip: &str, params: serde_json::Value| {
+            if ui
+                .add_enabled(selected, egui::Button::new(label))
+                .on_hover_text(tip)
+                .on_disabled_hover_text(hint)
+                .clicked()
+            {
+                actions.push(("preview.table.copy", params));
+                ui.close();
+            }
+        };
+        copy(
+            ui,
+            "Copy cell",
+            "Copy the selected cell to the clipboard",
+            json!({ "what": "cell" }),
+        );
+        copy(
+            ui,
+            "Copy row",
+            "Copy the selected row to the clipboard, tab-separated",
+            json!({ "what": "row" }),
+        );
+        copy(
+            ui,
+            "Copy selection",
+            "Copy the selected cells, tab-separated (Ctrl+C)",
+            json!({ "what": "selection" }),
+        );
+        ui.separator();
+        ui.menu_button("Copy selection as", |ui| {
+            for (label, tip, format) in [
+                ("CSV", "Comma-separated values, quoted where needed", "csv"),
+                (
+                    "Markdown table",
+                    "A pipe table you can paste into Markdown",
+                    "markdown",
+                ),
+                ("HTML table", "A <table> with every value escaped", "html"),
+                (
+                    "Jira / Confluence table",
+                    "Wiki markup (||header|| and |cell|) for Jira tickets and Confluence pages",
+                    "jira",
+                ),
+                (
+                    "Tab-separated (TSV)",
+                    "One line per row, tab-separated",
+                    "tsv",
+                ),
+            ] {
+                copy(
+                    ui,
+                    label,
+                    tip,
+                    json!({ "what": "selection", "format": format, "headers": headers }),
+                );
+            }
+        });
         if ui
-            .add_enabled(selected, egui::Button::new("Copy cell"))
-            .on_hover_text("Copy the selected cell to the clipboard")
-            .on_disabled_hover_text("Select a cell first")
-            .clicked()
+            .checkbox(&mut headers, "Include column names")
+            .on_hover_text("Put the column names on the first row of the copy")
+            .changed()
         {
-            actions.push(("preview.table.copy", json!({ "what": "cell" })));
-            ui.close();
+            ui.data_mut(|d| d.insert_temp(Id::NULL.with("tbl-copy-headers"), headers));
         }
+        ui.separator();
         if ui
-            .add_enabled(selected, egui::Button::new("Copy row"))
-            .on_hover_text("Copy the selected row to the clipboard")
-            .on_disabled_hover_text("Select a cell first")
+            .add_enabled(rows_total > 0, egui::Button::new("Select all"))
+            .on_hover_text("Select every cell of the table (Ctrl+A)")
             .clicked()
         {
-            actions.push(("preview.table.copy", json!({ "what": "row" })));
+            actions.push(("preview.table.select", json!({ "whole": "all" })));
             ui.close();
         }
         if ui
@@ -1103,9 +1325,29 @@ fn keyboard(ui: &mut Ui, v: &TableView, cols: &[usize], page: u64, actions: &mut
     let ci = cols.iter().position(|c| *c == col).unwrap_or(0);
     let mut target = None;
     let mut used = false;
+    let mut extend = false;
     ui.input_mut(|i| {
+        let mut shifted = |k: Key| i.consume_key(Modifiers::SHIFT, k);
+        let mut moved = true;
+        if shifted(Key::ArrowDown) {
+            target = Some((row.saturating_add(1).min(last_row), ci));
+        } else if shifted(Key::ArrowUp) {
+            target = Some((row.saturating_sub(1), ci));
+        } else if shifted(Key::ArrowRight) {
+            target = Some((row, (ci + 1).min(cols.len().saturating_sub(1))));
+        } else if shifted(Key::ArrowLeft) {
+            target = Some((row, ci.saturating_sub(1)));
+        } else if shifted(Key::PageDown) {
+            target = Some((row.saturating_add(page).min(last_row), ci));
+        } else if shifted(Key::PageUp) {
+            target = Some((row.saturating_sub(page), ci));
+        } else {
+            moved = false;
+        }
+        extend = moved;
         let mut key = |m: Modifiers, k: Key| i.consume_key(m, k);
-        if key(Modifiers::NONE, Key::ArrowDown) {
+        if moved {
+        } else if key(Modifiers::NONE, Key::ArrowDown) {
             target = Some((row.saturating_add(1).min(last_row), ci));
         } else if key(Modifiers::NONE, Key::ArrowUp) {
             target = Some((row.saturating_sub(1), ci));
@@ -1128,6 +1370,9 @@ fn keyboard(ui: &mut Ui, v: &TableView, cols: &[usize], page: u64, actions: &mut
         } else if key(Modifiers::NONE, Key::Enter) {
             actions.push(("preview.table.record", json!({})));
             used = true;
+        } else if key(Modifiers::COMMAND, Key::A) {
+            actions.push(("preview.table.select", json!({ "whole": "all" })));
+            used = true;
         } else if v.selected.is_some() {
             let mut copy = key(Modifiers::COMMAND, Key::C);
             i.events.retain(|e| {
@@ -1139,7 +1384,7 @@ fn keyboard(ui: &mut Ui, v: &TableView, cols: &[usize], page: u64, actions: &mut
                 }
             });
             if copy {
-                actions.push(("preview.table.copy", json!({ "what": "cell" })));
+                actions.push(("preview.table.copy", json!({ "what": "selection" })));
                 used = true;
             }
         }
@@ -1147,7 +1392,10 @@ fn keyboard(ui: &mut Ui, v: &TableView, cols: &[usize], page: u64, actions: &mut
     if let Some((r, c)) = target
         && let Some(col) = cols.get(c)
     {
-        actions.push(("preview.table.select", json!({ "row": r, "column": col })));
+        actions.push((
+            "preview.table.select",
+            json!({ "row": r, "column": col, "extend": extend }),
+        ));
         used = true;
     }
     if used {
