@@ -27,6 +27,7 @@ fn screen_text(s: &Session, pane: u64) -> String {
 }
 
 /// Visual rows: soft-wrapped lines stay separate (selection text joins them).
+#[cfg(unix)]
 fn screen_rows(s: &Session, pane: u64) -> String {
     let snap = s.terminal_snapshot(pane).expect("terminal");
     (0..snap.rows)
