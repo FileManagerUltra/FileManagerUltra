@@ -26,6 +26,15 @@ fn screen_text(s: &Session, pane: u64) -> String {
     snap.text_between((0, 0), (snap.rows - 1, snap.cols - 1))
 }
 
+/// Visual rows: soft-wrapped lines stay separate (selection text joins them).
+fn screen_rows(s: &Session, pane: u64) -> String {
+    let snap = s.terminal_snapshot(pane).expect("terminal");
+    (0..snap.rows)
+        .map(|r| snap.text_between((r, 0), (r, snap.cols - 1)))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 fn wait_for(s: &mut Session, pane: u64, needle: &str) -> bool {
     let deadline = Instant::now() + Duration::from_secs(10);
     while Instant::now() < deadline {
@@ -173,9 +182,9 @@ fn terminal_resize_reflows_real_shell_output() {
     .expect("output");
     assert!(wait_for(&mut s, pane, "REFLOW_42"));
     s.terminal_resize(pane, 20, 8);
-    assert!(screen_text(&s, pane).contains("abcdefgh\nijklmnop\nqrstuvwx"));
+    assert!(screen_rows(&s, pane).contains("abcdefgh\nijklmnop\nqrstuvwx"));
     s.terminal_resize(pane, 20, 80);
-    assert!(screen_text(&s, pane).contains("abcdefghijklmnopqrstuvwx\nREFLOW_42"));
+    assert!(screen_rows(&s, pane).contains("abcdefghijklmnopqrstuvwx\nREFLOW_42"));
 }
 
 #[test]
