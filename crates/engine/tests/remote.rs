@@ -210,6 +210,15 @@ fn wrong_password_fails_without_leaking_it() {
             .unwrap_or_default()
             .contains("canary-pw-123")
     );
+    let console: Vec<_> = s.console.entries().collect();
+    assert!(
+        console
+            .iter()
+            .any(|e| e.source == fm_engine::console::Source::Sftp
+                && e.level == fm_engine::console::Level::Error
+                && e.text.starts_with("Could not connect to"))
+    );
+    assert!(console.iter().all(|e| !e.text.contains("canary-pw-123")));
 }
 
 #[test]
@@ -270,6 +279,9 @@ fn disconnect_returns_panes_to_local_disk() {
     pump(&mut s, "listing", move |s| s.dirs.entries(&wait).is_some());
     s.dispatch("remote.disconnect", &json!(null)).unwrap();
     assert!(s.remote.state(Scheme::Sftp, &authority(&server)).is_none());
+    let texts: Vec<_> = s.console.entries().map(|e| e.text.as_str()).collect();
+    assert!(texts.iter().any(|t| t.starts_with("Connected to")));
+    assert!(texts.iter().any(|t| t.starts_with("Disconnected from")));
     let st = s.layout.state(s.layout.focused()).unwrap();
     assert_eq!(st.location.scheme(), Scheme::File);
     assert_eq!(st.tree.root.scheme(), Scheme::File);

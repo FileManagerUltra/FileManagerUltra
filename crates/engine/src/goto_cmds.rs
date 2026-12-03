@@ -428,6 +428,71 @@ pub fn goto() -> CommandSpec {
     }
 }
 
+/// Clean up typed or pasted text: only the first non-empty line, trimmed, one pair of
+/// surrounding quotes ("Copy as path") and a `file://` prefix removed.
+pub(crate) fn normalise_typed(text: &str) -> Result<String, FmError> {
+    if text.len() > MAX_EDIT_BYTES * 4 {
+        return Err(FmError::invalid_uri("empty or oversized path"));
+    }
+    let line = text.lines().map(str::trim).find(|l| !l.is_empty());
+    let mut t = line.unwrap_or_default();
+    for q in ['"', '\''] {
+        if let Some(inner) = t.strip_prefix(q).and_then(|r| r.strip_suffix(q)) {
+            t = inner.trim();
+            break;
+        }
+    }
+    if let Some(rest) = t.strip_prefix("file://")
+        && rest.starts_with('/')
+    {
+        t = rest;
+    }
+    if t.is_empty() {
+        return Err(FmError::invalid_uri("empty or oversized path"));
+    }
+    Ok(t.to_string())
+}
+
+impl Session {
+    /// A read of the location a typed path pointed at failed because it is a file: show its
+    /// folder with the file selected. Any other outcome, or a pane that has moved on,
+    /// leaves things alone.
+    pub(crate) fn finish_file_goto(&mut self, uri: &VfsUri) {
+        let Some((pane, target)) = self.file_goto.clone() else {
+            return;
+        };
+        if &target != uri {
+            return;
+        }
+        let is_file = matches!(
+            self.dirs.state(uri),
+            crate::dircache::DirState::Failed { ref message, .. }
+                if message.to_ascii_lowercase().contains("not a directory")
+        );
+        if !matches!(
+            self.dirs.state(uri),
+            crate::dircache::DirState::Loading { .. }
+        ) {
+            self.file_goto = None;
+        }
+        let (Some(parent), true) = (uri.parent(), is_file) else {
+            return;
+        };
+        let name = uri.file_name().unwrap_or_default().to_string();
+        let Some(state) = self.layout.state_mut(pane) else {
+            return;
+        };
+        if state.location != *uri {
+            return;
+        }
+        state.history.drop_current();
+        state.navigate(parent.clone());
+        state.listing.reveal = Some(name);
+        self.note_visit(&parent);
+        let _ = self.ensure_read(parent);
+    }
+}
+
 /// `nav.goto.commit` — navigate the focused pane to a typed path and stop editing. On a bad
 /// path the edit stays open so it can be corrected.
 pub fn commit() -> CommandSpec {
@@ -442,8 +507,8 @@ pub fn commit() -> CommandSpec {
             let raw = object(params)?
                 .and_then(|m| m.get("path"))
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| FmError::InvalidParams("path: string required".to_string()))?
-                .to_string();
+                .ok_or_else(|| FmError::InvalidParams("path: string required".to_string()))?;
+            let raw = normalise_typed(raw)?;
             let base = s
                 .layout
                 .state(s.layout.focused())
@@ -467,6 +532,12 @@ pub fn commit() -> CommandSpec {
                 return Ok(());
             }
             s.dispatch("nav.open", &Params::String(target.as_str()))?;
+            let pane = crate::nav_cmds::nav_pane(s);
+            s.file_goto = s
+                .layout
+                .state(pane)
+                .is_some_and(|p| p.location == target)
+                .then_some((pane, target));
             s.path_edit = None;
             Ok(())
         },
@@ -846,5 +917,88 @@ mod tests {
         ] {
             assert!((commit().run)(&mut s, &bad).is_err(), "{bad}");
         }
+    }
+
+    fn pump(s: &mut Session, done: impl Fn(&Session) -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !done(s) {
+            s.poll();
+            assert!(Instant::now() < deadline, "never settled");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn normalise_typed_cleans_pasted_text() {
+        for (raw, want) in [
+            ("  /a/b.txt \r\n", "/a/b.txt"),
+            ("\"/a/My Docs/b.txt\"\n", "/a/My Docs/b.txt"),
+            ("'/a/b'", "/a/b"),
+            ("file:///a/b.txt", "/a/b.txt"),
+            ("\n\n/first\n/second", "/first"),
+        ] {
+            assert_eq!(normalise_typed(raw).expect("ok"), want, "{raw:?}");
+        }
+        assert!(normalise_typed("  \n ").is_err());
+        assert!(normalise_typed(&"a".repeat(MAX_EDIT_BYTES * 5)).is_err());
+    }
+
+    #[test]
+    fn a_pasted_file_path_opens_its_folder_with_the_file_selected() {
+        let (mut s, home) = session();
+        let pane = s.layout.focused();
+        let docs = home.join("Documents").expect("uri");
+        s.dispatch("nav.open", &Params::String(docs.as_str()))
+            .expect("open");
+        s.dispatch("nav.goto", &Params::Null).expect("goto");
+        s.dispatch(
+            "nav.goto.commit",
+            &json!({"path": format!("\"{}\"\n", native("/home/alice/notes.txt"))}),
+        )
+        .expect("commit");
+        pump(&mut s, |s| {
+            s.layout.state(pane).is_some_and(|p| p.location == home)
+        });
+        let state = s.layout.state(pane).expect("pane");
+        assert_eq!(state.listing.reveal.as_deref(), Some("notes.txt"));
+        s.dispatch("nav.back", &Params::Null).expect("back");
+        assert_eq!(
+            s.layout.state(pane).map(|p| p.location.clone()),
+            Some(docs),
+            "the dead file entry is not in the history"
+        );
+    }
+
+    #[test]
+    fn a_missing_path_keeps_its_error_and_a_folder_opens_normally() {
+        let (mut s, home) = session();
+        let pane = s.layout.focused();
+        s.dispatch("nav.goto", &Params::Null).expect("goto");
+        s.dispatch(
+            "nav.goto.commit",
+            &json!({"path": native("/home/alice/gone.txt")}),
+        )
+        .expect("commit");
+        let gone = home.join("gone.txt").expect("uri");
+        pump(&mut s, |s| {
+            matches!(
+                s.dirs.state(&gone),
+                crate::dircache::DirState::Failed { .. }
+            )
+        });
+        assert_eq!(s.layout.state(pane).map(|p| p.location.clone()), Some(gone));
+        s.dispatch("nav.goto", &Params::Null).expect("goto");
+        s.dispatch(
+            "nav.goto.commit",
+            &json!({"path": native("/home/alice/Downloads")}),
+        )
+        .expect("commit");
+        let dl = home.join("Downloads").expect("uri");
+        pump(&mut s, |s| {
+            matches!(s.dirs.state(&dl), crate::dircache::DirState::Ready { .. })
+        });
+        let state = s.layout.state(pane).expect("pane");
+        assert_eq!(state.location, dl);
+        assert!(state.listing.reveal.is_none());
     }
 }

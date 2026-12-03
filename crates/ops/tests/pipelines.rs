@@ -567,6 +567,8 @@ fn nothing_is_overwritten_without_a_decision() {
     let fs = conflicting();
     let (report, asked) = ask_with(&fs, &["/src/top.txt"], Choice::Skip, false);
     assert_eq!((report.skipped, asked), (1, 1));
+    assert_eq!(report.resolved.len(), 1);
+    assert_eq!(report.resolved[0].1, Choice::Skip);
     assert_eq!(fs.get_str("/dst/top.txt").expect("get"), b"OLD");
 }
 
@@ -592,6 +594,8 @@ fn ask_asks_and_overwrite_replaces_without_leftovers() {
     assert_eq!(asked, 1);
     assert!(report.is_clean());
     assert!(report.created.is_empty());
+    assert_eq!(report.resolved.len(), 1);
+    assert_eq!(report.resolved[0].1, Choice::Overwrite);
     assert_eq!(fs.get_str("/dst/top.txt").expect("get"), b"top");
     assert_eq!(names(&fs, "/dst"), vec!["top.txt".to_string()]);
 }
@@ -719,4 +723,89 @@ fn a_full_destination_stops_the_job_with_an_actionable_error() {
     assert!(err.is_no_space(), "{err}");
     assert!(err.to_string().contains("free some space"), "{err}");
     assert_eq!(names(&fs, "/dst"), vec!["a.bin"], "no partial or temp file");
+}
+
+// --- per-item events ---------------------------------------------------------
+
+fn events_of(
+    fs: &MemFs,
+    policy: ConflictPolicy,
+    choice: Choice,
+    delete: bool,
+    sources: &[&str],
+) -> Vec<String> {
+    let b = SingleBackend(Arc::new(fs.clone()));
+    let mut lines: Vec<String> = Vec::new();
+    let mut progress = |_: &Progress| {};
+    let mut conflict = |_: &fm_ops::Conflict| Decision {
+        choice,
+        apply_to_all: true,
+    };
+    let mut on_item = |e: &fm_ops::ItemEvent<'_>| {
+        lines.push(match e {
+            fm_ops::ItemEvent::Copied(u) => format!("copied {}", u.path_str()),
+            fm_ops::ItemEvent::FolderCreated(u) => format!("folder {}", u.path_str()),
+            fm_ops::ItemEvent::Replaced(u) => format!("replaced {}", u.path_str()),
+            fm_ops::ItemEvent::Skipped(u) => format!("skipped {}", u.path_str()),
+            fm_ops::ItemEvent::Deleted(u) => format!("deleted {}", u.path_str()),
+            other => format!("{other:?}"),
+        });
+    };
+    let mut ctx = OpCtx::new(policy, &mut progress, &mut conflict).with_item_log(&mut on_item);
+    let srcs: Vec<VfsUri> = sources.iter().map(|s| uri(s)).collect();
+    if delete {
+        fm_ops::delete_permanent(&b, &srcs, &mut ctx).expect("delete");
+    } else {
+        fm_ops::copy(&b, &srcs, &uri("/dst"), &mut ctx).expect("copy");
+    }
+    drop(ctx);
+    lines
+}
+
+#[test]
+fn every_file_of_a_copied_tree_is_reported() {
+    let fs = sample();
+    let lines = events_of(&fs, ConflictPolicy::Ask, Choice::Skip, false, &["/src/a"]);
+    for expected in [
+        "folder /dst/a",
+        "copied /dst/a/one.txt",
+        "copied /dst/a/b/two.txt",
+    ] {
+        assert!(lines.iter().any(|l| l == expected), "{expected}: {lines:?}");
+    }
+}
+
+#[test]
+fn replaced_and_skipped_files_are_reported() {
+    let fs = conflicting();
+    let lines = events_of(
+        &fs,
+        ConflictPolicy::Ask,
+        Choice::Overwrite,
+        false,
+        &["/src/top.txt"],
+    );
+    assert_eq!(lines, ["replaced /dst/top.txt"]);
+    let fs = conflicting();
+    let lines = events_of(
+        &fs,
+        ConflictPolicy::Ask,
+        Choice::Skip,
+        false,
+        &["/src/top.txt"],
+    );
+    assert_eq!(lines, ["skipped /dst/top.txt"]);
+}
+
+#[test]
+fn a_permanent_delete_reports_each_removed_entry() {
+    let fs = sample();
+    let lines = events_of(&fs, ConflictPolicy::Ask, Choice::Skip, true, &["/src/a"]);
+    for expected in [
+        "deleted /src/a/one.txt",
+        "deleted /src/a/b/two.txt",
+        "deleted /src/a",
+    ] {
+        assert!(lines.iter().any(|l| l == expected), "{expected}: {lines:?}");
+    }
 }

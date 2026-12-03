@@ -5,7 +5,7 @@
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use fm_vfs::{Authority, FmError};
 use russh::client;
@@ -15,6 +15,7 @@ use secrecy::{ExposeSecret, SecretString};
 
 use crate::fs::SftpFs;
 use crate::rt;
+use crate::trace::Trace;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_FIELD_BYTES: usize = 1024;
@@ -144,10 +145,44 @@ pub(crate) struct Handler {
     port: u16,
     verifier: Arc<dyn HostKeyVerifier>,
     rejection: Arc<Mutex<Option<String>>>,
+    trace: Trace,
 }
 
 impl client::Handler for Handler {
     type Error = russh::Error;
+
+    async fn auth_banner(
+        &mut self,
+        banner: &str,
+        _session: &mut client::Session,
+    ) -> Result<(), Self::Error> {
+        self.trace.emit(|| {
+            let text: String = banner.trim().chars().take(500).collect();
+            format!("server banner: {text}")
+        });
+        Ok(())
+    }
+
+    async fn kex_done(
+        &mut self,
+        _shared_secret: Option<&[u8]>,
+        names: &russh::Names,
+        _session: &mut client::Session,
+    ) -> Result<(), Self::Error> {
+        self.trace.emit(|| {
+            format!(
+                "key exchange done: kex {}, host key {}, cipher {}, mac {}/{}, compression {:?}/{:?}",
+                names.kex.as_ref(),
+                names.key,
+                names.cipher.as_ref(),
+                names.client_mac.as_ref(),
+                names.server_mac.as_ref(),
+                names.client_compression,
+                names.server_compression,
+            )
+        });
+        Ok(())
+    }
 
     async fn check_server_key(
         &mut self,
@@ -155,6 +190,8 @@ impl client::Handler for Handler {
     ) -> Result<bool, Self::Error> {
         let PublicKeyOrCertificate::PublicKey { key, .. } = key else {
             self.note("host certificates are not supported");
+            self.trace
+                .emit(|| "host key: a certificate was offered, which is not supported".into());
             return Ok(false);
         };
         let info = HostKeyInfo {
@@ -164,13 +201,19 @@ impl client::Handler for Handler {
             fingerprint: key.fingerprint(HashAlg::Sha256).to_string(),
             openssh: key.to_openssh().unwrap_or_default(),
         };
+        self.trace
+            .emit(|| format!("host key offered: {} {}", info.algorithm, info.fingerprint));
         let verifier = self.verifier.clone();
         let verdict = tokio::task::spawn_blocking(move || verifier.verify(&info))
             .await
             .unwrap_or_else(|_| HostKeyVerdict::Reject("host key check failed".into()));
         match verdict {
-            HostKeyVerdict::Trust => Ok(true),
+            HostKeyVerdict::Trust => {
+                self.trace.emit(|| "host key accepted".into());
+                Ok(true)
+            }
             HostKeyVerdict::Reject(why) => {
+                self.trace.emit(|| format!("host key rejected: {why}"));
                 self.note(&why);
                 Ok(false)
             }
@@ -209,6 +252,43 @@ pub fn connect(
     params: &ConnectParams,
     verifier: Arc<dyn HostKeyVerifier>,
 ) -> Result<SftpFs, FmError> {
+    connect_traced(params, verifier, Trace::default())
+}
+
+/// [`connect`] that also reports the handshake, authentication and every later SFTP
+/// request of the returned connection to `trace`.
+pub fn connect_traced(
+    params: &ConnectParams,
+    verifier: Arc<dyn HostKeyVerifier>,
+    trace: Trace,
+) -> Result<SftpFs, FmError> {
+    let started = Instant::now();
+    trace.emit(|| {
+        let auth = match &params.auth {
+            AuthMethod::Password(_) => "password".to_string(),
+            AuthMethod::Key { path, .. } => format!("public key {}", path.display()),
+        };
+        format!(
+            "connecting to {}:{} as {} (auth: {auth})",
+            params.host, params.port, params.user
+        )
+    });
+    let result = connect_inner(params, verifier, trace.clone());
+    trace.emit(|| match &result {
+        Ok(_) => format!("connected in {} ms", started.elapsed().as_millis()),
+        Err(e) => format!(
+            "connection failed after {} ms: {e}",
+            started.elapsed().as_millis()
+        ),
+    });
+    result
+}
+
+fn connect_inner(
+    params: &ConnectParams,
+    verifier: Arc<dyn HostKeyVerifier>,
+    trace: Trace,
+) -> Result<SftpFs, FmError> {
     params.validate()?;
     // Read the key before touching the network so a bad path fails fast.
     let key = match &params.auth {
@@ -237,7 +317,7 @@ pub fn connect(
         }
         AuthMethod::Password(_) => None,
     };
-    let fut = connect_async(params, verifier, key);
+    let fut = connect_async(params, verifier, key, trace);
     match rt::block_on(async { tokio::time::timeout(CONNECT_TIMEOUT * 2, fut).await })? {
         Ok(result) => result,
         Err(_) => Err(FmError::backend(
@@ -254,6 +334,7 @@ async fn connect_async(
     params: &ConnectParams,
     verifier: Arc<dyn HostKeyVerifier>,
     key: Option<Arc<russh::keys::PrivateKey>>,
+    trace: Trace,
 ) -> Result<SftpFs, FmError> {
     let host = params.host.as_str();
     let fail = |what: &str| FmError::backend("sftp", format!("{what} ({}@{host})", params.user));
@@ -263,6 +344,7 @@ async fn connect_async(
         port: params.port,
         verifier,
         rejection: rejection.clone(),
+        trace: trace.clone(),
     };
     let config = client::Config {
         keepalive_interval: Some(rt::keepalive_interval()),
@@ -272,6 +354,13 @@ async fn connect_async(
         ..Default::default()
     };
     let addr = (params.host.clone(), params.port);
+    let phase = Instant::now();
+    trace.emit(|| {
+        format!(
+            "TCP connect and SSH handshake with {}:{}",
+            params.host, params.port
+        )
+    });
     let connecting = client::connect(Arc::new(config), addr, handler);
     let mut session = match tokio::time::timeout(CONNECT_TIMEOUT, connecting).await {
         Ok(Ok(s)) => s,
@@ -291,7 +380,19 @@ async fn connect_async(
         }
     };
 
+    trace.emit(|| {
+        format!(
+            "SSH transport up in {} ms (keepalive {} s, TCP_NODELAY)",
+            phase.elapsed().as_millis(),
+            rt::keepalive_interval().as_secs()
+        )
+    });
+    let phase = Instant::now();
     let user = params.user.clone();
+    trace.emit(|| match &params.auth {
+        AuthMethod::Password(_) => "SSH_MSG_USERAUTH_REQUEST: password".to_string(),
+        AuthMethod::Key { .. } => "SSH_MSG_USERAUTH_REQUEST: publickey".to_string(),
+    });
     let authed = match (&params.auth, key) {
         (AuthMethod::Password(pw), _) => session
             .authenticate_password(user, pw.expose_secret())
@@ -311,6 +412,14 @@ async fn connect_async(
         }
         (AuthMethod::Key { .. }, None) => Ok(false),
     };
+    trace.emit(|| match &authed {
+        Ok(true) => format!(
+            "SSH_MSG_USERAUTH_SUCCESS after {} ms",
+            phase.elapsed().as_millis()
+        ),
+        Ok(false) => "SSH_MSG_USERAUTH_FAILURE".to_string(),
+        Err(_) => "authentication could not complete".to_string(),
+    });
     match authed {
         Ok(true) => {}
         Ok(false) => {
@@ -323,13 +432,30 @@ async fn connect_async(
     }
 
     let cfg = russh_sftp::client::Config::default();
+    trace.emit(|| {
+        "SSH_MSG_CHANNEL_OPEN session, subsystem sftp (2 channels: files, directories)".into()
+    });
     let sftp = SftpSession::new_with_config(open_sftp(&session, &fail).await?, cfg.clone())
         .await
         .map_err(|_| fail("sftp handshake failed"))?;
     let dir = RawSftpSession::new_with_config(open_sftp(&session, &fail).await?, cfg);
-    dir.init()
+    let version = dir
+        .init()
         .await
         .map_err(|_| fail("sftp handshake failed"))?;
+    trace.emit(|| {
+        let mut extensions: Vec<&str> = version.extensions.keys().map(String::as_str).collect();
+        extensions.sort_unstable();
+        format!(
+            "SSH_FXP_INIT → SSH_FXP_VERSION {}, extensions: {}",
+            version.version,
+            if extensions.is_empty() {
+                "none".to_string()
+            } else {
+                extensions.join(", ")
+            }
+        )
+    });
 
     // The server's default folder is the home folder; `~` and `~/x` are resolved against it
     // because the SFTP protocol knows no tilde.
@@ -342,6 +468,7 @@ async fn connect_async(
         Some(dir) => expand_remote_home(dir, &default),
     };
     let home = sftp.canonicalize(&start).await.unwrap_or(default);
+    trace.emit(|| format!("SSH_FXP_REALPATH {start} → {home}"));
 
     Ok(SftpFs::from_parts(
         session,
@@ -349,6 +476,7 @@ async fn connect_async(
         dir,
         params.authority(),
         home,
+        trace,
     ))
 }
 

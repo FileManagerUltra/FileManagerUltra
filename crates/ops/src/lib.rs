@@ -19,8 +19,8 @@ use std::io::Write;
 use fm_vfs::{FmError, VfsUri, WriteOpts};
 
 pub use ctx::{
-    Backends, CancelFlag, Choice, Conflict, ConflictSide, Decision, OpCtx, OpReport, Progress,
-    SingleBackend,
+    Backends, CancelFlag, Choice, Conflict, ConflictSide, Decision, ItemEvent, OpCtx, OpReport,
+    Progress, SingleBackend,
 };
 pub use delete::{delete_permanent, trash_items};
 pub use names::validate_name;

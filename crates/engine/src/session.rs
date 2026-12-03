@@ -81,6 +81,8 @@ pub struct Session {
     pub notice: Option<String>,
     /// Recent failures and warnings, shown in the Activity panel.
     pub messages: crate::messages::MessageLog,
+    /// Everything the app did, for the Console panel (see `console`).
+    pub console: crate::console::ConsoleLog,
     /// Short confirmation for the status bar; the UI hides it after a few seconds.
     pub info: Option<(String, std::time::Instant)>,
     /// Dot-files are hidden by default; `view.hidden.toggle` flips this for every pane.
@@ -89,6 +91,9 @@ pub struct Session {
     pub show_link_targets: bool,
     /// The pane location being edited (`nav.goto`), with its suggestions.
     pub path_edit: Option<crate::goto_cmds::PathEdit>,
+    /// A typed location that may name a file: if reading it fails with "not a directory",
+    /// that pane moves to the parent folder with the file selected (`goto-file-path`).
+    pub(crate) file_goto: Option<(PaneId, VfsUri)>,
     /// Visited locations this session, most recent first (feeds path suggestions).
     pub path_history: Vec<VfsUri>,
     /// The last focused Files pane's local folder, in any workspace (new terminals).
@@ -227,10 +232,12 @@ impl Default for Session {
             running: true,
             notice: None,
             messages: Default::default(),
+            console: Default::default(),
             info: None,
             show_hidden: false,
             show_link_targets: true,
             path_edit: None,
+            file_goto: None,
             path_history: Vec::new(),
             last_files_dir: None,
             terminals: HashMap::new(),
@@ -469,6 +476,7 @@ impl Session {
         let (term_changed, _) = self.pump_terminals();
         let term_changed = self.close_exited_terminals() || term_changed;
         let mut changed = !events.is_empty() || term_changed;
+        changed |= self.console.drain_trace();
         changed |= self.pump_updates();
         changed |= self.ffmpeg.poll();
         changed |= self.pump_devices();
@@ -493,6 +501,7 @@ impl Session {
         changed |= self.media_tick();
         changed |= self.media_store_tick();
         changed |= self.pump_sync();
+        changed |= self.console.drain_saves();
         changed |= self.media_playlist_tick();
         changed |= self.media_source_tick();
         self.reconcile_audio_owner();
@@ -543,6 +552,7 @@ impl Session {
 
     /// Selections prune against fresh entries; indexes for panes on `uri` drop.
     pub(crate) fn after_read(&mut self, uri: &VfsUri) {
+        self.finish_file_goto(uri);
         let entries = self.dirs.entries(uri);
         // A host opened by address (`\\192.168.0.5`) joins the Network folder, so the
         // Network tree can show it even when discovery never announced it.

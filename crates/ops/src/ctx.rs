@@ -73,6 +73,28 @@ pub struct Decision {
     pub apply_to_all: bool,
 }
 
+/// One thing a job did to one item, reported live through [`OpCtx::with_item_log`] so the
+/// Console can list every file as it is written (the report only keeps top-level items).
+#[derive(Debug, Clone, Copy)]
+pub enum ItemEvent<'a> {
+    /// A file or link now exists at the destination.
+    Copied(&'a VfsUri),
+    FolderCreated(&'a VfsUri),
+    /// An existing destination was overwritten.
+    Replaced(&'a VfsUri),
+    /// The existing destination stayed; the new item has this name.
+    KeptBoth(&'a VfsUri),
+    /// The destination exists and was left as it was.
+    Skipped(&'a VfsUri),
+    Moved(&'a VfsUri, &'a VfsUri),
+    Trashed(&'a VfsUri),
+    Deleted(&'a VfsUri),
+    Failed(&'a VfsUri, &'a str),
+    LeftOut(&'a VfsUri, &'a str),
+    /// A free-form remark (a listing that was cut short).
+    Note(&'a str),
+}
+
 /// What a job did. Item errors never abort the job; only cancel and a full destination
 /// do.
 #[derive(Debug, Default)]
@@ -95,9 +117,20 @@ pub struct OpReport {
     /// hard links out of an archive); counted in `skipped`, listed up to
     /// [`crate::plan::MAX_LEFT_OUT`].
     pub left_out: Vec<(VfsUri, String)>,
+    /// How each file that already existed at the destination was handled (by the user's
+    /// answer or the job's policy): the destination written, or kept as it was for Skip.
+    /// At most [`crate::plan::MAX_LEFT_OUT`] entries.
+    pub resolved: Vec<(VfsUri, Choice)>,
 }
 
 impl OpReport {
+    /// Remember a conflict resolution for the job log (bounded).
+    pub fn note_resolved(&mut self, uri: &VfsUri, choice: Choice) {
+        if choice != Choice::Cancel && self.resolved.len() < crate::plan::MAX_LEFT_OUT {
+            self.resolved.push((uri.clone(), choice));
+        }
+    }
+
     pub fn is_clean(&self) -> bool {
         self.failed.is_empty() && !self.cancelled
     }
@@ -137,9 +170,24 @@ pub struct OpCtx<'a> {
     /// Attribute groups carried from source to destination once the content is in
     /// place (default: none, a plain copy).
     pub attrs: AttrSet,
+    /// Live per-item events (none: not reported).
+    pub on_item: Option<&'a mut dyn FnMut(&ItemEvent<'_>)>,
 }
 
 impl<'a> OpCtx<'a> {
+    /// Report every item as it is handled.
+    pub fn with_item_log(mut self, on_item: &'a mut dyn FnMut(&ItemEvent<'_>)) -> Self {
+        self.on_item = Some(on_item);
+        self
+    }
+
+    /// Report one item event, when anyone listens.
+    pub fn item(&mut self, event: ItemEvent<'_>) {
+        if let Some(f) = self.on_item.as_mut() {
+            f(&event);
+        }
+    }
+
     pub fn new(
         policy: ConflictPolicy,
         on_progress: &'a mut dyn FnMut(&Progress),
@@ -152,6 +200,7 @@ impl<'a> OpCtx<'a> {
             on_conflict,
             retarget_links: true,
             attrs: AttrSet::NONE,
+            on_item: None,
         }
     }
 

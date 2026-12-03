@@ -1635,6 +1635,7 @@ fn keyboard(ui: &mut Ui, s: &mut Session, pane: PaneId, rows_fit: usize) {
         }
         v
     };
+    let find_open = s.editor(pane).is_some_and(|d| d.find.open);
     let mut handled = Vec::new();
     for (ix, event) in events.iter().enumerate() {
         let action: Option<(&str, Value)> = match event {
@@ -1665,6 +1666,16 @@ fn keyboard(ui: &mut Ui, s: &mut Session, pane: PaneId, rows_fit: usize) {
                 } else {
                     None
                 }
+            }
+            Event::Key {
+                key,
+                pressed: true,
+                modifiers,
+                ..
+            } if *key == Key::Escape && modifiers.is_none() && !find_open => {
+                // Esc closes the find bar first; with none open it leaves Edit mode (the
+                // unsaved-changes prompt applies, as for F4).
+                Some(("editor.toggle", p(json!({}))))
             }
             Event::Key {
                 key,

@@ -598,6 +598,7 @@ impl eframe::App for App {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     // Right to left: the jobs button, its progress text, then media controls.
                     fm_ui::jobs::icon_button(ui, &self.session, &tokens);
+                    fm_ui::console::status_button(ui, &mut self.session, &tokens);
                     fm_ui::jobs::indicator(ui, &self.session, &tokens);
                     fm_ui::media::indicator(ui, &mut self.session, &tokens);
                     let label = if self.session.show_hidden {
@@ -617,6 +618,13 @@ impl eframe::App for App {
             });
         });
 
+        let mut console_open = self.session.console.open && media_fullscreen.is_none();
+        egui::Panel::bottom("console")
+            .resizable(true)
+            .default_size(fm_ui::console::DEFAULT_HEIGHT)
+            .show_collapsible(ui, &mut console_open, |ui| {
+                fm_ui::console::panel(ui, &mut self.session, &tokens);
+            });
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
             .show(ui, |ui| {

@@ -25,7 +25,7 @@ pub fn write_bytes(
     ctx: &mut OpCtx<'_>,
 ) -> OpReport {
     let mut report = OpReport::default();
-    match write_inner(backends, dest, bytes, replace, ctx) {
+    match write_inner(backends, dest, bytes, replace, ctx, &mut report) {
         Ok(Some(written)) => {
             report.done = 1;
             report.created.push(written);
@@ -43,6 +43,7 @@ fn write_inner(
     bytes: &[u8],
     replace: bool,
     ctx: &mut OpCtx<'_>,
+    report: &mut OpReport,
 ) -> Result<Option<VfsUri>, FmError> {
     let vfs = backends.vfs(dest)?;
     let parent = dest
@@ -61,12 +62,19 @@ fn write_inner(
                 decide(ctx, dest, bytes.len() as u64, &existing)
             };
             match choice {
-                Choice::Skip => return Ok(None),
+                Choice::Skip => {
+                    report.note_resolved(dest, choice);
+                    return Ok(None);
+                }
                 Choice::Cancel => return Err(FmError::Cancelled),
-                Choice::Overwrite => overwrite = true,
+                Choice::Overwrite => {
+                    report.note_resolved(dest, choice);
+                    overwrite = true;
+                }
                 Choice::KeepBoth => {
                     let name = dest.file_name().unwrap_or_default().to_string();
                     target = keep_both_name(&*vfs, &parent, &name)?;
+                    report.note_resolved(&target, choice);
                 }
             }
         }

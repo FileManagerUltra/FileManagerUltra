@@ -396,7 +396,16 @@ struct Shared {
     conflict: Option<Conflict>,
     question: Option<String>,
     report: Option<OpReport>,
+    /// Console lines for the items handled since the last poll.
+    items: Vec<String>,
+    /// Lines that did not fit in `items` before a poll took them.
+    items_dropped: u64,
+    /// What happened to the items so far, for the entry's summary.
+    tally: crate::console_feed::Tally,
 }
+
+/// Console lines buffered between two polls; a faster job counts the rest.
+const MAX_PENDING_ITEM_LINES: usize = 20_000;
 
 fn lock(shared: &Mutex<Shared>) -> std::sync::MutexGuard<'_, Shared> {
     shared.lock().unwrap_or_else(|p| p.into_inner())
@@ -474,6 +483,10 @@ pub struct OpJob {
     rerun: Option<OpRequest>,
     /// Every item that failed in the finished run (not capped like the summary).
     failed_uris: Vec<VfsUri>,
+    /// The job's entry in the Console, which grows with every item handled.
+    console_id: Option<u64>,
+    /// Items were logged one by one, so the finished report adds nothing.
+    streamed: bool,
 }
 
 impl OpJob {
@@ -727,9 +740,21 @@ fn run(
         | OpRequest::Add { policy, .. } => *policy,
         _ => ConflictPolicy::Ask,
     };
+    let moving = matches!(request, OpRequest::Move { .. });
+    let mut on_item = |event: &fm_ops::ItemEvent<'_>| {
+        let line = crate::console_feed::item_line(event, moving);
+        let mut guard = lock(shared);
+        guard.tally.note(event, moving);
+        if guard.items.len() < MAX_PENDING_ITEM_LINES {
+            guard.items.push(line);
+        } else {
+            guard.items_dropped += 1;
+        }
+    };
     let mut octx = OpCtx::new(policy, &mut on_progress, &mut on_conflict)
         .with_cancel(cancel)
-        .with_retarget_links(retarget_links);
+        .with_retarget_links(retarget_links)
+        .with_item_log(&mut on_item);
 
     let report = match request {
         OpRequest::Copy { sources, dest, .. } => fm_ops::copy(backends, sources, dest, &mut octx)?,
@@ -969,6 +994,7 @@ impl Session {
         };
         let worker_shared = shared.clone();
         let retarget_links = self.prefs.retarget_links;
+        let request_for_log = request.clone();
         let id = self.jobs.submit(lane, move |ctx| {
             run(
                 &request,
@@ -979,6 +1005,20 @@ impl Session {
                 retarget_links,
             )
         });
+        let dest = match &request_for_log {
+            OpRequest::Copy { dest, .. }
+            | OpRequest::Move { dest, .. }
+            | OpRequest::Duplicate { dest, .. }
+            | OpRequest::Add { dest, .. } => Some(dest.clone()),
+            _ => None,
+        };
+        let console_id = crate::console_feed::log_op_started(
+            &mut self.console,
+            crate::console_feed::job_source(&uris),
+            &label,
+            &uris,
+            dest.as_ref(),
+        );
         self.fileops.jobs.push(OpJob {
             id,
             label,
@@ -999,6 +1039,8 @@ impl Session {
             request_root,
             rerun,
             failed_uris: Vec::new(),
+            console_id,
+            streamed: false,
         });
         Ok(id)
     }
@@ -1040,7 +1082,15 @@ impl Session {
         job.resolver
             .send(decision)
             .map_err(|_| FmError::Cancelled)?;
-        job.conflict = None;
+        let existing = job.conflict.take().map(|c| c.existing.uri);
+        if let Some(existing) = existing {
+            crate::console_feed::log_conflict_answer(
+                &mut self.console,
+                job.console_id,
+                &existing,
+                decision,
+            );
+        }
         Ok(())
     }
 
@@ -1080,7 +1130,19 @@ impl Session {
             .iter_mut()
             .filter(|j| j.state.is_running())
         {
-            let guard = lock(&job.shared);
+            let mut guard = lock(&job.shared);
+            let lines = std::mem::take(&mut guard.items);
+            let dropped = std::mem::take(&mut guard.items_dropped);
+            if let Some(id) = job.console_id
+                && (!lines.is_empty() || dropped > 0)
+            {
+                job.streamed = true;
+                self.console.append_detail(id, &lines);
+                if dropped > 0 {
+                    self.console
+                        .append_detail(id, &[format!("… {dropped} more items not listed")]);
+                }
+            }
             job.speed.sample(Instant::now(), guard.progress.bytes.done);
             if guard.progress != job.progress {
                 job.progress = guard.progress.clone();
@@ -1089,6 +1151,13 @@ impl Session {
             if guard.conflict != job.conflict {
                 job.conflict = guard.conflict.clone();
                 changed = true;
+                if let Some(conflict) = &job.conflict {
+                    crate::console_feed::log_conflict_asked(
+                        &mut self.console,
+                        job.console_id,
+                        &conflict.existing.uri,
+                    );
+                }
             }
             if guard.question != job.question {
                 job.question = guard.question.clone();
@@ -1154,10 +1223,26 @@ impl Session {
             JobEvent::Failed { message, .. } => OpState::Failed(message.clone()),
             _ => return true,
         };
-        let (report, progress) = {
+        let (report, progress, lines, dropped, tally) = {
             let mut guard = lock(&job.shared);
-            (guard.report.take(), guard.progress.clone())
+            (
+                guard.report.take(),
+                guard.progress.clone(),
+                std::mem::take(&mut guard.items),
+                std::mem::take(&mut guard.items_dropped),
+                guard.tally.clone(),
+            )
         };
+        if let Some(id) = job.console_id
+            && (!lines.is_empty() || dropped > 0)
+        {
+            job.streamed = true;
+            self.console.append_detail(id, &lines);
+            if dropped > 0 {
+                self.console
+                    .append_detail(id, &[format!("… {dropped} more items not listed")]);
+            }
+        }
         job.progress = progress;
         job.state = state;
         job.conflict = None;
@@ -1195,6 +1280,15 @@ impl Session {
             _ => None,
         };
         let kind = job.kind;
+        crate::console_feed::log_op(
+            &mut self.console,
+            job.console_id,
+            job.streamed.then_some(&tally),
+            crate::console_feed::job_source(&job.uris),
+            &job.label,
+            &job.state,
+            report.as_ref(),
+        );
         let touched = std::mem::take(&mut job.touched);
         // Only a delete that finished whole is known to have removed every source.
         let removed = if matches!(job.state, OpState::Finished) {

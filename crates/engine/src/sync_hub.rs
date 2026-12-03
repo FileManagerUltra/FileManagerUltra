@@ -18,6 +18,7 @@ use fm_sync::{
 use fm_vfs::{FmError, Scheme};
 use notify::{RecursiveMode, Watcher as _};
 
+use crate::console::Source;
 use crate::fileops::SpeedMeter;
 use crate::remote::ConnState;
 use crate::session::Session;
@@ -688,6 +689,10 @@ impl Session {
             })
             .map_err(FmError::Io)?;
         if let Some(state) = self.sync.states.get_mut(id) {
+            self.console.info(
+                Source::Sync,
+                &format!("Sync \"{}\": applying changes", state.profile.name),
+            );
             state.confirm = false;
             state.phase = Phase::Running(SyncProgress::default());
             state.timing = RunTiming {
@@ -717,7 +722,12 @@ impl Session {
             .get_mut(id)
             .ok_or_else(|| FmError::NotFound("sync profile".into()))?;
         if !on {
-            state.watch = None;
+            if state.watch.take().is_some() {
+                self.console.info(
+                    Source::Sync,
+                    &format!("Sync \"{}\": live sync stopped", state.profile.name),
+                );
+            }
             state.watch_note = None;
             state.arming = Arming::Off;
             return Ok(());
@@ -770,6 +780,10 @@ impl Session {
             interval,
             _watchers: watchers,
         });
+        self.console.info(
+            Source::Sync,
+            &format!("Sync \"{}\": live sync started", state.profile.name),
+        );
         Ok(())
     }
 
@@ -927,6 +941,10 @@ impl Session {
                             };
                         }
                         TaskResult::Compared(Err(e)) => {
+                            self.console.error(
+                                Source::Sync,
+                                &format!("Sync \"{}\": comparing failed: {e}", state.profile.name),
+                            );
                             if state.arming == Arming::Comparing {
                                 state.profile.watch.enabled = false;
                             }
@@ -937,6 +955,11 @@ impl Session {
                             }
                         }
                         TaskResult::Ran(Ok(report)) => {
+                            crate::console_feed::log_sync_run(
+                                &mut self.console,
+                                &state.profile.name,
+                                &report,
+                            );
                             let bad = report.failed.len();
                             let summary = format!(
                                 "Sync \"{}\": {} copied, {} deleted, {} failed",
@@ -956,10 +979,18 @@ impl Session {
                             follow.push((id.clone(), Follow::Refresh));
                         }
                         TaskResult::Ran(Err(FmError::Cancelled)) => {
+                            self.console.warn(
+                                Source::Sync,
+                                &format!("Sync \"{}\" stopped", state.profile.name),
+                            );
                             state.phase = Phase::Idle;
                             infos.push(format!("Sync \"{}\" stopped", state.profile.name));
                         }
                         TaskResult::Ran(Err(e)) => {
+                            self.console.error(
+                                Source::Sync,
+                                &format!("Sync \"{}\": {e}", state.profile.name),
+                            );
                             state.phase = Phase::Failed(e.to_string());
                             notices.push(format!("Sync \"{}\": {e}", state.profile.name));
                         }

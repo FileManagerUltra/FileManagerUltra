@@ -467,6 +467,14 @@ impl History {
         self.trim();
     }
 
+    /// Forget the current entry (a location that turned out not to be a folder), keeping
+    /// at least the one before it.
+    pub fn drop_current(&mut self) {
+        if self.back.len() > 1 {
+            self.back.pop();
+        }
+    }
+
     /// Keep at most [`MAX_HISTORY`] entries each way.
     fn trim(&mut self) {
         if let Some(extra) = self.back.len().checked_sub(MAX_HISTORY) {

@@ -627,6 +627,7 @@ impl Session {
         let pending = self.remote.pending.clone();
         let dir = self.remote.config_dir.clone();
         let inbox = self.remote.connect_inbox.clone();
+        let trace = fm_fs_sftp::Trace::new(self.console.trace_sink(crate::console::Source::Sftp));
         let job = self.jobs.submit(JobLane::Sftp, move |ctx| {
             let verifier = Arc::new(Tofu {
                 known,
@@ -634,7 +635,7 @@ impl Session {
                 dir,
                 ctx: ctx.clone(),
             });
-            let result = fm_fs_sftp::connect(&params, verifier).map(Opened::Sftp);
+            let result = fm_fs_sftp::connect_traced(&params, verifier, trace).map(Opened::Sftp);
             lock(&inbox).insert(ctx.id(), result);
             Ok(())
         });
@@ -744,6 +745,8 @@ impl Session {
             smb.disconnect();
         }
         self.backends.unregister_at(scheme, authority);
+        self.console
+            .info(remote_source(scheme), &format!("Disconnected from {key}"));
         let ours = |u: &VfsUri| u.scheme() == scheme && u.authority() == authority;
         // Forget everything listed from the server, so a reconnect starts from a clean slate.
         self.dirs.invalidate_where(ours);
@@ -866,6 +869,10 @@ impl Session {
                     conn.state = ConnState::Ready;
                     conn.smb = smb;
                 }
+                self.console.info(
+                    remote_source(job.scheme),
+                    &format!("Connected to {}", job.key),
+                );
                 self.info = Some((format!("Connected to {}", job.key), Instant::now()));
                 if job.scheme == Scheme::Sftp {
                     self.remote.sftp_prompt = None;
@@ -902,6 +909,10 @@ impl Session {
             }
             Err(err) => {
                 let message = err.to_string();
+                self.console.error(
+                    remote_source(job.scheme),
+                    &format!("Could not connect to {}: {message}", job.key),
+                );
                 if job.scheme == Scheme::Sftp && self.remote.sftp_prompt.is_none() {
                     self.remote.sftp_prompt = job.retry_prompt;
                 }
@@ -989,6 +1000,10 @@ impl Session {
             {
                 conn.state = ConnState::Failed("connection lost".to_string());
                 self.notice = Some(format!("Connection to {key} lost"));
+                self.console.warn(
+                    remote_source(scheme_of_key(&key)),
+                    &format!("Connection to {key} lost"),
+                );
                 changed = true;
             }
         }
@@ -1192,5 +1207,22 @@ impl Session {
             );
         }
         self.remote.space.get(uri).and_then(|s| s.info)
+    }
+}
+
+fn remote_source(scheme: Scheme) -> crate::console::Source {
+    match scheme {
+        Scheme::Smb => crate::console::Source::Smb,
+        Scheme::Sftp => crate::console::Source::Sftp,
+        _ => crate::console::Source::App,
+    }
+}
+
+/// Connection keys read `scheme://authority`.
+fn scheme_of_key(key: &str) -> Scheme {
+    match key.split_once("://").map(|(scheme, _)| scheme) {
+        Some("smb") => Scheme::Smb,
+        Some("sftp") => Scheme::Sftp,
+        _ => Scheme::File,
     }
 }

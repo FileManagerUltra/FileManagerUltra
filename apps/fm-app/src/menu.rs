@@ -21,6 +21,9 @@ pub const THEME_LIGHT: &str = "view.theme.light";
 pub const THEME_SYSTEM: &str = "view.theme.system";
 pub const THEME_TOGGLE: &str = "view.theme.toggle";
 pub const WINDOW_FULLSCREEN: &str = "window.fullscreen";
+pub const CONSOLE_TOGGLE: &str = "console.toggle";
+pub const CONSOLE_CLEAR: &str = "console.clear";
+pub const CONSOLE_COPY: &str = "console.copy";
 pub const PANE_SPLIT_H: &str = "pane.split.horizontal";
 pub const PANE_SPLIT_V: &str = "pane.split.vertical";
 pub const PANE_CLOSE: &str = "pane.close";
@@ -157,6 +160,9 @@ pub fn all_ids() -> &'static [&'static str] {
         THEME_SYSTEM,
         THEME_TOGGLE,
         WINDOW_FULLSCREEN,
+        CONSOLE_TOGGLE,
+        CONSOLE_CLEAR,
+        CONSOLE_COPY,
         PANE_SPLIT_H,
         PANE_SPLIT_V,
         PANE_CLOSE,
@@ -417,6 +423,10 @@ pub fn shortcuts() -> Vec<(&'static str, egui::KeyboardShortcut)> {
         (
             NAV_GOTO,
             egui::KeyboardShortcut::new(Modifiers::COMMAND, Key::L),
+        ),
+        (
+            CONSOLE_TOGGLE,
+            egui::KeyboardShortcut::new(Modifiers::COMMAND | Modifiers::SHIFT, Key::J),
         ),
         (
             VIEW_HIDDEN,
@@ -1164,6 +1174,10 @@ pub fn menu_bar(ui: &mut egui::Ui, session: &mut Session, dialogs: &mut Dialogs)
                     },
                 );
                 ui.separator();
+                item(ui, session, dialogs, CONSOLE_TOGGLE);
+                item(ui, session, dialogs, CONSOLE_COPY);
+                item(ui, session, dialogs, CONSOLE_CLEAR);
+                ui.separator();
                 item(ui, session, dialogs, WINDOW_FULLSCREEN);
             },
         );
@@ -1677,6 +1691,7 @@ mod tests {
             Key::ArrowUp => "Up",
             Key::ArrowDown => "Down",
             Key::E => "E",
+            Key::J => "J",
             Key::B => "B",
             Key::P => "P",
             Key::F => "F",

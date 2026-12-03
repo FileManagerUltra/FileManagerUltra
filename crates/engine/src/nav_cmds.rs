@@ -6,7 +6,7 @@ use crate::registry::{CommandSpec, Params};
 use crate::session::Session;
 
 /// The pane navigation acts on: the focused Files pane, or the one a focused Preview shows.
-fn nav_pane(s: &Session) -> fm_layout::PaneId {
+pub(crate) fn nav_pane(s: &Session) -> fm_layout::PaneId {
     let focused = s.layout.focused();
     s.layout
         .preview_target(focused)

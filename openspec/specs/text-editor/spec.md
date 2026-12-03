@@ -37,6 +37,21 @@ Edit mode SHALL support typing, deletion, selection by keyboard and pointer, cut
 - **WHEN** the caret is next to `(` in `f(a, b)`
 - **THEN** both parentheses are highlighted
 
+### Requirement: Escape leaves Edit mode
+While the editor text has keyboard focus, Esc SHALL close the find bar if it is open and otherwise leave Edit mode and show the preview again, exactly like F4 (`editor.toggle`), including the prompt for unsaved changes. Esc with a modifier held SHALL do nothing special, and Esc typed in another field (find, replace, go to line, a dialog) SHALL keep acting on that field.
+
+#### Scenario: Esc returns to the preview
+- **WHEN** the editor has focus, no find bar is open and the file has no unsaved changes, and the user presses Esc
+- **THEN** the pane shows the preview of the file again
+
+#### Scenario: Find bar first
+- **WHEN** the find bar is open and the editor has focus and the user presses Esc
+- **THEN** only the find bar closes, and a second Esc leaves Edit mode
+
+#### Scenario: Unsaved changes
+- **WHEN** the file has unsaved changes and the user presses Esc
+- **THEN** the same Save / Discard / Cancel prompt as for F4 appears and nothing is lost
+
 ### Requirement: Undo history depth is configurable
 The number of undo steps kept per open file SHALL be a preference, `prefs.editor_undo_steps {steps}` and Preferences → Editor, with a default of 1000 and an accepted range of 10 to 100000. A step is one undo group (a coalesced typing run, one replace-all, one line move). Changing the preference SHALL apply at once to open editors, dropping the oldest steps when the new depth is smaller. Independently of the step count, the history SHALL be capped at 64 MiB of stored text per file, dropping the oldest steps first, so a huge replace cannot exhaust memory. Redo history SHALL be cleared by any new edit.
 

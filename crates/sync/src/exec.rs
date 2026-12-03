@@ -40,6 +40,21 @@ pub struct RunReport {
     pub cancelled: bool,
     pub bytes: u64,
     pub snapshot_saved: bool,
+    /// What was done, one line each (`copied to right: a/b.txt`), for the Console.
+    /// Capped at [`MAX_DONE_LINES`]; `copied` and `deleted` stay exact.
+    pub done: Vec<String>,
+}
+
+/// Longest [`RunReport::done`] list.
+pub const MAX_DONE_LINES: usize = 200;
+
+impl RunReport {
+    fn note_done(&mut self, what: &str, side: Side, rel: &str) {
+        if self.done.len() < MAX_DONE_LINES {
+            let side = if side == Side::Left { "left" } else { "right" };
+            self.done.push(format!("{what} {side}: {rel}"));
+        }
+    }
 }
 
 pub struct RunOptions<'a> {
@@ -183,6 +198,7 @@ pub fn run(
             Ok(()) => {
                 outcome.insert(&it.rel, Outcome::Done);
                 report.copied += 1;
+                report.note_done("created folder on", to, &it.rel);
             }
             Err(e) => {
                 fail(&mut report, &it.rel, &e);
@@ -256,6 +272,7 @@ pub fn run(
                     outcome.insert(&it.rel, Outcome::Done);
                     report.copied += 1;
                     report.bytes += size;
+                    report.note_done("copied to", to, &it.rel);
                 } else {
                     outcome.insert(&it.rel, Outcome::Failed);
                 }
@@ -368,6 +385,7 @@ pub fn run(
             Ok(()) | Err(FmError::NotFound(_)) => {
                 outcome.insert(&it.rel, Outcome::Done);
                 report.deleted += 1;
+                report.note_done("deleted from", side, &it.rel);
             }
             Err(FmError::NotEmpty(_)) => {
                 report

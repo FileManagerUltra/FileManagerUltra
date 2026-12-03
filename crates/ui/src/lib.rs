@@ -11,6 +11,7 @@ pub mod archive_state;
 pub mod arrange;
 pub mod compare_with;
 pub mod compress_dialog;
+pub mod console;
 pub mod context_menu;
 pub mod dialog_style;
 pub mod dialogs;

@@ -5,13 +5,16 @@
 mod connect;
 mod fs;
 mod rt;
+mod trace;
 
 #[cfg(all(feature = "test-server", unix))]
 pub mod testserver;
 
 pub use connect::{
     AuthMethod, ConnectParams, HostKeyInfo, HostKeyVerdict, HostKeyVerifier, RejectAll, connect,
+    connect_traced,
 };
 pub use fs::SftpFs;
 pub use rt::{DEFAULT_KEEPALIVE_SECS, DEFAULT_OP_TIMEOUT_SECS, is_transport_error, set_timeouts};
 pub use secrecy::SecretString;
+pub use trace::Trace;

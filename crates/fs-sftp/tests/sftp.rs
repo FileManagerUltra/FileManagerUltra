@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use fm_fs_sftp::testserver::{TestServer, client_key};
 use fm_fs_sftp::{
     AuthMethod, ConnectParams, HostKeyInfo, HostKeyVerdict, HostKeyVerifier, SecretString, SftpFs,
-    connect, is_transport_error,
+    Trace, connect, connect_traced, is_transport_error,
 };
 use fm_vfs::{EntryKind, FmError, Vfs, VfsUri, WriteOpts};
 
@@ -439,4 +439,43 @@ fn many_files_in_a_row_use_every_handle() {
         r.read_to_end(&mut got).unwrap();
         assert_eq!(got, vec![u8::try_from(n % 251).unwrap(); 2048], "file {n}");
     }
+}
+
+#[test]
+fn the_trace_shows_the_handshake_and_each_request_without_secrets() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = TestServer::start(dir.path(), "alice", "s3cret").unwrap();
+    let lines = Arc::new(Mutex::new(Vec::<String>::new()));
+    let sink = lines.clone();
+    let trace = Trace::new(move |line| sink.lock().unwrap().push(line));
+    let fs = connect_traced(&params(&server, "s3cret"), Arc::new(TrustAll), trace).unwrap();
+
+    let file = uri(&fs, "/t.txt");
+    {
+        let mut w = fs.open_write(&file, WriteOpts::default()).unwrap();
+        w.write_all(b"12345").unwrap();
+    }
+    fs.stat(&file).unwrap();
+    assert!(fs.stat(&uri(&fs, "/missing")).is_err());
+    drop(fs.open_read(&file).unwrap());
+
+    let all = lines.lock().unwrap().join("\n");
+    for expected in [
+        "connecting to 127.0.0.1:",
+        "key exchange done: kex ",
+        "host key offered: ",
+        "host key accepted",
+        "SSH_MSG_USERAUTH_SUCCESS",
+        "SSH_FXP_INIT → SSH_FXP_VERSION",
+        "SSH_FXP_REALPATH",
+        "connected in ",
+        "SSH_FXP_OPEN write, create, truncate /t.txt → handle opened",
+        "SSH_FXP_CLOSE /t.txt: 5 bytes written",
+        "SSH_FXP_LSTAT /t.txt → File, 5 bytes",
+        "SSH_FXP_LSTAT /missing → error:",
+        "SSH_FXP_CLOSE /t.txt: 0 bytes read",
+    ] {
+        assert!(all.contains(expected), "missing `{expected}` in:\n{all}");
+    }
+    assert!(!all.contains("s3cret"));
 }

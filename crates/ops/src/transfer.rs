@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use fm_vfs::{AttrFailKind, AttrReport, Entry, EntryKind, FmError, Scheme, Vfs, VfsUri, WriteOpts};
 
 use crate::ConflictPolicy;
-use crate::ctx::{Backends, Choice, Conflict, ConflictSide, OpCtx, OpReport, Progress};
+use crate::ctx::{Backends, Choice, Conflict, ConflictSide, ItemEvent, OpCtx, OpReport, Progress};
 use crate::names::keep_both_name;
 use crate::plan::{MAX_LEFT_OUT, Plan, PlanItem, PlanKind, PlanLimits, Top, plan_transfer};
 use crate::symlink::retarget;
@@ -163,6 +163,7 @@ impl<'a, 'b> Runner<'a, 'b> {
         self.progress.current = top.dst.file_name().unwrap_or_default().to_string();
         self.report.done += count;
         self.report.moved.push((top.src.clone(), top.dst.clone()));
+        self.ctx.item(ItemEvent::Moved(&top.src, &top.dst));
         self.emit();
         true
     }
@@ -212,6 +213,7 @@ impl<'a, 'b> Runner<'a, 'b> {
                     clean = false;
                 }
                 Outcome::LeftOut(reason) => {
+                    self.ctx.item(ItemEvent::LeftOut(&item.src, &reason));
                     self.report.skipped += 1;
                     if self.report.left_out.len() < MAX_LEFT_OUT {
                         self.report.left_out.push((item.src.clone(), reason));
@@ -223,6 +225,8 @@ impl<'a, 'b> Runner<'a, 'b> {
                         failed_dirs.push(&item.dst);
                     }
                     let full = err.is_no_space();
+                    self.ctx
+                        .item(ItemEvent::Failed(&item.src, &err.to_string()));
                     self.report.failed.push((item.src.clone(), err));
                     clean = false;
                     if full {
@@ -269,9 +273,12 @@ impl<'a, 'b> Runner<'a, 'b> {
             Ok(existing) if existing.is_dir() => Outcome::Done { created: None },
             Ok(_) => Outcome::Failed(FmError::AlreadyExists(item.dst.to_string())),
             Err(FmError::NotFound(_)) => match vfs.create_dir(&item.dst) {
-                Ok(()) => Outcome::Done {
-                    created: Some(item.dst.clone()),
-                },
+                Ok(()) => {
+                    self.ctx.item(ItemEvent::FolderCreated(&item.dst));
+                    Outcome::Done {
+                        created: Some(item.dst.clone()),
+                    }
+                }
                 Err(e) => Outcome::Failed(e),
             },
             Err(e) => Outcome::Failed(e),
@@ -308,7 +315,10 @@ impl<'a, 'b> Runner<'a, 'b> {
         let mut overwrite = false;
         match dst_vfs.stat(&dst) {
             Ok(existing) => match self.decide(item, &existing, &src_entry) {
-                Choice::Skip => return Outcome::Skipped,
+                Choice::Skip => {
+                    self.ctx.item(ItemEvent::Skipped(&dst));
+                    return Outcome::Skipped;
+                }
                 Choice::Cancel => return Outcome::Cancelled,
                 Choice::Overwrite if existing.is_dir() => {
                     return Outcome::Failed(FmError::AlreadyExists(dst.to_string()));
@@ -332,9 +342,16 @@ impl<'a, 'b> Runner<'a, 'b> {
             return Outcome::Failed(e);
         }
         match dst_vfs.create_symlink(&target, &dst) {
-            Ok(()) => Outcome::Done {
-                created: (!overwrite).then_some(dst),
-            },
+            Ok(()) => {
+                self.ctx.item(if overwrite {
+                    ItemEvent::Replaced(&dst)
+                } else {
+                    ItemEvent::Copied(&dst)
+                });
+                Outcome::Done {
+                    created: (!overwrite).then_some(dst),
+                }
+            }
             // The destination cannot hold links (an SMB share, Windows without Developer
             // Mode): listed as left out with the reason, like special files.
             Err(FmError::Unsupported(why)) => {
@@ -388,13 +405,19 @@ impl<'a, 'b> Runner<'a, 'b> {
                     Ok(e) => e,
                     Err(e) => return Outcome::Failed(e),
                 };
-                match self.decide(item, &existing, &src_entry) {
+                let choice = self.decide(item, &existing, &src_entry);
+                match choice {
                     Choice::Skip => {
+                        self.report.note_resolved(&dst, choice);
+                        self.ctx.item(ItemEvent::Skipped(&dst));
                         self.progress.bytes.done += item.size;
                         return Outcome::Skipped;
                     }
                     Choice::Cancel => return Outcome::Cancelled,
-                    Choice::Overwrite => overwrite = true,
+                    Choice::Overwrite => {
+                        self.report.note_resolved(&dst, choice);
+                        overwrite = true;
+                    }
                     Choice::KeepBoth => {
                         let Some(parent) = dst.parent() else {
                             return Outcome::Failed(FmError::NotADirectory(dst.to_string()));
@@ -404,6 +427,7 @@ impl<'a, 'b> Runner<'a, 'b> {
                             Ok(d) => d,
                             Err(e) => return Outcome::Failed(e),
                         };
+                        self.report.note_resolved(&dst, choice);
                     }
                 }
             }
@@ -415,6 +439,13 @@ impl<'a, 'b> Runner<'a, 'b> {
         match self.write_file(&*src_vfs, &*dst_vfs, &item.src, &dst, overwrite) {
             Ok(()) => {
                 self.copy_attrs(&item.src, &dst);
+                self.ctx.item(if overwrite {
+                    ItemEvent::Replaced(&dst)
+                } else if dst != item.dst {
+                    ItemEvent::KeptBoth(&dst)
+                } else {
+                    ItemEvent::Copied(&dst)
+                });
                 Outcome::Done {
                     created: (!overwrite).then_some(dst),
                 }

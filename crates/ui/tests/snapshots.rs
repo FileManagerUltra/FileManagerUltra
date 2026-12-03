@@ -6335,3 +6335,97 @@ fn thumbnail_full_names_dark_light() {
         results.extend_harness(&mut h);
     }
 }
+
+/// The Console panel: an info row, a warning, an error with an expanded detail, filters visible.
+#[test]
+fn console_panel_dark_light() {
+    use fm_engine::console::{Level, Source};
+    let _gpu = lock_gpu();
+    let mut results = SnapshotResults::new();
+    for (name, tokens) in [("dark", Tokens::dark()), ("light", Tokens::light())] {
+        let Some(renderer) = renderer_or_skip() else {
+            return;
+        };
+        let mut session = Session::new().expect("session");
+        session.file_time_zone = jiff::tz::TimeZone::UTC;
+        let t0 = jiff::Timestamp::from_second(1_764_750_000).expect("time");
+        let log = &mut session.console;
+        log.push_at(
+            t0,
+            Source::Job,
+            Level::Info,
+            "Copy 3 items to /work/out: 3 done, 0 skipped, 0 failed",
+            None,
+        );
+        log.push_at(
+            t0,
+            Source::Sync,
+            Level::Info,
+            "Sync Photos finished: 12 copied, 0 failed",
+            Some("copied to right: 2026/a.jpg\ncopied to right: 2026/b.jpg".into()),
+        );
+        log.push_at(
+            t0,
+            Source::Sftp,
+            Level::Warn,
+            "Connection to sftp://me@host was lost",
+            None,
+        );
+        log.push_at(
+            t0,
+            Source::Sftp,
+            Level::Error,
+            "Could not connect to sftp://me@host: host key changed",
+            None,
+        );
+        log.open = true;
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(900.0, 240.0))
+            .renderer(renderer)
+            .build_ui(move |ui| {
+                theme::apply_to(ui.ctx(), &tokens);
+                ui.ctx().set_theme(if tokens.dark {
+                    egui::Theme::Dark
+                } else {
+                    egui::Theme::Light
+                });
+                fm_ui::console::panel(ui, &mut session, &tokens);
+            });
+        harness.run();
+        harness.snapshot(format!("console_panel_{name}"));
+        results.extend_harness(&mut harness);
+    }
+}
+
+/// The status-bar Console icon, closed and open, dark and light.
+#[test]
+fn console_button_dark_light() {
+    let _gpu = lock_gpu();
+    let mut results = SnapshotResults::new();
+    for (name, tokens) in [("dark", Tokens::dark()), ("light", Tokens::light())] {
+        let Some(renderer) = renderer_or_skip() else {
+            return;
+        };
+        let mut session = Session::new().expect("session");
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(90.0, 30.0))
+            .renderer(renderer)
+            .build_ui(move |ui| {
+                theme::apply_to(ui.ctx(), &tokens);
+                ui.ctx().set_theme(if tokens.dark {
+                    egui::Theme::Dark
+                } else {
+                    egui::Theme::Light
+                });
+                ui.horizontal(|ui| {
+                    session.console.open = false;
+                    fm_ui::console::status_button(ui, &mut session, &tokens);
+                    session.console.open = true;
+                    fm_ui::console::status_button(ui, &mut session, &tokens);
+                });
+            });
+        harness.run();
+        harness.snapshot(format!("console_button_{name}"));
+        results.extend_harness(&mut harness);
+    }
+}

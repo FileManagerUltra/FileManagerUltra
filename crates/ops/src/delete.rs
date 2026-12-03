@@ -2,7 +2,7 @@
 
 use fm_vfs::{EntryKind, FmError, VfsUri};
 
-use crate::ctx::{Backends, OpCtx, OpReport};
+use crate::ctx::{Backends, ItemEvent, OpCtx, OpReport};
 use crate::plan::PlanLimits;
 use crate::trash::trash_local;
 
@@ -19,12 +19,28 @@ pub fn trash_items(sources: &[VfsUri], ctx: &mut OpCtx<'_>) -> OpReport {
             break;
         }
         progress.current = src.file_name().unwrap_or_default().to_string();
+        // The contents are listed before the folder goes, or they could not be read.
+        let inside = if ctx.on_item.is_some() {
+            list_local_tree(src)
+        } else {
+            Vec::new()
+        };
         match trash_local(src) {
             Ok(()) => {
                 report.done += 1;
                 report.trashed.push(src.clone());
+                ctx.item(ItemEvent::Trashed(src));
+                for (uri, note) in &inside {
+                    match note {
+                        Some(note) => ctx.item(ItemEvent::Note(note)),
+                        None => ctx.item(ItemEvent::Trashed(uri)),
+                    }
+                }
             }
-            Err(e) => report.failed.push((src.clone(), e)),
+            Err(e) => {
+                ctx.item(ItemEvent::Failed(src, &e.to_string()));
+                report.failed.push((src.clone(), e));
+            }
         }
         progress.items.done += 1;
         (ctx.on_progress)(&progress);
@@ -60,13 +76,55 @@ pub fn delete_permanent(
         }
         progress.current = uri.file_name().unwrap_or_default().to_string();
         match backends.vfs(&uri).and_then(|vfs| vfs.remove(&uri)) {
-            Ok(()) | Err(FmError::NotFound(_)) => report.done += 1,
-            Err(e) => report.failed.push((uri, e)),
+            Ok(()) | Err(FmError::NotFound(_)) => {
+                report.done += 1;
+                ctx.item(ItemEvent::Deleted(&uri));
+            }
+            Err(e) => {
+                ctx.item(ItemEvent::Failed(&uri, &e.to_string()));
+                report.failed.push((uri, e));
+            }
         }
         progress.items.done += 1;
         (ctx.on_progress)(&progress);
     }
     Ok(report)
+}
+
+/// Most items listed inside a trashed folder.
+const MAX_TRASH_LISTING: usize = 2000;
+
+/// What a trashed local folder held, for the job log: every descendant (links are not
+/// followed), cut after [`MAX_TRASH_LISTING`] with a closing remark. Empty for a file.
+fn list_local_tree(root: &VfsUri) -> Vec<(VfsUri, Option<String>)> {
+    let mut out: Vec<(VfsUri, Option<String>)> = Vec::new();
+    let mut stack = vec![root.clone()];
+    while let Some(dir) = stack.pop() {
+        let Some(path) = dir.local_path() else {
+            continue;
+        };
+        let Ok(read) = std::fs::read_dir(&path) else {
+            continue;
+        };
+        for entry in read.flatten() {
+            if out.len() >= MAX_TRASH_LISTING {
+                out.push((
+                    root.clone(),
+                    Some("… more items inside were not listed".into()),
+                ));
+                return out;
+            }
+            let Ok(child) = dir.join(&entry.file_name().to_string_lossy()) else {
+                continue;
+            };
+            let is_dir = entry.file_type().is_ok_and(|t| t.is_dir());
+            out.push((child.clone(), None));
+            if is_dir {
+                stack.push(child);
+            }
+        }
+    }
+    out
 }
 
 fn collect_post_order(
@@ -101,6 +159,30 @@ mod tests {
 
     fn uri(s: &str) -> VfsUri {
         VfsUri::parse(s).expect("uri")
+    }
+
+    #[test]
+    fn a_folder_listing_names_every_descendant() {
+        let dir = std::env::temp_dir().join(format!("fm-trash-list-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("a/b")).expect("mkdir");
+        std::fs::write(dir.join("a/one.txt"), b"1").expect("write");
+        std::fs::write(dir.join("a/b/two.txt"), b"2").expect("write");
+        let root = uri(&format!("file://{}", dir.display()));
+        let mut names: Vec<String> = list_local_tree(&root)
+            .into_iter()
+            .map(|(u, note)| {
+                assert!(note.is_none());
+                u.path_str()
+                    .rsplit('/')
+                    .next()
+                    .unwrap_or_default()
+                    .to_string()
+            })
+            .collect();
+        names.sort();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(names, ["a", "b", "one.txt", "two.txt"]);
     }
 
     fn ctx_run<T>(f: impl FnOnce(&mut OpCtx<'_>) -> T) -> T {

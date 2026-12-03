@@ -2,7 +2,7 @@
 
 use std::io::{self, Read, SeekFrom, Write};
 use std::sync::Arc;
-use std::time::{Duration, UNIX_EPOCH};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use fm_vfs::redact::redact;
 use fm_vfs::{
@@ -18,6 +18,7 @@ use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 
 use crate::connect::Handler;
 use crate::rt::{block_on_timeout, transport_error};
+use crate::trace::Trace;
 
 /// Reads and writes move in chunks this size; a reported file size is never trusted
 /// for an allocation.
@@ -34,6 +35,7 @@ struct Inner {
     authority: Authority,
     home: String,
     max_entries: usize,
+    trace: Trace,
 }
 
 /// One connection to one server. Cheap to clone; all clones share the session.
@@ -57,6 +59,7 @@ impl SftpFs {
         dir: RawSftpSession,
         authority: Authority,
         home: String,
+        trace: Trace,
     ) -> Self {
         Self {
             inner: Arc::new(Inner {
@@ -65,6 +68,7 @@ impl SftpFs {
                 dir,
                 authority,
                 home,
+                trace,
                 max_entries: MAX_DIR_ENTRIES,
             }),
         }
@@ -108,6 +112,34 @@ impl SftpFs {
                 .disconnect(russh::Disconnect::ByApplication, "", "en")
                 .await;
         });
+    }
+
+    /// Run one request and report it as `op path → result (ms)` when a trace is attached.
+    fn traced<T>(
+        &self,
+        op: &str,
+        uri: &VfsUri,
+        summary: impl FnOnce(&T) -> String,
+        run: impl FnOnce() -> Result<T, FmError>,
+    ) -> Result<T, FmError> {
+        let trace = &self.inner.trace;
+        if !trace.is_on() {
+            return run();
+        }
+        let started = Instant::now();
+        let result = run();
+        trace.emit(|| {
+            let outcome = match &result {
+                Ok(v) => summary(v),
+                Err(e) => format!("error: {e}"),
+            };
+            format!(
+                "{op} {} → {outcome} ({} ms)",
+                uri.path_str(),
+                started.elapsed().as_millis()
+            )
+        });
+        result
     }
 
     fn uri_for(&self, path: &str) -> Result<VfsUri, FmError> {
@@ -279,12 +311,8 @@ fn fm_to_io(e: FmError) -> io::Error {
     }
 }
 
-impl Vfs for SftpFs {
-    fn scheme(&self) -> Scheme {
-        Scheme::Sftp
-    }
-
-    fn read_dir(&self, uri: &VfsUri) -> Result<Vec<Entry>, FmError> {
+impl SftpFs {
+    fn read_dir_raw(&self, uri: &VfsUri) -> Result<Vec<Entry>, FmError> {
         let path = self.path(uri)?;
         let inner = self.inner.clone();
         let this = self.clone();
@@ -336,7 +364,7 @@ impl Vfs for SftpFs {
         })?
     }
 
-    fn stat(&self, uri: &VfsUri) -> Result<Entry, FmError> {
+    fn stat_raw(&self, uri: &VfsUri) -> Result<Entry, FmError> {
         let path = self.path(uri)?.to_string();
         let inner = self.inner.clone();
         let this = self.clone();
@@ -360,11 +388,7 @@ impl Vfs for SftpFs {
         })?
     }
 
-    fn open_read(&self, uri: &VfsUri) -> Result<Box<dyn Read + Send>, FmError> {
-        self.open_read_at(uri, 0)
-    }
-
-    fn open_read_at(&self, uri: &VfsUri, offset: u64) -> Result<Box<dyn Read + Send>, FmError> {
+    fn open_read_at_raw(&self, uri: &VfsUri, offset: u64) -> Result<Box<dyn Read + Send>, FmError> {
         let path = self.path(uri)?.to_string();
         let inner = self.inner.clone();
         let file = block_on_timeout(async move {
@@ -380,10 +404,17 @@ impl Vfs for SftpFs {
             }
             Ok::<_, FmError>(f)
         })??;
-        Ok(Box::new(RemoteReader { file }))
+        Ok(Box::new(RemoteReader {
+            file,
+            meter: Meter::new(self.inner.trace.clone(), uri.path_str(), "read"),
+        }))
     }
 
-    fn open_write(&self, uri: &VfsUri, opts: WriteOpts) -> Result<Box<dyn Write + Send>, FmError> {
+    fn open_write_raw(
+        &self,
+        uri: &VfsUri,
+        opts: WriteOpts,
+    ) -> Result<Box<dyn Write + Send>, FmError> {
         let path = self.path(uri)?.to_string();
         let mut flags = OpenFlags::WRITE;
         if opts.create {
@@ -403,10 +434,13 @@ impl Vfs for SftpFs {
                 .await
                 .map_err(|e| map_err(e, &path))
         })??;
-        Ok(Box::new(RemoteWriter { file: Some(file) }))
+        Ok(Box::new(RemoteWriter {
+            file: Some(file),
+            meter: Meter::new(self.inner.trace.clone(), uri.path_str(), "written"),
+        }))
     }
 
-    fn create_dir(&self, uri: &VfsUri) -> Result<(), FmError> {
+    fn create_dir_raw(&self, uri: &VfsUri) -> Result<(), FmError> {
         let path = self.path(uri)?.to_string();
         let inner = self.inner.clone();
         block_on_timeout(async move {
@@ -424,7 +458,7 @@ impl Vfs for SftpFs {
         })?
     }
 
-    fn remove(&self, uri: &VfsUri) -> Result<(), FmError> {
+    fn remove_raw(&self, uri: &VfsUri) -> Result<(), FmError> {
         let path = self.path(uri)?.to_string();
         let inner = self.inner.clone();
         block_on_timeout(async move {
@@ -451,7 +485,7 @@ impl Vfs for SftpFs {
         })?
     }
 
-    fn create_symlink(&self, target: &str, link: &VfsUri) -> Result<(), FmError> {
+    fn create_symlink_raw(&self, target: &str, link: &VfsUri) -> Result<(), FmError> {
         let path = self.path(link)?.to_string();
         let target = target.to_string();
         let inner = self.inner.clone();
@@ -465,7 +499,7 @@ impl Vfs for SftpFs {
         })?
     }
 
-    fn set_permissions(&self, uri: &VfsUri, mode: u32) -> Result<(), FmError> {
+    fn set_permissions_raw(&self, uri: &VfsUri, mode: u32) -> Result<(), FmError> {
         let path = self.path(uri)?.to_string();
         let inner = self.inner.clone();
         block_on_timeout(async move {
@@ -481,7 +515,7 @@ impl Vfs for SftpFs {
         })?
     }
 
-    fn stat_full(&self, uri: &VfsUri) -> Result<Attrs, FmError> {
+    fn stat_full_raw(&self, uri: &VfsUri) -> Result<Attrs, FmError> {
         let path = self.path(uri)?.to_string();
         let inner = self.inner.clone();
         block_on_timeout(async move {
@@ -494,7 +528,7 @@ impl Vfs for SftpFs {
         })?
     }
 
-    fn set_attrs(
+    fn set_attrs_raw(
         &self,
         uri: &VfsUri,
         attrs: &Attrs,
@@ -593,14 +627,7 @@ impl Vfs for SftpFs {
         })?
     }
 
-    fn attr_caps(&self, _uri: &VfsUri) -> AttrCaps {
-        AttrCaps {
-            read: SFTP_ATTRS,
-            write: SFTP_ATTRS,
-        }
-    }
-
-    fn rename(&self, from: &VfsUri, to: &VfsUri) -> Result<(), FmError> {
+    fn rename_raw(&self, from: &VfsUri, to: &VfsUri) -> Result<(), FmError> {
         let a = self.path(from)?.to_string();
         let b = self.path(to)?.to_string();
         let inner = self.inner.clone();
@@ -616,14 +643,7 @@ impl Vfs for SftpFs {
         })?
     }
 
-    fn same_device(&self, a: &VfsUri, b: &VfsUri) -> bool {
-        a.scheme() == Scheme::Sftp
-            && b.scheme() == Scheme::Sftp
-            && a.authority() == b.authority()
-            && *a.authority() == self.inner.authority
-    }
-
-    fn space(&self, uri: &VfsUri) -> Result<Option<SpaceInfo>, FmError> {
+    fn space_raw(&self, uri: &VfsUri) -> Result<Option<SpaceInfo>, FmError> {
         let path = self.path(uri)?.to_string();
         let inner = self.inner.clone();
         block_on_timeout(async move {
@@ -643,6 +663,159 @@ impl Vfs for SftpFs {
     }
 }
 
+impl Vfs for SftpFs {
+    fn scheme(&self) -> Scheme {
+        Scheme::Sftp
+    }
+
+    fn read_dir(&self, uri: &VfsUri) -> Result<Vec<Entry>, FmError> {
+        self.traced(
+            "SSH_FXP_OPENDIR + READDIR",
+            uri,
+            |r: &Vec<Entry>| format!("{} entries", r.len()),
+            || self.read_dir_raw(uri),
+        )
+    }
+
+    fn stat(&self, uri: &VfsUri) -> Result<Entry, FmError> {
+        self.traced(
+            "SSH_FXP_LSTAT",
+            uri,
+            |e: &Entry| format!("{:?}, {} bytes", e.kind, e.size.unwrap_or_default()),
+            || self.stat_raw(uri),
+        )
+    }
+
+    fn open_read(&self, uri: &VfsUri) -> Result<Box<dyn Read + Send>, FmError> {
+        self.open_read_at(uri, 0)
+    }
+
+    fn open_read_at(&self, uri: &VfsUri, offset: u64) -> Result<Box<dyn Read + Send>, FmError> {
+        let op = if offset > 0 {
+            format!("SSH_FXP_OPEN read, SSH_FXP_READ from byte {offset}")
+        } else {
+            "SSH_FXP_OPEN read".to_string()
+        };
+        self.traced(
+            &op,
+            uri,
+            |_| "handle opened".into(),
+            || self.open_read_at_raw(uri, offset),
+        )
+    }
+
+    fn open_write(&self, uri: &VfsUri, opts: WriteOpts) -> Result<Box<dyn Write + Send>, FmError> {
+        let op = format!(
+            "SSH_FXP_OPEN write{}{}{}",
+            if opts.create { ", create" } else { "" },
+            if opts.truncate && !opts.append {
+                ", truncate"
+            } else {
+                ""
+            },
+            if opts.append { ", append" } else { "" },
+        );
+        self.traced(
+            &op,
+            uri,
+            |_| "handle opened".into(),
+            || self.open_write_raw(uri, opts),
+        )
+    }
+
+    fn create_dir(&self, uri: &VfsUri) -> Result<(), FmError> {
+        self.traced(
+            "SSH_FXP_MKDIR",
+            uri,
+            |()| "ok".into(),
+            || self.create_dir_raw(uri),
+        )
+    }
+
+    fn remove(&self, uri: &VfsUri) -> Result<(), FmError> {
+        self.traced(
+            "SSH_FXP_LSTAT + REMOVE/RMDIR",
+            uri,
+            |()| "ok".into(),
+            || self.remove_raw(uri),
+        )
+    }
+
+    fn create_symlink(&self, target: &str, link: &VfsUri) -> Result<(), FmError> {
+        let op = format!("SSH_FXP_SYMLINK (target {target})");
+        self.traced(
+            &op,
+            link,
+            |()| "ok".into(),
+            || self.create_symlink_raw(target, link),
+        )
+    }
+
+    fn set_permissions(&self, uri: &VfsUri, mode: u32) -> Result<(), FmError> {
+        let op = format!("SSH_FXP_SETSTAT mode {:04o}", mode & 0o7777);
+        self.traced(
+            &op,
+            uri,
+            |()| "ok".into(),
+            || self.set_permissions_raw(uri, mode),
+        )
+    }
+
+    fn stat_full(&self, uri: &VfsUri) -> Result<Attrs, FmError> {
+        self.traced(
+            "SSH_FXP_LSTAT (all attributes)",
+            uri,
+            |_| "ok".into(),
+            || self.stat_full_raw(uri),
+        )
+    }
+
+    fn set_attrs(
+        &self,
+        uri: &VfsUri,
+        attrs: &Attrs,
+        which: AttrSet,
+    ) -> Result<AttrReport, FmError> {
+        self.traced(
+            "SSH_FXP_LSTAT + SETSTAT",
+            uri,
+            |_| "ok".into(),
+            || self.set_attrs_raw(uri, attrs, which),
+        )
+    }
+
+    fn attr_caps(&self, _uri: &VfsUri) -> AttrCaps {
+        AttrCaps {
+            read: SFTP_ATTRS,
+            write: SFTP_ATTRS,
+        }
+    }
+
+    fn rename(&self, from: &VfsUri, to: &VfsUri) -> Result<(), FmError> {
+        let op = format!("SSH_FXP_RENAME → {}", to.path_str());
+        self.traced(&op, from, |()| "ok".into(), || self.rename_raw(from, to))
+    }
+
+    fn same_device(&self, a: &VfsUri, b: &VfsUri) -> bool {
+        a.scheme() == Scheme::Sftp
+            && b.scheme() == Scheme::Sftp
+            && a.authority() == b.authority()
+            && *a.authority() == self.inner.authority
+    }
+
+    fn space(&self, uri: &VfsUri) -> Result<Option<SpaceInfo>, FmError> {
+        self.traced(
+            "statvfs@openssh.com",
+            uri,
+            |r: &Option<SpaceInfo>| match r {
+                Some(i) => format!("{} of {} bytes free", i.available, i.total),
+                None => "not supported by the server".into(),
+            },
+            || self.space_raw(uri),
+        )
+    }
+}
+
 /// `(target, resolves_to_dir)`; failures degrade to an empty target, never an error.
 async fn resolve_link(sftp: &SftpSession, path: &str) -> (String, bool) {
     let target = sftp.read_link(path.to_string()).await.unwrap_or_default();
@@ -653,8 +826,51 @@ async fn resolve_link(sftp: &SftpSession, path: &str) -> (String, bool) {
     (target, is_dir)
 }
 
+/// Counts what moved through one open file and reports it when the handle closes.
+struct Meter {
+    trace: Trace,
+    path: String,
+    verb: &'static str,
+    bytes: u64,
+    started: Instant,
+}
+
+impl Meter {
+    fn new(trace: Trace, path: &str, verb: &'static str) -> Self {
+        Self {
+            path: if trace.is_on() {
+                path.to_string()
+            } else {
+                String::new()
+            },
+            trace,
+            verb,
+            bytes: 0,
+            started: Instant::now(),
+        }
+    }
+}
+
+impl Drop for Meter {
+    fn drop(&mut self) {
+        self.trace.emit(|| {
+            let ms = self.started.elapsed().as_millis();
+            let rate = if ms > 0 {
+                format!(", {:.1} MB/s", self.bytes as f64 / 1_000.0 / ms as f64)
+            } else {
+                String::new()
+            };
+            format!(
+                "SSH_FXP_CLOSE {}: {} bytes {} in {ms} ms{rate}",
+                self.path, self.bytes, self.verb
+            )
+        });
+    }
+}
+
 struct RemoteReader {
     file: RemoteFile,
+    meter: Meter,
 }
 
 impl Read for RemoteReader {
@@ -668,7 +884,9 @@ impl Read for RemoteReader {
         };
         let file = &mut self.file;
         match block_on_timeout(async { file.read(chunk).await }) {
-            Ok(r) => r.map_err(lift_io),
+            Ok(r) => r
+                .map_err(lift_io)
+                .inspect(|n| self.meter.bytes += *n as u64),
             Err(e) => Err(fm_to_io(e)),
         }
     }
@@ -676,6 +894,7 @@ impl Read for RemoteReader {
 
 struct RemoteWriter {
     file: Option<RemoteFile>,
+    meter: Meter,
 }
 
 impl Write for RemoteWriter {
@@ -691,7 +910,9 @@ impl Write for RemoteWriter {
         }
         let chunk = buf.get(..buf.len().min(CHUNK)).unwrap_or(buf);
         match block_on_timeout(async { file.write(chunk).await }) {
-            Ok(r) => r.map_err(lift_io),
+            Ok(r) => r
+                .map_err(lift_io)
+                .inspect(|n| self.meter.bytes += *n as u64),
             Err(e) => Err(fm_to_io(e)),
         }
     }
