@@ -193,7 +193,7 @@ zip = { version = "9", default-features = false, features = ["deflate"] }
 # Archives (fm-archive only; add-archive-vfs D4): pure Rust, default features off.
 tar = { version = "=0.4.46", default-features = false }
 bzip2 = { version = "=0.6.1" }
-lzma-rust2 = { version = "=0.25.0", default-features = false, features = ["std", "encoder", "optimization", "xz"] }
+lzma-rust2 = { version = "=0.26.0", default-features = false, features = ["std", "encoder", "optimization", "xz"] }
 ruzstd = { version = "=0.9.1", default-features = false, features = ["std", "hash"] }
 sevenz-rust2 = { version = "=0.25.0", default-features = false, features = ["aes256", "bzip2", "compress", "ppmd", "util"] }
 
