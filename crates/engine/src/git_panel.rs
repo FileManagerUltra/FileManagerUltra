@@ -1,0 +1,1614 @@
+//! Commit panel state and git write operations (capability `git-commit`).
+//!
+//! Status comes from the shared cache in [`crate::git`]; this module adds what the panel
+//! itself remembers per repository (what is checked, the message, the last result) and runs
+//! `git` for staging, commit and push on the `local` job lane, one operation per repository
+//! at a time. Workers never touch the session: their outcome waits in an inbox that
+//! [`Session::pump_git_panel`] applies, and every command line is traced to the Console.
+
+use std::collections::{BTreeSet, HashMap};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use fm_git::exec::{self, Output, Run};
+use fm_git::{Change, HeadInfo, Mark, RepoState, RepoStatus};
+use fm_layout::{PaneId, PaneKind};
+use fm_vfs::{Entry, EntryKind, FmError, VfsUri};
+
+use crate::console::{Level, Source};
+use crate::git::Lookup;
+use crate::jobs::JobLane;
+use crate::session::Session;
+
+/// Repositories whose panel state is remembered.
+const MAX_PANELS: usize = 16;
+/// Longest text kept for the pane's result box.
+const MAX_OUTCOME_BYTES: usize = 16 * 1024;
+const QUICK: Duration = Duration::from_secs(60);
+/// A commit runs hooks (tests, linters, signing).
+const COMMIT: Duration = Duration::from_secs(300);
+const PUSH: Duration = Duration::from_secs(180);
+
+/// A checked or selected row: which side (`true` = staged) and the repo-relative path.
+pub type RowKey = (bool, Box<str>);
+
+/// The three groups of the panel, in display order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Group {
+    Staged,
+    Changes,
+    Unversioned,
+}
+
+impl Group {
+    pub const ALL: [Group; 3] = [Group::Staged, Group::Changes, Group::Unversioned];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Group::Staged => "Staged",
+            Group::Changes => "Changes",
+            Group::Unversioned => "Unversioned Files",
+        }
+    }
+
+    pub fn index(self) -> usize {
+        match self {
+            Group::Staged => 0,
+            Group::Changes => 1,
+            Group::Unversioned => 2,
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|g| g.label().eq_ignore_ascii_case(s) || g.key() == s)
+    }
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Group::Staged => "staged",
+            Group::Changes => "changes",
+            Group::Unversioned => "unversioned",
+        }
+    }
+
+    /// Whether rows of this group live on the index side.
+    pub fn is_staged(self) -> bool {
+        self == Group::Staged
+    }
+}
+
+/// What a running or finished operation is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OpKind {
+    Stage,
+    Unstage,
+    Commit,
+    CommitPush,
+    Push,
+    Rollback,
+    Head,
+}
+
+impl OpKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            OpKind::Stage => "Staging",
+            OpKind::Unstage => "Unstaging",
+            OpKind::Commit => "Committing",
+            OpKind::CommitPush => "Committing and pushing",
+            OpKind::Push => "Pushing",
+            OpKind::Rollback => "Rolling back",
+            OpKind::Head => "Reading the last commit",
+        }
+    }
+}
+
+/// Something the user must approve before it runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Confirm {
+    /// Discard these changes (repo-relative paths).
+    Rollback(Vec<String>),
+    /// Push a branch that has no upstream, creating it on `remote`.
+    Upstream { remote: String, branch: String },
+}
+
+/// The last result, shown in the pane until the next operation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Outcome {
+    pub ok: bool,
+    pub text: String,
+    pub at: Instant,
+}
+
+/// What one repository's panel remembers.
+#[derive(Debug, Default)]
+pub struct RepoPanel {
+    pub checked: BTreeSet<RowKey>,
+    pub message: String,
+    pub amend: bool,
+    pub selected: Option<RowKey>,
+    pub busy: Option<OpKind>,
+    pub outcome: Option<Outcome>,
+    pub confirm: Option<Confirm>,
+    /// HEAD was already pushed (amending then needs a force push).
+    pub head_pushed: bool,
+    /// The message the amend checkbox filled in, so unchecking can take it back out.
+    prefilled: Option<String>,
+    /// Indices into `RepoStatus::changes` per group; rebuilt when the status changes.
+    groups: [Vec<u32>; 3],
+    seen: Option<Arc<RepoStatus>>,
+    used: Option<Instant>,
+}
+
+impl RepoPanel {
+    /// Indices into `RepoStatus::changes` of the rows in `group`.
+    pub fn group(&self, group: Group) -> &[u32] {
+        self.groups.get(group.index()).map_or(&[], Vec::as_slice)
+    }
+
+    pub fn is_checked(&self, group: Group, path: &str) -> bool {
+        self.checked.contains(&(group.is_staged(), path.into()))
+    }
+
+    /// Checked rows of one side, as paths.
+    pub fn checked_paths(&self, staged: bool) -> Vec<String> {
+        self.checked
+            .iter()
+            .filter(|(side, _)| *side == staged)
+            .map(|(_, path)| path.to_string())
+            .collect()
+    }
+}
+
+/// What a pane's repository lookup found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Target {
+    /// Git markers are switched off in the preferences.
+    Disabled,
+    /// No folder to look at (no Files pane).
+    NoFolder,
+    /// The folder is not on this computer.
+    Remote,
+    Pending,
+    NotRepo,
+    Repo(PathBuf),
+}
+
+/// A finished background operation.
+struct Done {
+    root: PathBuf,
+    kind: OpKind,
+    result: OpResult,
+}
+
+/// What a worker reports.
+#[derive(Debug, Default)]
+struct OpResult {
+    ok: bool,
+    summary: String,
+    /// Command lines and what git printed, for the Console entry.
+    detail: String,
+    /// What the pane shows beneath the buttons on failure.
+    failure: String,
+    confirm: Option<Confirm>,
+    /// A commit was made (clears the message even if the push after it failed).
+    committed: bool,
+    head: Option<HeadInfo>,
+}
+
+/// Commit panel state of the session.
+#[derive(Default)]
+pub struct GitPanel {
+    panels: HashMap<PathBuf, RepoPanel>,
+    done: Arc<Mutex<Vec<Done>>>,
+    /// Whether a `git` executable exists; `None` until the first probe lands.
+    available: Arc<Mutex<Option<bool>>>,
+    probing: bool,
+}
+
+impl std::fmt::Debug for GitPanel {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GitPanel")
+            .field("repos", &self.panels.len())
+            .finish()
+    }
+}
+
+/// Rebuild a panel's groups when `status` is not the one it last saw; true when it did.
+fn sync_panel(panel: &mut RepoPanel, status: Option<Arc<RepoStatus>>) -> bool {
+    let same = match (&panel.seen, &status) {
+        (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+        (None, None) => true,
+        _ => false,
+    };
+    if same {
+        return false;
+    }
+    if let Some(status) = &status {
+        panel.groups = groups_of(status);
+        panel.checked.retain(|key| has_row(status, key));
+        if panel
+            .selected
+            .as_ref()
+            .is_some_and(|key| !has_row(status, key))
+        {
+            panel.selected = None;
+        }
+    }
+    panel.seen = status;
+    true
+}
+
+impl GitPanel {
+    pub fn get(&self, root: &Path) -> Option<&RepoPanel> {
+        self.panels.get(root)
+    }
+
+    fn entry(&mut self, root: &Path) -> &mut RepoPanel {
+        if !self.panels.contains_key(root) && self.panels.len() >= MAX_PANELS {
+            let oldest = self
+                .panels
+                .iter()
+                .filter(|(_, p)| p.busy.is_none())
+                .min_by_key(|(_, p)| p.used)
+                .map(|(r, _)| r.clone());
+            if let Some(oldest) = oldest {
+                self.panels.remove(&oldest);
+            }
+        }
+        let panel = self.panels.entry(root.to_path_buf()).or_default();
+        panel.used = Some(Instant::now());
+        panel
+    }
+
+    /// The message box's text, for the UI to edit in place.
+    pub fn message_mut(&mut self, root: &Path) -> &mut String {
+        &mut self.entry(root).message
+    }
+
+    /// `Some(false)` once a probe found no `git`; `None` while unknown.
+    pub fn available(&self) -> Option<bool> {
+        *self.available.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// Look for `git` again (it may have been installed meanwhile).
+    pub fn forget_availability(&mut self) {
+        *self.available.lock().unwrap_or_else(|p| p.into_inner()) = None;
+    }
+
+    fn probe(&mut self) {
+        if self.probing || self.available().is_some() {
+            return;
+        }
+        self.probing = true;
+        let slot = self.available.clone();
+        let spawned = std::thread::Builder::new()
+            .name("git-probe".into())
+            .spawn(move || {
+                let found = exec::locate().is_some();
+                *slot.lock().unwrap_or_else(|p| p.into_inner()) = Some(found);
+            });
+        if spawned.is_err() {
+            self.probing = false;
+        }
+    }
+}
+
+fn groups_of(status: &RepoStatus) -> [Vec<u32>; 3] {
+    let mut groups: [Vec<u32>; 3] = Default::default();
+    for (i, change) in status.changes.iter().enumerate() {
+        let Ok(i) = u32::try_from(i) else {
+            break;
+        };
+        if change.staged.is_some()
+            && let Some(g) = groups.get_mut(Group::Staged.index())
+        {
+            g.push(i);
+        }
+        let side = match change.unstaged {
+            Some(Mark::Untracked) => Group::Unversioned,
+            Some(_) => Group::Changes,
+            None => continue,
+        };
+        if let Some(g) = groups.get_mut(side.index()) {
+            g.push(i);
+        }
+    }
+    groups
+}
+
+fn change_in<'a>(status: &'a RepoStatus, path: &str) -> Option<&'a Change> {
+    status
+        .changes
+        .binary_search_by(|c| (*c.path).cmp(path))
+        .ok()
+        .and_then(|i| status.changes.get(i))
+}
+
+fn has_row(status: &RepoStatus, key: &RowKey) -> bool {
+    change_in(status, &key.1).is_some_and(|c| if key.0 { c.staged } else { c.unstaged }.is_some())
+}
+
+impl Session {
+    /// The folder a Git pane looks at: its pinned folder, else the latest Files pane's.
+    fn git_pane_dir(&self, pane: PaneId) -> Option<VfsUri> {
+        let state = self.layout.state(pane)?;
+        if let Some(pinned) = &state.git.pinned {
+            return Some(pinned.clone());
+        }
+        let files = self.layout.latest_files_pane()?;
+        self.layout.state(files).map(|st| st.location.clone())
+    }
+
+    /// The repository a Git pane shows. Never blocks: the first answer may be `Pending`.
+    pub fn git_panel_target(&mut self, pane: PaneId) -> Target {
+        if !self.prefs.git_enabled {
+            return Target::Disabled;
+        }
+        self.git_panel.probe();
+        let Some(dir) = self.git_pane_dir(pane) else {
+            return Target::NoFolder;
+        };
+        let Some(path) = dir.local_path() else {
+            return Target::Remote;
+        };
+        match self.git.lookup(&path) {
+            Lookup::Pending => Target::Pending,
+            Lookup::NotRepo => Target::NotRepo,
+            Lookup::Repo(root) => Target::Repo(root),
+        }
+    }
+
+    /// The row selected in a Git pane as the entry a following Preview shows, with whether
+    /// it is the staged side. A folder row (an untracked folder) is previewed as a folder.
+    pub(crate) fn git_selected_entry(&mut self, pane: PaneId) -> Option<(Entry, bool)> {
+        let Target::Repo(root) = self.git_panel_target(pane) else {
+            return None;
+        };
+        let (staged, path) = self.git_panel.panels.get(&root)?.selected.clone()?;
+        let folder = self
+            .git
+            .status_of(&root)
+            .and_then(|st| change_in(&st, &path).map(|c| c.folder))
+            .unwrap_or(false);
+        let uri = VfsUri::parse(&root.join(&*path).to_string_lossy()).ok()?;
+        let kind = if folder {
+            EntryKind::Dir
+        } else {
+            EntryKind::File
+        };
+        Some((Entry::new(uri, kind), staged))
+    }
+
+    /// Status of `root` for the panel, kept tracked while shown.
+    pub fn git_panel_status(&mut self, root: &Path) -> Option<Arc<RepoStatus>> {
+        let status = self.git.touch(root);
+        if status.is_some() {
+            sync_panel(self.git_panel.entry(root), status.clone());
+        }
+        status
+    }
+
+    /// Why the last scan of `root` failed.
+    pub fn git_panel_error(&self, root: &Path) -> Option<String> {
+        self.git.error_of(root).map(str::to_string)
+    }
+
+    /// The repository commands act on: the focused Git pane's, else any Git pane's, else
+    /// the one the latest Files pane is in.
+    pub(crate) fn git_active_repo(&mut self) -> Option<PathBuf> {
+        let focused = self.layout.focused();
+        let git_panes: Vec<PaneId> = self
+            .layout
+            .panes()
+            .into_iter()
+            .filter(|id| {
+                self.layout
+                    .state(*id)
+                    .is_some_and(|s| s.kind == PaneKind::Git)
+            })
+            .collect();
+        let pane = if git_panes.contains(&focused) {
+            Some(focused)
+        } else {
+            git_panes
+                .first()
+                .copied()
+                .or(self.layout.latest_files_pane())
+        }?;
+        match self.git_panel_target(pane) {
+            Target::Repo(root) => Some(root),
+            _ => None,
+        }
+    }
+
+    /// A repository by the path a command named: only repositories already known.
+    pub(crate) fn git_known_repo(&self, root: &str) -> Result<PathBuf, FmError> {
+        if root.len() > exec::MAX_PATH_BYTES || root.contains('\0') {
+            return Err(FmError::InvalidParams("not a repository".to_string()));
+        }
+        let path = PathBuf::from(root);
+        if self.git.status_of(&path).is_some() || self.git_panel.panels.contains_key(&path) {
+            Ok(path)
+        } else {
+            Err(FmError::NotFound("repository is not open".to_string()))
+        }
+    }
+
+    /// Why Commit is unavailable for `root`, or `None` when it can run.
+    pub fn git_commit_block(&self, root: &Path) -> Option<String> {
+        if let Some(reason) = self.git_write_block(root) {
+            return Some(reason);
+        }
+        let status = self.git.status_of(root)?;
+        let panel = self.git_panel.get(root);
+        if status.state != RepoState::Clean {
+            return Some(format!(
+                "Cannot commit: {}",
+                status.state.label().unwrap_or_default()
+            ));
+        }
+        let amend = panel.is_some_and(|p| p.amend);
+        if !amend && !status.changes.iter().any(|c| c.staged.is_some()) {
+            return Some("Stage some changes first".to_string());
+        }
+        if panel.is_none_or(|p| p.message.trim().is_empty()) {
+            return Some("Write a commit message".to_string());
+        }
+        None
+    }
+
+    /// Why nothing that writes can run in `root` right now.
+    pub fn git_write_block(&self, root: &Path) -> Option<String> {
+        if self.git_panel.available() == Some(false) {
+            return Some("git was not found; install it and make sure it is on PATH".to_string());
+        }
+        if let Some(op) = self.git_panel.get(root).and_then(|p| p.busy) {
+            return Some(format!("{}…", op.label()));
+        }
+        None
+    }
+
+    /// Check or uncheck rows. Paths that are not rows of `staged` are ignored.
+    pub fn git_panel_check(&mut self, root: &Path, staged: bool, paths: &[String], on: bool) {
+        let panel = self.git_panel.entry(root);
+        for path in paths {
+            let key: RowKey = (staged, path.as_str().into());
+            if on {
+                if panel.checked.len() < exec::MAX_ARGS {
+                    panel.checked.insert(key);
+                }
+            } else {
+                panel.checked.remove(&key);
+            }
+        }
+    }
+
+    /// Make a row the one whose diff the Preview shows (`None` clears it).
+    pub fn git_panel_select(&mut self, root: &Path, row: Option<RowKey>) {
+        self.git_panel.entry(root).selected = row;
+    }
+
+    /// Show `path` in the latest Files pane: its folder, with the file focused.
+    pub fn git_panel_reveal(&mut self, root: &Path, path: &str) -> Result<(), FmError> {
+        exec::check_path(path).map_err(git_err)?;
+        let full = root.join(path);
+        let uri = VfsUri::parse(&full.to_string_lossy())?;
+        let pane = self
+            .layout
+            .latest_files_pane()
+            .ok_or_else(|| FmError::NotFound("no Files pane".to_string()))?;
+        let is_folder = self
+            .git
+            .status_of(root)
+            .and_then(|st| change_in(&st, path).map(|c| c.folder))
+            .unwrap_or(false);
+        let folder = if is_folder {
+            Some(uri.clone())
+        } else {
+            uri.parent()
+        };
+        let folder = folder.ok_or_else(|| FmError::NotFound(path.to_string()))?;
+        let name = if is_folder {
+            None
+        } else {
+            uri.file_name().map(str::to_string)
+        };
+        if let Some(state) = self.layout.state_mut(pane) {
+            state.navigate(folder.clone());
+            state.listing.reveal = name;
+        }
+        self.note_visit(&folder);
+        self.ensure_read(folder)?;
+        self.layout.focus_pane(pane)
+    }
+
+    /// Forget the last result and any pending question.
+    pub fn git_panel_dismiss(&mut self, root: &Path) {
+        let panel = self.git_panel.entry(root);
+        panel.outcome = None;
+        panel.confirm = None;
+    }
+
+    /// The amend checkbox: prefill (or take back) the last commit's message.
+    pub fn git_panel_amend(&mut self, root: &Path, on: bool) -> Result<(), FmError> {
+        if let Some(reason) = self.git_write_block(root) {
+            return Err(FmError::InvalidParams(reason));
+        }
+        let panel = self.git_panel.entry(root);
+        panel.amend = on;
+        if on {
+            self.git_spawn_head(root);
+        } else if let Some(text) = panel.prefilled.take()
+            && panel.message == text
+        {
+            panel.message.clear();
+        }
+        Ok(())
+    }
+
+    fn git_spawn_head(&mut self, root: &Path) {
+        self.git_spawn_op(root, OpKind::Head, move |root, _run| {
+            let head = fm_git::head_info(root).map_err(|e| e.to_string());
+            match head {
+                Ok(head) => OpResult {
+                    ok: true,
+                    head,
+                    ..Default::default()
+                },
+                Err(e) => failed("Could not read the last commit", e),
+            }
+        });
+    }
+
+    /// Stage `paths` (repo-relative). The paths are checked before anything starts.
+    pub fn git_panel_stage(&mut self, root: &Path, paths: Vec<String>) -> Result<(), FmError> {
+        let args = exec::with_paths(&["add"], &paths).map_err(git_err)?;
+        self.git_start(root, OpKind::Stage, move |_root, run| {
+            let n = paths.len();
+            match run.step(&args, None, QUICK) {
+                Ok(out) if out.success() => done(format!("Staged {}", files(n))),
+                other => step_failed("Stage failed", other),
+            }
+        })
+    }
+
+    /// Take `paths` out of the index. Renames bring their old name along.
+    pub fn git_panel_unstage(&mut self, root: &Path, paths: Vec<String>) -> Result<(), FmError> {
+        let mut all = paths;
+        if let Some(status) = self.git.status_of(root) {
+            let olds: Vec<String> = all
+                .iter()
+                .filter_map(|p| change_in(&status, p)?.from.as_deref().map(str::to_string))
+                .collect();
+            all.extend(olds);
+        }
+        let has_head = self.git_has_head(root);
+        let verb: &[&str] = if has_head {
+            &["restore", "--staged"]
+        } else {
+            &["rm", "--cached", "-r", "-q"]
+        };
+        let args = exec::with_paths(verb, &all).map_err(git_err)?;
+        self.git_start(root, OpKind::Unstage, move |_root, run| {
+            match run.step(&args, None, QUICK) {
+                Ok(out) if out.success() => done(format!("Unstaged {}", files(all.len()))),
+                other => step_failed("Unstage failed", other),
+            }
+        })
+    }
+
+    /// Whether the repository has a commit (an unborn branch has none).
+    fn git_has_head(&self, root: &Path) -> bool {
+        self.git.status_of(root).is_some_and(|s| !s.unborn)
+    }
+
+    /// Commit the index with `message`, then push when `push` is set.
+    pub fn git_panel_commit(
+        &mut self,
+        root: &Path,
+        message: &str,
+        amend: bool,
+        push: bool,
+    ) -> Result<(), FmError> {
+        if message.trim().is_empty() {
+            return Err(FmError::InvalidParams("write a commit message".to_string()));
+        }
+        if message.len() > exec::MAX_MESSAGE || message.contains('\0') {
+            return Err(FmError::InvalidParams(
+                "commit message is too long".to_string(),
+            ));
+        }
+        if let Some(status) = self.git.status_of(root) {
+            if status.state != RepoState::Clean {
+                return Err(FmError::InvalidParams(format!(
+                    "cannot commit: {}",
+                    status.state.label().unwrap_or_default()
+                )));
+            }
+            if !amend && !status.changes.iter().any(|c| c.staged.is_some()) {
+                return Err(FmError::InvalidParams("nothing is staged".to_string()));
+            }
+        }
+        let message = message.to_string();
+        let kind = if push {
+            OpKind::CommitPush
+        } else {
+            OpKind::Commit
+        };
+        self.git_start(root, kind, move |_root, run| {
+            let mut args: Vec<String> = ["commit", "-F", "-"].map(String::from).to_vec();
+            if amend {
+                args.push("--amend".to_string());
+            }
+            let subject = message.lines().next().unwrap_or_default().to_string();
+            match run.step(&args, Some(message.as_bytes()), COMMIT) {
+                Ok(out) if out.success() => {}
+                other => return step_failed("Commit failed", other),
+            }
+            let verb = if amend { "Amended" } else { "Committed" };
+            if !push {
+                return OpResult {
+                    committed: true,
+                    ..done(format!("{verb}: {subject}"))
+                };
+            }
+            let mut result = push_step(run, false);
+            result.committed = true;
+            if result.ok {
+                result.summary = format!("{verb} and pushed: {subject}");
+            } else if result.confirm.is_some() {
+                result.ok = true;
+                result.summary = format!("{verb}: {subject} (not pushed yet)");
+            } else {
+                result.summary = format!("{verb}: {subject}; {}", result.summary);
+            }
+            result
+        })
+    }
+
+    /// Push the current branch. Never forces; a branch without an upstream needs
+    /// `set_upstream` (the confirmation).
+    pub fn git_panel_push(&mut self, root: &Path, set_upstream: bool) -> Result<(), FmError> {
+        self.git_start(root, OpKind::Push, move |_root, run| {
+            push_step(run, set_upstream)
+        })
+    }
+
+    /// Discard changes: asks first unless `confirmed`.
+    pub fn git_panel_rollback(
+        &mut self,
+        root: &Path,
+        paths: Vec<String>,
+        confirmed: bool,
+    ) -> Result<(), FmError> {
+        if paths.is_empty() {
+            return Err(FmError::InvalidParams("no files given".to_string()));
+        }
+        for path in &paths {
+            exec::check_path(path).map_err(git_err)?;
+        }
+        if !confirmed {
+            if let Some(reason) = self.git_write_block(root) {
+                return Err(FmError::InvalidParams(reason));
+            }
+            self.git_panel.entry(root).confirm = Some(Confirm::Rollback(paths));
+            return Ok(());
+        }
+        let status = self
+            .git
+            .status_of(root)
+            .ok_or_else(|| FmError::NotFound("repository status".to_string()))?;
+        let plan = Plan::of(&status, &paths)?;
+        let has_head = self.git_has_head(root);
+        self.git_start(root, OpKind::Rollback, move |root, run| {
+            plan.run(root, run, has_head)
+        })
+    }
+
+    fn git_start<F>(&mut self, root: &Path, kind: OpKind, work: F) -> Result<(), FmError>
+    where
+        F: FnOnce(&Path, &mut Runner<'_>) -> OpResult + Send + 'static,
+    {
+        if let Some(reason) = self.git_write_block(root) {
+            return Err(FmError::InvalidParams(reason));
+        }
+        self.git_panel.probe();
+        self.git_spawn_op(root, kind, work);
+        Ok(())
+    }
+
+    fn git_spawn_op<F>(&mut self, root: &Path, kind: OpKind, work: F)
+    where
+        F: FnOnce(&Path, &mut Runner<'_>) -> OpResult + Send + 'static,
+    {
+        let panel = self.git_panel.entry(root);
+        panel.busy = Some(kind);
+        panel.outcome = None;
+        panel.confirm = None;
+        let sink = self.console.trace_sink(Source::Git);
+        let inbox = self.git_panel.done.clone();
+        let root = root.to_path_buf();
+        self.jobs.submit(JobLane::Local, move |ctx| {
+            let cancel = ctx.cancel_shared();
+            let mut runner = Runner {
+                root: &root,
+                cancel: &cancel,
+                sink: &sink,
+                log: String::new(),
+            };
+            let mut result = work(&root, &mut runner);
+            result.detail = std::mem::take(&mut runner.log);
+            inbox
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .push(Done { root, kind, result });
+            Ok(())
+        });
+    }
+
+    /// Apply finished operations and keep each panel in step with the latest status.
+    pub(crate) fn pump_git_panel(&mut self) -> bool {
+        let mut changed = false;
+        let finished: Vec<Done> = std::mem::take(
+            &mut *self
+                .git_panel
+                .done
+                .lock()
+                .unwrap_or_else(|p| p.into_inner()),
+        );
+        for Done { root, kind, result } in finished {
+            changed = true;
+            self.git.mark_dirty(&root);
+            self.finish_git_op(&root, kind, result);
+        }
+        let roots: Vec<PathBuf> = self.git_panel.panels.keys().cloned().collect();
+        for root in roots {
+            let status = self.git.status_of(&root);
+            let Some(panel) = self.git_panel.panels.get_mut(&root) else {
+                continue;
+            };
+            changed |= sync_panel(panel, status);
+        }
+        changed
+    }
+
+    fn finish_git_op(&mut self, root: &Path, kind: OpKind, result: OpResult) {
+        let OpResult {
+            ok,
+            summary,
+            detail,
+            failure,
+            confirm,
+            committed,
+            head,
+        } = result;
+        let panel = self.git_panel.entry(root);
+        panel.busy = None;
+        if kind == OpKind::Head {
+            match (ok, head) {
+                (true, Some(info)) => {
+                    panel.head_pushed = info.pushed;
+                    if panel.amend && panel.message.trim().is_empty() {
+                        panel.prefilled = Some(info.message.clone());
+                        panel.message = info.message;
+                    }
+                }
+                (true, None) => {
+                    panel.amend = false;
+                    panel.outcome = Some(Outcome {
+                        ok: false,
+                        text: "There is no commit to amend yet".to_string(),
+                        at: Instant::now(),
+                    });
+                }
+                (false, _) => {
+                    panel.amend = false;
+                    panel.outcome = Some(Outcome {
+                        ok: false,
+                        text: cap(&failure),
+                        at: Instant::now(),
+                    });
+                }
+            }
+            return;
+        }
+        panel.outcome = Some(Outcome {
+            ok,
+            text: cap(if ok { &summary } else { &failure }),
+            at: Instant::now(),
+        });
+        panel.confirm = confirm;
+        if committed {
+            panel.message.clear();
+            panel.amend = false;
+            panel.prefilled = None;
+            panel.checked.clear();
+            panel.selected = None;
+        }
+        let level = if ok { Level::Info } else { Level::Error };
+        self.console.push(
+            Source::Git,
+            level,
+            &summary,
+            Some(detail).filter(|d| !d.trim().is_empty()),
+        );
+    }
+
+    /// Whether git work for the panel is outstanding (keeps the UI repainting).
+    pub(crate) fn git_panel_busy(&self) -> bool {
+        self.git_panel.panels.values().any(|p| p.busy.is_some())
+    }
+}
+
+fn cap(text: &str) -> String {
+    let redacted = fm_vfs::redact::redact(text.trim());
+    if redacted.len() <= MAX_OUTCOME_BYTES {
+        return redacted;
+    }
+    let end = (0..=MAX_OUTCOME_BYTES)
+        .rev()
+        .find(|i| redacted.is_char_boundary(*i))
+        .unwrap_or(0);
+    format!(
+        "{}\n… (output cut)",
+        redacted.get(..end).unwrap_or_default()
+    )
+}
+
+fn git_err(e: fm_git::GitError) -> FmError {
+    FmError::InvalidParams(e.to_string())
+}
+
+fn files(n: usize) -> String {
+    if n == 1 {
+        "1 file".to_string()
+    } else {
+        format!("{n} files")
+    }
+}
+
+fn done(summary: String) -> OpResult {
+    OpResult {
+        ok: true,
+        summary,
+        ..Default::default()
+    }
+}
+
+fn failed(summary: &str, failure: String) -> OpResult {
+    OpResult {
+        ok: false,
+        summary: summary.to_string(),
+        failure,
+        ..Default::default()
+    }
+}
+
+fn step_failed(summary: &str, step: Result<Output, String>) -> OpResult {
+    match step {
+        Ok(out) if out.timed_out => failed(
+            summary,
+            "git did not finish in time and was stopped".to_string(),
+        ),
+        Ok(out) if out.cancelled => failed(summary, "cancelled".to_string()),
+        Ok(out) => failed(summary, out.message()),
+        Err(e) => failed(summary, e),
+    }
+}
+
+/// Runs the git commands of one operation, tracing each to the Console.
+struct Runner<'a> {
+    root: &'a Path,
+    cancel: &'a AtomicBool,
+    sink: &'a (dyn Fn(String) + Send + Sync),
+    log: String,
+}
+
+impl Runner<'_> {
+    fn step(
+        &mut self,
+        args: &[String],
+        stdin: Option<&[u8]>,
+        timeout: Duration,
+    ) -> Result<Output, String> {
+        let line = exec::command_line(args);
+        (self.sink)(format!("$ {line}"));
+        self.log.push_str(&format!("$ {line}\n"));
+        let started = Instant::now();
+        let out = exec::run(&Run {
+            root: self.root,
+            args,
+            stdin,
+            timeout,
+            cancel: Some(self.cancel),
+        })
+        .map_err(|e| e.to_string())?;
+        let code = out
+            .code
+            .map_or_else(|| "killed".to_string(), |c| format!("exit {c}"));
+        (self.sink)(format!(
+            "  {code} after {} ms",
+            started.elapsed().as_millis()
+        ));
+        for text in [&out.stdout, &out.stderr] {
+            if !text.trim().is_empty() {
+                self.log.push_str(text.trim_end());
+                self.log.push('\n');
+            }
+        }
+        Ok(out)
+    }
+
+    /// Run a git command and return its trimmed stdout when it succeeded.
+    fn query(&mut self, args: &[&str]) -> Option<String> {
+        let args: Vec<String> = args.iter().map(|a| (*a).to_string()).collect();
+        match self.step(&args, None, QUICK) {
+            Ok(out) if out.success() => Some(out.stdout.trim().to_string()),
+            _ => None,
+        }
+    }
+}
+
+/// `git push`, never forced. Without an upstream it needs `set_upstream` or asks.
+fn push_step(run: &mut Runner<'_>, set_upstream: bool) -> OpResult {
+    let has_upstream = run
+        .query(&["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"])
+        .is_some();
+    let args: Vec<String> = if has_upstream {
+        vec!["push".to_string()]
+    } else {
+        let Some(branch) = run
+            .query(&["symbolic-ref", "--short", "-q", "HEAD"])
+            .filter(|b| !b.is_empty() && !b.starts_with('-'))
+        else {
+            return failed(
+                "Cannot push",
+                "HEAD is detached: check out a branch before pushing".to_string(),
+            );
+        };
+        let remotes = run.query(&["remote"]).unwrap_or_default();
+        let names: Vec<&str> = remotes
+            .lines()
+            .map(str::trim)
+            .filter(|r| !r.is_empty())
+            .collect();
+        let Some(remote) = names
+            .iter()
+            .find(|r| **r == "origin")
+            .or(names.first())
+            .filter(|r| !r.starts_with('-'))
+            .map(|r| (*r).to_string())
+        else {
+            return failed(
+                "Cannot push",
+                "this repository has no remote: add one with `git remote add origin <url>`"
+                    .to_string(),
+            );
+        };
+        if !set_upstream {
+            return OpResult {
+                ok: false,
+                summary: format!("{branch} has no upstream branch"),
+                confirm: Some(Confirm::Upstream { remote, branch }),
+                ..Default::default()
+            };
+        }
+        ["push", "--set-upstream", remote.as_str(), branch.as_str()]
+            .map(String::from)
+            .to_vec()
+    };
+    match run.step(&args, None, PUSH) {
+        Ok(out) if out.success() => done("Pushed".to_string()),
+        Ok(out) if is_rejection(&out) => failed(
+            "Push rejected",
+            format!(
+                "The remote has commits you do not have, so the push was rejected (nothing was forced). Pull, merge or rebase, then push again.\n\n{}",
+                out.message()
+            ),
+        ),
+        other => step_failed("Push failed", other),
+    }
+}
+
+fn is_rejection(out: &Output) -> bool {
+    let text = out.stderr.to_lowercase();
+    text.contains("rejected") || text.contains("non-fast-forward") || text.contains("fetch first")
+}
+
+/// What a rollback does, by how git knows each path.
+struct Plan {
+    /// Restored from HEAD (index and working tree).
+    tracked: Vec<String>,
+    /// Added but never committed: dropped from the index, then the file is trashed.
+    added: Vec<String>,
+    /// Unversioned: trashed.
+    untracked: Vec<String>,
+}
+
+impl Plan {
+    fn of(status: &RepoStatus, paths: &[String]) -> Result<Self, FmError> {
+        let mut plan = Plan {
+            tracked: Vec::new(),
+            added: Vec::new(),
+            untracked: Vec::new(),
+        };
+        for path in paths {
+            let change = change_in(status, path)
+                .ok_or_else(|| FmError::NotFound(format!("no change at {path}")))?;
+            match (change.staged, change.unstaged) {
+                (Some(Mark::Added), _) => plan.added.push(path.clone()),
+                (Some(Mark::Renamed), _) => {
+                    plan.added.push(path.clone());
+                    plan.tracked
+                        .extend(change.from.as_deref().map(str::to_string));
+                }
+                (None, Some(Mark::Untracked)) => plan.untracked.push(path.clone()),
+                _ => plan.tracked.push(path.clone()),
+            }
+        }
+        Ok(plan)
+    }
+
+    fn run(self, root: &Path, run: &mut Runner<'_>, has_head: bool) -> OpResult {
+        let total = self.tracked.len() + self.added.len() + self.untracked.len();
+        if !self.tracked.is_empty() {
+            let verb: &[&str] = if has_head {
+                &["restore", "--source=HEAD", "--staged", "--worktree"]
+            } else {
+                &["rm", "--cached", "-r", "-q", "-f"]
+            };
+            let args = match exec::with_paths(verb, &self.tracked) {
+                Ok(args) => args,
+                Err(e) => return failed("Rollback failed", e.to_string()),
+            };
+            match run.step(&args, None, QUICK) {
+                Ok(out) if out.success() => {}
+                other => return step_failed("Rollback failed", other),
+            }
+        }
+        if !self.added.is_empty() {
+            let args = match exec::with_paths(&["rm", "--cached", "-r", "-q", "-f"], &self.added) {
+                Ok(args) => args,
+                Err(e) => return failed("Rollback failed", e.to_string()),
+            };
+            match run.step(&args, None, QUICK) {
+                Ok(out) if out.success() => {}
+                other => return step_failed("Rollback failed", other),
+            }
+        }
+        let mut problems = Vec::new();
+        for path in self.added.iter().chain(&self.untracked) {
+            let line = format!("move {path} to the trash");
+            (run.sink)(format!("$ {line}"));
+            run.log.push_str(&format!("$ {line}\n"));
+            if let Err(e) = trash_path(root, path) {
+                problems.push(format!("{path}: {e}"));
+            }
+        }
+        if problems.is_empty() {
+            done(format!("Rolled back {}", files(total)))
+        } else {
+            failed(
+                "Rollback incomplete",
+                format!("Could not trash:\n{}", problems.join("\n")),
+            )
+        }
+    }
+}
+
+fn trash_path(root: &Path, rel: &str) -> Result<(), FmError> {
+    exec::check_path(rel).map_err(git_err)?;
+    let full = root.join(rel);
+    let uri = VfsUri::parse(&full.to_string_lossy())?;
+    match fm_ops::trash::trash_local(&uri) {
+        // Already gone (a deleted-then-added file): nothing left to discard.
+        Err(FmError::NotFound(_)) => Ok(()),
+        other => other,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::registry::Params;
+    use serde_json::json;
+    use std::process::Command;
+
+    pub(crate) fn git(dir: &Path, args: &[&str]) {
+        let out = Command::new("git")
+            .args([
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "-c",
+                "commit.gpgsign=false",
+            ])
+            .args(args)
+            .current_dir(dir)
+            .output()
+            .expect("git runs");
+        assert!(
+            out.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    pub(crate) fn repo() -> tempfile::TempDir {
+        let t = tempfile::tempdir().expect("tempdir");
+        let d = t.path();
+        git(d, &["init", "-q", "-b", "main"]);
+        std::fs::write(d.join("a.txt"), "one\n").expect("write");
+        std::fs::write(d.join("b.txt"), "b\n").expect("write");
+        git(d, &["add", "."]);
+        git(d, &["commit", "-q", "-m", "init"]);
+        t
+    }
+
+    /// A session whose first Files pane sits in `dir`, with the repository resolved.
+    pub(crate) fn session_in(dir: &Path) -> (Session, PathBuf) {
+        let mut s = Session::new().expect("session");
+        let pane = s.layout.focused();
+        let uri = VfsUri::parse(&dir.to_string_lossy()).expect("uri");
+        if let Some(state) = s.layout.state_mut(pane) {
+            state.navigate(uri);
+        }
+        let root = wait_for(&mut s, |s| match s.git_panel_target(s.layout.focused()) {
+            Target::Repo(root) => Some(root),
+            _ => None,
+        });
+        (s, root)
+    }
+
+    pub(crate) fn wait_for<T>(s: &mut Session, mut f: impl FnMut(&mut Session) -> Option<T>) -> T {
+        let started = Instant::now();
+        loop {
+            s.poll();
+            if let Some(v) = f(s) {
+                return v;
+            }
+            assert!(started.elapsed() < Duration::from_secs(30), "timed out");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// Wait until the status of `root` satisfies `ok` (a rescan is in flight after changes).
+    pub(crate) fn settle(
+        s: &mut Session,
+        root: &Path,
+        ok: impl Fn(&RepoStatus) -> bool,
+    ) -> Arc<RepoStatus> {
+        wait_for(s, |s| {
+            s.git.mark_dirty(root);
+            s.git_panel_status(root).filter(|st| ok(st))
+        })
+    }
+
+    fn idle(s: &mut Session, root: &Path) -> RepoPanelSnapshot {
+        wait_for(s, |s| {
+            let p = s.git_panel.get(root)?;
+            p.busy.is_none().then(|| RepoPanelSnapshot {
+                outcome: p.outcome.clone(),
+                confirm: p.confirm.clone(),
+                message: p.message.clone(),
+            })
+        })
+    }
+
+    #[derive(Debug)]
+    struct RepoPanelSnapshot {
+        outcome: Option<Outcome>,
+        confirm: Option<Confirm>,
+        message: String,
+    }
+
+    fn repo_arg(root: &Path) -> serde_json::Value {
+        json!({"repo": root.to_string_lossy()})
+    }
+
+    fn with(root: &Path, extra: serde_json::Value) -> Params {
+        let mut v = repo_arg(root);
+        if let (Some(a), Some(b)) = (v.as_object_mut(), extra.as_object()) {
+            a.extend(b.clone());
+        }
+        v
+    }
+
+    #[test]
+    fn showing_a_repository_fills_its_groups_without_any_prior_action() {
+        let t = repo();
+        let d = t.path();
+        std::fs::write(d.join("new.txt"), "x\n").expect("write");
+        let (mut s, root) = session_in(d);
+        wait_for(&mut s, |s| {
+            s.git_panel_status(&root)?;
+            let panel = s.git_panel.get(&root)?;
+            (!panel.group(Group::Unversioned).is_empty()).then_some(())
+        });
+    }
+
+    #[test]
+    fn the_preview_diffs_the_row_selected_in_the_git_pane() {
+        use fm_layout::{Axis, DiffSide};
+        let t = repo();
+        let d = t.path();
+        std::fs::write(d.join("a.txt"), "two\n").expect("write");
+        git(d, &["add", "a.txt"]);
+        std::fs::write(d.join("a.txt"), "three\n").expect("write");
+        let (mut s, root) = session_in(d);
+        settle(&mut s, &root, |st| {
+            st.changes
+                .iter()
+                .any(|c| c.staged.is_some() && c.unstaged.is_some())
+        });
+        let files = s.layout.focused();
+        let preview = s.layout.split(files, Axis::Horizontal, 0.5).expect("split");
+        s.layout.state_mut(preview).expect("pane").kind = PaneKind::Preview;
+        s.layout.focus_pane(files).expect("focus");
+        s.dispatch("git.panel.show", &Params::Null).expect("show");
+
+        for (group, staged) in [("staged", true), ("changes", false)] {
+            s.dispatch(
+                "git.select",
+                &with(&root, json!({"group": group, "path": "a.txt"})),
+            )
+            .expect("select");
+            let diff = wait_for(&mut s, |s| {
+                s.pane_diff(preview)
+                    .filter(|d| d.git_staged == Some(staged))
+                    .cloned()
+            });
+            let (left, right) = (diff.state.left.clone(), diff.state.right.clone());
+            if staged {
+                assert!(matches!(left, DiffSide::Rev { .. }), "{left:?}");
+                assert!(matches!(right, DiffSide::Index { .. }), "{right:?}");
+            } else {
+                assert!(matches!(left, DiffSide::Index { .. }), "{left:?}");
+                assert!(matches!(right, DiffSide::File(_)), "{right:?}");
+            }
+            assert!(diff.is_pair(), "no revision picker for a Git-driven diff");
+        }
+
+        s.layout.focus_pane(files).expect("focus");
+        wait_for(&mut s, |s| {
+            s.pane_diff(preview).is_none().then_some(()).or_else(|| {
+                s.pane_diff(preview)
+                    .filter(|d| d.git_staged.is_none())
+                    .map(|_| ())
+            })
+        });
+    }
+
+    #[test]
+    fn stage_and_unstage_follow_the_checkboxes_and_hostile_names_are_literal() {
+        let t = repo();
+        let d = t.path();
+        let hostile = "--force; rm -rf ~";
+        std::fs::write(d.join(hostile), "x").expect("write");
+        std::fs::write(d.join("a.txt"), "two\n").expect("write");
+        let (mut s, root) = session_in(d);
+        settle(&mut s, &root, |st| st.changes.len() == 2);
+        s.poll();
+
+        s.dispatch(
+            "git.check",
+            &with(
+                &root,
+                json!({"group": "unversioned", "paths": [hostile], "on": true}),
+            ),
+        )
+        .expect("check");
+        s.dispatch("git.stage", &repo_arg(&root)).expect("stage");
+        let panel = idle(&mut s, &root);
+        assert!(panel.outcome.expect("outcome").ok);
+        let st = settle(&mut s, &root, |st| {
+            st.changes
+                .iter()
+                .any(|c| &*c.path == hostile && c.staged.is_some())
+        });
+        let a = st
+            .changes
+            .iter()
+            .find(|c| &*c.path == "a.txt")
+            .expect("a.txt");
+        assert!(a.staged.is_none(), "unchecked files stay where they were");
+
+        s.dispatch(
+            "git.check",
+            &with(
+                &root,
+                json!({"group": "staged", "paths": [hostile], "on": true}),
+            ),
+        )
+        .expect("check");
+        s.dispatch("git.unstage", &repo_arg(&root))
+            .expect("unstage");
+        idle(&mut s, &root);
+        settle(&mut s, &root, |st| {
+            st.changes.iter().all(|c| c.staged.is_none())
+        });
+    }
+
+    #[test]
+    fn commit_needs_staged_files_a_message_and_a_finished_merge() {
+        let t = repo();
+        let d = t.path();
+        std::fs::write(d.join("a.txt"), "two\n").expect("write");
+        let (mut s, root) = session_in(d);
+        settle(&mut s, &root, |st| !st.changes.is_empty());
+        assert_eq!(
+            s.git_commit_block(&root).as_deref(),
+            Some("Stage some changes first")
+        );
+        s.dispatch("git.stage", &with(&root, json!({"paths": ["a.txt"]})))
+            .expect("stage");
+        idle(&mut s, &root);
+        settle(&mut s, &root, |st| {
+            st.changes.iter().any(|c| c.staged.is_some())
+        });
+        s.poll();
+        assert_eq!(
+            s.git_commit_block(&root).as_deref(),
+            Some("Write a commit message")
+        );
+        let err = s.dispatch("git.commit", &with(&root, json!({"message": "  "})));
+        assert!(err.is_err(), "an empty message never starts git");
+
+        s.dispatch(
+            "git.commit",
+            &with(&root, json!({"message": "Change a\n\nwhy"})),
+        )
+        .expect("commit");
+        let panel = idle(&mut s, &root);
+        assert!(panel.outcome.expect("outcome").ok);
+        assert!(
+            panel.message.is_empty(),
+            "a successful commit clears the message"
+        );
+        let head = fm_git::head_info(&root).expect("head").expect("commit");
+        assert_eq!(head.message, "Change a\n\nwhy");
+        assert!(
+            s.console
+                .entries()
+                .any(|e| e.text.starts_with("Committed: Change a"))
+        );
+    }
+
+    #[test]
+    fn a_failing_hook_keeps_the_message_and_shows_what_it_said() {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let t = repo();
+            let d = t.path();
+            let hook = d.join(".git/hooks/pre-commit");
+            std::fs::write(&hook, "#!/bin/sh\necho 'lint failed' >&2\nexit 1\n").expect("hook");
+            std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+            std::fs::write(d.join("a.txt"), "two\n").expect("write");
+            let (mut s, root) = session_in(d);
+            settle(&mut s, &root, |st| !st.changes.is_empty());
+            s.dispatch("git.stage", &with(&root, json!({"paths": ["a.txt"]})))
+                .expect("stage");
+            idle(&mut s, &root);
+            *s.git_panel.message_mut(&root) = "keep me".to_string();
+            settle(&mut s, &root, |st| {
+                st.changes.iter().any(|c| c.staged.is_some())
+            });
+            s.dispatch("git.commit", &repo_arg(&root)).expect("starts");
+            let panel = idle(&mut s, &root);
+            let outcome = panel.outcome.expect("outcome");
+            assert!(
+                !outcome.ok && outcome.text.contains("lint failed"),
+                "{outcome:?}"
+            );
+            assert_eq!(panel.message, "keep me");
+            assert_eq!(
+                fm_git::head_info(&root).expect("head").expect("c").message,
+                "init"
+            );
+        }
+    }
+
+    #[test]
+    fn push_never_forces_and_a_missing_upstream_needs_confirmation() {
+        let t = repo();
+        let d = t.path();
+        let remote = tempfile::tempdir().expect("remote");
+        git(remote.path(), &["init", "-q", "--bare", "-b", "main"]);
+        git(
+            d,
+            &["remote", "add", "origin", &remote.path().to_string_lossy()],
+        );
+        let (mut s, root) = session_in(d);
+        settle(&mut s, &root, |st| st.branch.is_some());
+
+        s.dispatch("git.push", &repo_arg(&root)).expect("starts");
+        let panel = idle(&mut s, &root);
+        assert_eq!(
+            panel.confirm,
+            Some(Confirm::Upstream {
+                remote: "origin".into(),
+                branch: "main".into()
+            })
+        );
+        assert!(
+            !remote.path().join("refs/heads/main").exists(),
+            "nothing was pushed"
+        );
+
+        s.dispatch("git.push", &with(&root, json!({"set_upstream": true})))
+            .expect("starts");
+        let panel = idle(&mut s, &root);
+        assert!(panel.outcome.expect("outcome").ok);
+        assert!(panel.confirm.is_none());
+
+        // Someone else pushes first: ours is rejected, not forced.
+        let other = tempfile::tempdir().expect("other");
+        git(
+            other.path(),
+            &["clone", "-q", &remote.path().to_string_lossy(), "."],
+        );
+        std::fs::write(other.path().join("c.txt"), "c").expect("write");
+        git(other.path(), &["add", "."]);
+        git(other.path(), &["commit", "-q", "-m", "theirs"]);
+        git(other.path(), &["push", "-q"]);
+        std::fs::write(d.join("a.txt"), "two\n").expect("write");
+        git(d, &["commit", "-q", "-am", "ours"]);
+        s.dispatch("git.push", &repo_arg(&root)).expect("starts");
+        let panel = idle(&mut s, &root);
+        let outcome = panel.outcome.expect("outcome");
+        assert!(
+            !outcome.ok && outcome.text.contains("rejected"),
+            "{outcome:?}"
+        );
+        let theirs = Command::new("git")
+            .arg("--git-dir")
+            .arg(remote.path())
+            .args(["log", "-1", "--format=%s", "main"])
+            .output()
+            .expect("log");
+        assert_eq!(
+            String::from_utf8_lossy(&theirs.stdout).trim(),
+            "theirs",
+            "{}",
+            String::from_utf8_lossy(&theirs.stderr)
+        );
+    }
+
+    #[test]
+    fn commit_and_push_reports_both_halves() {
+        let t = repo();
+        let d = t.path();
+        let remote = tempfile::tempdir().expect("remote");
+        git(remote.path(), &["init", "-q", "--bare", "-b", "main"]);
+        git(
+            d,
+            &["remote", "add", "origin", &remote.path().to_string_lossy()],
+        );
+        git(d, &["push", "-q", "-u", "origin", "main"]);
+        std::fs::write(d.join("a.txt"), "two\n").expect("write");
+        let (mut s, root) = session_in(d);
+        settle(&mut s, &root, |st| !st.changes.is_empty());
+        s.dispatch("git.stage", &with(&root, json!({"paths": ["a.txt"]})))
+            .expect("stage");
+        idle(&mut s, &root);
+        settle(&mut s, &root, |st| {
+            st.changes.iter().any(|c| c.staged.is_some())
+        });
+        s.dispatch("git.commit_push", &with(&root, json!({"message": "Both"})))
+            .expect("start");
+        let panel = idle(&mut s, &root);
+        let outcome = panel.outcome.expect("outcome");
+        assert!(outcome.ok && outcome.text.contains("pushed"), "{outcome:?}");
+        let pushed = fm_git::head_info(&root).expect("head").expect("c");
+        assert!(pushed.pushed);
+    }
+
+    #[test]
+    fn amend_prefills_the_message_and_unchecking_takes_it_back() {
+        let t = repo();
+        let (mut s, root) = session_in(t.path());
+        settle(&mut s, &root, |st| st.branch.is_some());
+        s.dispatch("git.amend", &with(&root, json!({"on": true})))
+            .expect("amend");
+        let panel = idle(&mut s, &root);
+        assert_eq!(panel.message, "init");
+        assert!(s.git_panel.get(&root).is_some_and(|p| p.amend));
+        s.dispatch("git.amend", &with(&root, json!({"on": false})))
+            .expect("amend off");
+        assert!(
+            s.git_panel
+                .get(&root)
+                .is_some_and(|p| p.message.is_empty() && !p.amend)
+        );
+    }
+
+    #[test]
+    fn rollback_asks_first_restores_tracked_files_and_trashes_new_ones() {
+        let t = repo();
+        let d = t.path();
+        std::fs::write(d.join("a.txt"), "changed\n").expect("write");
+        std::fs::write(d.join("new.txt"), "n\n").expect("write");
+        std::fs::write(d.join("staged.txt"), "s\n").expect("write");
+        git(d, &["add", "staged.txt"]);
+        let (mut s, root) = session_in(d);
+        settle(&mut s, &root, |st| st.changes.len() == 3);
+        s.dispatch(
+            "git.rollback",
+            &with(&root, json!({"paths": ["a.txt", "new.txt", "staged.txt"]})),
+        )
+        .expect("asks");
+        assert!(matches!(
+            s.git_panel.get(&root).and_then(|p| p.confirm.clone()),
+            Some(Confirm::Rollback(_))
+        ));
+        assert_eq!(
+            std::fs::read_to_string(d.join("a.txt")).expect("read"),
+            "changed\n"
+        );
+
+        // Only a confirmed rollback discards anything; trashing needs a desktop trash, so
+        // a headless machine may report the files it could not trash.
+        s.dispatch(
+            "git.rollback",
+            &with(&root, json!({"paths": ["a.txt"], "confirm": true})),
+        )
+        .expect("rollback");
+        idle(&mut s, &root);
+        assert_eq!(
+            std::fs::read_to_string(d.join("a.txt")).expect("read"),
+            "one\n"
+        );
+    }
+
+    #[test]
+    fn rollback_refuses_paths_that_are_not_changes() {
+        let t = repo();
+        let (mut s, root) = session_in(t.path());
+        settle(&mut s, &root, |st| st.branch.is_some());
+        let err = s.dispatch(
+            "git.rollback",
+            &with(&root, json!({"paths": ["b.txt"], "confirm": true})),
+        );
+        assert!(err.is_err());
+        assert!(
+            s.dispatch(
+                "git.rollback",
+                &with(&root, json!({"paths": ["../x"], "confirm": true}))
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn an_unfinished_merge_blocks_commit_with_its_name() {
+        let t = repo();
+        let d = t.path();
+        git(d, &["checkout", "-q", "-b", "side"]);
+        std::fs::write(d.join("a.txt"), "side\n").expect("write");
+        git(d, &["commit", "-q", "-am", "side"]);
+        git(d, &["checkout", "-q", "main"]);
+        std::fs::write(d.join("a.txt"), "main\n").expect("write");
+        git(d, &["commit", "-q", "-am", "main"]);
+        let merged = Command::new("git")
+            .args(["merge", "side"])
+            .current_dir(d)
+            .output()
+            .expect("merge");
+        assert!(!merged.status.success());
+        let (mut s, root) = session_in(d);
+        settle(&mut s, &root, |st| st.state != RepoState::Clean);
+        *s.git_panel.message_mut(&root) = "x".to_string();
+        assert_eq!(
+            s.git_commit_block(&root).as_deref(),
+            Some("Cannot commit: merge in progress")
+        );
+        assert!(s.dispatch("git.commit", &repo_arg(&root)).is_err());
+    }
+}

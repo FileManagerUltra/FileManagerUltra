@@ -47,6 +47,8 @@ pub mod file_cmds;
 pub mod fileops;
 pub mod git;
 pub mod git_cmds;
+pub mod git_panel;
+pub mod git_write_cmds;
 pub mod glob;
 pub mod goto_cmds;
 pub mod image_clip_cmds;

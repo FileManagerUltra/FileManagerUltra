@@ -6429,3 +6429,194 @@ fn console_button_dark_light() {
         results.extend_harness(&mut harness);
     }
 }
+
+/// A repository with a staged edit, an edit not yet staged, and new files in two folders.
+fn git_fixture() -> (tempfile::TempDir, Session, u64) {
+    let dir = tempfile::tempdir().expect("tmp");
+    let root = dir.path();
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .args(args)
+            .current_dir(root)
+            .output()
+            .expect("git runs");
+        assert!(out.status.success(), "git {args:?}");
+    };
+    git(&["init", "-q", "-b", "main"]);
+    std::fs::create_dir_all(root.join("src/ui")).expect("dirs");
+    std::fs::write(root.join("README.md"), "one\n").expect("write");
+    std::fs::write(root.join("src/main.rs"), "fn main() {}\n").expect("write");
+    git(&["add", "."]);
+    git(&["commit", "-q", "-m", "init"]);
+    std::fs::write(root.join("README.md"), "two\n").expect("write");
+    git(&["add", "README.md"]);
+    std::fs::write(root.join("src/main.rs"), "fn main() { run(); }\n").expect("write");
+    std::fs::write(root.join("src/ui/panel.rs"), "// new\n").expect("write");
+    std::fs::write(root.join("notes.txt"), "todo\n").expect("write");
+
+    let mut session = Session::new().expect("session");
+    let files = session.layout.focused();
+    let uri = VfsUri::parse(&root.to_string_lossy()).expect("uri");
+    session.layout.state_mut(files).expect("pane").navigate(uri);
+    session
+        .dispatch("git.panel.show", &serde_json::Value::Null)
+        .expect("show");
+    let pane = session.layout.focused();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        session.poll();
+        if let fm_engine::git_panel::Target::Repo(repo) = session.git_panel_target(pane)
+            && session
+                .git_panel_status(&repo)
+                .is_some_and(|st| st.changes.len() >= 4)
+        {
+            session.poll();
+            break;
+        }
+        assert!(Instant::now() < deadline, "repository never loaded");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    (dir, session, pane)
+}
+
+/// The Git pane: grouped changes with some rows ticked, one selected, and the commit box.
+#[test]
+fn git_pane_dark_light() {
+    let _gpu = lock_gpu();
+    let mut results = SnapshotResults::new();
+    for (tokens, theme) in [(Tokens::dark(), "dark"), (Tokens::light(), "light")] {
+        let Some(renderer) = renderer_or_skip() else {
+            return;
+        };
+        let (dir, mut session, pane) = git_fixture();
+        let repo = std::fs::canonicalize(dir.path()).expect("canonical");
+        let repo = repo.to_string_lossy().to_string();
+        session
+            .dispatch(
+                "git.check",
+                &serde_json::json!({"repo": repo, "group": "changes", "paths": ["src/main.rs"]}),
+            )
+            .expect("check");
+        session
+            .dispatch(
+                "git.select",
+                &serde_json::json!({"repo": repo, "group": "staged", "path": "README.md"}),
+            )
+            .expect("select");
+        *session.git_panel.message_mut(std::path::Path::new(&repo)) = "Wire the panel".to_string();
+        let mut harness = Harness::builder()
+            .renderer(renderer)
+            .with_accessibility_check(false)
+            .build_ui(move |ui| {
+                theme::apply_to(ui.ctx(), &tokens);
+                ui.ctx().set_theme(if tokens.dark {
+                    egui::Theme::Dark
+                } else {
+                    egui::Theme::Light
+                });
+                fm_ui::git_panel::show(ui, &mut session, pane, &tokens);
+            });
+        harness.set_size(egui::vec2(420.0, 480.0));
+        harness.run();
+        harness.snapshot(format!("pane_git_{theme}"));
+        results.extend_harness(&mut harness);
+        drop(dir);
+    }
+}
+
+/// Ticking a row and pressing Stage goes through the commands and moves it to Staged.
+#[test]
+fn git_pane_ticks_and_stages_through_commands() {
+    use egui_kittest::kittest::Queryable;
+    let (dir, session, pane) = git_fixture();
+    let repo = std::fs::canonicalize(dir.path()).expect("canonical");
+    let tokens = Tokens::dark();
+    let mut harness = Harness::builder().build_ui_state(
+        move |ui, session: &mut Session| {
+            theme::apply_to(ui.ctx(), &tokens);
+            session.poll();
+            fm_ui::git_panel::show(ui, session, pane, &tokens);
+        },
+        session,
+    );
+    harness.set_size(egui::vec2(420.0, 480.0));
+    harness.run();
+    harness.get_by_label("Select notes.txt").click();
+    harness.run();
+    assert!(
+        harness
+            .state()
+            .git_panel
+            .get(&repo)
+            .is_some_and(|p| p.is_checked(fm_engine::git_panel::Group::Unversioned, "notes.txt"))
+    );
+    harness.get_by_label("Stage").click();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        harness.run();
+        let staged = harness
+            .state_mut()
+            .git_panel_status(&repo)
+            .is_some_and(|st| {
+                st.changes
+                    .iter()
+                    .any(|c| &*c.path == "notes.txt" && c.staged.is_some())
+            });
+        if staged {
+            break;
+        }
+        assert!(Instant::now() < deadline, "notes.txt was never staged");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // The result shows in a bar above the commit box.
+    harness.run();
+    harness.get_by_label_contains("Staged 1 file");
+}
+
+/// The result bar above the commit box after an action.
+#[test]
+fn git_pane_result_bar_dark_light() {
+    let _gpu = lock_gpu();
+    let mut results = SnapshotResults::new();
+    for (tokens, theme) in [(Tokens::dark(), "dark"), (Tokens::light(), "light")] {
+        let Some(renderer) = renderer_or_skip() else {
+            return;
+        };
+        let (dir, mut session, pane) = git_fixture();
+        let repo = std::fs::canonicalize(dir.path()).expect("canonical");
+        session
+            .dispatch(
+                "git.stage",
+                &serde_json::json!({"repo": repo.to_string_lossy(), "paths": ["notes.txt"]}),
+            )
+            .expect("stage");
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while session
+            .git_panel
+            .get(&repo)
+            .is_none_or(|p| p.outcome.is_none())
+        {
+            session.poll();
+            assert!(Instant::now() < deadline, "stage never finished");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let mut harness = Harness::builder()
+            .renderer(renderer)
+            .with_accessibility_check(false)
+            .build_ui(move |ui| {
+                theme::apply_to(ui.ctx(), &tokens);
+                ui.ctx().set_theme(if tokens.dark {
+                    egui::Theme::Dark
+                } else {
+                    egui::Theme::Light
+                });
+                fm_ui::git_panel::show(ui, &mut session, pane, &tokens);
+            });
+        harness.set_size(egui::vec2(420.0, 480.0));
+        harness.run();
+        harness.snapshot(format!("pane_git_result_{theme}"));
+        results.extend_harness(&mut harness);
+        drop(dir);
+    }
+}

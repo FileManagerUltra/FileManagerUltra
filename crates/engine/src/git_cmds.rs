@@ -16,6 +16,7 @@ pub fn refresh() -> CommandSpec {
         enabled: |s| s.prefs.git_enabled,
         run: |s, _p: &Params| {
             s.git.invalidate_all();
+            s.git_panel.forget_availability();
             Ok(())
         },
     }

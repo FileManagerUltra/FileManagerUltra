@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-pub use fm_git::{Mark, RepoStatus};
+pub use fm_git::{Change, Mark, RepoState, RepoStatus};
 use fm_vfs::{Scheme, VfsUri};
 
 use crate::jobs::JobLane;
@@ -52,6 +52,14 @@ struct Repo {
     error: Option<String>,
 }
 
+/// Whether a folder is inside a repository, as far as the background lookup knows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Lookup {
+    Pending,
+    NotRepo,
+    Repo(PathBuf),
+}
+
 /// Shared git state of the session.
 #[derive(Default)]
 pub struct GitState {
@@ -86,6 +94,49 @@ impl GitState {
             self.spawn_check(vec![dir.to_path_buf()], Vec::new());
         }
         None
+    }
+
+    /// Like [`Self::root_of`], telling "not a repository" from "still looking".
+    pub(crate) fn lookup(&mut self, dir: &Path) -> Lookup {
+        if let Some(hit) = self.roots.get_mut(dir) {
+            hit.used = Instant::now();
+            return hit.root.clone().map_or(Lookup::NotRepo, Lookup::Repo);
+        }
+        match self.root_of(dir) {
+            Some(root) => Lookup::Repo(root),
+            None => Lookup::Pending,
+        }
+    }
+
+    /// Status of the repository at `root`, keeping it tracked (the commit panel asks every
+    /// frame it is visible).
+    pub(crate) fn touch(&mut self, root: &Path) -> Option<Arc<RepoStatus>> {
+        let repo = self.repo_mut(root)?;
+        repo.used = Instant::now();
+        repo.status.clone()
+    }
+
+    /// Cached status without tracking.
+    pub(crate) fn status_of(&self, root: &Path) -> Option<Arc<RepoStatus>> {
+        self.repos
+            .iter()
+            .find(|r| r.root == root)
+            .and_then(|r| r.status.clone())
+    }
+
+    /// Why the last scan of `root` failed, if it did.
+    pub(crate) fn error_of(&self, root: &Path) -> Option<&str> {
+        self.repos
+            .iter()
+            .find(|r| r.root == root)
+            .and_then(|r| r.error.as_deref())
+    }
+
+    /// `root` changed through git itself: rescan it now.
+    pub(crate) fn mark_dirty(&mut self, root: &Path) {
+        if let Some(r) = self.repos.iter_mut().find(|r| r.root == root) {
+            r.dirty_at = Some(Instant::now() - DEBOUNCE);
+        }
     }
 
     /// Folders asked about recently enough to be worth re-checking on disk.

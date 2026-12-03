@@ -54,13 +54,16 @@ pub struct PaneDiff {
     /// Branches and tags for the picker, once listed.
     pub refs: Option<Arc<fm_git::refs::Refs>>,
     pub state: DiffState,
+    /// Set when a Git pane drives the diff: `true` compares HEAD with the index, `false`
+    /// the index with the working copy.
+    pub git_staged: Option<bool>,
     stamp: Stamp,
 }
 
 impl PaneDiff {
     /// Two files compared with each other (no git revision involved).
     pub fn is_pair(&self) -> bool {
-        !matches!(self.state.left, DiffSide::Rev { .. })
+        self.git_staged.is_some() || !matches!(self.state.left, DiffSide::Rev { .. })
     }
 
     /// The revision the working copy is compared with.
@@ -395,12 +398,14 @@ impl Session {
                 changed |= self.diffs.panes.remove(&pane).is_some();
                 continue;
             };
-            if self
-                .diffs
-                .panes
-                .get(&pane)
-                .is_none_or(|d| d.path != path || d.is_pair())
-            {
+            let git_row = self
+                .layout
+                .preview_git_source(pane)
+                .and_then(|git| self.git_selected_entry(git))
+                .map(|(_, staged)| staged);
+            if self.diffs.panes.get(&pane).is_none_or(|d| {
+                d.path != path || d.git_staged != git_row || (git_row.is_none() && d.is_pair())
+            }) {
                 self.diffs.panes.remove(&pane);
                 let Some((repo, rel)) = locate(&path).ok() else {
                     continue;
@@ -411,10 +416,22 @@ impl Session {
                     .as_ref()
                     .filter(|p| p.repo == repo)
                     .map_or_else(|| "HEAD".to_string(), |p| p.rev.clone());
-                let mut state = DiffState::new(
-                    DiffSide::Rev { repo, rev, rel },
-                    DiffSide::File(path.clone()),
-                );
+                let (left, right) = match git_row {
+                    Some(true) => (
+                        DiffSide::Rev {
+                            repo: repo.clone(),
+                            rev: "HEAD".to_string(),
+                            rel: rel.clone(),
+                        },
+                        DiffSide::Index { repo, rel },
+                    ),
+                    Some(false) => (DiffSide::Index { repo, rel }, DiffSide::File(path.clone())),
+                    None => (
+                        DiffSide::Rev { repo, rev, rel },
+                        DiffSide::File(path.clone()),
+                    ),
+                };
+                let mut state = DiffState::new(left, right);
                 state.ignore_eol = previous.as_ref().map_or(cfg!(windows), |p| p.ignore_eol);
                 state.mode = previous.as_ref().map_or(DiffMode::Split, |p| p.mode);
                 let shown = previous.and_then(|p| p.shown);
@@ -427,6 +444,7 @@ impl Session {
                         picker: false,
                         refs: None,
                         state,
+                        git_staged: git_row,
                         stamp: None,
                     },
                 );
@@ -443,11 +461,12 @@ impl Session {
                         Mark::Modified | Mark::Renamed | Mark::Added | Mark::Conflicted
                     )
                 });
-            let by_default = modified
-                && self
-                    .previews
-                    .slot(pane)
-                    .is_some_and(|slot| diffable_by_default(&slot.body));
+            let by_default = git_row.is_some_and(|staged| staged || modified)
+                || modified
+                    && self
+                        .previews
+                        .slot(pane)
+                        .is_some_and(|slot| diffable_by_default(&slot.body));
             if let Some(d) = self.diffs.panes.get_mut(&pane) {
                 let active = d.shown.unwrap_or(by_default);
                 let stamp = if active { stamp(&path) } else { None };
@@ -515,6 +534,7 @@ impl Session {
                     picker: false,
                     refs: None,
                     state,
+                    git_staged: None,
                     stamp: None,
                 },
             );

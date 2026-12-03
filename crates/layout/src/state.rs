@@ -527,6 +527,8 @@ pub enum PaneKind {
     Network,
     Trash,
     Media,
+    /// Commit panel: staging, commit and push for one repository.
+    Git,
 }
 
 impl<'de> serde::Deserialize<'de> for PaneKind {
@@ -543,6 +545,7 @@ impl<'de> serde::Deserialize<'de> for PaneKind {
             "Network" => Self::Network,
             "Trash" => Self::Trash,
             "Media" => Self::Media,
+            "Git" => Self::Git,
             "Diff" | "Files" => Self::Files,
             _ => Self::Files,
         })
@@ -550,7 +553,7 @@ impl<'de> serde::Deserialize<'de> for PaneKind {
 }
 
 impl PaneKind {
-    pub const ALL: [PaneKind; 7] = [
+    pub const ALL: [PaneKind; 8] = [
         Self::Files,
         Self::Terminal,
         Self::Preview,
@@ -558,6 +561,7 @@ impl PaneKind {
         Self::Network,
         Self::Trash,
         Self::Media,
+        Self::Git,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -570,6 +574,7 @@ impl PaneKind {
             Self::Network => "network",
             Self::Trash => "trash",
             Self::Media => "media",
+            Self::Git => "git",
         }
     }
 
@@ -583,6 +588,7 @@ impl PaneKind {
             Self::Network => "Network",
             Self::Trash => "Trash",
             Self::Media => "Media",
+            Self::Git => "Git",
         }
     }
 
@@ -637,6 +643,9 @@ pub struct PaneState {
     /// Media pane queue selection and scroll state.
     #[serde(default)]
     pub media: MediaPaneState,
+    /// Git panes: pinned repository and folded groups.
+    #[serde(default)]
+    pub git: GitPaneState,
     /// Terminal panes: text zoom of this terminal, on top of the terminal font size.
     #[serde(default = "default_term_scale")]
     pub term_scale: f32,
@@ -671,6 +680,17 @@ pub struct EditViewState {
     /// First lines of folded blocks (checked against the file when it loads).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub folds: Vec<usize>,
+}
+
+/// View state of a Git pane. What is checked, the message and the results are runtime state
+/// in the engine; only where the pane looks and what it folded away is saved.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct GitPaneState {
+    /// A repository folder this pane stays on; `None` follows the latest focused Files pane.
+    pub pinned: Option<VfsUri>,
+    /// Folded groups: Staged, Changes, Unversioned Files.
+    pub collapsed: [bool; 3],
 }
 
 /// View state for a Media pane; queue contents are owned by the session, not the layout.
@@ -851,6 +871,7 @@ impl PaneState {
             preview_source: PreviewSource::Follow,
             places: PlacesState::default(),
             media: MediaPaneState::default(),
+            git: GitPaneState::default(),
             term_scale: 1.0,
             term_dir: None,
             view_scale: 1.0,
@@ -875,6 +896,7 @@ impl PaneState {
         pane.col_widths = self.col_widths;
         pane.preview_source = self.preview_source;
         pane.places = self.places;
+        pane.git = self.git.clone();
         pane.term_scale = self.term_scale;
         pane.view_scale = self.view_scale;
         pane
@@ -1036,6 +1058,10 @@ pub struct Focus {
     /// The most recently focused Files pane (what a following Preview shows).
     #[serde(default)]
     pub last_files: Option<PaneId>,
+    /// The Git pane focused after the latest Files pane, if any: a following Preview shows
+    /// its selected row instead.
+    #[serde(default)]
+    pub last_git: Option<PaneId>,
 }
 
 #[cfg(test)]
@@ -1279,6 +1305,25 @@ mod tests {
         legacy.as_object_mut().expect("pane object").remove("media");
         let restored: PaneState = serde_json::from_value(legacy).expect("legacy pane");
         assert_eq!(restored.media, MediaPaneState::default());
+    }
+
+    #[test]
+    fn git_pane_state_round_trips_and_defaults_for_older_panes() {
+        assert_eq!(
+            serde_json::from_str::<PaneKind>("\"Git\"").expect("git kind"),
+            PaneKind::Git
+        );
+        assert_eq!(PaneKind::parse("git"), Some(PaneKind::Git));
+        let mut pane = PaneState::new(VfsUri::parse("/d").expect("uri"));
+        pane.git.pinned = Some(VfsUri::parse("/repo").expect("uri"));
+        pane.git.collapsed = [false, true, true];
+        let value = serde_json::to_value(&pane).expect("serialize");
+        let restored: PaneState = serde_json::from_value(value.clone()).expect("restore");
+        assert_eq!(restored.git, pane.git);
+        let mut legacy = value;
+        legacy.as_object_mut().expect("pane object").remove("git");
+        let restored: PaneState = serde_json::from_value(legacy).expect("legacy pane");
+        assert_eq!(restored.git, GitPaneState::default());
     }
 
     #[test]

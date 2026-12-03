@@ -603,7 +603,9 @@ fn leave_prompt(
                 }
             });
         });
-    if (!open || to_prefs || ctx.input(|i| i.key_pressed(Key::Escape))) && actions.len() == before {
+    if (!open || to_prefs || ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)))
+        && actions.len() == before
+    {
         actions.push(resolve("cancel"));
     }
     if actions.len() > before {
@@ -1635,7 +1637,10 @@ fn keyboard(ui: &mut Ui, s: &mut Session, pane: PaneId, rows_fit: usize) {
         }
         v
     };
-    let find_open = s.editor(pane).is_some_and(|d| d.find.open);
+    // Esc belongs to the find bar or the unsaved-changes prompt while either is open.
+    let find_open = s
+        .editor(pane)
+        .is_some_and(|d| d.find.open || d.leave_prompt);
     let mut handled = Vec::new();
     for (ix, event) in events.iter().enumerate() {
         let action: Option<(&str, Value)> = match event {

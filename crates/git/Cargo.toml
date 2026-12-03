@@ -1,6 +1,6 @@
 [package]
 name = "fm-git"
-description = "Read-only git status and blob access (pure-Rust gix, no git binary)"
+description = "Git status, diff and blobs via gix, plus a bounded wrapper around the git binary for staging, commit and push"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

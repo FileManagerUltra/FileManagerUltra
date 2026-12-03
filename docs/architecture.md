@@ -693,6 +693,10 @@ only visible rows with independent text clips per column. Measured line widths
 are cached as rows are visited, keyed by document/font/mode; widths never feed
 back into pane sizing. Unified diffs use the same virtualized scrolling.
 
+### Git pane (`add-git-commit-panel`)
+
+`PaneKind::Git` is a pane kind (unlike the diff). Writes go through the user's `git` executable (`fm-git::exec`: `add`, `restore`, `rm --cached`, `commit`, `push`; rollback restores from HEAD and moves only the files it removes to the trash), never `gix`, so hooks, signing, templates, attributes and credential helpers behave as in a terminal; `GIT_TERMINAL_PROMPT=0` keeps it from ever prompting, and a missing `git` leaves the pane read-only. The engine's `git_panel.rs` keeps one `RepoPanel` per repository root (checked rows, message, amend, outcome, confirmation; at most 16, shared by panes) and runs each operation on the local lane, one at a time per repo; `git_write_cmds.rs` holds the 14 `git.*` commands. The pane follows the latest Files pane's repository unless pinned (`GitPaneState.pinned`; folded groups persist, the rest is runtime). `Focus.last_git` lets a `Follow` Preview show the selected Git row's diff (staged = HEAD vs index, unstaged = index vs file; `PaneDiff.git_staged`) until a Files pane is focused again. Commits, pushes and rollbacks log their command lines and output to the Console. `fm_ui::git_panel` renders the grouped, tri-state checkbox tree with virtualized rows and the commit box; it only dispatches commands.
+
 ## 12b. Folder synchronization (`add-file-sync`)
 
 The path picker (`add-path-picker`) is a shared in-app chooser: `Session::picker` (`engine/src/picker_cmds.rs`, `picker.open/navigate/select/accept/cancel`) lists folders through `DirCache` like any pane; `fm_ui::picker` only dispatches. A purpose string routes the result: `sync.left`/`sync.right` are applied to the sync profile by the engine, any other purpose lands in `Session::picked` for the dialog that asked (`dialog.subtitle`, `dialog.playlist`, `dialog.destination`).

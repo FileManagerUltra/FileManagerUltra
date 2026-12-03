@@ -159,6 +159,10 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
                 crate::trash::show(ui, s, pane, tokens);
                 return;
             }
+            if kind == PaneKind::Git {
+                crate::git_panel::show(ui, s, pane, tokens);
+                return;
+            }
             if kind == PaneKind::Preview {
                 open = crate::preview::show(ui, s, pane, tokens);
                 return;
@@ -584,6 +588,7 @@ fn kind_menu(ui: &mut Ui, s: &mut Session, pane: PaneId, current: PaneKind) {
                     | PaneKind::Network
                     | PaneKind::Trash
                     | PaneKind::Media
+                    | PaneKind::Git
             );
             let label = if supported {
                 kind.label().to_string()

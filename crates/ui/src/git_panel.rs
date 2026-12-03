@@ -1,0 +1,823 @@
+//! The Git pane (capability `git-commit`): changes grouped as Staged, Changes and
+//! Unversioned Files with selection checkboxes, and the commit box beneath.
+//!
+//! Everything it does is a command (`git.check`, `git.stage`, `git.commit`, …); the pane
+//! only draws what `fm-engine` holds and dispatches ids.
+
+use std::collections::HashSet;
+use std::time::Duration;
+
+use egui::{
+    Align, Align2, Layout, Rect, RichText, Role, Sense, Stroke, Ui, WidgetInfo, pos2, vec2,
+};
+use fm_engine::Session;
+use fm_engine::git::{Change, Mark, RepoStatus};
+use fm_engine::git_panel::{Confirm, Group, Outcome, RepoPanel, Target};
+use fm_layout::PaneId;
+use serde_json::{Value, json};
+
+use crate::kit::{self, Glyph};
+use crate::theme::Tokens;
+
+type Cmds = Vec<(&'static str, Value)>;
+
+/// One line of the tree.
+enum Row<'a> {
+    Header {
+        group: Group,
+        count: usize,
+        checked: usize,
+        collapsed: bool,
+    },
+    Dir {
+        group: Group,
+        path: &'a str,
+        depth: usize,
+        lo: usize,
+        hi: usize,
+        collapsed: bool,
+    },
+    File {
+        group: Group,
+        change: &'a Change,
+        depth: usize,
+    },
+}
+
+/// How many of a set of rows are checked.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Tri {
+    None,
+    Some,
+    All,
+}
+
+impl Tri {
+    fn of(checked: usize, total: usize) -> Self {
+        match checked {
+            0 => Tri::None,
+            n if n >= total => Tri::All,
+            _ => Tri::Some,
+        }
+    }
+}
+
+fn folded_id(pane: PaneId) -> egui::Id {
+    egui::Id::NULL.with(("git-folded-dirs", pane))
+}
+
+fn last_name(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or(path)
+}
+
+/// Flatten the groups into rows, folded groups and folders contributing only their header.
+fn build_rows<'a>(
+    status: &'a RepoStatus,
+    panel: Option<&RepoPanel>,
+    folded_groups: [bool; 3],
+    folded_dirs: &HashSet<(usize, String)>,
+) -> Vec<Row<'a>> {
+    let mut rows = Vec::new();
+    for group in Group::ALL {
+        let ids = panel.map_or(&[][..], |p| p.group(group));
+        if ids.is_empty() {
+            continue;
+        }
+        let at = |i: usize| ids.get(i).and_then(|c| status.changes.get(*c as usize));
+        let checked = panel.map_or(0, |p| {
+            ids.iter()
+                .filter_map(|c| status.changes.get(*c as usize))
+                .filter(|c| p.is_checked(group, &c.path))
+                .count()
+        });
+        let collapsed = folded_groups.get(group.index()).copied().unwrap_or(false);
+        rows.push(Row::Header {
+            group,
+            count: ids.len(),
+            checked,
+            collapsed,
+        });
+        if collapsed {
+            continue;
+        }
+        let mut stack: Vec<&str> = Vec::new();
+        let mut i = 0;
+        'files: while let Some(change) = at(i) {
+            let path: &str = &change.path;
+            while let Some(top) = stack.last() {
+                let inside = path.starts_with(top)
+                    && path.as_bytes().get(top.len()).is_some_and(|b| *b == b'/');
+                if inside {
+                    break;
+                }
+                stack.pop();
+            }
+            for (pos, _) in path.match_indices('/') {
+                let Some(dir) = path.get(..pos) else { continue };
+                if stack.last().is_some_and(|top| top.len() >= dir.len()) {
+                    continue;
+                }
+                let mut hi = i;
+                while at(hi).is_some_and(|c| {
+                    c.path.starts_with(dir)
+                        && c.path.as_bytes().get(dir.len()).is_some_and(|b| *b == b'/')
+                }) {
+                    hi += 1;
+                }
+                let collapsed = folded_dirs.contains(&(group.index(), dir.to_string()));
+                rows.push(Row::Dir {
+                    group,
+                    path: dir,
+                    depth: stack.len(),
+                    lo: i,
+                    hi,
+                    collapsed,
+                });
+                stack.push(dir);
+                if collapsed {
+                    i = hi;
+                    continue 'files;
+                }
+            }
+            rows.push(Row::File {
+                group,
+                change,
+                depth: stack.len(),
+            });
+            i += 1;
+        }
+    }
+    rows
+}
+
+/// Render the pane body. Call only for `PaneKind::Git`.
+pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) {
+    let root = match s.git_panel_target(pane) {
+        Target::Repo(root) => root,
+        other => {
+            empty_state(ui, tokens, &other);
+            return;
+        }
+    };
+    let Some(status) = s.git_panel_status(&root) else {
+        ui.label(tokens.muted(match s.git_panel_error(&root) {
+            Some(e) => format!("Could not read the repository: {e}"),
+            None => "Reading the repository…".to_string(),
+        }));
+        return;
+    };
+
+    let folded_groups = s
+        .layout
+        .state(pane)
+        .map_or([false; 3], |state| state.git.collapsed);
+    let pinned = s
+        .layout
+        .state(pane)
+        .is_some_and(|state| state.git.pinned.is_some());
+    let mut folded_dirs: HashSet<(usize, String)> = ui
+        .data_mut(|d| d.get_temp(folded_id(pane)))
+        .unwrap_or_default();
+
+    let block = s.git_commit_block(&root);
+    let write_block = s.git_write_block(&root);
+    let git_missing = s.git_panel.available() == Some(false);
+    let panel = s.git_panel.get(&root);
+    let mut message = panel.map(|p| p.message.clone()).unwrap_or_default();
+    let message_before = message.clone();
+    let mut cmds: Cmds = Vec::new();
+    let mut toggled_dirs: Vec<(usize, String)> = Vec::new();
+    let repo = root.to_string_lossy().to_string();
+
+    let staged_checked = panel.map_or(0, |p| p.checked_paths(true).len());
+    let loose_checked = panel.map_or(0, |p| p.checked_paths(false).len());
+
+    toolbar(
+        ui,
+        tokens,
+        &mut cmds,
+        &status,
+        pane,
+        pinned,
+        (staged_checked, loose_checked),
+        write_block.as_deref(),
+        &repo,
+    );
+    if git_missing {
+        ui.label(
+            RichText::new(
+                "git was not found, so changes are read-only. Install git and press Refresh.",
+            )
+            .color(tokens.warning)
+            .font(tokens.font()),
+        );
+    }
+    ui.separator();
+
+    ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
+        commit_box(
+            ui,
+            tokens,
+            panel,
+            &mut message,
+            block.as_deref(),
+            &repo,
+            &mut cmds,
+        );
+        ui.separator();
+        ui.with_layout(Layout::top_down(Align::Min), |ui| {
+            let rows = build_rows(&status, panel, folded_groups, &folded_dirs);
+            if rows.is_empty() {
+                ui.add_space(tokens.padding);
+                ui.label(tokens.muted("No changes."));
+                return;
+            }
+            let row_h = tokens.row_height;
+            egui::ScrollArea::vertical()
+                .id_salt(("git-rows", pane))
+                .auto_shrink([false, false])
+                .show_rows(ui, row_h, rows.len(), |ui, range| {
+                    for row in rows.get(range).unwrap_or_default() {
+                        paint_row(
+                            ui,
+                            tokens,
+                            &status,
+                            panel,
+                            row,
+                            pane,
+                            &repo,
+                            &mut cmds,
+                            &mut toggled_dirs,
+                        );
+                    }
+                });
+        });
+    });
+
+    for key in toggled_dirs {
+        if !folded_dirs.remove(&key) {
+            folded_dirs.insert(key);
+        }
+    }
+    ui.data_mut(|d| d.insert_temp(folded_id(pane), folded_dirs));
+    if message != message_before {
+        *s.git_panel.message_mut(&root) = message;
+    }
+    for (id, params) in cmds {
+        s.dispatch_or_notice(id, &params);
+    }
+}
+
+fn empty_state(ui: &mut Ui, tokens: &Tokens, target: &Target) {
+    let text = match target {
+        Target::Disabled => "Git is switched off in Preferences.",
+        Target::NoFolder => "Open a folder in a Files pane to see its Git changes.",
+        Target::Remote => "Git changes are only shown for folders on this computer.",
+        Target::Pending => "Looking for a repository…",
+        Target::NotRepo => "This folder is not in a Git repository.",
+        Target::Repo(_) => return,
+    };
+    ui.add_space(tokens.padding);
+    ui.label(tokens.muted(text));
+}
+
+#[allow(clippy::too_many_arguments)]
+fn toolbar(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    cmds: &mut Cmds,
+    status: &RepoStatus,
+    pane: PaneId,
+    pinned: bool,
+    (staged_checked, loose_checked): (usize, usize),
+    write_block: Option<&str>,
+    repo: &str,
+) {
+    ui.horizontal(|ui| {
+        let branch = status.branch.as_deref().unwrap_or("(no branch)");
+        ui.label(
+            RichText::new(branch)
+                .color(tokens.accent_text)
+                .font(tokens.font()),
+        );
+        if let Some(state) = status.state.label() {
+            ui.label(
+                RichText::new(state)
+                    .color(tokens.warning)
+                    .font(tokens.font()),
+            );
+        }
+        ui.label(tokens.muted(format!("{} changed", status.changed())));
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if kit::icon_only(ui, true, Glyph::Refresh, "Refresh the changes").clicked() {
+                cmds.push(("git.refresh", json!({})));
+            }
+            let tip = if pinned {
+                "Following this repository only; click to follow the Files panes again"
+            } else {
+                "Stay on this repository instead of following the Files panes"
+            };
+            if kit::icon_toggle(ui, pinned, Glyph::Lock, tip).clicked() {
+                cmds.push(("git.pin", json!({"pane": pane})));
+            }
+        });
+    });
+    ui.horizontal(|ui| {
+        let idle = write_block.is_none();
+        let blocked = write_block.unwrap_or("");
+        let stage_tip = if !idle {
+            blocked
+        } else if loose_checked == 0 {
+            "Tick files under Changes or Unversioned Files first"
+        } else {
+            "Stage the ticked files so they are part of the next commit"
+        };
+        if kit::button_enabled(
+            ui,
+            idle && loose_checked > 0,
+            Glyph::Plus,
+            "Stage",
+            stage_tip,
+        )
+        .clicked()
+        {
+            cmds.push(("git.stage", json!({"repo": repo})));
+        }
+        let unstage_tip = if !idle {
+            blocked
+        } else if staged_checked == 0 {
+            "Tick files under Staged first"
+        } else {
+            "Take the ticked files out of the next commit; their edits stay"
+        };
+        if kit::button_enabled(
+            ui,
+            idle && staged_checked > 0,
+            Glyph::Minus,
+            "Unstage",
+            unstage_tip,
+        )
+        .clicked()
+        {
+            cmds.push(("git.unstage", json!({"repo": repo})));
+        }
+        let any = staged_checked + loose_checked > 0;
+        let rollback_tip = if !idle {
+            blocked
+        } else if !any {
+            "Tick the files to discard first"
+        } else {
+            "Discard the changes of the ticked files (asks first)"
+        };
+        if kit::danger(ui, idle && any, Glyph::Restore, "Roll Back", rollback_tip).clicked() {
+            cmds.push(("git.rollback", json!({"repo": repo})));
+        }
+    });
+}
+
+#[allow(clippy::too_many_arguments)]
+fn commit_box(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    panel: Option<&RepoPanel>,
+    message: &mut String,
+    block: Option<&str>,
+    repo: &str,
+    cmds: &mut Cmds,
+) {
+    let busy = panel.and_then(|p| p.busy);
+    // Bottom-up: the last widget added sits at the very bottom.
+    ui.horizontal(|ui| {
+        let tip = |what: &str| block.map_or(what.to_string(), str::to_string);
+        let ready = block.is_none();
+        if kit::primary(
+            ui,
+            ready,
+            Glyph::Check,
+            "Commit",
+            &tip("Commit the staged changes with this message"),
+        )
+        .clicked()
+        {
+            cmds.push(("git.commit", json!({"repo": repo})));
+        }
+        if kit::button_enabled(
+            ui,
+            ready,
+            Glyph::Up,
+            "Commit and Push",
+            &tip("Commit, then push the branch (never forced)"),
+        )
+        .clicked()
+        {
+            cmds.push(("git.commit_push", json!({"repo": repo})));
+        }
+        if let Some(op) = busy {
+            ui.label(tokens.muted(format!("{}…", op.label())));
+        }
+    });
+    let edit = egui::TextEdit::multiline(message)
+        .hint_text("Commit message")
+        .desired_rows(4)
+        .desired_width(f32::INFINITY)
+        .font(tokens.font());
+    let response = ui.add_enabled(busy.is_none(), edit);
+    response.widget_info(|| WidgetInfo::labeled(Role::MultilineTextInput, true, "Commit message"));
+    if response.has_focus()
+        && block.is_none()
+        && ui.input(|i| i.modifiers.command && i.key_pressed(egui::Key::Enter))
+    {
+        cmds.push(("git.commit", json!({"repo": repo})));
+    }
+    let amend = panel.is_some_and(|p| p.amend);
+    let mut ticked = amend;
+    let amend_box = ui.add_enabled(
+        busy.is_none(),
+        egui::Checkbox::new(&mut ticked, "Amend last commit"),
+    );
+    if amend_box.changed() {
+        cmds.push(("git.amend", json!({"repo": repo, "on": ticked})));
+    }
+    if amend && panel.is_some_and(|p| p.head_pushed) {
+        ui.label(
+            RichText::new("That commit was already pushed. Amending it would need a force push, which is never done here.")
+                .color(tokens.warning)
+                .font(tokens.font()),
+        );
+    }
+    notices(ui, tokens, panel, repo, cmds);
+}
+
+fn notices(ui: &mut Ui, tokens: &Tokens, panel: Option<&RepoPanel>, repo: &str, cmds: &mut Cmds) {
+    let Some(panel) = panel else { return };
+    match &panel.confirm {
+        Some(Confirm::Rollback(paths)) => {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(
+                    RichText::new(format!(
+                        "Discard the changes to {} file{}? New files go to the trash.",
+                        paths.len(),
+                        if paths.len() == 1 { "" } else { "s" }
+                    ))
+                    .color(tokens.error)
+                    .font(tokens.font()),
+                );
+                if kit::danger(
+                    ui,
+                    true,
+                    Glyph::Check,
+                    "Discard",
+                    "Yes, discard these changes; edits are lost",
+                )
+                .clicked()
+                {
+                    cmds.push((
+                        "git.rollback",
+                        json!({"repo": repo, "paths": paths, "confirm": true}),
+                    ));
+                }
+                if kit::cancel(ui, "Cancel", "Keep the changes").clicked() {
+                    cmds.push(("git.dismiss", json!({"repo": repo})));
+                }
+            });
+        }
+        Some(Confirm::Upstream { remote, branch }) => {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(
+                    RichText::new(format!(
+                        "{branch} is not on {remote} yet. Push it and track it there?"
+                    ))
+                    .color(tokens.warning)
+                    .font(tokens.font()),
+                );
+                if kit::primary(
+                    ui,
+                    true,
+                    Glyph::Up,
+                    "Push",
+                    "Create the branch on the remote and push",
+                )
+                .clicked()
+                {
+                    cmds.push(("git.push", json!({"repo": repo, "set_upstream": true})));
+                }
+                if kit::cancel(ui, "Cancel", "Do not push").clicked() {
+                    cmds.push(("git.dismiss", json!({"repo": repo})));
+                }
+            });
+        }
+        None => {}
+    }
+    if let Some(outcome) = &panel.outcome {
+        message_bar(ui, tokens, outcome, repo, cmds);
+    }
+}
+
+/// How long a result stays visible; failures linger so the text can be read.
+fn shown_for(ok: bool) -> Duration {
+    Duration::from_secs(if ok { 3 } else { 8 })
+}
+
+/// One tinted line with the last result, gone after a few seconds. Clicking it dismisses it
+/// at once; the full text is in the tooltip and the Console.
+fn message_bar(ui: &mut Ui, tokens: &Tokens, outcome: &Outcome, repo: &str, cmds: &mut Cmds) {
+    let left = shown_for(outcome.ok).saturating_sub(outcome.at.elapsed());
+    if left.is_zero() {
+        return;
+    }
+    ui.ctx().request_repaint_after(left);
+    let color = if outcome.ok {
+        tokens.success
+    } else {
+        tokens.error
+    };
+    let first = outcome.text.lines().next().unwrap_or_default();
+    let (rect, response) = ui.allocate_exact_size(
+        vec2(ui.available_width(), tokens.row_height),
+        Sense::click(),
+    );
+    let painter = ui.painter();
+    painter.rect_filled(rect, 3.0, color.gamma_multiply(0.18));
+    painter.rect_stroke(
+        rect,
+        3.0,
+        Stroke::new(1.0, color.gamma_multiply(0.6)),
+        egui::StrokeKind::Inside,
+    );
+    let galley = painter.layout_no_wrap(first.to_string(), tokens.font(), color);
+    let clip = rect.shrink2(vec2(tokens.padding, 0.0));
+    painter.with_clip_rect(clip).galley(
+        pos2(clip.left(), rect.center().y - galley.size().y / 2.0),
+        galley,
+        color,
+    );
+    response.widget_info(|| WidgetInfo::labeled(Role::Label, true, outcome.text.as_str()));
+    if response
+        .on_hover_text(format!("{}\n\nClick to hide", outcome.text))
+        .clicked()
+    {
+        cmds.push(("git.dismiss", json!({"repo": repo})));
+    }
+}
+
+fn tri_box(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    rect: Rect,
+    id: egui::Id,
+    state: Tri,
+    name: &str,
+) -> egui::Response {
+    let response = ui.interact(rect, id, Sense::click());
+    response.widget_info(|| {
+        WidgetInfo::selected(
+            Role::CheckBox,
+            true,
+            state == Tri::All,
+            format!("Select {name}"),
+        )
+    });
+    let side = (rect.height() * 0.66).min(rect.width());
+    let square = Rect::from_center_size(rect.center(), vec2(side, side));
+    let painter = ui.painter();
+    let on = state != Tri::None;
+    painter.rect(
+        square,
+        2.0,
+        if on { tokens.accent } else { tokens.panel },
+        Stroke::new(
+            1.0,
+            if response.hovered() {
+                tokens.accent
+            } else {
+                tokens.text_muted
+            },
+        ),
+        egui::StrokeKind::Inside,
+    );
+    if on {
+        let glyph = if state == Tri::All {
+            Glyph::Check
+        } else {
+            Glyph::Minus
+        };
+        kit::paint(painter, glyph, square.center(), side * 0.8, tokens.bg);
+    }
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn paint_row(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    status: &RepoStatus,
+    panel: Option<&RepoPanel>,
+    row: &Row<'_>,
+    pane: PaneId,
+    repo: &str,
+    cmds: &mut Cmds,
+    toggled_dirs: &mut Vec<(usize, String)>,
+) {
+    let row_h = tokens.row_height;
+    let indent = row_h * 0.9;
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), row_h), Sense::click());
+    let (group, depth, key) = match row {
+        Row::Header { group, .. } => (*group, 0, group.key().to_string()),
+        Row::Dir {
+            group, path, depth, ..
+        } => (*group, *depth + 1, format!("{}/{path}", group.key())),
+        Row::File {
+            group,
+            change,
+            depth,
+        } => (
+            *group,
+            *depth + 1,
+            format!("{}/{}", group.key(), change.path),
+        ),
+    };
+    let selected = matches!(row, Row::File { group, change, .. }
+        if panel.and_then(|p| p.selected.as_ref())
+            .is_some_and(|(staged, path)| *staged == group.is_staged() && **path == *change.path));
+    if selected {
+        ui.painter().rect_filled(rect, 0.0, tokens.selection_bg);
+    } else if resp.hovered() {
+        ui.painter().rect_filled(rect, 0.0, tokens.hover_bg);
+    }
+    let fg = if selected {
+        tokens.selection_text
+    } else {
+        tokens.text
+    };
+    let x = rect.left() + 4.0 + depth as f32 * indent;
+    let arrow_rect = Rect::from_min_size(pos2(x, rect.top()), vec2(indent, row_h));
+    let box_rect = Rect::from_min_size(pos2(x + indent, rect.top()), vec2(row_h, row_h));
+    let label_x = box_rect.right() + 4.0;
+    let box_id = ui.scope_id().with(("git-box", &key));
+
+    let fold_arrow = |ui: &Ui, collapsed: bool| {
+        let c = arrow_rect.center();
+        let r = row_h * 0.16;
+        let points = if collapsed {
+            vec![
+                pos2(c.x - r, c.y - r * 1.4),
+                pos2(c.x + r * 1.2, c.y),
+                pos2(c.x - r, c.y + r * 1.4),
+            ]
+        } else {
+            vec![
+                pos2(c.x - r * 1.4, c.y - r),
+                pos2(c.x + r * 1.4, c.y - r),
+                pos2(c.x, c.y + r * 1.2),
+            ]
+        };
+        ui.painter()
+            .add(egui::Shape::convex_polygon(points, fg, Stroke::NONE));
+    };
+    let text_at = |ui: &Ui, x: f32, text: &str, color: egui::Color32| {
+        ui.painter().text(
+            pos2(x, rect.center().y),
+            Align2::LEFT_CENTER,
+            text,
+            tokens.font(),
+            color,
+        )
+    };
+    let in_arrow = |r: &egui::Response| {
+        r.interact_pointer_pos()
+            .is_some_and(|p| arrow_rect.contains(p))
+    };
+    let checked_in = |lo: usize, hi: usize| {
+        let ids = panel.map_or(&[][..], |p| p.group(group));
+        let mut paths = Vec::new();
+        let mut checked = 0;
+        for change in ids
+            .get(lo..hi)
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|c| status.changes.get(*c as usize))
+        {
+            paths.push(change.path.to_string());
+            if panel.is_some_and(|p| p.is_checked(group, &change.path)) {
+                checked += 1;
+            }
+        }
+        (paths, checked)
+    };
+
+    match row {
+        Row::Header {
+            count,
+            checked,
+            collapsed,
+            ..
+        } => {
+            resp.widget_info(|| WidgetInfo::labeled(Role::TreeItem, true, group.label()));
+            fold_arrow(ui, *collapsed);
+            let state = Tri::of(*checked, *count);
+            let bx = tri_box(ui, tokens, box_rect, box_id, state, group.label());
+            let end = text_at(ui, label_x, group.label(), fg).right();
+            text_at(ui, end + 8.0, &format!("{count}"), tokens.text_muted);
+            if bx.clicked() {
+                let ids = panel.map_or(&[][..], |p| p.group(group));
+                let paths: Vec<String> = ids
+                    .iter()
+                    .filter_map(|c| status.changes.get(*c as usize))
+                    .map(|c| c.path.to_string())
+                    .collect();
+                cmds.push((
+                    "git.check",
+                    json!({"repo": repo, "group": group.key(), "paths": paths, "on": state != Tri::All}),
+                ));
+            } else if resp.clicked() {
+                cmds.push(("git.collapse", json!({"group": group.key(), "pane": pane})));
+            }
+        }
+        Row::Dir {
+            path,
+            lo,
+            hi,
+            collapsed,
+            ..
+        } => {
+            resp.widget_info(|| WidgetInfo::labeled(Role::TreeItem, true, *path));
+            fold_arrow(ui, *collapsed);
+            let (paths, checked) = checked_in(*lo, *hi);
+            let state = Tri::of(checked, paths.len());
+            let bx = tri_box(ui, tokens, box_rect, box_id, state, path);
+            let name = format!("{}/", last_name(path));
+            text_at(ui, label_x, &name, fg);
+            if bx.clicked() {
+                cmds.push((
+                    "git.check",
+                    json!({"repo": repo, "group": group.key(), "paths": paths, "on": state != Tri::All}),
+                ));
+            } else if resp.clicked() {
+                toggled_dirs.push((group.index(), path.to_string()));
+            }
+        }
+        Row::File { change, .. } => {
+            resp.widget_info(|| {
+                WidgetInfo::selected(Role::TreeItem, true, selected, change.path.to_string())
+            });
+            let on = panel.is_some_and(|p| p.is_checked(group, &change.path));
+            let bx = tri_box(
+                ui,
+                tokens,
+                box_rect,
+                box_id,
+                if on { Tri::All } else { Tri::None },
+                &change.path,
+            );
+            let mark = if group.is_staged() {
+                change.staged
+            } else {
+                change.unstaged
+            };
+            let mut x = label_x;
+            if let Some(mark) = mark {
+                text_at(ui, x, &mark.letter().to_string(), tokens.git(mark));
+                x += tokens.font_size * 1.4;
+            }
+            let name = if change.folder {
+                format!("{}/", last_name(&change.path))
+            } else {
+                last_name(&change.path).to_string()
+            };
+            let tint = match mark {
+                Some(Mark::Untracked) | None => fg,
+                Some(m) if !selected => tokens.git(m),
+                Some(_) => fg,
+            };
+            let end = text_at(ui, x, &name, tint).right();
+            if let Some(from) = &change.from {
+                text_at(
+                    ui,
+                    end + 8.0,
+                    &format!("← {}", last_name(from)),
+                    tokens.text_muted,
+                );
+            }
+            if bx.clicked() {
+                cmds.push((
+                    "git.check",
+                    json!({"repo": repo, "group": group.key(), "paths": [change.path.to_string()], "on": !on}),
+                ));
+            } else if resp.double_clicked() {
+                cmds.push((
+                    "git.reveal",
+                    json!({"repo": repo, "path": change.path.to_string()}),
+                ));
+            } else if resp.clicked() && !in_arrow(&resp) {
+                cmds.push((
+                    "git.select",
+                    json!({"repo": repo, "group": group.key(), "path": change.path.to_string()}),
+                ));
+            }
+            resp.on_hover_text(match (mark, &change.from) {
+                (Some(m), _) => format!("{} · {}", crate::git_marks::describe(m), change.path),
+                (None, _) => change.path.to_string(),
+            });
+        }
+    }
+}

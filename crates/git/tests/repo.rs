@@ -235,3 +235,242 @@ fn refs_lists_branches_tags_and_recent_checkouts() {
     assert_eq!(refs.recent.first().map(String::as_str), Some("main"));
     assert!(refs.recent.iter().any(|r| r == "feature/x"));
 }
+
+fn status_of(d: &Path) -> fm_git::RepoStatus {
+    fm_git::status(d).unwrap()
+}
+
+fn change<'a>(s: &'a fm_git::RepoStatus, path: &str) -> &'a fm_git::Change {
+    s.changes
+        .iter()
+        .find(|c| &*c.path == path)
+        .expect("change present")
+}
+
+#[test]
+fn changes_split_index_and_worktree_state() {
+    let t = fixture();
+    let d = t.path();
+    std::fs::write(d.join("a.txt"), "two\n").unwrap();
+    git(d, &["add", "a.txt"]);
+    std::fs::write(d.join("a.txt"), "three\n").unwrap();
+    std::fs::write(d.join("new.txt"), "n\n").unwrap();
+    git(d, &["add", "new.txt"]);
+    std::fs::remove_file(d.join("gone.txt")).unwrap();
+    std::fs::create_dir(d.join("newdir")).unwrap();
+    std::fs::write(d.join("newdir/f"), "f").unwrap();
+    std::fs::write(d.join("x.log"), "ignored").unwrap();
+    git(d, &["mv", "src/deep/m.rs", "src/deep/renamed.rs"]);
+
+    let s = status_of(d);
+    let a = change(&s, "a.txt");
+    assert_eq!(
+        (a.staged, a.unstaged),
+        (Some(Mark::Modified), Some(Mark::Modified))
+    );
+    let n = change(&s, "new.txt");
+    assert_eq!((n.staged, n.unstaged), (Some(Mark::Added), None));
+    let g = change(&s, "gone.txt");
+    assert_eq!((g.staged, g.unstaged), (None, Some(Mark::Removed)));
+    let dir = change(&s, "newdir");
+    assert_eq!(
+        (dir.staged, dir.unstaged, dir.folder),
+        (None, Some(Mark::Untracked), true)
+    );
+    let r = change(&s, "src/deep/renamed.rs");
+    assert_eq!(r.from.as_deref(), Some("src/deep/m.rs"));
+    assert!(
+        s.changes.iter().all(|c| &*c.path != "x.log"),
+        "ignored files are not changes"
+    );
+    let paths: Vec<_> = s.changes.iter().map(|c| &*c.path).collect();
+    let mut sorted = paths.clone();
+    sorted.sort_unstable();
+    assert_eq!(paths, sorted);
+    // The marks Files panes show keep their meaning.
+    assert_eq!(s.mark("a.txt"), Some(Mark::Modified));
+}
+
+#[test]
+fn an_unfinished_merge_is_reported() {
+    let t = fixture();
+    let d = t.path();
+    assert_eq!(status_of(d).state, fm_git::RepoState::Clean);
+    git(d, &["checkout", "-q", "-b", "side"]);
+    std::fs::write(d.join("a.txt"), "side\n").unwrap();
+    git(d, &["commit", "-q", "-am", "side"]);
+    git(d, &["checkout", "-q", "main"]);
+    std::fs::write(d.join("a.txt"), "main\n").unwrap();
+    git(d, &["commit", "-q", "-am", "main"]);
+    let merged = Command::new("git")
+        .args(["merge", "side"])
+        .current_dir(d)
+        .output()
+        .unwrap();
+    assert!(!merged.status.success(), "the merge must conflict");
+    let s = status_of(d);
+    assert_eq!(s.state, fm_git::RepoState::Merge);
+    assert_eq!(change(&s, "a.txt").unstaged, Some(Mark::Conflicted));
+}
+
+#[test]
+fn head_info_has_the_message_and_whether_it_was_pushed() {
+    let t = fixture();
+    let d = t.path();
+    let info = fm_git::head_info(d).unwrap().expect("a commit");
+    assert_eq!(info.message, "init");
+    assert!(!info.pushed);
+    let remote = tempfile::tempdir().unwrap();
+    git(remote.path(), &["init", "-q", "--bare", "-b", "main"]);
+    git(
+        d,
+        &["remote", "add", "origin", remote.path().to_str().unwrap()],
+    );
+    git(d, &["push", "-q", "-u", "origin", "main"]);
+    assert!(fm_git::head_info(d).unwrap().unwrap().pushed);
+
+    let empty = tempfile::tempdir().unwrap();
+    git(empty.path(), &["init", "-q", "-b", "main"]);
+    assert_eq!(fm_git::head_info(empty.path()).unwrap(), None);
+}
+
+fn run_git(d: &Path, args: &[&str], stdin: Option<&[u8]>) -> fm_git::exec::Output {
+    let args: Vec<String> = args.iter().map(|a| (*a).to_string()).collect();
+    fm_git::exec::run(&fm_git::exec::Run {
+        root: d,
+        args: &args,
+        stdin,
+        timeout: std::time::Duration::from_secs(20),
+        cancel: None,
+    })
+    .unwrap()
+}
+
+#[test]
+fn exec_stages_hostile_names_literally_and_commits_from_stdin() {
+    let t = fixture();
+    let d = t.path();
+    let hostile = "--force; rm -rf ~";
+    std::fs::write(d.join(hostile), "x").unwrap();
+    std::fs::write(d.join("*.rs"), "x").unwrap();
+    std::fs::write(d.join("other.rs"), "x").unwrap();
+    let paths = vec![hostile.to_string(), "*.rs".to_string()];
+    let args = fm_git::exec::with_paths(&["add"], &paths).unwrap();
+    let out = fm_git::exec::run(&fm_git::exec::Run {
+        root: d,
+        args: &args,
+        stdin: None,
+        timeout: std::time::Duration::from_secs(20),
+        cancel: None,
+    })
+    .unwrap();
+    assert!(out.success(), "{}", out.message());
+    let s = status_of(d);
+    assert_eq!(change(&s, hostile).staged, Some(Mark::Added));
+    assert_eq!(
+        change(&s, "*.rs").staged,
+        Some(Mark::Added),
+        "no glob expansion"
+    );
+    assert_eq!(
+        change(&s, "other.rs").staged,
+        None,
+        "the glob must not match other files"
+    );
+
+    let out = run_git(
+        d,
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-q",
+            "-F",
+            "-",
+        ],
+        Some(b"Subject line\n\nbody\n"),
+    );
+    assert!(out.success(), "{}", out.message());
+    assert_eq!(
+        fm_git::head_info(d).unwrap().unwrap().message,
+        "Subject line\n\nbody"
+    );
+}
+
+#[test]
+fn exec_reports_failures_timeouts_and_cancellation() {
+    let t = fixture();
+    let d = t.path();
+    let out = run_git(d, &["rev-parse", "--verify", "nope"], None);
+    assert!(!out.success() && !out.message().is_empty());
+
+    // A hook that never ends is killed at the timeout.
+    let hook = d.join(".git/hooks/pre-commit");
+    std::fs::write(&hook, "#!/bin/sh\nsleep 30\n").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::write(d.join("z.txt"), "z").unwrap();
+        git(d, &["add", "z.txt"]);
+        let args: Vec<String> = ["commit", "-q", "-m", "z"].map(String::from).to_vec();
+        let started = std::time::Instant::now();
+        let out = fm_git::exec::run(&fm_git::exec::Run {
+            root: d,
+            args: &args,
+            stdin: None,
+            timeout: std::time::Duration::from_millis(400),
+            cancel: None,
+        })
+        .unwrap();
+        assert!(out.timed_out && out.code.is_none());
+        assert!(started.elapsed() < std::time::Duration::from_secs(10));
+
+        let stop = std::sync::atomic::AtomicBool::new(true);
+        let out = fm_git::exec::run(&fm_git::exec::Run {
+            root: d,
+            args: &args,
+            stdin: None,
+            timeout: std::time::Duration::from_secs(20),
+            cancel: Some(&stop),
+        })
+        .unwrap();
+        assert!(out.cancelled);
+    }
+}
+
+#[test]
+fn a_hook_failure_is_visible_and_makes_no_commit() {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let t = fixture();
+        let d = t.path();
+        let hook = d.join(".git/hooks/pre-commit");
+        std::fs::write(&hook, "#!/bin/sh\necho 'lint failed' >&2\nexit 1\n").unwrap();
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::write(d.join("z.txt"), "z").unwrap();
+        git(d, &["add", "z.txt"]);
+        let out = run_git(
+            d,
+            &[
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "commit",
+                "-q",
+                "-F",
+                "-",
+            ],
+            Some(b"nope"),
+        );
+        assert!(!out.success());
+        assert!(out.message().contains("lint failed"), "{}", out.message());
+        assert_eq!(fm_git::head_info(d).unwrap().unwrap().message, "init");
+    }
+}

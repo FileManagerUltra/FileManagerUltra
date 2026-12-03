@@ -570,7 +570,11 @@ impl Session {
             .filter(|st| {
                 !matches!(
                     st.kind,
-                    PaneKind::Terminal | PaneKind::Preview | PaneKind::Trash | PaneKind::Media
+                    PaneKind::Terminal
+                        | PaneKind::Preview
+                        | PaneKind::Trash
+                        | PaneKind::Media
+                        | PaneKind::Git
                 )
             })
             .map(|st| st.location.clone())

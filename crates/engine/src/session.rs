@@ -156,6 +156,8 @@ pub struct Session {
     pub remote: crate::remote::RemoteHub,
     /// Trash manager panel state (capability `trash-and-undo`).
     pub trash: crate::trash_cmds::TrashState,
+    /// Commit panel state per repository (capability `git-commit`).
+    pub git_panel: crate::git_panel::GitPanel,
     /// Inverse records of finished jobs, newest last (capability `trash-and-undo`).
     pub undo: UndoStack,
     /// The Open With dialog and the (lazily scanned) installed applications.
@@ -272,6 +274,7 @@ impl Default for Session {
             fileops: FileOps::default(),
             remote,
             trash: Default::default(),
+            git_panel: Default::default(),
             undo: UndoStack::new(),
             devices: DeviceCache::default(),
             inbox: Arc::new(Mutex::new(HashMap::new())),
@@ -454,6 +457,7 @@ impl Session {
             || self.watch.has_pending()
             || self.sync.any_busy()
             || self.git_busy()
+            || self.git_panel_busy()
             || self.diff_busy()
             || self.remote.is_busy()
             || self.previews.is_busy()
@@ -485,6 +489,7 @@ impl Session {
         changed |= self.pump_trash();
         changed |= self.pump_image_clip();
         changed |= self.pump_git();
+        changed |= self.pump_git_panel();
         changed |= self.pump_diffs();
         changed |= self.pump_table_copies();
         self.sync_servers();

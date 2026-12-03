@@ -435,6 +435,21 @@ impl Session {
                 changed |= self.live_preview_tick(pane, src, now);
                 continue;
             }
+            if let Some(git) = self.layout.preview_git_source(pane) {
+                let desired: Vec<Entry> = self
+                    .git_selected_entry(git)
+                    .map(|(entry, _)| entry)
+                    .into_iter()
+                    .collect();
+                let slot = self
+                    .previews
+                    .slots
+                    .entry(pane)
+                    .or_insert_with(PreviewSlot::new);
+                slot.target = Some(git);
+                changed |= self.advance_slot(pane, desired, now);
+                continue;
+            }
             let target = self.layout.preview_target(pane);
             if target.is_some_and(|target| !self.pane_view_ready(target))
                 && self

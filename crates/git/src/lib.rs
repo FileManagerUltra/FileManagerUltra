@@ -1,10 +1,13 @@
-//! Read-only git access on top of pure-Rust `gix`.
+//! Git access: reads on top of pure-Rust `gix`, writes through the user's `git`.
 //!
-//! No git binary, no hooks, no network: user/system config is ignored and no
-//! external program can be spawned. Everything is bounded (entry count, blob
-//! size) because repositories are untrusted input.
+//! Everything outside [`exec`] is read-only and needs no git binary, no hooks and no
+//! network: user/system config is ignored and no external program is spawned. [`exec`]
+//! is the one place that runs `git` (staging, commit, push) with a fixed environment.
+//! Everything is bounded (entry count, blob size, output size, runtime) because
+//! repositories are untrusted input.
 
 pub mod diff;
+pub mod exec;
 pub mod patch;
 pub mod refs;
 
@@ -63,11 +66,54 @@ impl Mark {
     }
 }
 
+/// One changed path with its index and worktree state, as `git status` reports it: a file
+/// that was staged and edited again has both. Paths are `/`-separated, relative to the root.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Change {
+    pub path: Box<str>,
+    /// HEAD versus the index (added, modified, deleted, renamed).
+    pub staged: Option<Mark>,
+    /// Index versus the worktree (modified, deleted, untracked, conflicted).
+    pub unstaged: Option<Mark>,
+    /// The path a staged rename came from.
+    pub from: Option<Box<str>>,
+    /// An untracked folder, listed as one entry instead of every file in it.
+    pub folder: bool,
+}
+
+/// An operation that leaves the repository half done; committing then is wrong.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum RepoState {
+    #[default]
+    Clean,
+    Merge,
+    Rebase,
+    CherryPick,
+    Revert,
+}
+
+impl RepoState {
+    pub fn label(self) -> Option<&'static str> {
+        match self {
+            Self::Clean => None,
+            Self::Merge => Some("merge in progress"),
+            Self::Rebase => Some("rebase in progress"),
+            Self::CherryPick => Some("cherry-pick in progress"),
+            Self::Revert => Some("revert in progress"),
+        }
+    }
+}
+
 /// Changed entries of one repository. Paths are `/`-separated, relative to the root.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct RepoStatus {
     pub root: PathBuf,
     pub branch: Option<String>,
+    /// Every changed path (ignored ones excluded), sorted by path.
+    pub changes: Vec<Change>,
+    pub state: RepoState,
+    /// HEAD points at a branch with no commit yet.
+    pub unborn: bool,
     own: HashMap<Box<str>, Mark>,
     dirs: HashMap<Box<str>, Mark>,
     /// Strongest non-ignored mark of anything in the repository (the root folder's own mark).
@@ -317,8 +363,12 @@ pub fn status(root: &Path) -> Result<RepoStatus, GitError> {
         branch: branch_of(&repo),
         ..Default::default()
     };
+    out.state = repo_state(root);
+    out.unborn = repo.head_id().is_err();
     let normalise = eol_normalised(&repo);
     let mut budget = EOL_CHECKS;
+    let mut changes: std::collections::BTreeMap<Box<str>, Change> =
+        std::collections::BTreeMap::new();
     let iter = repo
         .status(gix::progress::Discard)
         .map_err(err)?
@@ -331,11 +381,27 @@ pub fn status(root: &Path) -> Result<RepoStatus, GitError> {
         let Ok(path) = item.location().to_str() else {
             continue;
         };
+        let mut side = Side::Unstaged;
+        let mut from = None;
+        let mut folder = false;
         let mark = match &item {
-            Item::TreeIndex(change) => tree_mark(change),
+            Item::TreeIndex(change) => {
+                side = Side::Staged;
+                if let gix::diff::index::Change::Rewrite {
+                    source_location, ..
+                } = change
+                {
+                    from = source_location.to_str().ok().map(Box::<str>::from);
+                }
+                tree_mark(change)
+            }
             Item::IndexWorktree(WtItem::DirectoryContents { entry, .. }) => match entry.status {
                 gix::dir::entry::Status::Ignored(_) => Mark::Ignored,
-                gix::dir::entry::Status::Untracked => Mark::Untracked,
+                gix::dir::entry::Status::Untracked => {
+                    folder = path.ends_with('/')
+                        || entry.disk_kind == Some(gix::dir::entry::Kind::Directory);
+                    Mark::Untracked
+                }
                 _ => continue,
             },
             Item::IndexWorktree(wt) => match wt.summary() {
@@ -359,8 +425,97 @@ pub fn status(root: &Path) -> Result<RepoStatus, GitError> {
         if out.truncated {
             break;
         }
+        if mark != Mark::Ignored {
+            let key: Box<str> = path.trim_end_matches('/').into();
+            let change = changes.entry(key.clone()).or_insert_with(|| Change {
+                path: key,
+                staged: None,
+                unstaged: None,
+                from: None,
+                folder,
+            });
+            match side {
+                Side::Staged => change.staged = change.staged.max(Some(mark)),
+                Side::Unstaged => change.unstaged = change.unstaged.max(Some(mark)),
+            }
+            if from.is_some() {
+                change.from = from;
+            }
+        }
     }
+    out.changes = changes.into_values().collect();
     Ok(out)
+}
+
+#[derive(Clone, Copy)]
+enum Side {
+    Staged,
+    Unstaged,
+}
+
+/// A merge, rebase, cherry-pick or revert that is not finished, from the marker files git
+/// leaves in its directory.
+fn repo_state(root: &Path) -> RepoState {
+    let Some(git) = resolve_git_dir(root) else {
+        return RepoState::Clean;
+    };
+    let has = |name: &str| std::fs::symlink_metadata(git.join(name)).is_ok();
+    if has("rebase-merge") || has("rebase-apply") {
+        RepoState::Rebase
+    } else if has("MERGE_HEAD") {
+        RepoState::Merge
+    } else if has("CHERRY_PICK_HEAD") {
+        RepoState::CherryPick
+    } else if has("REVERT_HEAD") {
+        RepoState::Revert
+    } else {
+        RepoState::Clean
+    }
+}
+
+/// The last commit, for the Amend option.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeadInfo {
+    /// Full message of HEAD (capped).
+    pub message: String,
+    /// Some remote-tracking branch points at HEAD: amending would rewrite published history.
+    pub pushed: bool,
+}
+
+/// Longest commit message loaded for Amend.
+const MAX_MESSAGE: usize = 64 * 1024;
+
+/// HEAD's message and whether a remote-tracking branch already has it; `Ok(None)` before
+/// the first commit.
+pub fn head_info(root: &Path) -> Result<Option<HeadInfo>, GitError> {
+    let repo = open(root)?;
+    let Ok(commit) = repo.head_commit() else {
+        return Ok(None);
+    };
+    let mut message = commit.message_raw_sloppy().to_str_lossy().into_owned();
+    if message.len() > MAX_MESSAGE {
+        let end = (0..=MAX_MESSAGE)
+            .rev()
+            .find(|i| message.is_char_boundary(*i))
+            .unwrap_or(0);
+        message.truncate(end);
+    }
+    let head = commit.id;
+    let mut pushed = false;
+    if let Ok(platform) = repo.references()
+        && let Ok(remotes) = platform.remote_branches()
+    {
+        for mut reference in remotes.take(5_000).flatten() {
+            if reference.peel_to_id().is_ok_and(|id| id.detach() == head) {
+                pushed = true;
+                break;
+            }
+        }
+    }
+    Ok(Some(HeadInfo {
+        message: message.trim_end().to_string(),
+        pushed,
+    }))
 }
 
 /// Most files re-checked for line-ending-only differences per scan.

@@ -65,7 +65,7 @@ pub fn set_kind() -> CommandSpec {
         label: "Pane Type",
         menu: &["View", "Pane Type"],
         shortcut: None,
-        params: "{kind: \"files\"|\"terminal\"|\"preview\"|\"sftp\"|\"smb\"|\"trash\"|\"network\"|\"media\", pane?: number, confirm?: bool}",
+        params: "{kind: \"files\"|\"terminal\"|\"preview\"|\"sftp\"|\"smb\"|\"trash\"|\"network\"|\"media\"|\"git\", pane?: number, confirm?: bool}",
         enabled: |_s| true,
         run: |s, p: &Params| {
             let (kind, pane, confirm) = parse(p)?;
@@ -119,7 +119,11 @@ pub fn set_kind() -> CommandSpec {
                 }
             }
             match kind {
-                PaneKind::Files | PaneKind::Preview | PaneKind::Smb | PaneKind::Media => {}
+                PaneKind::Files
+                | PaneKind::Preview
+                | PaneKind::Smb
+                | PaneKind::Media
+                | PaneKind::Git => {}
                 PaneKind::Sftp => {
                     let live = s.layout.state(pane).is_some_and(|st| {
                         st.tree.root.scheme() != fm_vfs::Scheme::Servers

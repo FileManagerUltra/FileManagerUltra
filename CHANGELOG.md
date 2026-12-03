@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A Git pane (View → Git, Ctrl+Shift+G) like the commit window of an IDE: your changes grouped as Staged, Changes and Unversioned Files, with checkboxes per file or folder, Stage, Unstage and Roll Back buttons, a commit message box, Commit and Commit and Push, and an Amend option that warns when the last commit was already pushed. Selecting a row shows its diff in the Preview, double-clicking reveals it in the file list. It follows the repository of the folder you browse, or stays on one you pin. Everything runs through your own `git`, so hooks, signing and credentials work as in a terminal, and each command is logged in the Console.
 - A Console for the curious: the small terminal icon in the status bar (or Ctrl+Shift+J) opens a log of what the app did — every file copied, moved, replaced, skipped, trashed or deleted (live while the job runs, with your answers to "file exists" questions), folder syncs including live sync, and SFTP connections down to the SSH handshake, host key, login and each SFTP request with its timing. Each job's summary names what happened (copied, replaced, skipped…) and the lines inside are colour-labelled. Filter by source, level or text; hide the technical lines with one choice; copy or save the log. Passwords never appear in it.
 - Paste the path of a file into the location bar to open its folder with that file selected. Quotes and `file://` around a pasted path are ignored.
 

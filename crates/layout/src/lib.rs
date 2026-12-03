@@ -12,9 +12,9 @@ mod state;
 pub use node::{Axis, Edge, MAX_RATIO, MIN_RATIO, PaneNode};
 pub use state::{
     DEFAULT_COL_WIDTHS, DEFAULT_TREE_WIDTH, DiffMode, DiffSide, DiffState, EditViewState, Focus,
-    History, ListingState, MAX_COL_WIDTH, MAX_TERM_SCALE, MIN_COL_WIDTH, MIN_TERM_SCALE,
-    MediaPaneState, PaneKind, PaneState, PlacesState, PreviewSource, SortDir, SortKey, SortSpec,
-    TreeState, zoom_step,
+    GitPaneState, History, ListingState, MAX_COL_WIDTH, MAX_TERM_SCALE, MIN_COL_WIDTH,
+    MIN_TERM_SCALE, MediaPaneState, PaneKind, PaneState, PlacesState, PreviewSource, SortDir,
+    SortKey, SortSpec, TreeState, zoom_step,
 };
 
 /// Stable id of a pane (leaf). Never reused within a layout.
@@ -55,6 +55,7 @@ impl Layout {
                 focused: 1,
                 previous: None,
                 last_files: Some(1),
+                last_git: None,
             },
             zoomed: None,
             next_id: 2,
@@ -106,6 +107,7 @@ impl Layout {
             .unwrap_or(first_id);
         self.focus.previous = self.focus.previous.and_then(remap);
         self.focus.last_files = self.focus.last_files.and_then(remap);
+        self.focus.last_git = self.focus.last_git.and_then(remap);
         self.zoomed = self.zoomed.and_then(remap);
         self.next_id = first_id.saturating_add(map.len() as PaneId);
         map
@@ -205,6 +207,9 @@ impl Layout {
         if self.focus.last_files == Some(target) {
             self.focus.last_files = None;
         }
+        if self.focus.last_git == Some(target) {
+            self.focus.last_git = None;
+        }
         self.focus.focused = focused_after;
         self.focus.previous = old_previous
             .filter(|p| *p != target && *p != focused_after && survivors.contains(p))
@@ -284,9 +289,36 @@ impl Layout {
     /// Remember the focused pane as the latest Files pane. Call once per frame/poll.
     pub fn touch_files_focus(&mut self) {
         let f = self.focus.focused;
-        if self.states.get(&f).is_some_and(|s| s.kind.is_files()) {
-            self.focus.last_files = Some(f);
+        match self.states.get(&f).map(|s| s.kind) {
+            Some(kind) if kind.is_files() => {
+                self.focus.last_files = Some(f);
+                self.focus.last_git = None;
+            }
+            Some(PaneKind::Git) => self.focus.last_git = Some(f),
+            _ => {}
         }
+    }
+
+    /// The Git pane a following Preview shows (the selected change), when a Git pane was
+    /// focused more recently than any Files pane and the Preview is not pinned elsewhere.
+    pub fn preview_git_source(&self, preview: PaneId) -> Option<PaneId> {
+        let follows = matches!(
+            self.states.get(&preview).map(|s| s.preview_source),
+            Some(PreviewSource::Follow)
+        );
+        self.focus
+            .last_git
+            .filter(|id| follows && self.states.get(id).is_some_and(|s| s.kind == PaneKind::Git))
+    }
+
+    /// The Files pane focused most recently (or the first one), whose folder a Git pane
+    /// follows.
+    pub fn latest_files_pane(&self) -> Option<PaneId> {
+        let is_files = |id: &PaneId| self.states.get(id).is_some_and(|s| s.kind.is_files());
+        self.focus
+            .last_files
+            .filter(is_files)
+            .or_else(|| self.panes().into_iter().find(is_files))
     }
 
     /// The Files pane a Preview pane shows, or `None` when the layout has no Files pane.
@@ -335,6 +367,7 @@ impl Layout {
                 focused: first,
                 previous: None,
                 last_files: None,
+                last_git: None,
             };
         }
         layout
@@ -879,6 +912,33 @@ mod tests {
             Some(b),
             "focusing the preview keeps the last Files pane"
         );
+    }
+
+    #[test]
+    fn preview_shows_a_git_pane_until_a_files_pane_is_focused_again() {
+        let mut l = Layout::single(VfsUri::root_file());
+        let g = l.split(1, Axis::Horizontal, 0.5).expect("split");
+        let p = l.split(g, Axis::Horizontal, 0.5).expect("split");
+        l.state_mut(g).expect("state").kind = PaneKind::Git;
+        l.state_mut(p).expect("state").kind = PaneKind::Preview;
+        l.touch_files_focus();
+        assert_eq!(l.preview_git_source(p), None);
+        l.focus_pane(g).expect("focus");
+        l.touch_files_focus();
+        assert_eq!(l.preview_git_source(p), Some(g));
+        l.focus_pane(p).expect("focus");
+        l.touch_files_focus();
+        assert_eq!(l.preview_git_source(p), Some(g), "the preview keeps it");
+        l.state_mut(p).expect("state").preview_source = PreviewSource::Pane(1);
+        assert_eq!(l.preview_git_source(p), None, "a pinned preview ignores it");
+        l.state_mut(p).expect("state").preview_source = PreviewSource::Follow;
+        l.focus_pane(1).expect("focus");
+        l.touch_files_focus();
+        assert_eq!(l.preview_git_source(p), None);
+        l.focus_pane(g).expect("focus");
+        l.touch_files_focus();
+        l.close(g).expect("close");
+        assert_eq!(l.preview_git_source(p), None);
     }
 
     #[test]

@@ -21,6 +21,7 @@ pub const THEME_LIGHT: &str = "view.theme.light";
 pub const THEME_SYSTEM: &str = "view.theme.system";
 pub const THEME_TOGGLE: &str = "view.theme.toggle";
 pub const WINDOW_FULLSCREEN: &str = "window.fullscreen";
+pub const GIT_PANEL: &str = "git.panel.show";
 pub const CONSOLE_TOGGLE: &str = "console.toggle";
 pub const CONSOLE_CLEAR: &str = "console.clear";
 pub const CONSOLE_COPY: &str = "console.copy";
@@ -160,6 +161,7 @@ pub fn all_ids() -> &'static [&'static str] {
         THEME_SYSTEM,
         THEME_TOGGLE,
         WINDOW_FULLSCREEN,
+        GIT_PANEL,
         CONSOLE_TOGGLE,
         CONSOLE_CLEAR,
         CONSOLE_COPY,
@@ -423,6 +425,10 @@ pub fn shortcuts() -> Vec<(&'static str, egui::KeyboardShortcut)> {
         (
             NAV_GOTO,
             egui::KeyboardShortcut::new(Modifiers::COMMAND, Key::L),
+        ),
+        (
+            GIT_PANEL,
+            egui::KeyboardShortcut::new(Modifiers::COMMAND | Modifiers::SHIFT, Key::G),
         ),
         (
             CONSOLE_TOGGLE,
@@ -1174,6 +1180,7 @@ pub fn menu_bar(ui: &mut egui::Ui, session: &mut Session, dialogs: &mut Dialogs)
                     },
                 );
                 ui.separator();
+                item(ui, session, dialogs, GIT_PANEL);
                 item(ui, session, dialogs, CONSOLE_TOGGLE);
                 item(ui, session, dialogs, CONSOLE_COPY);
                 item(ui, session, dialogs, CONSOLE_CLEAR);

@@ -23,6 +23,7 @@ pub mod filetype;
 mod focus_nav;
 pub mod frame_cache;
 pub mod git_marks;
+pub mod git_panel;
 pub mod jobs;
 pub mod kit;
 pub mod listing;
