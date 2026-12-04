@@ -5,6 +5,7 @@ use egui::{Context, Id, RichText, Ui};
 use fm_engine::{OpState, Session};
 use serde_json::json;
 
+use crate::progress_meter::ProgressMeter;
 use crate::theme::Tokens;
 
 fn open_id() -> Id {
@@ -437,7 +438,7 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
                         egui::Label::new(RichText::new(&line.name).color(tokens.text)).truncate(),
                     );
                     if let Some(f) = line.fraction {
-                        ui.add(egui::ProgressBar::new(f).fill(tokens.accent));
+                        ui.add(ProgressMeter::new(f).fill(tokens.accent));
                     }
                     ui.horizontal(|ui| {
                         if line.running {
@@ -587,9 +588,10 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
                 let mut closed = false;
                 card::card_with(ui, tokens, tone, &row.label, None, (!row.running).then_some(&mut closed), |ui| {
                     if row.running {
-                        let bar = egui::ProgressBar::new(row.fraction.unwrap_or(0.0) as f32)
-                            .fill(tokens.accent);
-                        ui.add(bar);
+                        ui.add(
+                            ProgressMeter::new(row.fraction.unwrap_or(0.0) as f32)
+                                .fill(tokens.accent),
+                        );
                         if !row.rate.is_empty() {
                             card::detail(ui, tokens, &row.rate, None);
                         }

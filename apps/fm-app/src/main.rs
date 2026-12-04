@@ -620,6 +620,7 @@ impl eframe::App for App {
 
         let mut console_open = self.session.console.open && media_fullscreen.is_none();
         egui::Panel::bottom("console")
+            .frame(egui::Frame::side_top_panel(ui.style()).fill(tokens.bg))
             .resizable(true)
             .default_size(fm_ui::console::DEFAULT_HEIGHT)
             .show_collapsible(ui, &mut console_open, |ui| {

@@ -16,7 +16,9 @@ use fm_engine::git_panel::{Confirm, Group, Outcome, RepoPanel, Target};
 use fm_layout::PaneId;
 use serde_json::{Value, json};
 
+use crate::copy_label::CopyLabel;
 use crate::kit::{self, Glyph};
+use crate::notice_banner::NoticeBanner;
 use crate::theme::Tokens;
 
 type Cmds = Vec<(&'static str, Value)>;
@@ -295,19 +297,44 @@ fn toolbar(
 ) {
     ui.horizontal(|ui| {
         let branch = status.branch.as_deref().unwrap_or("(no branch)");
-        ui.label(
-            RichText::new(branch)
-                .color(tokens.accent_text)
-                .font(tokens.font()),
+        let state = status.state.label();
+        let changed = format!("{} changed", status.changed());
+        let font = tokens.font();
+        let text_w = |text: &str| {
+            ui.painter()
+                .layout_no_wrap(text.to_owned(), font.clone(), tokens.accent_text)
+                .size()
+                .x
+        };
+        let gap = ui.spacing().item_spacing.x;
+        // Room the icons, the state and the count keep, so a long branch name shrinks instead.
+        let reserved = 2.0 * (ui.spacing().interact_size.y.max(24.0) + gap)
+            + text_w(&changed)
+            + state.map_or(0.0, |t| text_w(t) + gap)
+            + 2.0 * gap;
+        let room = (ui.available_width() - reserved).max(24.0);
+        ui.allocate_ui_with_layout(
+            vec2(room, ui.spacing().interact_size.y),
+            Layout::left_to_right(Align::Center),
+            |ui| {
+                CopyLabel::new(
+                    RichText::new(branch)
+                        .color(tokens.accent_text)
+                        .font(tokens.font()),
+                    branch,
+                    "branch name",
+                )
+                .show(ui);
+            },
         );
-        if let Some(state) = status.state.label() {
+        if let Some(state) = state {
             ui.label(
                 RichText::new(state)
                     .color(tokens.warning)
                     .font(tokens.font()),
             );
         }
-        ui.label(tokens.muted(format!("{} changed", status.changed())));
+        ui.label(tokens.muted(changed));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if kit::icon_only(ui, true, Glyph::Refresh, "Refresh the changes").clicked() {
                 cmds.push(("git.refresh", json!({})));
@@ -452,16 +479,12 @@ fn notices(ui: &mut Ui, tokens: &Tokens, panel: Option<&RepoPanel>, repo: &str, 
     let Some(panel) = panel else { return };
     match &panel.confirm {
         Some(Confirm::Rollback(paths)) => {
-            ui.horizontal_wrapped(|ui| {
-                ui.label(
-                    RichText::new(format!(
-                        "Discard the changes to {} file{}? New files go to the trash.",
-                        paths.len(),
-                        if paths.len() == 1 { "" } else { "s" }
-                    ))
-                    .color(tokens.error)
-                    .font(tokens.font()),
-                );
+            let text = format!(
+                "Discard the changes to {} file{}? New files go to the trash.",
+                paths.len(),
+                if paths.len() == 1 { "" } else { "s" }
+            );
+            NoticeBanner::new(tokens, tokens.error, &text).show(ui, |ui| {
                 if kit::danger(
                     ui,
                     true,
@@ -482,14 +505,8 @@ fn notices(ui: &mut Ui, tokens: &Tokens, panel: Option<&RepoPanel>, repo: &str, 
             });
         }
         Some(Confirm::Upstream { remote, branch }) => {
-            ui.horizontal_wrapped(|ui| {
-                ui.label(
-                    RichText::new(format!(
-                        "{branch} is not on {remote} yet. Push it and track it there?"
-                    ))
-                    .color(tokens.warning)
-                    .font(tokens.font()),
-                );
+            let text = format!("{branch} is not on {remote} yet. Push it and track it there?");
+            NoticeBanner::new(tokens, tokens.warning, &text).show(ui, |ui| {
                 if kit::primary(
                     ui,
                     true,
@@ -532,30 +549,12 @@ fn message_bar(ui: &mut Ui, tokens: &Tokens, outcome: &Outcome, repo: &str, cmds
         tokens.error
     };
     let first = outcome.text.lines().next().unwrap_or_default();
-    let (rect, response) = ui.allocate_exact_size(
-        vec2(ui.available_width(), tokens.row_height),
-        Sense::click(),
-    );
-    let painter = ui.painter();
-    painter.rect_filled(rect, 3.0, color.gamma_multiply(0.18));
-    painter.rect_stroke(
-        rect,
-        3.0,
-        Stroke::new(1.0, color.gamma_multiply(0.6)),
-        egui::StrokeKind::Inside,
-    );
-    let galley = painter.layout_no_wrap(first.to_string(), tokens.font(), color);
-    let clip = rect.shrink2(vec2(tokens.padding, 0.0));
-    painter.with_clip_rect(clip).galley(
-        pos2(clip.left(), rect.center().y - galley.size().y / 2.0),
-        galley,
-        color,
-    );
-    response.widget_info(|| WidgetInfo::labeled(Role::Label, true, outcome.text.as_str()));
-    if response
-        .on_hover_text(format!("{}\n\nClick to hide", outcome.text))
-        .clicked()
-    {
+    let response = NoticeBanner::new(tokens, color, first)
+        .one_line()
+        .clickable()
+        .tooltip(format!("{}\n\nClick to hide", outcome.text))
+        .show(ui, |_| {});
+    if response.clicked() {
         cmds.push(("git.dismiss", json!({"repo": repo})));
     }
 }
@@ -653,7 +652,7 @@ fn paint_row(
     let arrow_rect = Rect::from_min_size(pos2(x, rect.top()), vec2(indent, row_h));
     let box_rect = Rect::from_min_size(pos2(x + indent, rect.top()), vec2(row_h, row_h));
     let label_x = box_rect.right() + 4.0;
-    let box_id = ui.scope_id().with(("git-box", &key));
+    let box_id = ui.scope_id().with(("git-box", pane, &key));
 
     let fold_arrow = |ui: &Ui, collapsed: bool| {
         let c = arrow_rect.center();

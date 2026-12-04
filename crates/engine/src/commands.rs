@@ -52,6 +52,7 @@ pub fn specs() -> Vec<CommandSpec> {
     specs.extend(crate::git_write_cmds::specs());
     specs.extend(crate::diff_cmds::specs());
     specs.extend(crate::diff_compare_cmds::specs());
+    specs.extend(crate::diff_image_cmds::specs());
     specs.extend(pane_cmds::specs());
     specs.extend(arrange_cmds::specs());
     specs.extend(pane_kind_cmds::specs());

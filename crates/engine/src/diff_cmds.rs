@@ -38,6 +38,8 @@ pub enum DiffStatus {
 pub struct DiffView {
     key: Key,
     pub status: DiffStatus,
+    /// Both sides as pictures, when they are (or render as) pictures.
+    pub images: Option<Arc<crate::diff_image_cmds::ImagePair>>,
 }
 
 /// What a Preview pane's diff is about: the single selected file inside a git repository, or
@@ -75,7 +77,8 @@ impl PaneDiff {
     }
 }
 
-type Done = Vec<(PaneId, Key, Result<Outcome, String>)>;
+type Loaded = (Outcome, Option<crate::diff_image_cmds::ImagePair>);
+type Done = Vec<(PaneId, Key, Result<Loaded, String>)>;
 type RefsDone = Vec<(PaneId, Result<fm_git::refs::Refs, String>)>;
 
 /// What a pane keeps while the selection moves between files (or to a non-diffable item).
@@ -233,6 +236,23 @@ impl Session {
         self.diffs.finds.get(&pane)
     }
 
+    /// The pictures of a finished comparison whose sides are pictures.
+    pub fn diff_images(&self, pane: PaneId) -> Option<&Arc<crate::diff_image_cmds::ImagePair>> {
+        self.diffs
+            .panes
+            .get(&pane)
+            .filter(|d| d.active)
+            .and(self.diffs.views.get(&pane))
+            .and_then(|v| v.images.as_ref())
+    }
+
+    pub(crate) fn pane_diff_state_mut(
+        &mut self,
+        params: &Params,
+    ) -> Result<&mut DiffState, FmError> {
+        self.pane_diff_mut(params).map(|(_, d)| &mut d.state)
+    }
+
     pub fn pane_diff(&self, pane: PaneId) -> Option<&PaneDiff> {
         self.diffs.panes.get(&pane)
     }
@@ -265,7 +285,9 @@ impl Session {
                     self.jobs.submit(lane, move |_ctx| {
                         let result = load_source(&left).and_then(|l| {
                             let r = load_source(&right)?;
-                            fm_git::diff::diff(&l, &r, eol).map_err(|e| e.to_string())
+                            let outcome =
+                                fm_git::diff::diff(&l, &r, eol).map_err(|e| e.to_string())?;
+                            Ok((outcome, crate::diff_image_cmds::pair(&l, &r)))
                         });
                         done.lock()
                             .unwrap_or_else(|p| p.into_inner())
@@ -276,7 +298,14 @@ impl Session {
                 }
                 Err(e) => DiffStatus::Failed(e),
             };
-            self.diffs.views.insert(pane, DiffView { key, status });
+            self.diffs.views.insert(
+                pane,
+                DiffView {
+                    key,
+                    status,
+                    images: None,
+                },
+            );
         }
         self.diffs.views.get(&pane)
     }
@@ -304,7 +333,10 @@ impl Session {
                 && view.key == key
             {
                 view.status = match result {
-                    Ok(outcome) => DiffStatus::Ready(Arc::new(outcome)),
+                    Ok((outcome, images)) => {
+                        view.images = images.map(Arc::new);
+                        DiffStatus::Ready(Arc::new(outcome))
+                    }
                     Err(e) => DiffStatus::Failed(e),
                 };
                 changed = true;

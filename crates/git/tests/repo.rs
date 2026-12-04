@@ -272,11 +272,12 @@ fn changes_split_index_and_worktree_state() {
     assert_eq!((n.staged, n.unstaged), (Some(Mark::Added), None));
     let g = change(&s, "gone.txt");
     assert_eq!((g.staged, g.unstaged), (None, Some(Mark::Removed)));
-    let dir = change(&s, "newdir");
+    let f = change(&s, "newdir/f");
     assert_eq!(
-        (dir.staged, dir.unstaged, dir.folder),
-        (None, Some(Mark::Untracked), true)
+        (f.staged, f.unstaged, f.folder),
+        (None, Some(Mark::Untracked), false)
     );
+    assert_eq!(s.mark("newdir"), Some(Mark::Untracked));
     let r = change(&s, "src/deep/renamed.rs");
     assert_eq!(r.from.as_deref(), Some("src/deep/m.rs"));
     assert!(

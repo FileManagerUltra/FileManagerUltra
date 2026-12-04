@@ -1936,14 +1936,9 @@ fn ffmpeg_section(ui: &mut egui::Ui, s: &mut Session, tokens: &Tokens) {
     }
     if s.ffmpeg.installing() {
         let (done, total) = s.ffmpeg.progress();
-        let fraction = if total == 0 {
-            0.0
-        } else {
-            (done as f64 / total as f64) as f32
-        };
         ui.add(
-            egui::ProgressBar::new(fraction)
-                .desired_width(260.0)
+            crate::progress_meter::ProgressMeter::of(done, total)
+                .width(260.0)
                 .text(format!(
                     "{:.0} of {:.0} MB",
                     done as f64 / 1_048_576.0,

@@ -10,6 +10,7 @@ use fm_engine::remote::ConnState;
 use fm_layout::PaneId;
 use fm_vfs::VfsUri;
 
+use crate::notice_banner::NoticeBanner;
 use crate::theme::Tokens;
 
 /// Ask whether to trust an unknown host key (trust on first use).
@@ -410,44 +411,36 @@ pub fn stale_banner(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens)
                 .connection(p.location.scheme(), p.location.authority())
         })
         .is_some_and(|c| c.can_reconnect());
-    egui::Frame::NONE
-        .fill(tokens.panel)
-        .stroke(egui::Stroke::new(tokens.border_width, tokens.error))
-        .corner_radius(tokens.corner_radius)
-        .inner_margin(egui::Margin::symmetric(tokens.padding as i8, 2))
+    let message = format!("{who} is offline — showing the last listing");
+    let mut reconnect = false;
+    let mut disconnect = false;
+    NoticeBanner::new(tokens, tokens.error, &message)
+        .tooltip(why)
         .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new(format!("{who} is offline — showing the last listing"))
-                        .color(tokens.error),
-                )
-                .on_hover_text(why);
-                if can_reconnect
-                    && crate::kit::button(
-                        ui,
-                        crate::kit::Glyph::Refresh,
-                        "Reconnect",
-                        "Try to connect to this server again",
-                    )
-                    .clicked()
-                {
-                    let _ = s.layout.focus_pane(pane);
-                    s.dispatch_or_notice("remote.reconnect", &Value::Null);
-                }
-                if crate::kit::button(
+            reconnect = can_reconnect
+                && crate::kit::button(
                     ui,
-                    crate::kit::Glyph::Unplug,
-                    "Disconnect",
-                    "Drop the connection and leave this pane's listing as it is",
+                    crate::kit::Glyph::Refresh,
+                    "Reconnect",
+                    "Try to connect to this server again",
                 )
-                .clicked()
-                {
-                    let _ = s.layout.focus_pane(pane);
-                    s.dispatch_or_notice("remote.disconnect", &Value::Null);
-                }
-            });
+                .clicked();
+            disconnect = crate::kit::button(
+                ui,
+                crate::kit::Glyph::Unplug,
+                "Disconnect",
+                "Drop the connection and leave this pane's listing as it is",
+            )
+            .clicked();
         });
+    if reconnect {
+        let _ = s.layout.focus_pane(pane);
+        s.dispatch_or_notice("remote.reconnect", &Value::Null);
+    }
+    if disconnect {
+        let _ = s.layout.focus_pane(pane);
+        s.dispatch_or_notice("remote.disconnect", &Value::Null);
+    }
 }
 
 /// `"12.3 GB free of 500 GB"` for the volume at `uri`, once known. Never blocks.

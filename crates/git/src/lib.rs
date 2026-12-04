@@ -20,8 +20,10 @@ use gix::status::UntrackedFiles;
 
 /// Maximum changed entries kept per repository.
 pub const MAX_ENTRIES: usize = 200_000;
-/// Maximum bytes of a single blob that is loaded.
-pub const MAX_BLOB: usize = 2 * 1024 * 1024;
+/// Maximum bytes of a single blob that is loaded (photos included).
+pub const MAX_BLOB: usize = 64 * 1024 * 1024;
+/// Maximum bytes of one side of a text diff; larger text is refused, binaries are not diffed.
+pub const MAX_TEXT_DIFF: usize = 2 * 1024 * 1024;
 /// Maximum parent levels walked looking for a repository.
 const MAX_DEPTH: usize = 64;
 
@@ -372,7 +374,7 @@ pub fn status(root: &Path) -> Result<RepoStatus, GitError> {
     let iter = repo
         .status(gix::progress::Discard)
         .map_err(err)?
-        .untracked_files(UntrackedFiles::Collapsed)
+        .untracked_files(UntrackedFiles::Files)
         .dirwalk_options(|o| o.emit_ignored(Some(EmissionMode::CollapseDirectory)))
         .into_iter(None)
         .map_err(err)?;

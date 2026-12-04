@@ -16,6 +16,7 @@ pub mod markdown;
 pub mod mermaid;
 pub mod notices;
 pub mod pdf_prev;
+pub mod pixels;
 pub mod platform;
 pub mod player;
 pub mod raw_prev;

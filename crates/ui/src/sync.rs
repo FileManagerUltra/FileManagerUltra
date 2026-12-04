@@ -1190,7 +1190,7 @@ pub(crate) fn status_bar(
                 0.0
             };
             ui.add(
-                egui::ProgressBar::new(fraction.clamp(0.0, 1.0))
+                crate::progress_meter::ProgressMeter::new(fraction)
                     .text(format!("{} of {} items", p.items_done, p.items_total)),
             );
             ui.label(RichText::new(run_detail(p, state.run_stats())).color(tokens.text_muted));

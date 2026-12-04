@@ -1562,36 +1562,14 @@ fn svg(
 /// The chosen background behind an SVG picture or thumbnail.
 fn svg_backdrop(ui: &Ui, tokens: &Tokens, rect: egui::Rect, background: SvgBackground) {
     let fill = match background {
-        SvgBackground::Checkered => return checkerboard(ui, tokens, rect),
+        SvgBackground::Checkered => {
+            return crate::checkerboard::Checkerboard::new(tokens).paint(ui, rect);
+        }
         SvgBackground::White => crate::theme::PICTURE_WHITE,
         SvgBackground::Black => crate::theme::PICTURE_BLACK,
         SvgBackground::Grey => crate::theme::PICTURE_GREY,
     };
     ui.painter().rect_filled(rect, 0.0, fill);
-}
-
-/// Theme checker squares behind `rect`, from a repeating 2×2 texture (one draw call).
-fn checkerboard(ui: &Ui, tokens: &Tokens, rect: egui::Rect) {
-    const CELL: f32 = 8.0;
-    let ctx = ui.ctx();
-    let id = Id::NULL.with("pv-checker");
-    let cached: Option<([egui::Color32; 2], egui::TextureHandle)> =
-        ctx.data_mut(|d| d.get_temp(id));
-    let texture = match cached {
-        Some((colors, texture)) if colors == tokens.checker => texture,
-        _ => {
-            let [a, b] = tokens.checker;
-            let image = egui::ColorImage::new([2, 2], vec![a, b, b, a]);
-            let texture =
-                ctx.load_texture("pv-checker", image, egui::TextureOptions::NEAREST_REPEAT);
-            ctx.data_mut(|d| d.insert_temp(id, (tokens.checker, texture.clone())));
-            texture
-        }
-    };
-    let uv = egui::Rect::from_min_size(egui::Pos2::ZERO, rect.size() / (2.0 * CELL));
-    egui::Image::new((texture.id(), rect.size()))
-        .uv(uv)
-        .paint_at(ui, rect);
 }
 
 fn content_scale(ui: &Ui) -> f32 {
@@ -1730,7 +1708,7 @@ fn volume_card(
         {
             let used = total.saturating_sub(free);
             ui.add(
-                egui::ProgressBar::new((used as f64 / total as f64) as f32)
+                crate::progress_meter::ProgressMeter::of(used, total)
                     .text(format!("{} used", crate::listing::human_size(used))),
             );
         }

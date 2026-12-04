@@ -92,8 +92,29 @@ Binary inputs show "binary files differ". Loading and diffing run on the local l
 thread never diffs, and results are dropped when the pane goes away or the file changes.
 
 #### Scenario: Binary file
-- **WHEN** a side is binary
+- **WHEN** a side is binary and not a picture
 - **THEN** no text diff is attempted and the view reports binary files differ
+
+### Requirement: Pictures are compared visually
+When both sides are pictures in a format the preview decodes (or one side is missing), or are
+SVG documents, the diff view SHALL show a picture comparison instead of "binary files differ".
+Decoding and the pixel difference run on the load worker; sides above 12 megapixels fall back to
+the binary notice. Three modes are offered through `preview.diff.image`: side by side, a swipe
+divider revealing old or new, and a difference map with changed pixels highlighted (small
+channel noise is ignored). Differently sized pictures share one scale. SVGs are rendered, and
+`preview.diff.source` switches to the text diff of their source.
+
+#### Scenario: Changed PNG
+- **WHEN** a committed PNG differs from its working copy
+- **THEN** the pane offers Side by side, Swipe and Difference, and reports how many pixels differ
+
+#### Scenario: Added or deleted picture
+- **WHEN** a picture exists on one side only
+- **THEN** the other side is shown as none and the whole picture counts as changed
+
+#### Scenario: SVG
+- **WHEN** both sides are SVG files
+- **THEN** the rendered pictures are compared, and a "Show source" button switches to the text diff
 
 #### Scenario: Missing path at the revision
 - **WHEN** the file does not exist at the chosen revision

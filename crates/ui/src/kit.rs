@@ -48,6 +48,9 @@ pub enum Glyph {
     Rows,
     LineEnd,
     Regex,
+    Swipe,
+    Difference,
+    Checker,
 }
 
 /// The visual weight of a button.
@@ -453,6 +456,25 @@ pub fn paint(p: &Painter, glyph: Glyph, c: Pos2, size: f32, color: Color32) {
             line(&[(-4.0, -2.5), (4.0, -2.5)]);
             line(&[(-4.0, 2.0), (4.0, 2.0)]);
         }
+        Glyph::Swipe => {
+            // A picture cut by a vertical divider with arrows pointing both ways.
+            rect(-7.0, -6.0, 7.0, 6.0);
+            line(&[(0.0, -7.5), (0.0, 7.5)]);
+            line(&[(-2.5, -1.5), (-4.5, 0.0), (-2.5, 1.5)]);
+            line(&[(2.5, -1.5), (4.5, 0.0), (2.5, 1.5)]);
+        }
+        Glyph::Difference => {
+            // Two overlapping squares, the shared part filled.
+            rect(-7.0, -7.0, 2.0, 2.0);
+            rect(-2.0, -2.0, 7.0, 7.0);
+            p.rect_filled(Rect::from_min_max(at(-2.0, -2.0), at(2.0, 2.0)), 0.0, color);
+        }
+        Glyph::Checker => {
+            // A framed 2×2 checkerboard.
+            rect(-7.0, -7.0, 7.0, 7.0);
+            p.rect_filled(Rect::from_min_max(at(-7.0, -7.0), at(0.0, 0.0)), 0.0, color);
+            p.rect_filled(Rect::from_min_max(at(0.0, 0.0), at(7.0, 7.0)), 0.0, color);
+        }
         Glyph::LineEnd => {
             line(&[(6.5, -6.0), (6.5, 1.0), (-5.5, 1.0)]);
             line(&[(-2.5, -2.0), (-6.0, 1.0), (-2.5, 4.0)]);
@@ -473,7 +495,7 @@ mod tests {
     use super::*;
     use egui_kittest::kittest::Queryable;
 
-    const ALL: [Glyph; 35] = [
+    const ALL: [Glyph; 38] = [
         Glyph::Check,
         Glyph::Cross,
         Glyph::Save,
@@ -509,6 +531,9 @@ mod tests {
         Glyph::Rows,
         Glyph::LineEnd,
         Glyph::Regex,
+        Glyph::Swipe,
+        Glyph::Difference,
+        Glyph::Checker,
     ];
 
     /// Every glyph paints, in both palettes, enabled and disabled, with and without a label,

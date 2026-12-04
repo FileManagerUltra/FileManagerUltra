@@ -758,6 +758,18 @@ pub enum DiffMode {
     Unified,
 }
 
+/// How two pictures are compared.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum ImageCompare {
+    /// Both pictures next to each other.
+    #[default]
+    Side,
+    /// One picture on top of the other, a draggable divider revealing old or new.
+    Swipe,
+    /// The new picture with every changed pixel highlighted.
+    Difference,
+}
+
 /// What a Preview pane's diff compares and how it is shown (session-only).
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct DiffState {
@@ -777,6 +789,12 @@ pub struct DiffState {
     /// `current` does not change (a single change).
     #[serde(default)]
     pub jumps: u64,
+    /// How pictures (and rendered SVGs) are compared.
+    #[serde(default)]
+    pub image: ImageCompare,
+    /// Show the text diff of an SVG instead of the rendered pictures.
+    #[serde(default)]
+    pub source: bool,
 }
 
 impl DiffState {
@@ -789,6 +807,8 @@ impl DiffState {
             scroll: 0.0,
             current: 0,
             jumps: 0,
+            image: ImageCompare::Side,
+            source: false,
         }
     }
 }

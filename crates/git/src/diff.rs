@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use similar::{ChangeTag, DiffOp, TextDiff};
 
-use crate::MAX_BLOB;
+use crate::MAX_TEXT_DIFF;
 
 /// Most lines per side; beyond this the comparison is refused.
 pub const MAX_LINES: usize = 100_000;
@@ -99,10 +99,10 @@ fn decode(c: &Content, ignore_eol: bool) -> Result<String, DiffError> {
         Content::Missing => &[],
         Content::Bytes(b) => b,
     };
-    if bytes.len() > MAX_BLOB {
+    if bytes.len() > MAX_TEXT_DIFF {
         return Err(DiffError(format!(
             "file larger than {} MiB",
-            MAX_BLOB / 1024 / 1024
+            MAX_TEXT_DIFF / 1024 / 1024
         )));
     }
     let text = String::from_utf8_lossy(bytes);
@@ -334,7 +334,7 @@ mod tests {
 
     #[test]
     fn caps_reject_huge_inputs() {
-        let big = Content::Bytes(vec![b'a'; MAX_BLOB + 1]);
+        let big = Content::Bytes(vec![b'a'; MAX_TEXT_DIFF + 1]);
         assert!(diff(&big, &Content::Missing, false).is_err());
         let many = Content::Bytes("\n".repeat(MAX_LINES + 1).into_bytes());
         assert!(diff(&many, &Content::Missing, false).is_err());

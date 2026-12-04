@@ -462,6 +462,13 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
                             expand.push(row.uri.clone());
                         }
                         if !arrow_clicked {
+                            // Clicking the folder the pane is already in moves the cursor to
+                            // its `.` row, so the Preview shows the folder, not a file in it.
+                            if let Some(state) = s.layout.state_mut(pane)
+                                && state.location == row.uri
+                            {
+                                state.listing.focus_current();
+                            }
                             open = Some(row.uri.clone());
                         }
                     }
@@ -695,8 +702,19 @@ mod tests {
             );
             assert_eq!(h.state().layout.state(1).expect("pane").location, docs);
             for _ in 0..3 {
+                h.state_mut()
+                    .layout
+                    .state_mut(1)
+                    .expect("pane")
+                    .listing
+                    .select_only(Some("x"), 2);
                 h.get_by_label("   docs").click();
                 h.run();
+                let listing = &h.state().layout.state(1).expect("pane").listing;
+                assert!(
+                    listing.on_current && listing.selected_count() == 0,
+                    "clicking the open folder puts the cursor on its `.` row"
+                );
                 assert!(
                     h.state()
                         .layout

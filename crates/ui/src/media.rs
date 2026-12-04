@@ -90,12 +90,11 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) {
         ui.colored_label(tokens.error, error);
     }
     if let Some((done, total)) = s.media.spool_progress() {
-        let bar = if total > 0 {
-            egui::ProgressBar::new((done as f64 / total as f64) as f32)
-        } else {
-            egui::ProgressBar::new(0.0).animate(true)
-        };
-        ui.add(bar.text(spool_label(done, total)));
+        ui.add(
+            crate::progress_meter::ProgressMeter::of(done, total)
+                .animated(total == 0)
+                .text(spool_label(done, total)),
+        );
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_millis(100));
     }

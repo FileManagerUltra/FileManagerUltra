@@ -299,6 +299,13 @@ fn forward_input(ui: &Ui, s: &mut Session, pane: PaneId, snap: &Snapshot) {
                 flush(s, &mut data);
                 s.dispatch_or_notice("term.copy", &serde_json::Value::Null);
             }
+            // With text selected Ctrl+C copies it and drops the selection, so pressing it
+            // again (Ctrl+C, C) sends the interrupt; with nothing selected it interrupts at once.
+            Event::Copy if s.terminal_selection.is_some_and(|x| x.pane == pane) => {
+                flush(s, &mut data);
+                s.dispatch_or_notice("term.copy", &serde_json::Value::Null);
+                s.terminal_select(None);
+            }
             Event::Copy => data.push('\u{3}'),
             Event::Cut => data.push('\u{18}'),
             Event::Paste(text) => {
@@ -562,6 +569,33 @@ fn handle_pointer(
         && let Some(sel) = s.terminal_selection.filter(|x| x.pane == pane)
     {
         s.terminal_select(Some(TermSelection { head: cell, ..sel }));
+    } else if response.triple_clicked() {
+        let (row, _) = cell_at(rect, m, &snap, pos);
+        select_line(s, &snap, pane, row);
+    } else if response.double_clicked() {
+        let (row, col) = cell_at(rect, m, &snap, pos);
+        let (from, to) = word_span(&snap, row, col);
+        let word = TermSelection {
+            pane,
+            anchor: snap.buffer_cell((row, from)),
+            head: snap.buffer_cell((row, to)),
+        };
+        // Double-clicking the word that was just selected widens it to the whole line. The
+        // first click of the new double click has already cleared the selection, so the last
+        // word is remembered separately.
+        let memo = response.id.with("last-word");
+        let now = ui.input(|i| i.time);
+        let again = ui
+            .ctx()
+            .data(|d| d.get_temp::<(TermSelection, f64)>(memo))
+            .is_some_and(|(prev, at)| prev == word && now - at < 3.0);
+        if again {
+            ui.ctx().data_mut(|d| d.insert_temp(memo, (word, f64::MIN)));
+            select_line(s, &snap, pane, row);
+        } else {
+            ui.ctx().data_mut(|d| d.insert_temp(memo, (word, now)));
+            s.terminal_select(Some(word));
+        }
     } else if response.clicked() {
         if mods.shift
             && let Some(sel) = s.terminal_selection.filter(|sel| sel.pane == pane)
@@ -571,6 +605,41 @@ fn handle_pointer(
             s.terminal_select(None);
         }
     }
+}
+
+fn select_line(s: &mut Session, snap: &Snapshot, pane: PaneId, row: u16) {
+    s.terminal_select(Some(TermSelection {
+        pane,
+        anchor: snap.buffer_cell((row, 0)),
+        head: snap.buffer_cell((row, snap.cols.saturating_sub(1))),
+    }));
+}
+
+/// The columns `(first, last)` of the word under `(row, col)`: a run of cells that are neither
+/// blank nor a bracket, quote or separator. A blank or separator selects just itself.
+fn word_span(snap: &Snapshot, row: u16, col: u16) -> (u16, u16) {
+    let is_word = |c: u16| {
+        snap.cell(row, c).is_some_and(|cell| {
+            cell.wide_continuation
+                || cell
+                    .text
+                    .chars()
+                    .all(|ch| !ch.is_whitespace() && !"\"'`()[]{}<>|;,".contains(ch))
+                    && !cell.text.is_empty()
+        })
+    };
+    if !is_word(col) {
+        return (col, col);
+    }
+    let mut from = col;
+    while from > 0 && is_word(from - 1) {
+        from -= 1;
+    }
+    let mut to = col;
+    while to + 1 < snap.cols && is_word(to + 1) {
+        to += 1;
+    }
+    (from, to)
 }
 
 /// Ctrl+click (Cmd on macOS) opens a web link; while the key is held the link is underlined.
@@ -842,6 +911,32 @@ fn paint_box(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn double_click_selects_the_word_under_the_pointer() {
+        let line = "ls  /tmp/a-b.txt (x)";
+        let cells = line
+            .chars()
+            .map(|c| fm_term::Cell {
+                text: if c == ' ' {
+                    String::new()
+                } else {
+                    c.to_string()
+                },
+                ..Default::default()
+            })
+            .collect::<Vec<_>>();
+        let snap = Snapshot {
+            rows: 1,
+            cols: cells.len() as u16,
+            cells,
+            ..Default::default()
+        };
+        assert_eq!(word_span(&snap, 0, 1), (0, 1));
+        assert_eq!(word_span(&snap, 0, 8), (4, 15));
+        assert_eq!(word_span(&snap, 0, 2), (2, 2), "a blank selects itself");
+        assert_eq!(word_span(&snap, 0, 17), (17, 17), "x between brackets");
+    }
 
     fn mouse_snapshot() -> Snapshot {
         let mut emulator = fm_term::Emulator::new(24, 80);
@@ -1441,6 +1536,37 @@ mod tests {
         assert!(
             wait(&mut s, |s| !s.terminal_busy(1)),
             "Ctrl+C should interrupt sleep"
+        );
+
+        // With a selection Ctrl+C only copies; the next one interrupts.
+        frame(
+            &mut s,
+            vec![
+                Event::Text("sleep 30".into()),
+                key(Key::Enter, Modifiers::NONE),
+            ],
+        );
+        assert!(wait(&mut s, |s| s.terminal_busy(1)));
+        let Some(snap) = s.terminal_snapshot(1) else {
+            return;
+        };
+        s.terminal_select(Some(TermSelection {
+            pane: 1,
+            anchor: snap.buffer_cell((0, 0)),
+            head: snap.buffer_cell((0, 3)),
+        }));
+        frame(&mut s, vec![Event::Copy]);
+        assert!(
+            s.terminal_selection.is_none(),
+            "copying drops the selection"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        s.poll();
+        assert!(s.terminal_busy(1), "copy must not interrupt");
+        frame(&mut s, vec![Event::Copy]);
+        assert!(
+            wait(&mut s, |s| !s.terminal_busy(1)),
+            "second Ctrl+C interrupts"
         );
     }
 

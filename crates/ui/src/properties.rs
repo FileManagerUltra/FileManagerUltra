@@ -182,7 +182,7 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
             {
                 let used = total.saturating_sub(free);
                 ui.add(
-                    egui::ProgressBar::new((used as f64 / total as f64) as f32)
+                    crate::progress_meter::ProgressMeter::of(used, total)
                         .text(format!("{} used", human_size(used))),
                 );
             }

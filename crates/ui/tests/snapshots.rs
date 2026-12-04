@@ -3275,11 +3275,15 @@ fn preview_page_keys_scroll_only_the_focused_body() {
             harness.key_press(egui::Key::Home);
             harness.run();
             assert_eq!(harness.state().1, 0.0, "Home jumps to top");
+            // Row heights are estimated until shown, so the end can move a little once reached.
+            harness.key_press(egui::Key::End);
+            harness.run();
             harness.key_press(egui::Key::End);
             harness.run();
             assert!(
                 (harness.state().1 - bottom).abs() < 1.0,
-                "End jumps to bottom"
+                "End jumps to bottom: {} vs {bottom}",
+                harness.state().1
             );
             harness.key_press(egui::Key::PageDown);
             harness.run();

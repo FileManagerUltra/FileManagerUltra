@@ -364,10 +364,26 @@ impl Session {
         repo.inflight = true;
         repo.dirty_at = None;
         let done = self.git.done.clone();
+        let sink = self.console.trace_sink(crate::console::Source::Git);
         self.jobs.submit(JobLane::Local, move |_ctx| {
             // The stamp is taken before the scan so a change during it triggers another.
             let stamp = fm_git::fingerprint(&root);
+            sink(format!(
+                "git -C {} status --porcelain --untracked-files=all --ignored=traditional (built-in)",
+                root.display()
+            ));
+            let started = Instant::now();
             let result = fm_git::status(&root).map_err(|e| e.to_string());
+            sink(match &result {
+                Ok(s) => format!(
+                    "git status: {} changed, {} entries{} in {} ms",
+                    s.changes.len(),
+                    s.len(),
+                    if s.truncated { " (truncated)" } else { "" },
+                    started.elapsed().as_millis()
+                ),
+                Err(e) => format!("git status failed: {e}"),
+            });
             done.lock()
                 .unwrap_or_else(|p| p.into_inner())
                 .push((root, stamp, result));

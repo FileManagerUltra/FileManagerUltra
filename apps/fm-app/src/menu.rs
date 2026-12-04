@@ -1103,6 +1103,8 @@ pub fn menu_bar(ui: &mut egui::Ui, session: &mut Session, dialogs: &mut Dialogs)
                         DIFF_NEXT,
                         DIFF_PREV,
                         "preview.diff.mode",
+                        "preview.diff.image",
+                        "preview.diff.source",
                         "preview.diff.eol",
                         "preview.diff.reload",
                     ] {

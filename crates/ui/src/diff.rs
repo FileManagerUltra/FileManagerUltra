@@ -26,6 +26,11 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) {
     let status = s.diff_view(pane).map(|v| v.status.clone());
     fm_engine::diff_find_cmds::prepare(s, pane);
 
+    let pictures = matches!(status, Some(DiffStatus::Ready(_)))
+        .then(|| s.diff_images(pane).cloned())
+        .flatten();
+    let picture_id = egui::Id::NULL.with(("diff-pictures", pane));
+    let mut picked_mode = None;
     let can_patch = diff.patch_dir().is_some();
     let anchor = ui
         .horizontal(|ui| {
@@ -38,11 +43,25 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) {
                     controls(ui, s, pane, &diff, can_patch);
                 }
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    let bar = pictures
+                        .as_ref()
+                        .filter(|p| !(p.svg && state.source))
+                        .map(|pair| {
+                            crate::diff_image::PictureCompare::new(
+                                pair,
+                                state.image,
+                                picture_id,
+                                tokens,
+                            )
+                        });
                     if diff.is_pair() {
                         // The file names sit above their columns, not in this bar.
+                        if let Some(bar) = &bar {
+                            picked_mode = bar.mode_bar(ui);
+                        }
                         return ui.label("");
                     }
-                    let tail = 150.0;
+                    let tail = if bar.is_some() { 320.0 } else { 150.0 };
                     let text = egui::WidgetText::from(diff.rev())
                         .into_galley(
                             ui,
@@ -72,6 +91,9 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) {
                     if button.clicked() {
                         s.dispatch_or_notice("preview.diff.picker", &json!({"pane": pane}));
                     }
+                    if let Some(bar) = &bar {
+                        picked_mode = bar.mode_bar(ui);
+                    }
                     button
                 })
                 .inner
@@ -85,6 +107,32 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) {
     find_bar(ui, s, pane);
     patch_bar(ui, s, pane, &diff);
     ui.separator();
+
+    if let Some(mode) = picked_mode {
+        let mode = match mode {
+            fm_layout::ImageCompare::Side => "side",
+            fm_layout::ImageCompare::Swipe => "swipe",
+            fm_layout::ImageCompare::Difference => "difference",
+        };
+        s.dispatch_or_notice("preview.diff.image", &json!({"pane": pane, "mode": mode}));
+    }
+    if let Some(pair) = pictures {
+        if pair.svg {
+            let label = if state.source {
+                "Show picture"
+            } else {
+                "Show source"
+            };
+            let tip = "Switch between the rendered SVGs and the text diff of their source";
+            if kit::button(ui, Glyph::Swap, label, tip).clicked() {
+                s.dispatch_or_notice("preview.diff.source", &json!({"pane": pane}));
+            }
+        }
+        if !(pair.svg && state.source) {
+            crate::diff_image::PictureCompare::new(&pair, state.image, picture_id, tokens).show(ui);
+            return;
+        }
+    }
 
     match status {
         None | Some(DiffStatus::Loading) => {
@@ -1648,17 +1696,26 @@ mod tests {
     }
 
     fn rig_with_base(changes: &[usize], base: Vec<String>) -> (tempfile::TempDir, Session, PaneId) {
-        let dir = tempfile::tempdir().expect("tmp");
         let mut changed = base.clone();
         for i in changes {
             changed[*i] = format!("CHANGED {i}");
         }
-        let file = dir.path().join("a.txt");
+        rig_file(
+            "a.txt",
+            base.join("\n").as_bytes(),
+            changed.join("\n").as_bytes(),
+        )
+    }
+
+    /// A repository whose `name` was committed as `old` and now holds `new`, open in a diff.
+    fn rig_file(name: &str, old: &[u8], new: &[u8]) -> (tempfile::TempDir, Session, PaneId) {
+        let dir = tempfile::tempdir().expect("tmp");
+        let file = dir.path().join(name);
         git(dir.path(), &["init", "-q", "-b", "main"]);
-        std::fs::write(&file, base.join("\n")).expect("a");
+        std::fs::write(&file, old).expect("a");
         git(dir.path(), &["add", "."]);
         git(dir.path(), &["commit", "-q", "-m", "i"]);
-        std::fs::write(&file, changed.join("\n")).expect("b");
+        std::fs::write(&file, new).expect("b");
         let mut s = Session::new().expect("session");
         let folder = fm_vfs::VfsUri::parse(&dir.path().to_string_lossy()).expect("uri");
         let files = s.layout.focused();
@@ -1682,6 +1739,16 @@ mod tests {
             .into_iter()
             .find(|p| s.pane_kind(*p) == Some(fm_layout::PaneKind::Preview))
             .expect("preview");
+        // Pictures open as pictures; the diff is one toggle away.
+        while s.pane_diff(pane).is_none() {
+            assert!(Instant::now() < deadline, "no diff target");
+            s.poll();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        if !s.pane_diff(pane).is_some_and(|d| d.active) {
+            s.dispatch("preview.diff.toggle", &serde_json::json!({}))
+                .expect("toggle");
+        }
         while !(s.pane_diff(pane).is_some_and(|d| d.active)
             && matches!(
                 s.diff_view(pane).map(|v| &v.status),
@@ -2000,6 +2067,59 @@ mod tests {
         assert_eq!(positions(&h, &text).len(), 1);
         step(&mut h, "preview.diff.next");
         assert!(offset(&h) >= 0.0);
+    }
+
+    fn svg(fill: &str) -> Vec<u8> {
+        format!(
+            "<svg xmlns='http://www.w3.org/2000/svg' width='40' height='30'><rect width='40' height='30' fill='{fill}'/></svg>"
+        )
+        .into_bytes()
+    }
+
+    #[test]
+    fn svgs_compare_as_pictures_with_the_source_diff_one_command_away() {
+        let (_dir, s, pane) = rig_file("a.svg", &svg("red"), &svg("blue"));
+        let mut h = harness(s, pane);
+        h.run();
+        let pair = h.state().diff_images(pane).cloned().expect("pictures");
+        assert!(pair.svg);
+        h.get_by_label_contains("Difference:").click();
+        h.run();
+        h.run();
+        assert_eq!(
+            h.state().pane_diff(pane).map(|d| d.state.image),
+            Some(fm_layout::ImageCompare::Difference)
+        );
+        h.get_by_label("Show source").click();
+        h.run();
+        h.run();
+        assert!(h.state().pane_diff(pane).is_some_and(|d| d.state.source));
+        assert!(
+            h.query_by_label_contains("Swipe:").is_none(),
+            "the text diff replaces the pictures"
+        );
+        let bad = h.state_mut().dispatch(
+            "preview.diff.image",
+            &serde_json::json!({"mode": "sideways"}),
+        );
+        assert!(bad.is_err());
+    }
+
+    #[test]
+    fn the_transparency_grid_toggle_is_named_and_clickable_in_every_mode() {
+        let (_dir, s, pane) = rig_file("a.svg", &svg("red"), &svg("blue"));
+        let mut h = harness(s, pane);
+        h.run();
+        for _ in 0..2 {
+            h.get_by_label_contains("Transparency grid:").click();
+            h.run();
+        }
+        h.get_by_label_contains("Swipe:").click();
+        h.run();
+        h.run();
+        h.get_by_label_contains("Transparency grid:").click();
+        h.run();
+        assert!(h.query_by_label_contains("Difference:").is_some());
     }
 }
 

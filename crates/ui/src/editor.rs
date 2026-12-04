@@ -278,32 +278,10 @@ fn is_editing(s: &Session, pane: PaneId) -> bool {
 /// The filled "Editing" badge in the editor's header: a pencil and the word, on the
 /// editing colour, so Edit mode reads at a glance.
 fn editing_badge(ui: &mut Ui, tokens: &Tokens) {
-    let font = FontId::proportional(tokens.font_size);
-    let galley = ui
-        .painter()
-        .layout_no_wrap("Editing".to_string(), font, tokens.editing_text);
-    let icon = tokens.font_size;
-    let size = vec2(
-        8.0 + icon + 6.0 + galley.size().x + 10.0,
-        (galley.size().y + 6.0).max(icon + 6.0),
+    ui.add(
+        crate::badge::Badge::new(tokens, "Editing", tokens.editing, tokens.editing_text)
+            .icon(crate::tool_icons::Icon::Edit),
     );
-    let (rect, resp) = ui.allocate_exact_size(size, Sense::hover());
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, "Editing"));
-    let p = ui.painter();
-    p.rect_filled(rect, rect.height() / 2.0, tokens.editing);
-    let icon_c = pos2(rect.min.x + 8.0 + icon / 2.0, rect.center().y);
-    crate::tool_icons::paint(
-        p,
-        crate::tool_icons::Icon::Edit,
-        icon_c,
-        icon,
-        tokens.editing_text,
-    );
-    let text_pos = pos2(
-        rect.min.x + 8.0 + icon + 6.0,
-        rect.center().y - galley.size().y / 2.0,
-    );
-    p.galley(text_pos, galley, tokens.editing_text);
 }
 
 fn blocked_card(

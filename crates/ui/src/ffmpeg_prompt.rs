@@ -26,14 +26,9 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
         ui.label("Video playback uses ffmpeg and ffprobe, which are not installed.");
         if s.ffmpeg.installing() {
             let (done, total) = s.ffmpeg.progress();
-            let fraction = if total == 0 {
-                0.0
-            } else {
-                (done as f64 / total as f64) as f32
-            };
             ui.add(
-                egui::ProgressBar::new(fraction)
-                    .desired_width(380.0)
+                crate::progress_meter::ProgressMeter::of(done, total)
+                    .width(380.0)
                     .text(format!(
                         "Downloading… {:.0} of {:.0} MB",
                         done as f64 / 1_048_576.0,
