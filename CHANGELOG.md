@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.4] - 2026-12-04
+
 ### Added
 
 - A Git pane (View → Git, Ctrl+Shift+G) like the commit window of an IDE: your changes grouped as Staged, Changes and Unversioned Files, with checkboxes per file or folder, Stage, Unstage and Roll Back buttons, a commit message box, Commit and Commit and Push, and an Amend option that warns when the last commit was already pushed. Selecting a row shows its diff in the Preview, double-clicking reveals it in the file list. It follows the repository of the folder you browse, or stays on one you pin. Everything runs through your own `git`, so hooks, signing and credentials work as in a terminal, and each command is logged in the Console.
@@ -16,6 +18,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - Esc in the text editor now returns to the preview (it still closes the find bar first, and asks about unsaved changes).
+
+### Fixed
+
+- Selecting from the first letter of a line in the editor no longer highlights the end of the previous line too.
+- The last line of the source view is no longer hidden behind the horizontal scrollbar.
+- Dragging the vertical scrollbar in the source view no longer scrolls the text sideways.
 
 ## [0.4.3] - 2026-12-02
 
@@ -458,7 +466,8 @@ First public release (beta).
 
 - macOS install notes: clear the quarantine flag on the downloaded `.dmg` (`xattr -d com.apple.quarantine`), as the app is not yet signed or notarized.
 
-[Unreleased]: https://github.com/FileManagerUltra/FileManagerUltra/compare/v0.4.3...HEAD
+[Unreleased]: https://github.com/FileManagerUltra/FileManagerUltra/compare/v0.4.4...HEAD
+[0.4.4]: https://github.com/FileManagerUltra/FileManagerUltra/compare/v0.4.3...v0.4.4
 [0.4.3]: https://github.com/FileManagerUltra/FileManagerUltra/compare/v0.4.2...v0.4.3
 [0.4.2]: https://github.com/FileManagerUltra/FileManagerUltra/compare/v0.4.0...v0.4.2
 [0.4.0]: https://github.com/FileManagerUltra/FileManagerUltra/compare/v0.3.2...v0.4.0
