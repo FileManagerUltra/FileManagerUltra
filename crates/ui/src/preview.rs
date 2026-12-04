@@ -582,7 +582,8 @@ pub(super) fn select_edge_scroll(ui: &Ui, axes: egui::Vec2b) {
         return;
     };
     // Not from a scroll bar (they float over the right and bottom of the view), not a drop.
-    let bars = ui.spacing().scroll.allocated_width();
+    let scroll = &ui.spacing().scroll;
+    let bars = scroll.allocated_width() + scroll.bar_width + scroll.bar_outer_margin;
     let text = egui::Rect::from_min_max(view.min, view.max - vec2(bars, bars));
     if !down || !text.contains(origin) || egui::DragAndDrop::has_any_payload(ui.ctx()) {
         return;
@@ -1350,6 +1351,7 @@ fn text_view(ui: &mut Ui, pane: PaneId, tokens: &Tokens, d: &TextDoc, wrap: bool
         area.show_rows(ui, row_h, d.lines.len(), |ui, range| {
             tight_rows(ui);
             select_edge_scroll(ui, egui::Vec2b::TRUE);
+            let range_end = range.end;
             for i in range {
                 let Some(line) = d.lines.get(i) else { continue };
                 find::set_segment(ui, i);
@@ -1370,6 +1372,10 @@ fn text_view(ui: &mut Ui, pane: PaneId, tokens: &Tokens, d: &TextDoc, wrap: bool
                         false,
                     );
                 });
+            }
+            // The floating horizontal bar must not cover the last line.
+            if range_end >= d.lines.len() {
+                ui.add_space(crate::theme::SCROLL_BAR_WIDE + 4.0);
             }
         })
     };

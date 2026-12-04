@@ -1109,7 +1109,7 @@ fn text_area(
                 false,
             );
         }
-        if sel_a < sel_b && sel_a <= end + 1 && sel_b > l.start {
+        if sel_a < sel_b && sel_a <= end && sel_b > l.start {
             let through = sel_b > end;
             paint_range(
                 &text_painter,
