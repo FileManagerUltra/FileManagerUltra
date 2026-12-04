@@ -72,7 +72,7 @@ reqwest = { version = "0.12", default-features = false, features = ["blocking", 
 semver = "1"
 notify = { version = "9", default-features = false, features = ["macos_fsevent"] }
 # fm-git only: pure-Rust git (no network, no hooks, no external programs)
-gix = { version = "0.90", default-features = false, features = ["sha1", "status", "revision", "index", "blob-diff", "excludes", "attributes"] }
+gix = { version = "0.91", default-features = false, features = ["sha1", "status", "revision", "index", "blob-diff", "excludes", "attributes"] }
 similar = "3"
 portable-pty = "0.9"
 vt100 = "0.18"
