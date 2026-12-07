@@ -25,6 +25,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Clicking the folder you are already in, in the tree, now puts the cursor on the folder itself, so the Preview shows the folder instead of a file that was selected in it.
 - The Git pane now lists every file inside unversioned folders instead of a single folder row, and each status scan of the tree is logged in the Console's technical details.
 
+### Fixed
+
+- A file open in the editor now reloads when the Git pane rolls it back (or a branch switch changes it), also when it sits in a folder no pane is showing.
+
 ## [0.4.4] - 2026-12-04
 
 ### Added

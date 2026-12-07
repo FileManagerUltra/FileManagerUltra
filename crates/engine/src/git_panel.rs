@@ -841,6 +841,11 @@ impl Session {
         for Done { root, kind, result } in finished {
             changed = true;
             self.git.mark_dirty(&root);
+            // Rollback, switch and stash rewrite files that an editor may have open, in
+            // folders no pane watches.
+            if let Ok(uri) = VfsUri::parse(&root.to_string_lossy()) {
+                self.editor_tree_changed(&uri);
+            }
             self.finish_git_op(&root, kind, result);
         }
         changed |= self.pump_git_refs();
@@ -1715,6 +1720,43 @@ pub(crate) mod tests {
                 .get(&root)
                 .is_some_and(|p| p.message.is_empty() && !p.amend)
         );
+    }
+
+    #[test]
+    fn an_editor_showing_a_rolled_back_file_reloads_it() {
+        let t = repo();
+        let d = t.path();
+        std::fs::create_dir_all(d.join("sub")).expect("dir");
+        std::fs::write(d.join("sub/c.txt"), "committed\n").expect("write");
+        git(d, &["add", "."]);
+        git(d, &["commit", "-q", "-m", "sub"]);
+        std::fs::write(d.join("sub/c.txt"), "edited in the editor\n").expect("write");
+        let (mut s, root) = session_in(d);
+        settle(&mut s, &root, |st| st.changes.len() == 1);
+        let file = VfsUri::parse(&root.join("sub/c.txt").to_string_lossy()).expect("uri");
+        s.dispatch("editor.open", &json!({"uri": file.as_str()}))
+            .expect("open");
+        let pane = s.layout.focused();
+        wait_for(&mut s, |s| {
+            s.editor(pane)
+                .filter(|d| d.buffer.to_text() == "edited in the editor\n")
+                .map(|_| ())
+        });
+        s.dispatch(
+            "git.rollback",
+            &with(&root, json!({"paths": ["sub/c.txt"], "confirm": true})),
+        )
+        .expect("rollback");
+        idle(&mut s, &root);
+        assert_eq!(
+            std::fs::read_to_string(d.join("sub/c.txt")).expect("read"),
+            "committed\n"
+        );
+        wait_for(&mut s, |s| {
+            s.editor(pane)
+                .filter(|d| d.buffer.to_text() == "committed\n")
+                .map(|_| ())
+        });
     }
 
     #[test]

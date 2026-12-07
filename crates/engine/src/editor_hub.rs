@@ -610,6 +610,17 @@ impl Session {
         }
     }
 
+    /// Files anywhere under `root` may have changed (a git operation ran there): editors
+    /// of files inside it look again, whichever folders the panes show.
+    pub(crate) fn editor_tree_changed(&mut self, root: &VfsUri) {
+        for doc in self.editors.docs.values_mut() {
+            if root.is_same_or_descendant_of(doc.file()) || root.is_same_or_descendant_of(&doc.uri)
+            {
+                doc.check_due = true;
+            }
+        }
+    }
+
     /// Once per poll: apply job results, react to focus changes, keep Edit mode in step
     /// with pane state, follow the source while clean, start parses and disk checks.
     pub(crate) fn pump_editors(&mut self) -> bool {
