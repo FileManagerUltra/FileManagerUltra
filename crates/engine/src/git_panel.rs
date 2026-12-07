@@ -1274,6 +1274,15 @@ pub(crate) mod tests {
         let t = tempfile::tempdir().expect("tempdir");
         let d = t.path();
         git(d, &["init", "-q", "-b", "main"]);
+        // The panel's own commits and stashes run git without the `-c` overrides above:
+        // they need an identity in the repository, as CI runners have no global one.
+        for (key, value) in [
+            ("user.name", "t"),
+            ("user.email", "t@t"),
+            ("commit.gpgsign", "false"),
+        ] {
+            git(d, &["config", key, value]);
+        }
         std::fs::write(d.join("a.txt"), "one\n").expect("write");
         std::fs::write(d.join("b.txt"), "b\n").expect("write");
         git(d, &["add", "."]);

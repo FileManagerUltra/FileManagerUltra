@@ -26,6 +26,15 @@ fn fixture() -> tempfile::TempDir {
     let t = tempfile::tempdir().unwrap();
     let d = t.path();
     git(d, &["init", "-q", "-b", "main"]);
+    // Plain `git merge` and `exec::run` commits run without the `-c` overrides above: they
+    // need an identity in the repository, as CI runners have no global one.
+    for (key, value) in [
+        ("user.name", "t"),
+        ("user.email", "t@t"),
+        ("commit.gpgsign", "false"),
+    ] {
+        git(d, &["config", key, value]);
+    }
     std::fs::create_dir_all(d.join("src/deep")).unwrap();
     std::fs::write(d.join("a.txt"), "one\n").unwrap();
     std::fs::write(d.join("gone.txt"), "x\n").unwrap();
