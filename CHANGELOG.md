@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.5] - 2026-12-07
+
 ### Added
 
 - The Switcher (Ctrl+Shift+Tab): press a letter to open a new pane of that type beside the one you are in (T for a terminal, G for Git, F for files…), even when one is already open, so a second terminal is two keystrokes away. Its right column lists your workspaces: press a number to switch to one, or W to add one. The arrow keys, Enter and the mouse work too.
@@ -496,7 +498,8 @@ First public release (beta).
 
 - macOS install notes: clear the quarantine flag on the downloaded `.dmg` (`xattr -d com.apple.quarantine`), as the app is not yet signed or notarized.
 
-[Unreleased]: https://github.com/FileManagerUltra/FileManagerUltra/compare/v0.4.4...HEAD
+[Unreleased]: https://github.com/FileManagerUltra/FileManagerUltra/compare/v0.4.5...HEAD
+[0.4.5]: https://github.com/FileManagerUltra/FileManagerUltra/compare/v0.4.4...v0.4.5
 [0.4.4]: https://github.com/FileManagerUltra/FileManagerUltra/compare/v0.4.3...v0.4.4
 [0.4.3]: https://github.com/FileManagerUltra/FileManagerUltra/compare/v0.4.2...v0.4.3
 [0.4.2]: https://github.com/FileManagerUltra/FileManagerUltra/compare/v0.4.0...v0.4.2
