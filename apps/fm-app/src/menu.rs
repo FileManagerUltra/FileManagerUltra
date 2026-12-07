@@ -26,6 +26,8 @@ pub const CONSOLE_TOGGLE: &str = "console.toggle";
 pub const CONSOLE_CLEAR: &str = "console.clear";
 pub const CONSOLE_COPY: &str = "console.copy";
 pub const PANE_SPLIT_H: &str = "pane.split.horizontal";
+pub const PANE_SWITCHER: &str = "pane.switcher";
+pub const PANE_OPEN: &str = "pane.open";
 pub const PANE_SPLIT_V: &str = "pane.split.vertical";
 pub const PANE_CLOSE: &str = "pane.close";
 pub const PANE_SWAP: &str = "pane.swap";
@@ -659,6 +661,31 @@ pub(crate) fn dispatch_folder(
 }
 
 /// Switch / open-saved / delete-saved submenus; the lists are data, so they are not constants.
+/// Panes ▸ New Pane ▸ <kind>: `pane.open` beside the focused pane.
+fn new_pane_menu(ui: &mut egui::Ui, session: &mut Session) {
+    let mut run: Option<PaneKind> = None;
+    submenu(
+        ui,
+        "New Pane",
+        "Open a new pane of a chosen type beside the focused pane",
+        |ui| {
+            for kind in PaneKind::ALL {
+                if ui
+                    .button(kind.label())
+                    .on_hover_text(format!("Open a new {} pane", kind.label()))
+                    .clicked()
+                {
+                    run = Some(kind);
+                    ui.close();
+                }
+            }
+        },
+    );
+    if let Some(kind) = run {
+        session.dispatch_or_notice(PANE_OPEN, &serde_json::json!({ "kind": kind.as_str() }));
+    }
+}
+
 fn workspace_lists(ui: &mut egui::Ui, session: &mut Session) {
     let mut run: Option<(&'static str, serde_json::Value)> = None;
     let tabs: Vec<String> = session
@@ -1038,6 +1065,8 @@ pub fn menu_bar(ui: &mut egui::Ui, session: &mut Session, dialogs: &mut Dialogs)
             |ui| {
                 item(ui, session, dialogs, PANE_SPLIT_H);
                 item(ui, session, dialogs, PANE_SPLIT_V);
+                new_pane_menu(ui, session);
+                item(ui, session, dialogs, PANE_SWITCHER);
                 ui.separator();
                 item(ui, session, dialogs, PANE_SWAP);
                 item(ui, session, dialogs, PANE_FOCUS_NEXT);
@@ -1283,6 +1312,10 @@ fn consume_shortcuts_inner(
     dialogs: &mut Dialogs,
 ) -> Vec<&'static str> {
     let mut fired = Vec::new();
+    // The Pane Switcher owns every key while it is open.
+    if fm_ui::pane_switcher::handle_keys(ctx, session) {
+        return fired;
+    }
     // File and bare-key shortcuts (Backspace, Tab) must not fire while a dialog or text field owns the keyboard.
     // The SFTP connect popup is a form too: Tab walks its fields instead of swapping panes.
     let on_form = fm_ui::dialogs::window_owns_keyboard(session);
@@ -1409,10 +1442,11 @@ fn consume_shortcuts_inner(
     fired
 }
 
-/// Ctrl+Tab / Ctrl+Shift+Tab switch workspace tabs everywhere, a focused terminal included
-/// (Ctrl, not Cmd, on macOS too, as in browsers); dialogs and text fields keep them
-/// (Preferences switches topics with them). A recent-order walk stays open while Ctrl is held
-/// and ends when it is released or the window loses focus.
+/// Ctrl+Tab switches workspace tabs everywhere, a focused terminal included (Ctrl, not Cmd,
+/// on macOS too, as in browsers); Ctrl+Shift+Tab opens the Pane Switcher, or steps back
+/// inside a held Ctrl+Tab walk. Dialogs and text fields keep both (Preferences switches
+/// topics with them). A recent-order walk stays open while Ctrl is held and ends when it is
+/// released or the window loses focus.
 fn workspace_tab_keys(
     ctx: &egui::Context,
     session: &mut Session,
@@ -1431,19 +1465,26 @@ fn workspace_tab_keys(
         return fired;
     }
     // Shift first: the plain Ctrl pattern also matches Ctrl+Shift.
-    for (modifiers, id) in [
-        (
+    let back = ctx.input_mut(|i| {
+        i.count_and_consume_key(
             egui::Modifiers::CTRL | egui::Modifiers::SHIFT,
-            "workspace.prev",
-        ),
-        (egui::Modifiers::CTRL, "workspace.next"),
-    ] {
-        let presses = ctx.input_mut(|i| i.count_and_consume_key(modifiers, egui::Key::Tab));
-        for _ in 0..presses {
-            session.dispatch_or_notice(id, &serde_json::json!({ "hold": true }));
-            fired.push(id);
+            egui::Key::Tab,
+        )
+    });
+    for _ in 0..back {
+        if session.workspaces.walking() {
+            session.dispatch_or_notice("workspace.prev", &serde_json::json!({ "hold": true }));
+            fired.push("workspace.prev");
+        } else if session.pane_switcher.is_none() {
+            session.dispatch_or_notice(PANE_SWITCHER, &serde_json::Value::Null);
+            fired.push(PANE_SWITCHER);
         }
     }
+    let next = ctx.input_mut(|i| i.count_and_consume_key(egui::Modifiers::CTRL, egui::Key::Tab));
+    for _ in 0..next {
+        session.dispatch_or_notice("workspace.next", &serde_json::json!({ "hold": true }));
+    }
+    fired.extend(std::iter::repeat_n("workspace.next", next));
     fired
 }
 
@@ -2025,11 +2066,13 @@ mod tests {
         assert!(copy.is_empty());
         let paste = chord(&ctx, &mut session, Key::V, ctrl_shift);
         assert!(paste.is_empty());
-        // Ctrl+Tab switches workspaces from a terminal too; it no longer swaps panes.
-        let prev = chord(&ctx, &mut session, Key::Tab, ctrl_shift);
-        assert_eq!(prev, vec!["workspace.prev"]);
+        // Ctrl+Tab switches workspaces from a terminal too; Ctrl+Shift+Tab opens the Pane
+        // Switcher there, and neither swaps panes.
         let next = chord(&ctx, &mut session, Key::Tab, ctrl);
         assert_eq!(next, vec!["workspace.next"]);
+        let switcher = chord(&ctx, &mut session, Key::Tab, ctrl_shift);
+        assert_eq!(switcher, vec![PANE_SWITCHER]);
+        assert!(session.pane_switcher.is_some());
     }
 
     /// One frame with Ctrl held (or not) and optional Tab presses.
@@ -2094,6 +2137,42 @@ mod tests {
         assert!(!s.workspaces.walking());
         ctrl_frame(&ctx, &mut s, true, &[false]);
         assert_eq!(s.workspaces.active, 0, "back to where the walk started");
+        ctrl_frame(&ctx, &mut s, false, &[]);
+    }
+
+    #[test]
+    fn ctrl_shift_tab_opens_the_switcher_outside_a_walk_and_steps_back_inside_one() {
+        let mut s = Session::new().expect("session");
+        s.dispatch("workspace.new", &Params::Null).expect("new tab");
+        s.dispatch("workspace.new", &Params::Null).expect("new tab");
+        let ctx = egui::Context::default();
+        // No walk: the switcher opens and the workspace stays.
+        let active = s.workspaces.active;
+        assert_eq!(ctrl_frame(&ctx, &mut s, true, &[true]), [PANE_SWITCHER]);
+        assert!(s.pane_switcher.is_some());
+        assert_eq!(s.workspaces.active, active);
+        // While it is open it owns the keys: a letter opens a new pane of that kind.
+        let mut input = egui::RawInput::default();
+        input.events.push(egui::Event::Key {
+            key: egui::Key::B,
+            physical_key: Some(egui::Key::B),
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        });
+        let mut dialogs = Dialogs::default();
+        let mut out = ctx.run_ui(input, |ui| {
+            assert!(consume_shortcuts(ui.ctx(), &mut s, &mut dialogs).is_empty());
+        });
+        out.textures_delta.clear();
+        assert!(s.pane_switcher.is_none());
+        assert_eq!(s.focused_kind(), Some(PaneKind::Trash));
+        ctrl_frame(&ctx, &mut s, false, &[]);
+        // Inside a held Ctrl+Tab walk, Shift+Tab steps back instead.
+        ctrl_frame(&ctx, &mut s, true, &[false]);
+        assert!(s.workspaces.walking());
+        assert_eq!(ctrl_frame(&ctx, &mut s, true, &[true]), ["workspace.prev"]);
+        assert!(s.pane_switcher.is_none());
         ctrl_frame(&ctx, &mut s, false, &[]);
     }
 

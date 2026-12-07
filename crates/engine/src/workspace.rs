@@ -416,6 +416,29 @@ impl Session {
             }
         }
     }
+    /// The kinds of the panes in workspace tab `ix` (each once, in `PaneKind::ALL` order).
+    pub fn workspace_pane_kinds(&self, ix: usize) -> Vec<PaneKind> {
+        let Some(layout) = self.tab_layout(ix) else {
+            return Vec::new();
+        };
+        let present: Vec<PaneKind> = layout
+            .panes()
+            .into_iter()
+            .filter_map(|id| layout.state(id).map(|st| st.kind))
+            .map(|kind| {
+                if kind == PaneKind::Smb {
+                    PaneKind::Network
+                } else {
+                    kind
+                }
+            })
+            .collect();
+        PaneKind::ALL
+            .into_iter()
+            .filter(|kind| present.contains(kind))
+            .collect()
+    }
+
     fn tab_layout(&self, ix: usize) -> Option<&Layout> {
         if ix == self.workspaces.active {
             Some(&self.layout)

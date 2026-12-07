@@ -162,6 +162,8 @@ pub struct Session {
     pub undo: UndoStack,
     /// The Open With dialog and the (lazily scanned) installed applications.
     pub open_with: Option<crate::openwith_cmds::OpenWith>,
+    /// The Pane Switcher (Ctrl+Shift+Tab), while open.
+    pub pane_switcher: Option<crate::pane_open_cmds::PaneSwitcher>,
     /// The "Compare with…" file chooser, while open.
     pub compare: Option<crate::diff_compare_cmds::ComparePicker>,
     /// The path picker, while open.
@@ -207,6 +209,7 @@ impl Default for Session {
             search: None,
             open_with: None,
             compare: None,
+            pane_switcher: None,
             picker: None,
             parked_pickers: Vec::new(),
             picked: None,

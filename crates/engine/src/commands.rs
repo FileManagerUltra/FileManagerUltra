@@ -11,6 +11,7 @@ use crate::nav_cmds;
 use crate::open_cmds;
 use crate::pane_cmds;
 use crate::pane_kind_cmds;
+use crate::pane_open_cmds;
 use crate::prefs_cmds;
 use crate::preview_cmds;
 use crate::registry::CommandSpec;
@@ -56,6 +57,7 @@ pub fn specs() -> Vec<CommandSpec> {
     specs.extend(pane_cmds::specs());
     specs.extend(arrange_cmds::specs());
     specs.extend(pane_kind_cmds::specs());
+    specs.extend(pane_open_cmds::specs());
     specs.extend(preview_cmds::specs());
     specs.extend(crate::preview_link_cmds::specs());
     specs.extend(crate::md_images::specs());

@@ -42,6 +42,7 @@ pub mod notice_banner;
 pub mod open_with;
 pub mod pane;
 mod pane_bar;
+pub mod pane_switcher;
 pub mod picker;
 pub mod places;
 mod player_controls;

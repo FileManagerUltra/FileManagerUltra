@@ -9,12 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The Switcher (Ctrl+Shift+Tab): press a letter to open a new pane of that type beside the one you are in (T for a terminal, G for Git, F for files…), even when one is already open, so a second terminal is two keystrokes away. Its right column lists your workspaces: press a number to switch to one, or W to add one. The arrow keys, Enter and the mouse work too.
+- Panes → New Pane opens a pane of a chosen type beside the focused one.
 - Diff: pictures (PNG, JPEG, WebP, GIF, SVG and more) are compared visually: side by side, with a swipe divider, or as a map of changed pixels. SVGs can switch to the text diff of their source.
 - Diff: picture comparison can show a transparency checkerboard behind the pictures, toggled from the mode bar; side by side now draws both pictures at the same zoom.
 - Terminal: double-click selects a word, triple-click (or double-clicking the selected word again) selects the line. Ctrl+C copies when text is selected; pressing it again, or with nothing selected, sends the interrupt.
 
 ### Changed
 
+- Ctrl+Shift+Tab now opens the Switcher instead of going to the previous workspace tab. While you hold Ctrl after Ctrl+Tab, Shift+Tab still steps back; with the left-to-right tab order, Workspace → Previous goes left.
 - Diff: photos up to 64 megapixels (and files up to 64 MiB) can be compared; the pixel difference is only worked out when you open the Difference mode, so side by side opens fast.
 - In the Git pane a long branch name is shortened instead of pushing the buttons out of view; hover it to see the full name, click it (or right-click → Copy branch name) to copy it; a short "Copied" balloon confirms.
 - Clicking the folder you are already in, in the tree, now puts the cursor on the folder itself, so the Preview shows the folder instead of a file that was selected in it.

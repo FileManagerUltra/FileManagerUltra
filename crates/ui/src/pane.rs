@@ -21,6 +21,7 @@ pub(crate) fn source_open_id() -> egui::Id {
 /// Render one pane. Returns the uri to open (`nav.open`), if any.
 pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Option<VfsUri> {
     let area = ui.available_rect_before_wrap();
+    crate::pane_switcher::note_pane_rect(ui.ctx(), s, pane, area);
     let pressed_inside = ui.input(|i| {
         (i.pointer.button_pressed(egui::PointerButton::Primary)
             || i.pointer.button_pressed(egui::PointerButton::Secondary))

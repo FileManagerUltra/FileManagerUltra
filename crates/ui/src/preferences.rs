@@ -1300,7 +1300,7 @@ fn tab_order_row(ui: &mut egui::Ui, s: &mut Session, tokens: &Tokens) {
                 "Ctrl+Tab returns to the tab used before; keep Ctrl held and press Tab again to go further back."
             }
             WorkspaceTabOrder::Cycle => {
-                "Ctrl+Tab goes to the tab on the right, Ctrl+Shift+Tab to the left, wrapping around."
+                "Ctrl+Tab goes to the tab on the right, wrapping around; Workspace › Previous goes left."
             }
         },
     );
