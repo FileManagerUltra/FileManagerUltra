@@ -26,38 +26,49 @@ use crate::session::Session;
 const MAX_PANELS: usize = 16;
 /// Longest text kept for the pane's result box.
 const MAX_OUTCOME_BYTES: usize = 16 * 1024;
-const QUICK: Duration = Duration::from_secs(60);
+pub(crate) const QUICK: Duration = Duration::from_secs(60);
 /// A commit runs hooks (tests, linters, signing).
-const COMMIT: Duration = Duration::from_secs(300);
+pub(crate) const COMMIT: Duration = Duration::from_secs(300);
 const PUSH: Duration = Duration::from_secs(180);
 
 /// A checked or selected row: which side (`true` = staged) and the repo-relative path.
 pub type RowKey = (bool, Box<str>);
 
-/// The three groups of the panel, in display order.
+/// The groups of the panel, in display order. Conflicts shows only while there are any.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Group {
+    /// Unmerged paths (after a conflicting stash restore, merge or rebase).
+    Conflicts,
     Staged,
     Changes,
     Unversioned,
 }
 
 impl Group {
-    pub const ALL: [Group; 3] = [Group::Staged, Group::Changes, Group::Unversioned];
+    pub const ALL: [Group; 4] = [
+        Group::Conflicts,
+        Group::Staged,
+        Group::Changes,
+        Group::Unversioned,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
+            Group::Conflicts => "Conflicts",
             Group::Staged => "Staged",
             Group::Changes => "Changes",
             Group::Unversioned => "Unversioned Files",
         }
     }
 
+    /// Slot in per-group arrays. Conflicts comes last so the three persisted fold flags
+    /// (`git.collapsed`) keep their meaning; it is never folded.
     pub fn index(self) -> usize {
         match self {
             Group::Staged => 0,
             Group::Changes => 1,
             Group::Unversioned => 2,
+            Group::Conflicts => 3,
         }
     }
 
@@ -69,6 +80,7 @@ impl Group {
 
     pub fn key(self) -> &'static str {
         match self {
+            Group::Conflicts => "conflicts",
             Group::Staged => "staged",
             Group::Changes => "changes",
             Group::Unversioned => "unversioned",
@@ -91,6 +103,7 @@ pub enum OpKind {
     Push,
     Rollback,
     Head,
+    Switch,
 }
 
 impl OpKind {
@@ -103,6 +116,7 @@ impl OpKind {
             OpKind::Push => "Pushing",
             OpKind::Rollback => "Rolling back",
             OpKind::Head => "Reading the last commit",
+            OpKind::Switch => "Switching branch",
         }
     }
 }
@@ -114,6 +128,12 @@ pub enum Confirm {
     Rollback(Vec<String>),
     /// Push a branch that has no upstream, creating it on `remote`.
     Upstream { remote: String, branch: String },
+    /// Switching to `branch` would overwrite these local changes: stash them first?
+    SwitchStash {
+        branch: String,
+        create: bool,
+        files: Vec<String>,
+    },
 }
 
 /// The last result, shown in the pane until the next operation.
@@ -146,8 +166,14 @@ pub struct RepoPanel {
     pub head_pushed: bool,
     /// The message the amend checkbox filled in, so unchecking can take it back out.
     prefilled: Option<String>,
+    /// The branch picker is open.
+    pub picker: bool,
+    /// Branches for the picker, listed each time it opens.
+    pub refs: Option<Arc<fm_git::refs::Refs>>,
+    /// Why listing the branches failed.
+    pub refs_error: Option<String>,
     /// Indices into `RepoStatus::changes` per group; rebuilt when the status changes.
-    groups: [Vec<u32>; 3],
+    groups: [Vec<u32>; 4],
     seen: Option<Arc<RepoStatus>>,
     used: Option<Instant>,
 }
@@ -192,6 +218,9 @@ pub enum Target {
     Repo(PathBuf),
 }
 
+/// A finished branch listing for one repository's picker.
+pub(crate) type RefsDone = Vec<(PathBuf, Result<fm_git::refs::Refs, String>)>;
+
 /// A finished background operation.
 struct Done {
     root: PathBuf,
@@ -201,17 +230,19 @@ struct Done {
 
 /// What a worker reports.
 #[derive(Debug, Default)]
-struct OpResult {
-    ok: bool,
-    summary: String,
+pub(crate) struct OpResult {
+    pub(crate) ok: bool,
+    pub(crate) summary: String,
     /// Command lines and what git printed, for the Console entry.
-    detail: String,
+    pub(crate) detail: String,
     /// What the pane shows beneath the buttons on failure.
-    failure: String,
-    confirm: Option<Confirm>,
+    pub(crate) failure: String,
+    pub(crate) confirm: Option<Confirm>,
     /// A commit was made (clears the message even if the push after it failed).
-    committed: bool,
-    head: Option<HeadInfo>,
+    pub(crate) committed: bool,
+    pub(crate) head: Option<HeadInfo>,
+    /// HEAD moved to another branch (ticks and the selection no longer apply).
+    pub(crate) switched: bool,
 }
 
 /// Commit panel state of the session.
@@ -219,6 +250,7 @@ struct OpResult {
 pub struct GitPanel {
     panels: HashMap<PathBuf, RepoPanel>,
     done: Arc<Mutex<Vec<Done>>>,
+    pub(crate) refs_done: Arc<Mutex<RefsDone>>,
     /// Whether a `git` executable exists; `None` until the first probe lands.
     available: Arc<Mutex<Option<bool>>>,
     probing: bool,
@@ -262,7 +294,7 @@ impl GitPanel {
         self.panels.get(root)
     }
 
-    fn entry(&mut self, root: &Path) -> &mut RepoPanel {
+    pub(crate) fn entry(&mut self, root: &Path) -> &mut RepoPanel {
         if !self.panels.contains_key(root) && self.panels.len() >= MAX_PANELS {
             let oldest = self
                 .panels
@@ -312,12 +344,19 @@ impl GitPanel {
     }
 }
 
-fn groups_of(status: &RepoStatus) -> [Vec<u32>; 3] {
-    let mut groups: [Vec<u32>; 3] = Default::default();
+fn groups_of(status: &RepoStatus) -> [Vec<u32>; 4] {
+    let mut groups: [Vec<u32>; 4] = Default::default();
     for (i, change) in status.changes.iter().enumerate() {
         let Ok(i) = u32::try_from(i) else {
             break;
         };
+        if change.unstaged == Some(Mark::Conflicted) {
+            // Only under Conflicts: staging it (`git add`) is how it is marked resolved.
+            if let Some(g) = groups.get_mut(Group::Conflicts.index()) {
+                g.push(i);
+            }
+            continue;
+        }
         if change.staged.is_some()
             && let Some(g) = groups.get_mut(Group::Staged.index())
         {
@@ -465,6 +504,15 @@ impl Session {
                 "Cannot commit: {}",
                 status.state.label().unwrap_or_default()
             ));
+        }
+        if status
+            .changes
+            .iter()
+            .any(|c| c.unstaged == Some(Mark::Conflicted))
+        {
+            return Some(
+                "Resolve the conflicts first: edit the files, then stage them".to_string(),
+            );
         }
         let amend = panel.is_some_and(|p| p.amend);
         if !amend && !status.changes.iter().any(|c| c.staged.is_some()) {
@@ -724,7 +772,7 @@ impl Session {
         })
     }
 
-    fn git_start<F>(&mut self, root: &Path, kind: OpKind, work: F) -> Result<(), FmError>
+    pub(crate) fn git_start<F>(&mut self, root: &Path, kind: OpKind, work: F) -> Result<(), FmError>
     where
         F: FnOnce(&Path, &mut Runner<'_>) -> OpResult + Send + 'static,
     {
@@ -795,6 +843,7 @@ impl Session {
             self.git.mark_dirty(&root);
             self.finish_git_op(&root, kind, result);
         }
+        changed |= self.pump_git_refs();
         let roots: Vec<PathBuf> = self.git_panel.panels.keys().cloned().collect();
         for root in roots {
             let status = self.git.status_of(&root);
@@ -815,6 +864,7 @@ impl Session {
             confirm,
             committed,
             head,
+            switched,
         } = result;
         let panel = self.git_panel.entry(root);
         panel.busy = None;
@@ -855,6 +905,13 @@ impl Session {
             at: Instant::now(),
         });
         panel.confirm = confirm;
+        if switched {
+            panel.refs = None;
+            panel.checked.clear();
+            panel.selected = None;
+            panel.amend = false;
+            panel.prefilled = None;
+        }
         if committed {
             panel.message.clear();
             panel.amend = false;
@@ -922,7 +979,7 @@ fn files(n: usize) -> String {
     }
 }
 
-fn done(summary: String) -> OpResult {
+pub(crate) fn done(summary: String) -> OpResult {
     OpResult {
         ok: true,
         summary,
@@ -930,7 +987,7 @@ fn done(summary: String) -> OpResult {
     }
 }
 
-fn failed(summary: &str, failure: String) -> OpResult {
+pub(crate) fn failed(summary: &str, failure: String) -> OpResult {
     OpResult {
         ok: false,
         summary: summary.to_string(),
@@ -939,7 +996,7 @@ fn failed(summary: &str, failure: String) -> OpResult {
     }
 }
 
-fn step_failed(summary: &str, step: Result<Output, String>) -> OpResult {
+pub(crate) fn step_failed(summary: &str, step: Result<Output, String>) -> OpResult {
     match step {
         Ok(out) if out.timed_out => failed(
             summary,
@@ -955,7 +1012,7 @@ fn step_failed(summary: &str, step: Result<Output, String>) -> OpResult {
 }
 
 /// Runs the git commands of one operation, tracing each to the Console.
-struct Runner<'a> {
+pub(crate) struct Runner<'a> {
     root: &'a Path,
     cancel: &'a [&'a AtomicBool],
     sink: &'a (dyn Fn(String) + Send + Sync),
@@ -964,11 +1021,23 @@ struct Runner<'a> {
 }
 
 impl Runner<'_> {
-    fn step(
+    pub(crate) fn step(
         &mut self,
         args: &[String],
         stdin: Option<&[u8]>,
         timeout: Duration,
+    ) -> Result<Output, String> {
+        self.step_with(args, stdin, timeout, true)
+    }
+
+    /// Like [`Runner::step`]; `cancellable: false` runs even after Cancel, for the steps
+    /// that put the user's changes back.
+    pub(crate) fn step_with(
+        &mut self,
+        args: &[String],
+        stdin: Option<&[u8]>,
+        timeout: Duration,
+        cancellable: bool,
     ) -> Result<Output, String> {
         let line = exec::command_line(args);
         (self.sink)(format!("$ {line}"));
@@ -979,7 +1048,7 @@ impl Runner<'_> {
             args,
             stdin,
             timeout,
-            cancel: self.cancel,
+            cancel: if cancellable { self.cancel } else { &[] },
             on_line: Some(self.on_line.clone()),
         })
         .map_err(|e| e.to_string())?;
@@ -1000,9 +1069,10 @@ impl Runner<'_> {
     }
 
     /// Run a git command and return its trimmed stdout when it succeeded.
-    fn query(&mut self, args: &[&str]) -> Option<String> {
+    pub(crate) fn query(&mut self, args: &[&str]) -> Option<String> {
         let args: Vec<String> = args.iter().map(|a| (*a).to_string()).collect();
-        match self.step(&args, None, QUICK) {
+        // Queries are quick and answer what to do next, also after Cancel.
+        match self.step_with(&args, None, QUICK, false) {
             Ok(out) if out.success() => Some(out.stdout.trim().to_string()),
             _ => None,
         }
@@ -1168,7 +1238,7 @@ fn trash_path(root: &Path, rel: &str) -> Result<(), FmError> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::registry::Params;
     use serde_json::json;
@@ -1245,7 +1315,7 @@ mod tests {
         })
     }
 
-    fn idle(s: &mut Session, root: &Path) -> RepoPanelSnapshot {
+    pub(crate) fn idle(s: &mut Session, root: &Path) -> RepoPanelSnapshot {
         wait_for(s, |s| {
             let p = s.git_panel.get(root)?;
             p.busy.is_none().then(|| RepoPanelSnapshot {
@@ -1257,17 +1327,17 @@ mod tests {
     }
 
     #[derive(Debug)]
-    struct RepoPanelSnapshot {
-        outcome: Option<Outcome>,
-        confirm: Option<Confirm>,
-        message: String,
+    pub(crate) struct RepoPanelSnapshot {
+        pub(crate) outcome: Option<Outcome>,
+        pub(crate) confirm: Option<Confirm>,
+        pub(crate) message: String,
     }
 
-    fn repo_arg(root: &Path) -> serde_json::Value {
+    pub(crate) fn repo_arg(root: &Path) -> serde_json::Value {
         json!({"repo": root.to_string_lossy()})
     }
 
-    fn with(root: &Path, extra: serde_json::Value) -> Params {
+    pub(crate) fn with(root: &Path, extra: serde_json::Value) -> Params {
         let mut v = repo_arg(root);
         if let (Some(a), Some(b)) = (v.as_object_mut(), extra.as_object()) {
             a.extend(b.clone());

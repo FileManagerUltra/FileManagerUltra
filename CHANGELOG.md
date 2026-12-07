@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The Switcher (Ctrl+Shift+Tab): press a letter to open a new pane of that type beside the one you are in (T for a terminal, G for Git, F for files…), even when one is already open, so a second terminal is two keystrokes away. Its right column lists your workspaces: press a number to switch to one, or W to add one. The arrow keys, Enter and the mouse work too.
 - Panes → New Pane opens a pane of a chosen type beside the focused one.
+- Git pane: switch branches. Click the branch name to search your recent, local and remote branches and switch to one; type a new name to create a branch. Uncommitted changes that fit the other branch come along. If they would be overwritten, the pane names the files and offers to stash them, switch, and put them back; nothing is ever discarded. Files that conflict when your changes come back are listed under a new Conflicts group (and your changes are kept in the stash too) until you resolve and stage them.
 - Git pane: while a commit or push runs, you see what is running, for how long, and the latest line git or a hook (tests, linters, signing) printed; everything it prints appears live in the Console. A Cancel button stops it, including anything the hooks started.
 - Diff: pictures (PNG, JPEG, WebP, GIF, SVG and more) are compared visually: side by side, with a swipe divider, or as a map of changed pixels. SVGs can switch to the text diff of their source.
 - Diff: picture comparison can show a transparency checkerboard behind the pictures, toggled from the mode bar; side by side now draws both pictures at the same zoom.
@@ -20,7 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Ctrl+Shift+Tab now opens the Switcher instead of going to the previous workspace tab. While you hold Ctrl after Ctrl+Tab, Shift+Tab still steps back; with the left-to-right tab order, Workspace → Previous goes left.
 - Diff: photos up to 64 megapixels (and files up to 64 MiB) can be compared; the pixel difference is only worked out when you open the Difference mode, so side by side opens fast.
-- In the Git pane a long branch name is shortened instead of pushing the buttons out of view; hover it to see the full name, click it (or right-click → Copy branch name) to copy it; a short "Copied" balloon confirms.
+- In the Git pane a long branch name is shortened instead of pushing the buttons out of view; hover it to see the full name, right-click → Copy branch name to copy it.
 - Clicking the folder you are already in, in the tree, now puts the cursor on the folder itself, so the Preview shows the folder instead of a file that was selected in it.
 - The Git pane now lists every file inside unversioned folders instead of a single folder row, and each status scan of the tree is logged in the Console's technical details.
 

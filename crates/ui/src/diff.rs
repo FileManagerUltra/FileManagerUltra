@@ -632,9 +632,9 @@ fn patch_bar(ui: &mut Ui, s: &mut Session, pane: PaneId, diff: &fm_engine::diff_
     }
 }
 
-/// Branch and tag picker under the revision button: a search box, then Recent, Local, Remote and
-/// Tags, with `feature/x` style names nested into folders. Enter applies the typed text as a
-/// revision, so `HEAD~3` or a commit id works too.
+/// Branch and tag picker under the revision button (`ref_picker`): HEAD, Recent, Local,
+/// Remote and Tags. Enter applies the typed text as a revision, so `HEAD~3` or a commit id
+/// works too.
 fn picker(
     ui: &mut Ui,
     s: &mut Session,
@@ -643,202 +643,31 @@ fn picker(
     below: egui::Rect,
     tokens: &Tokens,
 ) {
-    let search_id = ui.make_persistent_id(egui::IdSalt::new(("diff-picker-q", pane)));
-    let mut query: String = ui.data(|d| d.get_temp(search_id)).unwrap_or_default();
-    let mut chosen: Option<String> = None;
-    let mut close = ui.input(|i| i.key_pressed(egui::Key::Escape));
-    let area = egui::Area::new(egui::Id::NULL.with(("diff-picker", pane)))
-        .order(egui::Order::Foreground)
-        .fixed_pos(below.left_bottom() + vec2(0.0, 2.0))
-        .show(ui.ctx(), |ui| {
-            egui::Frame::popup(ui.style()).show(ui, |ui| {
-                // Drag the bottom-right corner to resize; the size is remembered.
-                let screen = ui.ctx().content_rect();
-                let max = vec2(
-                    (screen.right() - below.left() - 8.0).max(320.0),
-                    (screen.bottom() - below.bottom() - 12.0).max(200.0),
-                );
-                egui::Resize::default()
-                    .id_salt(("diff-picker-size", pane))
-                    .default_size(vec2(520.0_f32.min(max.x), 460.0_f32.min(max.y)))
-                    .min_size(vec2(300.0, 180.0))
-                    .max_size(max)
-                    .with_stroke(false)
-                    .show(ui, |ui| {
-                        let search = ui.add(
-                            egui::TextEdit::singleline(&mut query)
-                                .hint_text("Search branches, tags or type a revision")
-                                .desired_width(f32::INFINITY),
-                        );
-                        if !search.has_focus()
-                            && !ui.data(|d| {
-                                d.get_temp::<bool>(search_id.with("seen")).unwrap_or(false)
-                            })
-                        {
-                            search.request_focus();
-                        }
-                        ui.data_mut(|d| d.insert_temp(search_id.with("seen"), true));
-                        if search.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                            let typed = query.trim();
-                            if !typed.is_empty() {
-                                chosen = Some(typed.to_string());
-                            }
-                        }
-                        ui.add_space(4.0);
-                        let q = query.trim().to_lowercase();
-                        match &diff.refs {
-                            None => {
-                                ui.label(
-                                    egui::RichText::new("Loading...").color(tokens.text_muted),
-                                );
-                            }
-                            Some(refs) => {
-                                ScrollArea::vertical()
-                                    .auto_shrink([false, false])
-                                    .show(ui, |ui| {
-                                        if (q.is_empty() || "head".contains(&q))
-                                            && ui
-                                                .selectable_label(
-                                                    diff.rev() == "HEAD",
-                                                    "HEAD (last commit)",
-                                                )
-                                                .on_hover_text("Compare with the last commit")
-                                                .clicked()
-                                        {
-                                            chosen = Some("HEAD".to_string());
-                                        }
-                                        let sections: [(&str, &[String]); 4] = [
-                                            ("Recent", &refs.recent),
-                                            ("Local", &refs.local),
-                                            ("Remote", &refs.remote),
-                                            ("Tags", &refs.tags),
-                                        ];
-                                        for (title, names) in sections {
-                                            let shown: Vec<&str> = names
-                                                .iter()
-                                                .map(String::as_str)
-                                                .filter(|n| {
-                                                    q.is_empty() || n.to_lowercase().contains(&q)
-                                                })
-                                                .collect();
-                                            if shown.is_empty() {
-                                                continue;
-                                            }
-                                            let open = (!q.is_empty() || title == "Recent")
-                                                .then_some(true);
-                                            egui::CollapsingHeader::new(
-                                                egui::RichText::new(title).strong(),
-                                            )
-                                            .id_salt(("diff-picker-sec", pane, title))
-                                            .default_open(title == "Recent" || title == "Local")
-                                            .open(open)
-                                            .show(
-                                                ui,
-                                                |ui| {
-                                                    names_tree(
-                                                        ui,
-                                                        pane,
-                                                        title,
-                                                        &shown,
-                                                        refs.current.as_deref(),
-                                                        diff.rev(),
-                                                        tokens,
-                                                        &mut chosen,
-                                                    );
-                                                },
-                                            );
-                                        }
-                                        if refs.truncated {
-                                            ui.label(
-                                                egui::RichText::new(
-                                                    "List truncated; type a name and press Enter.",
-                                                )
-                                                .color(tokens.text_muted),
-                                            );
-                                        }
-                                    });
-                            }
-                        }
-                    });
-            });
-        });
-    ui.data_mut(|d| d.insert_temp(search_id, query));
-    let outside = ui.input(|i| i.pointer.any_pressed())
-        && ui
-            .input(|i| i.pointer.interact_pos())
-            .is_some_and(|p| !area.response.rect.contains(p) && !below.contains(p));
-    close |= outside;
-    if let Some(rev) = chosen {
-        s.dispatch_or_notice("preview.diff.rev", &json!({"pane": pane, "rev": rev}));
-        close = true;
+    let shown = crate::ref_picker::Picker {
+        salt: egui::Id::NULL.with(("diff-picker", pane)),
+        below,
+        hint: "Search branches, tags or type a revision",
+        refs: diff.refs.as_deref(),
+        error: None,
+        selected: diff.rev(),
+        head: true,
+        tags: true,
+        new_branch: false,
+        row_tip: "Compare with this revision",
+        from: None,
     }
-    if close {
-        ui.data_mut(|d| {
-            d.remove::<bool>(search_id.with("seen"));
-            d.remove::<String>(search_id);
-        });
-        if s.pane_diff(pane).is_some_and(|d| d.picker) {
-            s.dispatch_or_notice("preview.diff.picker", &json!({"pane": pane, "open": false}));
-        }
-    }
-}
-
-/// Names grouped by their first `/` segment into collapsible folders (one level, like branch
-/// prefixes `feature/` and `bugfix/`); the rest are leaves.
-#[allow(clippy::too_many_arguments)]
-fn names_tree(
-    ui: &mut Ui,
-    pane: PaneId,
-    section: &str,
-    names: &[&str],
-    current: Option<&str>,
-    selected: &str,
-    tokens: &Tokens,
-    chosen: &mut Option<String>,
-) {
-    let mut folders: std::collections::BTreeMap<&str, Vec<&str>> =
-        std::collections::BTreeMap::new();
-    let mut leaves: Vec<&str> = Vec::new();
-    for name in names {
-        match name.split_once('/') {
-            Some((head, _)) if section != "Remote" || name.matches('/').count() > 1 => {
-                folders.entry(head).or_default().push(name);
-            }
-            _ => leaves.push(name),
-        }
-    }
-    let leaf = |ui: &mut Ui, name: &str, chosen: &mut Option<String>| {
-        let star = current == Some(name);
-        let text = if star {
-            format!("* {name}")
-        } else {
-            name.to_string()
-        };
-        let label = if star {
-            egui::RichText::new(text).color(tokens.accent)
-        } else {
-            egui::RichText::new(text)
-        };
-        if ui
-            .selectable_label(selected == name, label)
-            .on_hover_text("Compare with this revision")
-            .clicked()
-        {
-            *chosen = Some(name.to_string());
-        }
+    .show(ui, tokens);
+    use crate::ref_picker::Picked;
+    let rev = match shown.picked {
+        Some(Picked::Head) => Some("HEAD".to_string()),
+        Some(Picked::Name(n) | Picked::Typed(n) | Picked::NewBranch(n)) => Some(n),
+        None => None,
     };
-    for name in &leaves {
-        leaf(ui, name, chosen);
+    if let Some(rev) = rev {
+        s.dispatch_or_notice("preview.diff.rev", &json!({"pane": pane, "rev": rev}));
     }
-    for (folder, members) in folders {
-        egui::CollapsingHeader::new(folder)
-            .id_salt(("diff-picker-folder", pane, section, folder))
-            .default_open(false)
-            .show(ui, |ui| {
-                for name in members {
-                    leaf(ui, name, chosen);
-                }
-            });
+    if shown.close && s.pane_diff(pane).is_some_and(|d| d.picker) {
+        s.dispatch_or_notice("preview.diff.picker", &json!({"pane": pane, "open": false}));
     }
 }
 

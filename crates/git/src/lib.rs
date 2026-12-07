@@ -6,6 +6,7 @@
 //! Everything is bounded (entry count, blob size, output size, runtime) because
 //! repositories are untrusted input.
 
+pub mod branch;
 pub mod diff;
 pub mod exec;
 pub mod patch;

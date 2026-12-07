@@ -14,9 +14,9 @@ use crate::git_panel::Group;
 use crate::registry::{CommandSpec, Params};
 use crate::session::Session;
 
-type Obj = serde_json::Map<String, serde_json::Value>;
+pub(crate) type Obj = serde_json::Map<String, serde_json::Value>;
 
-fn bad(message: &str) -> FmError {
+pub(crate) fn bad(message: &str) -> FmError {
     FmError::InvalidParams(message.to_string())
 }
 
@@ -24,7 +24,7 @@ fn field<'a>(map: Option<&'a Obj>, name: &str) -> Option<&'a Params> {
     map.and_then(|m| m.get(name)).filter(|v| !v.is_null())
 }
 
-fn flag(map: Option<&Obj>, name: &str) -> Result<Option<bool>, FmError> {
+pub(crate) fn flag(map: Option<&Obj>, name: &str) -> Result<Option<bool>, FmError> {
     match field(map, name) {
         None => Ok(None),
         Some(v) => v
@@ -34,7 +34,7 @@ fn flag(map: Option<&Obj>, name: &str) -> Result<Option<bool>, FmError> {
     }
 }
 
-fn text<'a>(map: Option<&'a Obj>, name: &str) -> Result<Option<&'a str>, FmError> {
+pub(crate) fn text<'a>(map: Option<&'a Obj>, name: &str) -> Result<Option<&'a str>, FmError> {
     match field(map, name) {
         None => Ok(None),
         Some(v) => v
@@ -66,12 +66,12 @@ fn paths(map: Option<&Obj>) -> Result<Option<Vec<String>>, FmError> {
 
 fn group(map: Option<&Obj>) -> Result<Group, FmError> {
     let name = text(map, "group")?.ok_or_else(|| bad("group is required"))?;
-    Group::parse(name).ok_or_else(|| bad("group must be staged, changes or unversioned"))
+    Group::parse(name).ok_or_else(|| bad("group must be conflicts, staged, changes or unversioned"))
 }
 
 /// The repository to act on: the `repo` parameter (a repository already open) or the one
 /// the Git pane shows.
-fn repo(s: &mut Session, map: Option<&Obj>) -> Result<PathBuf, FmError> {
+pub(crate) fn repo(s: &mut Session, map: Option<&Obj>) -> Result<PathBuf, FmError> {
     match text(map, "repo")? {
         Some(path) => s.git_known_repo(path),
         None => s
@@ -80,7 +80,7 @@ fn repo(s: &mut Session, map: Option<&Obj>) -> Result<PathBuf, FmError> {
     }
 }
 
-fn git_on(s: &Session) -> bool {
+pub(crate) fn git_on(s: &Session) -> bool {
     s.prefs.git_enabled
 }
 
