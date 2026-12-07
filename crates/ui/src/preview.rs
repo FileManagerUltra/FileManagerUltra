@@ -19,6 +19,8 @@ use crate::theme::Tokens;
 
 #[path = "preview_find.rs"]
 mod find;
+#[path = "preview_keep.rs"]
+mod keep;
 #[path = "preview_markdown.rs"]
 mod markdown;
 #[path = "preview_mermaid.rs"]
@@ -1352,8 +1354,9 @@ fn text_view(ui: &mut Ui, pane: PaneId, tokens: &Tokens, d: &TextDoc, wrap: bool
             tight_rows(ui);
             select_edge_scroll(ui, egui::Vec2b::TRUE);
             let range_end = range.end;
-            for i in range {
-                let Some(line) = d.lines.get(i) else { continue };
+            let stride = row_h + ui.spacing().item_spacing.y;
+            keep::rows(ui, range, d.lines.len(), stride, |ui, i| {
+                let Some(line) = d.lines.get(i) else { return };
                 find::set_segment(ui, i);
                 ui.horizontal(|ui| {
                     ui.add(
@@ -1372,7 +1375,7 @@ fn text_view(ui: &mut Ui, pane: PaneId, tokens: &Tokens, d: &TextDoc, wrap: bool
                         false,
                     );
                 });
-            }
+            });
             // The floating horizontal bar must not cover the last line.
             if range_end >= d.lines.len() {
                 ui.add_space(crate::theme::SCROLL_BAR_WIDE + 4.0);
@@ -3241,16 +3244,17 @@ fn log_body(ui: &mut Ui, pane: PaneId, tokens: &Tokens, v: &LogView, actions: &m
 
     let area = ScrollArea::both().auto_shrink(false).stick_to_bottom(true);
     let out = paged_scroll(ui, area, ("pv-log", pane)).show_rows(ui, row_h, count, |ui, range| {
-        for i in range {
+        let stride = row_h + ui.spacing().item_spacing.y;
+        keep::rows(ui, range, count, stride, |ui, i| {
             if i >= body_rows {
                 marker_row(ui, tokens, &doc, doc.marks.len(), row_h);
-                continue;
+                return;
             }
             let (r, line) = match &rows {
                 Some(rows) => {
                     let index = rows.partition_point(|(_, end)| *end <= i);
                     let Some((r, _)) = rows.get(index) else {
-                        continue;
+                        return;
                     };
                     let start = index
                         .checked_sub(1)
@@ -3260,11 +3264,11 @@ fn log_body(ui: &mut Ui, pane: PaneId, tokens: &Tokens, v: &LogView, actions: &m
                 }
                 None => match record_at(i) {
                     Some(r) => (r, 0),
-                    None => continue,
+                    None => return,
                 },
             };
             let Some(rec) = doc.records.get(r) else {
-                continue;
+                return;
             };
             if line == 0
                 && let Some(n) = doc.marks.iter().position(|m| *m == doc.base + r as i64)
@@ -3285,7 +3289,7 @@ fn log_body(ui: &mut Ui, pane: PaneId, tokens: &Tokens, v: &LogView, actions: &m
                 row_h,
                 actions,
             );
-        }
+        });
     });
     remember_scroll(ui, &out);
     if v.follow
@@ -3407,7 +3411,8 @@ fn log_row(
                 );
             }
         } else {
-            ui.add(
+            keep::label(
+                ui,
                 egui::Label::new(
                     RichText::new(text)
                         .font(font.clone())

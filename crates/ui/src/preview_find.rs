@@ -316,7 +316,7 @@ pub(super) fn label_with_galley(
     };
     let galley = ui.fonts_mut(|f| f.layout_job(job));
     let label = egui::Label::new(galley.clone());
-    let response = ui.add(if wrap { label.wrap() } else { label.extend() });
+    let response = super::keep::label(ui, if wrap { label.wrap() } else { label.extend() });
     reveal(ui, response.rect, &galley, active);
     (response, galley)
 }

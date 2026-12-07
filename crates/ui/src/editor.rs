@@ -1317,6 +1317,10 @@ fn text_area(
     }
     // Pointer: place the caret, drag to select, double-click selects a word.
     let mut pointer_action: Option<Value> = None;
+    // Set when a drag starts: the anchor goes where the button went down, not
+    // where the pointer is once egui's drag threshold is crossed.
+    let mut drag_anchor: Option<Value> = None;
+    let mut edge_scroll = 0.0f32;
     if response.hovered() {
         ui.ctx().set_cursor_icon(CursorIcon::Text);
     }
@@ -1333,7 +1337,18 @@ fn text_area(
             if response.double_clicked() {
                 pointer_action =
                     Some(json!({"op": "select_word", "line": line, "col": col, "pane": pane}));
-            } else if response.drag_started() || response.clicked() {
+            } else if response.drag_started() {
+                let origin = ui
+                    .input(|i| i.pointer.press_origin())
+                    .and_then(|o| hit(&laid, o, row_h))
+                    .unwrap_or((line, col));
+                drag_anchor = Some(json!({
+                    "op": "click", "line": origin.0, "col": origin.1, "extend": shift, "pane": pane
+                }));
+                pointer_action = Some(
+                    json!({"op": "click", "line": line, "col": col, "extend": true, "pane": pane}),
+                );
+            } else if response.clicked() {
                 pointer_action = Some(
                     json!({"op": "click", "line": line, "col": col, "extend": shift, "pane": pane}),
                 );
@@ -1344,15 +1359,18 @@ fn text_area(
             }
         }
         if response.dragged() {
-            // Past the edges: keep scrolling while selecting.
-            if p.y < rect.top() {
-                scroll_by(s, pane, view, -row_h, row_h, total);
-            } else if p.y > rect.bottom() - SCROLLBAR {
-                scroll_by(s, pane, view, row_h, row_h, total);
-            }
+            // The horizontal scroll bar is not text: the bottom edge sits above it.
+            let text = Rect::from_min_max(
+                text_hit.min,
+                pos2(text_hit.right(), rect.bottom() - SCROLLBAR),
+            );
+            edge_scroll = edge_scroll_px(ui, p, text);
         }
     }
     response.context_menu(|ui| context_menu(ui, s, pane));
+    if let Some(params) = drag_anchor {
+        s.dispatch_or_notice("editor.input", &params);
+    }
     if let Some(params) = pointer_action {
         s.dispatch_or_notice("editor.input", &params);
     }
@@ -1370,6 +1388,31 @@ fn text_area(
             doc.scroll_line = top;
         }
         doc.reveal = false;
+    }
+    // After the scroll position is stored, or it would overwrite this.
+    if edge_scroll != 0.0 {
+        scroll_by(s, pane, view, edge_scroll, row_h, total);
+        ui.ctx().request_repaint();
+    }
+}
+
+/// Distance from the text area's top or bottom (points) where dragging a selection scrolls.
+const EDGE_ZONE: f32 = 24.0;
+
+/// How far (points, this frame) to scroll while a selection is dragged near or past the top
+/// or bottom of the text: faster the further out, like the rendered preview. egui sends no
+/// events while the pointer is held still, so the caller requests a repaint to keep going.
+fn edge_scroll_px(ui: &Ui, p: Pos2, text: Rect) -> f32 {
+    let dt = ui.input(|i| i.stable_dt.clamp(0.0, 0.1));
+    let past = |d: f32| ((d + EDGE_ZONE) / EDGE_ZONE).clamp(0.0, 10.0);
+    let below = p.y - text.bottom();
+    let above = text.top() - p.y;
+    if below > -EDGE_ZONE {
+        past(below) * 240.0 * dt
+    } else if above > -EDGE_ZONE {
+        -past(above) * 240.0 * dt
+    } else {
+        0.0
     }
 }
 
@@ -1963,6 +2006,22 @@ fn status_line(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn selection_drag_scrolls_near_and_past_the_edges_only() {
+        let ctx = egui::Context::default();
+        let text = Rect::from_min_max(pos2(0.0, 100.0), pos2(400.0, 500.0));
+        let mut output = ctx.run_ui(Default::default(), |ui| {
+            assert_eq!(edge_scroll_px(ui, pos2(10.0, 300.0), text), 0.0);
+            let down_near = edge_scroll_px(ui, pos2(10.0, 490.0), text);
+            let down_far = edge_scroll_px(ui, pos2(10.0, 600.0), text);
+            assert!(down_near > 0.0 && down_far > down_near);
+            let up_near = edge_scroll_px(ui, pos2(10.0, 110.0), text);
+            let up_far = edge_scroll_px(ui, pos2(10.0, 0.0), text);
+            assert!(up_near < 0.0 && up_far < up_near);
+        });
+        output.textures_delta.clear();
+    }
 
     #[test]
     fn keys_map_to_editor_commands() {
