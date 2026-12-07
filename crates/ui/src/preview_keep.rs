@@ -28,7 +28,8 @@ fn selecting(ui: &Ui) -> bool {
 /// Adds a selectable, non-interactive label; while a selection exists it also takes part
 /// in it when scrolled out of view, so the selection is not dropped.
 pub(super) fn label(ui: &mut Ui, label: egui::Label) -> Response {
-    if !selecting(ui) {
+    // Outside the area the selection started in (see `select_scope`) it takes no labels.
+    if !selecting(ui) || !crate::select_scope::selectable(ui) {
         return ui.add(label);
     }
     let (pos, galley, response) = label.layout_in_ui(ui);

@@ -469,11 +469,7 @@ fn record_panel(ui: &mut Ui, tokens: &Tokens, v: &TableView) {
                 if value.is_empty() {
                     ui.label(tokens.muted("(empty)"));
                 } else {
-                    ui.add(
-                        egui::Label::new(RichText::new(value).color(tokens.text))
-                            .wrap()
-                            .selectable(true),
-                    );
+                    ui.add(egui::Label::new(RichText::new(value).color(tokens.text)).wrap());
                 }
                 if data.cut.contains(&c) {
                     ui.label(tokens.muted(format!(

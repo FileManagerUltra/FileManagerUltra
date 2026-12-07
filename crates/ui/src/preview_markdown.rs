@@ -786,10 +786,8 @@ fn table(ui: &mut Ui, tokens: &Tokens, table: &Table, path: Id, actions: &mut Co
                         Some(row) => table.rows.get(row).unwrap_or(&table.header),
                     };
                     if pics.is_empty() || has_glyphs(&galley) {
-                        let response = super::keep::label(
-                            &mut child,
-                            egui::Label::new(galley.clone()).selectable(true),
-                        );
+                        let response =
+                            super::keep::label(&mut child, egui::Label::new(galley.clone()));
                         find::reveal(&child, response.rect, &galley, active);
                         follow_link(
                             &response,

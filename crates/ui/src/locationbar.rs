@@ -72,14 +72,19 @@ pub fn show_label(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens, f
     ));
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &path));
     if ui.is_rect_visible(rect) {
-        egui::text_selection::LabelSelectionState::label_text_selection(
-            ui,
-            &response,
-            galley_pos,
-            galley,
-            base_color,
-            egui::Stroke::NONE,
-        );
+        if crate::select_scope::selectable(ui) {
+            egui::text_selection::LabelSelectionState::label_text_selection(
+                ui,
+                &response,
+                galley_pos,
+                galley,
+                base_color,
+                egui::Stroke::NONE,
+            );
+        } else {
+            ui.painter()
+                .add(egui::epaint::TextShape::new(galley_pos, galley, base_color));
+        }
     }
     if response.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::Text);

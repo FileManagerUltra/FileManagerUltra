@@ -55,6 +55,7 @@ pub mod ref_picker;
 pub mod remote;
 pub mod search;
 pub mod segmented;
+pub mod select_scope;
 pub mod sftp_popup;
 pub mod spinner;
 pub mod subtitles;

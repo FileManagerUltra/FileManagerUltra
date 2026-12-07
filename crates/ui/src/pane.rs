@@ -68,6 +68,11 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
                             ui.available_width(),
                             ui.spacing().interact_size.y.max(crate::theme::MIN_TARGET),
                         );
+                        // A selection started in the body stays out of the header, and back.
+                        crate::select_scope::limit(
+                            ui,
+                            egui::Rect::from_min_size(ui.cursor().min, row),
+                        );
                         ui.allocate_ui_with_layout(
                             row,
                             Layout::right_to_left(Align::Center),
@@ -134,6 +139,8 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
                 return;
             }
             ui.separator();
+            let body = ui.available_rect_before_wrap();
+            crate::select_scope::limit(ui, body);
 
             // Terminal and Preview panes scale their own content; the rest are drawn with
             // text, rows and spacing scaled by the pane's zoom.

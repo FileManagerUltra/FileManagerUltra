@@ -1651,7 +1651,7 @@ fn card_rows(ui: &mut Ui, tokens: &Tokens, id: &str, rows: &[(String, String)]) 
                     vec2(value_width, row_height),
                     egui::Layout::top_down(egui::Align::Min),
                     |ui| {
-                        ui.add(egui::Label::new(v).wrap().selectable(true));
+                        ui.add(egui::Label::new(v).wrap());
                     },
                 );
                 ui.end_row();
@@ -3406,8 +3406,7 @@ fn log_row(
                             .color(color)
                             .line_height(Some(row_h)),
                     )
-                    .truncate()
-                    .selectable(true),
+                    .truncate(),
                 );
             }
         } else {
@@ -3419,8 +3418,7 @@ fn log_row(
                         .line_height(Some(row_h))
                         .color(if line > 0 { tokens.text_muted } else { color }),
                 )
-                .extend()
-                .selectable(true),
+                .extend(),
             );
         }
         if line == 0 && folded && extra > 0 {
