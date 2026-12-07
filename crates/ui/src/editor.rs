@@ -1328,9 +1328,8 @@ fn text_area(
         pos2(rect.left(), rect.top()),
         pos2(rect.right() - SCROLLBAR, rect.bottom()),
     );
-    if let Some(p) = response
-        .interact_pointer_pos()
-        .filter(|p| text_hit.contains(*p) || response.dragged())
+    if let Some(p) =
+        drag_pointer(ui, &response, id).filter(|p| text_hit.contains(*p) || response.dragged())
     {
         if let Some((line, col)) = hit(&laid, p, row_h) {
             let shift = ui.input(|i| i.modifiers.shift);
@@ -1414,6 +1413,24 @@ fn edge_scroll_px(ui: &Ui, p: Pos2, text: Rect) -> f32 {
     } else {
         0.0
     }
+}
+
+/// Where the pointer acts on the text. Once it has left the window during a drag, egui keeps
+/// the drag but no longer reports an interaction position, not even after it comes back: so
+/// a drag falls back to the latest position, and while outside the window to the last one
+/// seen, which keeps the selection following and the edge scrolling going.
+fn drag_pointer(ui: &Ui, response: &egui::Response, id: Id) -> Option<Pos2> {
+    let key = id.with("drag-pointer");
+    if !response.dragged() {
+        ui.data_mut(|d| d.remove::<Pos2>(key));
+        return response.interact_pointer_pos();
+    }
+    let p = response
+        .interact_pointer_pos()
+        .or_else(|| ui.input(|i| i.pointer.latest_pos()))
+        .or_else(|| ui.data(|d| d.get_temp::<Pos2>(key)))?;
+    ui.data_mut(|d| d.insert_temp(key, p));
+    Some(p)
 }
 
 /// The line and column under `p`.
@@ -2006,6 +2023,46 @@ fn status_line(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_drag_follows_the_pointer_after_it_left_the_window_and_came_back() {
+        use egui::{Event, PointerButton, RawInput};
+        let ctx = egui::Context::default();
+        let screen = Rect::from_min_size(Pos2::ZERO, vec2(400.0, 300.0));
+        let seen = std::cell::RefCell::new(Vec::new());
+        let frame = |events: Vec<Event>| {
+            let input = RawInput {
+                screen_rect: Some(screen),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                let rect = Rect::from_min_max(pos2(0.0, 50.0), pos2(400.0, 300.0));
+                let id = Id::NULL.with("drag-test");
+                let response = ui.interact(rect, id, Sense::click_and_drag());
+                seen.borrow_mut().push(drag_pointer(ui, &response, id));
+            });
+            out.textures_delta.clear();
+        };
+        let button = |p: Pos2, pressed: bool| Event::PointerButton {
+            pos: p,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        frame(vec![Event::PointerMoved(pos2(100.0, 200.0))]);
+        frame(vec![button(pos2(100.0, 200.0), true)]);
+        frame(vec![Event::PointerMoved(pos2(100.0, 60.0))]);
+        frame(vec![Event::PointerGone]);
+        frame(vec![]);
+        frame(vec![Event::PointerMoved(pos2(120.0, 100.0))]);
+        let seen = seen.into_inner();
+        // Outside the window: the last position seen, so edge scrolling goes on.
+        assert_eq!(seen.get(3).copied().flatten(), Some(pos2(100.0, 60.0)));
+        assert_eq!(seen.get(4).copied().flatten(), Some(pos2(100.0, 60.0)));
+        // Back inside: the pointer again (egui alone reports nothing here).
+        assert_eq!(seen.get(5).copied().flatten(), Some(pos2(120.0, 100.0)));
+    }
 
     #[test]
     fn selection_drag_scrolls_near_and_past_the_edges_only() {

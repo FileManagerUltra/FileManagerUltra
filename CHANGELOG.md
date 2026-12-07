@@ -29,6 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Editor: a mouse selection now starts at the character where you pressed the button, so the first letter is no longer left out (for example at the start of a line).
 - Editor: dragging a selection to or past the top or bottom of the editor scrolls it, faster the further out you go, and keeps scrolling while you hold the mouse still.
+- Editor: a selection keeps following the mouse after you drag it outside the window and back in.
 - Preview: a selection no longer disappears when you drag it past the edge and the place where it started scrolls out of view (text, code, Markdown and log previews).
 - A text selection stays inside the area where you started it: dragging past the top of the preview no longer selects the location bars and pane headers.
 - A file open in the editor now reloads when the Git pane rolls it back (or a branch switch changes it), also when it sits in a folder no pane is showing.
