@@ -6436,6 +6436,11 @@ fn console_button_dark_light() {
 
 /// A repository with a staged edit, an edit not yet staged, and new files in two folders.
 fn git_fixture() -> (tempfile::TempDir, Session, u64) {
+    git_fixture_with(|_| {})
+}
+
+/// [`git_fixture`], with `branches` run (as git argument lists) right after the first commit.
+fn git_fixture_with(branches: impl FnOnce(&dyn Fn(&[&str]))) -> (tempfile::TempDir, Session, u64) {
     let dir = tempfile::tempdir().expect("tmp");
     let root = dir.path();
     let git = |args: &[&str]| {
@@ -6453,6 +6458,7 @@ fn git_fixture() -> (tempfile::TempDir, Session, u64) {
     std::fs::write(root.join("src/main.rs"), "fn main() {}\n").expect("write");
     git(&["add", "."]);
     git(&["commit", "-q", "-m", "init"]);
+    branches(&git);
     std::fs::write(root.join("README.md"), "two\n").expect("write");
     git(&["add", "README.md"]);
     std::fs::write(root.join("src/main.rs"), "fn main() { run(); }\n").expect("write");
@@ -6623,6 +6629,261 @@ fn git_pane_result_bar_dark_light() {
         results.extend_harness(&mut harness);
         drop(dir);
     }
+}
+
+/// Branches for the switch tests: `feature/login` changes src/main.rs (so the unstaged edit
+/// collides), `fix` and `release/1.0` are plain copies of main.
+fn switch_fixture() -> (tempfile::TempDir, Session, u64, std::path::PathBuf) {
+    let (dir, session, pane) = git_fixture_with(|git| {
+        git(&["branch", "fix"]);
+        git(&["branch", "release/1.0"]);
+    });
+    let repo = std::fs::canonicalize(dir.path()).expect("canonical");
+    // Give feature/login its own src/main.rs without touching the working tree.
+    let run = |args: &[&str], input: Option<&str>| -> String {
+        use std::io::Write;
+        let mut child = std::process::Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .args(args)
+            .current_dir(&repo)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .expect("git");
+        if let Some(text) = input {
+            child
+                .stdin
+                .take()
+                .expect("stdin")
+                .write_all(text.as_bytes())
+                .expect("write");
+        }
+        let out = child.wait_with_output().expect("git");
+        assert!(out.status.success(), "git {args:?}");
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+    let blob = run(
+        &["hash-object", "-w", "--stdin"],
+        Some("fn main() { login(); }\n"),
+    );
+    let readme = run(&["rev-parse", "HEAD:README.md"], None);
+    let tree = run(
+        &["mktree"],
+        Some(&format!(
+            "100644 blob {readme}\tREADME.md\n040000 tree {}\tsrc\n",
+            run(&["mktree"], Some(&format!("100644 blob {blob}\tmain.rs\n")))
+        )),
+    );
+    let commit = run(&["commit-tree", &tree, "-p", "HEAD", "-m", "login"], None);
+    run(&["update-ref", "refs/heads/feature/login", &commit], None);
+    (dir, session, pane, repo)
+}
+
+fn wait_idle(session: &mut Session, repo: &std::path::Path) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while session.git_panel.get(repo).is_none_or(|p| p.busy.is_some()) {
+        session.poll();
+        assert!(Instant::now() < deadline, "git never finished");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    session.poll();
+}
+
+fn git_pane_snapshot(
+    session: Session,
+    pane: u64,
+    tokens: Tokens,
+    renderer: WgpuTestRenderer,
+    name: String,
+    results: &mut SnapshotResults,
+) {
+    let mut harness = Harness::builder()
+        .renderer(renderer)
+        .with_accessibility_check(false)
+        .build_ui_state(
+            move |ui, session: &mut Session| {
+                theme::apply_to(ui.ctx(), &tokens);
+                ui.ctx().set_theme(if tokens.dark {
+                    egui::Theme::Dark
+                } else {
+                    egui::Theme::Light
+                });
+                session.poll();
+                fm_ui::git_panel::show(ui, session, pane, &tokens);
+            },
+            session,
+        );
+    harness.set_size(egui::vec2(460.0, 520.0));
+    harness.run();
+    harness.snapshot(name);
+    results.extend_harness(&mut harness);
+}
+
+/// The branch picker of the Git pane, the question when local changes are in the way, and
+/// the Conflicts group after a stash that did not go back cleanly.
+#[test]
+fn git_pane_branch_switch_dark_light() {
+    let _gpu = lock_gpu();
+    let mut results = SnapshotResults::new();
+    for (tokens, theme) in [(Tokens::dark(), "dark"), (Tokens::light(), "light")] {
+        // The picker, open, with the typed text offering a new branch.
+        let Some(renderer) = renderer_or_skip() else {
+            return;
+        };
+        let (dir, mut session, pane, repo) = switch_fixture();
+        let r = repo.to_string_lossy().to_string();
+        session
+            .dispatch(
+                "git.branches",
+                &serde_json::json!({"repo": r, "open": true}),
+            )
+            .expect("open");
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while session
+            .git_panel
+            .get(&repo)
+            .is_none_or(|p| p.refs.is_none())
+        {
+            session.poll();
+            assert!(Instant::now() < deadline, "branches never listed");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        git_pane_snapshot(
+            session,
+            pane,
+            tokens,
+            renderer,
+            format!("pane_git_branches_{theme}"),
+            &mut results,
+        );
+        drop(dir);
+
+        // The question, then the conflicts.
+        let Some(renderer) = renderer_or_skip() else {
+            return;
+        };
+        let (dir, mut session, pane, repo) = switch_fixture();
+        let r = repo.to_string_lossy().to_string();
+        session
+            .dispatch(
+                "git.switch",
+                &serde_json::json!({"repo": r, "branch": "feature/login"}),
+            )
+            .expect("switch");
+        wait_idle(&mut session, &repo);
+        assert!(matches!(
+            session.git_panel.get(&repo).and_then(|p| p.confirm.clone()),
+            Some(fm_engine::git_panel::Confirm::SwitchStash { .. })
+        ));
+        git_pane_snapshot(
+            session,
+            pane,
+            tokens,
+            renderer,
+            format!("pane_git_switch_stash_{theme}"),
+            &mut results,
+        );
+        drop(dir);
+
+        let Some(renderer) = renderer_or_skip() else {
+            return;
+        };
+        let (dir, mut session, pane, repo) = switch_fixture();
+        let r = repo.to_string_lossy().to_string();
+        session
+            .dispatch(
+                "git.switch",
+                &serde_json::json!({"repo": r, "branch": "feature/login", "stash": true}),
+            )
+            .expect("switch");
+        wait_idle(&mut session, &repo);
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while session
+            .git_panel
+            .get(&repo)
+            .is_none_or(|p| p.group(fm_engine::git_panel::Group::Conflicts).is_empty())
+        {
+            session.poll();
+            let _ = session.git_panel_status(&repo);
+            assert!(Instant::now() < deadline, "conflicts never showed");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        // The result text fades after a few seconds; keep it for the picture.
+        if let Some(p) = session.git_panel.get(&repo)
+            && let Some(o) = &p.outcome
+        {
+            assert!(o.text.contains("Conflicts"), "{}", o.text);
+        }
+        git_pane_snapshot(
+            session,
+            pane,
+            tokens,
+            renderer,
+            format!("pane_git_conflicts_{theme}"),
+            &mut results,
+        );
+        drop(dir);
+    }
+}
+
+/// Clicking the branch name opens the picker; clicking a branch switches to it.
+#[test]
+fn git_pane_branch_button_switches_through_the_picker() {
+    use egui_kittest::kittest::Queryable;
+    let (dir, session, pane, repo) = switch_fixture();
+    let tokens = Tokens::dark();
+    let mut harness = Harness::builder().build_ui_state(
+        move |ui, session: &mut Session| {
+            theme::apply_to(ui.ctx(), &tokens);
+            session.poll();
+            fm_ui::git_panel::show(ui, session, pane, &tokens);
+        },
+        session,
+    );
+    harness.set_size(egui::vec2(460.0, 520.0));
+    harness.run();
+    harness
+        .get_by_role_and_label(egui::accesskit::Role::Button, "Branch main")
+        .click();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        harness.run();
+        if harness
+            .state()
+            .git_panel
+            .get(&repo)
+            .is_some_and(|p| p.picker && p.refs.is_some())
+        {
+            break;
+        }
+        assert!(Instant::now() < deadline, "picker never filled");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    harness.run();
+    harness.get_by_label("fix").click();
+    harness.run();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        harness.run();
+        let head = std::process::Command::new("git")
+            .args(["rev-parse", "--abbrev-ref", "HEAD"])
+            .current_dir(&repo)
+            .output()
+            .expect("git");
+        if String::from_utf8_lossy(&head.stdout).trim() == "fix" {
+            break;
+        }
+        assert!(Instant::now() < deadline, "never switched");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(
+        harness
+            .state()
+            .git_panel
+            .get(&repo)
+            .is_some_and(|p| !p.picker)
+    );
+    drop(dir);
 }
 
 /// The Pane Switcher (Ctrl+Shift+Tab): pane kinds with letters on the left, open

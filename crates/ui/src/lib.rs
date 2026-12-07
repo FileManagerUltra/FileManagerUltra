@@ -51,6 +51,7 @@ pub mod preview;
 mod preview_filters;
 pub mod progress_meter;
 pub mod properties;
+pub mod ref_picker;
 pub mod remote;
 pub mod search;
 pub mod segmented;

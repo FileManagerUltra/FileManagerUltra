@@ -16,7 +16,6 @@ use fm_engine::git_panel::{Confirm, Group, Outcome, RepoPanel, Target};
 use fm_layout::PaneId;
 use serde_json::{Value, json};
 
-use crate::copy_label::CopyLabel;
 use crate::kit::{self, Glyph};
 use crate::notice_banner::NoticeBanner;
 use crate::theme::Tokens;
@@ -195,7 +194,7 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) {
     let staged_checked = panel.map_or(0, |p| p.checked_paths(true).len());
     let loose_checked = panel.map_or(0, |p| p.checked_paths(false).len());
 
-    toolbar(
+    let branch_rect = toolbar(
         ui,
         tokens,
         &mut cmds,
@@ -206,6 +205,17 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) {
         write_block.as_deref(),
         &repo,
     );
+    if let (Some(below), Some(p)) = (branch_rect, panel.filter(|p| p.picker)) {
+        branch_picker(
+            ui,
+            tokens,
+            p,
+            status.branch.as_deref(),
+            below,
+            &repo,
+            &mut cmds,
+        );
+    }
     if git_missing {
         ui.label(
             RichText::new(
@@ -215,7 +225,19 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) {
             .font(tokens.font()),
         );
     }
+    switch_question(ui, tokens, panel, &repo, &mut cmds);
     ui.separator();
+    let conflicts = panel.map_or(0, |p| p.group(Group::Conflicts).len());
+    if conflicts > 0 {
+        let text = if conflicts == 1 {
+            "1 file has conflicts. Edit it, then stage it to mark it resolved.".to_string()
+        } else {
+            format!(
+                "{conflicts} files have conflicts. Edit them, then stage them to mark them resolved."
+            )
+        };
+        NoticeBanner::new(tokens, tokens.warning, &text).show(ui, |_| {});
+    }
 
     ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
         commit_box(
@@ -272,6 +294,100 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) {
     }
 }
 
+/// The question when local changes are in the way of a switch, under the toolbar (a
+/// wrapping banner needs a top-down layout).
+fn switch_question(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    panel: Option<&RepoPanel>,
+    repo: &str,
+    cmds: &mut Cmds,
+) {
+    let Some(Confirm::SwitchStash {
+        branch,
+        create,
+        files,
+    }) = panel.and_then(|p| p.confirm.as_ref())
+    else {
+        return;
+    };
+    const SHOWN: usize = 5;
+    let mut list = files
+        .iter()
+        .take(SHOWN)
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .join(", ");
+    if files.len() > SHOWN {
+        list.push_str(&format!(" and {} more", files.len() - SHOWN));
+    }
+    let text = format!(
+        "Switching to {branch} would overwrite your changes to {list}. Stash them, switch, and put them back on {branch}?"
+    );
+    NoticeBanner::new(tokens, tokens.warning, &text).show(ui, |ui| {
+                if kit::primary(
+                    ui,
+                    true,
+                    Glyph::Swap,
+                    "Stash and switch",
+                    "Stash your changes (new files too), switch, then put them back. Nothing is discarded; if they conflict, they stay in the stash too.",
+                )
+                .clicked()
+                {
+                    cmds.push((
+                        "git.switch",
+                        json!({"repo": repo, "branch": branch, "create": create, "stash": true}),
+                    ));
+                }
+                if kit::cancel(ui, "Cancel", "Stay on this branch").clicked() {
+                    cmds.push(("git.dismiss", json!({"repo": repo})));
+                }
+            });
+}
+
+/// The branch picker under the branch button: picking a branch switches to it, the
+/// "New branch" row creates one at HEAD.
+fn branch_picker(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    panel: &RepoPanel,
+    current: Option<&str>,
+    below: Rect,
+    repo: &str,
+    cmds: &mut Cmds,
+) {
+    use crate::ref_picker::{Picked, Picker};
+    let shown = Picker {
+        salt: egui::Id::NULL.with(("git-branch-picker", repo)),
+        below,
+        hint: "Search branches or type a new branch name",
+        refs: panel.refs.as_deref(),
+        error: panel.refs_error.as_deref(),
+        selected: current.unwrap_or(""),
+        head: false,
+        tags: false,
+        new_branch: true,
+        row_tip: "Switch to this branch",
+        from: current,
+    }
+    .show(ui, tokens);
+    match shown.picked {
+        Some(Picked::Name(name) | Picked::Typed(name)) => {
+            cmds.push(("git.switch", json!({"repo": repo, "branch": name})));
+        }
+        Some(Picked::NewBranch(name)) => {
+            cmds.push((
+                "git.switch",
+                json!({"repo": repo, "branch": name, "create": true}),
+            ));
+        }
+        Some(Picked::Head) | None => {}
+    }
+    if shown.close {
+        cmds.push(("git.branches", json!({"repo": repo, "open": false})));
+    }
+}
+
 fn empty_state(ui: &mut Ui, tokens: &Tokens, target: &Target) {
     let text = match target {
         Target::Disabled => "Git is switched off in Preferences.",
@@ -285,6 +401,71 @@ fn empty_state(ui: &mut Ui, tokens: &Tokens, target: &Target) {
     ui.label(tokens.muted(text));
 }
 
+/// The branch name as a button that opens the branch picker (`git.branches`); disabled,
+/// with the reason, while switching cannot run. Right-click copies the name.
+fn branch_button(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    cmds: &mut Cmds,
+    status: &RepoStatus,
+    branch: &str,
+    write_block: Option<&str>,
+    repo: &str,
+) -> Rect {
+    let block = write_block.map(str::to_string).or_else(|| {
+        status
+            .state
+            .label()
+            .map(|l| format!("Cannot switch branch: {l}"))
+    });
+    let icon = ui.spacing().interact_size.y;
+    let room = (ui.available_width() - icon).max(24.0);
+    let text =
+        egui::WidgetText::from(RichText::new(format!("      {branch}   ")).font(tokens.font()))
+            .into_galley(
+                ui,
+                Some(egui::TextWrapMode::Extend),
+                f32::INFINITY,
+                egui::TextStyle::Button,
+            )
+            .size()
+            .x;
+    let width = (text + ui.spacing().button_padding.x * 2.0).min(room + icon);
+    let button = ui
+        .add_enabled(
+            block.is_none(),
+            egui::Button::new(
+                RichText::new(format!("      {branch}"))
+                    .color(tokens.accent_text)
+                    .font(tokens.font()),
+            )
+            .truncate()
+            .right_text("   ")
+            .min_size(vec2(width, 0.0)),
+        )
+        .on_hover_text(format!("{branch}\nSwitch to another branch or create one"))
+        .on_disabled_hover_text(format!("{branch}\n{}", block.as_deref().unwrap_or("")));
+    let enabled = block.is_none();
+    button.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, format!("Branch {branch}")));
+    let color = ui.style().interact(&button).fg_stroke.color;
+    let c = pos2(
+        button.rect.left() + ui.spacing().button_padding.x + icon * 0.35,
+        button.rect.center().y,
+    );
+    crate::pane_switcher::paint_kind(ui.painter(), fm_layout::PaneKind::Git, c, icon * 0.6, color);
+    crate::pane::paint_dropdown_triangle(ui, &button);
+    if button.clicked() {
+        cmds.push(("git.branches", json!({"repo": repo})));
+    }
+    button.context_menu(|ui| {
+        if ui.button("Copy branch name").clicked() {
+            ui.ctx().copy_text(branch.to_string());
+            ui.close();
+        }
+    });
+    button.rect
+}
+
 #[allow(clippy::too_many_arguments)]
 fn toolbar(
     ui: &mut Ui,
@@ -296,7 +477,8 @@ fn toolbar(
     (staged_checked, loose_checked): (usize, usize),
     write_block: Option<&str>,
     repo: &str,
-) {
+) -> Option<Rect> {
+    let mut branch_rect = None;
     ui.horizontal(|ui| {
         let branch = status.branch.as_deref().unwrap_or("(no branch)");
         let state = status.state.label();
@@ -310,7 +492,7 @@ fn toolbar(
         };
         let gap = ui.spacing().item_spacing.x;
         // Room the icons, the state and the count keep, so a long branch name shrinks instead.
-        let reserved = 2.0 * (ui.spacing().interact_size.y.max(24.0) + gap)
+        let reserved = 3.0 * (ui.spacing().interact_size.y.max(24.0) + gap)
             + text_w(&changed)
             + state.map_or(0.0, |t| text_w(t) + gap)
             + 2.0 * gap;
@@ -319,14 +501,15 @@ fn toolbar(
             vec2(room, ui.spacing().interact_size.y),
             Layout::left_to_right(Align::Center),
             |ui| {
-                CopyLabel::new(
-                    RichText::new(branch)
-                        .color(tokens.accent_text)
-                        .font(tokens.font()),
+                branch_rect = Some(branch_button(
+                    ui,
+                    tokens,
+                    cmds,
+                    status,
                     branch,
-                    "branch name",
-                )
-                .show(ui);
+                    write_block,
+                    repo,
+                ));
             },
         );
         if let Some(state) = state {
@@ -402,10 +585,9 @@ fn toolbar(
             cmds.push(("git.rollback", json!({"repo": repo})));
         }
     });
+    branch_rect
 }
 
-/// While an operation runs: what it is, how long it has taken, the last line git or a hook
-/// printed, a way to the full output (the Console) and Cancel. Laid out bottom-up.
 fn busy_strip(
     ui: &mut Ui,
     tokens: &Tokens,
@@ -596,6 +778,8 @@ fn notices(ui: &mut Ui, tokens: &Tokens, panel: Option<&RepoPanel>, repo: &str, 
                 }
             });
         }
+        // Shown under the branch button instead (`switch_question`).
+        Some(Confirm::SwitchStash { .. }) => return,
         None => {}
     }
     if let Some(outcome) = &panel.outcome {
@@ -801,7 +985,7 @@ fn paint_row(
                     "git.check",
                     json!({"repo": repo, "group": group.key(), "paths": paths, "on": state != Tri::All}),
                 ));
-            } else if resp.clicked() {
+            } else if resp.clicked() && group != Group::Conflicts {
                 cmds.push(("git.collapse", json!({"group": group.key(), "pane": pane})));
             }
         }
