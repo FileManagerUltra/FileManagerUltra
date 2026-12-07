@@ -478,10 +478,13 @@ mod tests {
             std::fs::remove_file(&hook).expect("unhook");
             assert!(!outcome.ok);
             assert_eq!(current(d), "main", "{}", outcome.text);
+            // git's own wording differs between versions ("ref updates aborted by hook",
+            // "in 'prepared' phase, update aborted by the reference-transaction hook").
+            let first = outcome.text.lines().next().unwrap_or_default();
             assert!(
-                outcome
-                    .text
-                    .starts_with("fatal: ref updates aborted by hook"),
+                first.starts_with("fatal: ")
+                    && first.contains("aborted by")
+                    && first.contains("hook"),
                 "{}",
                 outcome.text
             );
