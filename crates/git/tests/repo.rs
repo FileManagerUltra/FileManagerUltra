@@ -488,3 +488,32 @@ fn a_hook_failure_is_visible_and_makes_no_commit() {
         assert_eq!(fm_git::head_info(d).unwrap().unwrap().message, "init");
     }
 }
+
+#[test]
+fn ignored_entries_are_listed_with_the_rule_that_ignores_them() {
+    let t = fixture();
+    let d = t.path();
+    std::fs::write(d.join(".gitignore"), "# build output\n/target/\n*.log\n").unwrap();
+    std::fs::create_dir_all(d.join("target/debug")).unwrap();
+    for i in 0..50 {
+        std::fs::write(d.join(format!("target/debug/f{i}")), "x").unwrap();
+    }
+    std::fs::write(d.join("src/debug.log"), "l").unwrap();
+    let s = status_of(d);
+    // The ignored folder is one entry; the log file is listed itself.
+    let paths: Vec<&str> = s.ignored.iter().map(|c| &*c.path).collect();
+    assert_eq!(paths, ["src/debug.log", "target"]);
+    assert!(s.ignored.iter().any(|c| &*c.path == "target" && c.folder));
+    assert!(!s.ignored_truncated);
+    let log = s.ignore_rule("src/debug.log").expect("rule");
+    assert_eq!((log.pattern.as_str(), log.line), ("*.log", 3));
+    assert_eq!(log.source.as_deref(), Some(d.join(".gitignore").as_path()));
+    let target = s.ignore_rule("target").expect("rule");
+    assert_eq!((target.pattern.as_str(), target.line), ("/target/", 2));
+    // Inside an ignored folder, the folder's entry answers.
+    assert_eq!(
+        s.ignored_entry("target/debug/f1").map(|c| &*c.path),
+        Some("target")
+    );
+    assert!(s.ignored_entry("src/other.rs").is_none());
+}

@@ -707,6 +707,8 @@ pub struct GitPaneState {
     pub pinned: Option<VfsUri>,
     /// Folded groups: Staged, Changes, Unversioned Files.
     pub collapsed: [bool; 3],
+    /// The Ignored group is unfolded (it starts folded).
+    pub ignored_open: bool,
 }
 
 /// View state for a Media pane; queue contents are owned by the session, not the layout.

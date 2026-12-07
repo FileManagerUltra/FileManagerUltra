@@ -6535,6 +6535,74 @@ fn git_pane_dark_light() {
     }
 }
 
+/// The Ignored group unfolded, each row with the rule that ignores it, and the question
+/// when an ignored file is about to be staged.
+#[test]
+fn git_pane_ignored_files_dark_light() {
+    let _gpu = lock_gpu();
+    let mut results = SnapshotResults::new();
+    for (tokens, theme) in [(Tokens::dark(), "dark"), (Tokens::light(), "light")] {
+        let Some(renderer) = renderer_or_skip() else {
+            return;
+        };
+        let (dir, mut session, pane) = git_fixture();
+        let root = std::fs::canonicalize(dir.path()).expect("canonical");
+        std::fs::write(root.join(".gitignore"), "# build output\n/build/\n*.log\n").expect("w");
+        std::fs::create_dir_all(root.join("build")).expect("mkdir");
+        std::fs::write(root.join("build/app.bin"), "x").expect("w");
+        std::fs::write(root.join("src/debug.log"), "l").expect("w");
+        let repo = root.to_string_lossy().to_string();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while session
+            .git_panel_status(&root)
+            .is_none_or(|st| st.ignored.len() < 2)
+        {
+            let _ = session.dispatch("git.refresh", &serde_json::json!({"repo": repo}));
+            session.poll();
+            assert!(Instant::now() < deadline, "ignored files never listed");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        session.poll();
+        session
+            .dispatch(
+                "git.collapse",
+                &serde_json::json!({"group": "ignored", "on": false}),
+            )
+            .expect("unfold");
+        // The other groups folded, so the Ignored rows are in the picture.
+        for group in ["staged", "changes", "unversioned"] {
+            session
+                .dispatch(
+                    "git.collapse",
+                    &serde_json::json!({"group": group, "on": true}),
+                )
+                .expect("fold");
+        }
+        session
+            .dispatch(
+                "git.check",
+                &serde_json::json!({"repo": repo, "group": "ignored", "paths": ["src/debug.log"]}),
+            )
+            .expect("check");
+        session
+            .dispatch("git.stage", &serde_json::json!({"repo": repo}))
+            .expect("stage");
+        assert!(matches!(
+            session.git_panel.get(&root).and_then(|p| p.confirm.clone()),
+            Some(fm_engine::git_panel::Confirm::StageIgnored { .. })
+        ));
+        git_pane_snapshot(
+            session,
+            pane,
+            tokens,
+            renderer,
+            format!("pane_git_ignored_{theme}"),
+            &mut results,
+        );
+        drop(dir);
+    }
+}
+
 /// Ticking a row and pressing Stage goes through the commands and moves it to Staged.
 #[test]
 fn git_pane_ticks_and_stages_through_commands() {

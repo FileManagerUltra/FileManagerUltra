@@ -12,7 +12,9 @@ use egui::{
 };
 use fm_engine::Session;
 use fm_engine::git::{Change, Mark, RepoStatus};
-use fm_engine::git_panel::{Confirm, Group, Outcome, RepoPanel, Target};
+use fm_engine::git_panel::{
+    Confirm, Group, IgnoredPath, Outcome, RepoPanel, Target, rule_source, rule_text,
+};
 use fm_layout::PaneId;
 use serde_json::{Value, json};
 
@@ -75,7 +77,7 @@ fn last_name(path: &str) -> &str {
 fn build_rows<'a>(
     status: &'a RepoStatus,
     panel: Option<&RepoPanel>,
-    folded_groups: [bool; 3],
+    folded_groups: [bool; 5],
     folded_dirs: &HashSet<(usize, String)>,
 ) -> Vec<Row<'a>> {
     let mut rows = Vec::new();
@@ -84,10 +86,11 @@ fn build_rows<'a>(
         if ids.is_empty() {
             continue;
         }
-        let at = |i: usize| ids.get(i).and_then(|c| status.changes.get(*c as usize));
+        let entries = group.entries(status);
+        let at = |i: usize| ids.get(i).and_then(|c| entries.get(*c as usize));
         let checked = panel.map_or(0, |p| {
             ids.iter()
-                .filter_map(|c| status.changes.get(*c as usize))
+                .filter_map(|c| entries.get(*c as usize))
                 .filter(|c| p.is_checked(group, &c.path))
                 .count()
         });
@@ -168,10 +171,14 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) {
         return;
     };
 
+    // Per `Group::index`: the three saved flags, Conflicts never, Ignored until opened.
     let folded_groups = s
         .layout
         .state(pane)
-        .map_or([false; 3], |state| state.git.collapsed);
+        .map_or([false, false, false, false, true], |state| {
+            let [a, b, c] = state.git.collapsed;
+            [a, b, c, false, !state.git.ignored_open]
+        });
     let pinned = s
         .layout
         .state(pane)
@@ -226,6 +233,7 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) {
         );
     }
     switch_question(ui, tokens, panel, &repo, &mut cmds);
+    stage_ignored_question(ui, tokens, panel, &root, &repo, &mut cmds);
     ui.separator();
     let conflicts = panel.map_or(0, |p| p.group(Group::Conflicts).len());
     if conflicts > 0 {
@@ -253,10 +261,16 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) {
         ui.separator();
         ui.with_layout(Layout::top_down(Align::Min), |ui| {
             let rows = build_rows(&status, panel, folded_groups, &folded_dirs);
-            if rows.is_empty() {
+            let changes = rows.iter().any(|row| match row {
+                Row::Header { group, .. } => *group != Group::Ignored,
+                _ => false,
+            });
+            if !changes {
                 ui.add_space(tokens.padding);
                 ui.label(tokens.muted("No changes."));
-                return;
+                if rows.is_empty() {
+                    return;
+                }
             }
             let row_h = tokens.row_height;
             egui::ScrollArea::vertical()
@@ -343,6 +357,103 @@ fn switch_question(
                     cmds.push(("git.dismiss", json!({"repo": repo})));
                 }
             });
+}
+
+/// The question when ignored files are about to be staged: which rule ignores each, why
+/// git leaves such files out, and Stage anyway (`git add -f`) or Cancel.
+fn stage_ignored_question(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    panel: Option<&RepoPanel>,
+    root: &std::path::Path,
+    repo: &str,
+    cmds: &mut Cmds,
+) {
+    let Some(Confirm::StageIgnored { paths, ignored }) = panel.and_then(|p| p.confirm.as_ref())
+    else {
+        return;
+    };
+    let text = stage_ignored_text(root, paths.len(), ignored);
+    NoticeBanner::new(tokens, tokens.warning, &text).show(ui, |ui| {
+        if kit::primary(
+            ui,
+            true,
+            Glyph::Plus,
+            "Stage anyway",
+            "Stage them although they are ignored (git add -f)",
+        )
+        .clicked()
+        {
+            cmds.push((
+                "git.stage",
+                json!({"repo": repo, "paths": paths, "force": true}),
+            ));
+        }
+        if kit::cancel(ui, "Cancel", "Leave them unstaged").clicked() {
+            cmds.push(("git.dismiss", json!({"repo": repo})));
+        }
+    });
+}
+
+/// The words of [`stage_ignored_question`]: `total` paths are about to be staged, `ignored`
+/// of them are ignored.
+fn stage_ignored_text(root: &std::path::Path, total: usize, ignored: &[IgnoredPath]) -> String {
+    const SHOWN: usize = 3;
+    let why = |item: &IgnoredPath| match &item.rule {
+        Some(rule) => match rule_source(root, rule) {
+            Some(file) => format!("the rule {} in {file} (line {})", rule.pattern, rule.line),
+            None => format!("the rule {}", rule.pattern),
+        },
+        None => "one of its ignore rules".to_string(),
+    };
+    let name = |item: &IgnoredPath| {
+        if item.folder {
+            format!("{}/", item.path)
+        } else {
+            item.path.clone()
+        }
+    };
+    let mut text = match ignored {
+        [one] => format!("Git ignores {}: {}.", name(one), why(one)),
+        many => {
+            let mut list: Vec<String> = many
+                .iter()
+                .take(SHOWN)
+                .map(|item| format!("{}: {}", name(item), why(item)))
+                .collect();
+            if many.len() > SHOWN {
+                list.push(format!("{} more", many.len() - SHOWN));
+            }
+            format!(
+                "Git ignores {} of these files ({}).",
+                many.len(),
+                list.join("; ")
+            )
+        }
+    };
+    text.push_str(
+        " Ignored files are left out on purpose, such as local settings, build output or secrets.",
+    );
+    if ignored.iter().any(|item| item.folder) {
+        text.push_str(" Staging an ignored folder stages everything inside it.");
+    }
+    let others = total.saturating_sub(ignored.len());
+    if others > 0 {
+        text.push_str(&format!(
+            " The other {} checked are staged with them.",
+            if others == 1 {
+                "file".to_string()
+            } else {
+                format!("{others} files")
+            }
+        ));
+    }
+    text.push_str(if ignored.len() == 1 {
+        " Stage it anyway?"
+    } else {
+        " Stage them anyway?"
+    });
+    text
 }
 
 /// The branch picker under the branch button: picking a branch switches to it, the
@@ -778,8 +889,8 @@ fn notices(ui: &mut Ui, tokens: &Tokens, panel: Option<&RepoPanel>, repo: &str, 
                 }
             });
         }
-        // Shown under the branch button instead (`switch_question`).
-        Some(Confirm::SwitchStash { .. }) => return,
+        // Shown under the toolbar instead (`switch_question`, `stage_ignored_question`).
+        Some(Confirm::SwitchStash { .. } | Confirm::StageIgnored { .. }) => return,
         None => {}
     }
     if let Some(outcome) = &panel.outcome {
@@ -1054,6 +1165,13 @@ fn paint_row(
                     tokens.text_muted,
                 );
             }
+            let rule = (group == Group::Ignored)
+                .then(|| status.ignore_rule(&change.path))
+                .flatten()
+                .map(|rule| rule_text(&status.root, rule));
+            if let Some(rule) = &rule {
+                text_at(ui, end + 12.0, rule, tokens.text_muted);
+            }
             if bx.clicked() {
                 cmds.push((
                     "git.check",
@@ -1070,8 +1188,9 @@ fn paint_row(
                     json!({"repo": repo, "group": group.key(), "path": change.path.to_string()}),
                 ));
             }
-            resp.on_hover_text(match (mark, &change.from) {
-                (Some(m), _) => format!("{} · {}", crate::git_marks::describe(m), change.path),
+            resp.on_hover_text(match (mark, &rule) {
+                (Some(_), Some(rule)) => format!("Ignored by {rule} · {}", change.path),
+                (Some(m), None) => format!("{} · {}", crate::git_marks::describe(m), change.path),
                 (None, _) => change.path.to_string(),
             });
         }

@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Git pane: while a commit or push runs, you see what is running, for how long, and the latest line git or a hook (tests, linters, signing) printed; everything it prints appears live in the Console. A Cancel button stops it, including anything the hooks started.
 - Diff: pictures (PNG, JPEG, WebP, GIF, SVG and more) are compared visually: side by side, with a swipe divider, or as a map of changed pixels. SVGs can switch to the text diff of their source.
 - Diff: picture comparison can show a transparency checkerboard behind the pictures, toggled from the mode bar; side by side now draws both pictures at the same zoom.
+- Git pane: an Ignored group (folded until you open it) lists the files git ignores, each with the rule that ignores it and where that rule is. Staging an ignored file first explains which rule ignores it and why such files are usually left out, and lets you stage it anyway.
 - Terminal: double-click selects a word, triple-click (or double-clicking the selected word again) selects the line. Ctrl+C copies when text is selected; pressing it again, or with nothing selected, sends the interrupt.
 
 ### Changed
@@ -30,6 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Editor: a mouse selection now starts at the character where you pressed the button, so the first letter is no longer left out (for example at the start of a line).
 - Editor: dragging a selection to or past the top or bottom of the editor scrolls it, faster the further out you go, and keeps scrolling while you hold the mouse still.
 - Editor: a selection keeps following the mouse after you drag it outside the window and back in.
+- Files ignored by your personal git ignore file (such as `~/.config/git/ignore`) now show as ignored in the file list and the Git pane, as they do for git itself, instead of as new files that git then refused to stage.
 - Editor: scrolling all the way down stops with the last line at the bottom of the view, instead of scrolling on until it is alone at the top.
 - Preview: a selection no longer disappears when you drag it past the edge and the place where it started scrolls out of view (text, code, Markdown and log previews).
 - A text selection stays inside the area where you started it: dragging past the top of the preview no longer selects the location bars and pane headers.

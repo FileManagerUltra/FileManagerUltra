@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use fm_git::exec::{self, Output, Run};
-use fm_git::{Change, HeadInfo, Mark, RepoState, RepoStatus};
+use fm_git::{Change, HeadInfo, IgnoreRule, Mark, RepoState, RepoStatus};
 use fm_layout::{PaneId, PaneKind};
 use fm_vfs::{Entry, EntryKind, FmError, VfsUri};
 
@@ -42,14 +42,17 @@ pub enum Group {
     Staged,
     Changes,
     Unversioned,
+    /// Paths git ignores; folded until opened. Its rows are `RepoStatus::ignored`.
+    Ignored,
 }
 
 impl Group {
-    pub const ALL: [Group; 4] = [
+    pub const ALL: [Group; 5] = [
         Group::Conflicts,
         Group::Staged,
         Group::Changes,
         Group::Unversioned,
+        Group::Ignored,
     ];
 
     pub fn label(self) -> &'static str {
@@ -58,17 +61,28 @@ impl Group {
             Group::Staged => "Staged",
             Group::Changes => "Changes",
             Group::Unversioned => "Unversioned Files",
+            Group::Ignored => "Ignored",
         }
     }
 
-    /// Slot in per-group arrays. Conflicts comes last so the three persisted fold flags
-    /// (`git.collapsed`) keep their meaning; it is never folded.
+    /// Slot in per-group arrays. Conflicts and Ignored come last so the three persisted
+    /// fold flags (`git.collapsed`) keep their meaning; Conflicts is never folded, Ignored
+    /// has its own flag (`ignored_open`).
     pub fn index(self) -> usize {
         match self {
             Group::Staged => 0,
             Group::Changes => 1,
             Group::Unversioned => 2,
             Group::Conflicts => 3,
+            Group::Ignored => 4,
+        }
+    }
+
+    /// The entries this group's indices point into.
+    pub fn entries(self, status: &RepoStatus) -> &[Change] {
+        match self {
+            Group::Ignored => &status.ignored,
+            _ => &status.changes,
         }
     }
 
@@ -84,6 +98,7 @@ impl Group {
             Group::Staged => "staged",
             Group::Changes => "changes",
             Group::Unversioned => "unversioned",
+            Group::Ignored => "ignored",
         }
     }
 
@@ -134,6 +149,21 @@ pub enum Confirm {
         create: bool,
         files: Vec<String>,
     },
+    /// Some of `paths` are ignored (`ignored`): stage them anyway (`git add -f`)?
+    StageIgnored {
+        paths: Vec<String>,
+        ignored: Vec<IgnoredPath>,
+    },
+}
+
+/// An ignored path in a [`Confirm::StageIgnored`], with what ignores it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IgnoredPath {
+    pub path: String,
+    /// The matching rule; `None` when git refused the path by a rule status did not see.
+    pub rule: Option<IgnoreRule>,
+    /// An ignored folder: staging it adds everything inside.
+    pub folder: bool,
 }
 
 /// The last result, shown in the pane until the next operation.
@@ -172,8 +202,8 @@ pub struct RepoPanel {
     pub refs: Option<Arc<fm_git::refs::Refs>>,
     /// Why listing the branches failed.
     pub refs_error: Option<String>,
-    /// Indices into `RepoStatus::changes` per group; rebuilt when the status changes.
-    groups: [Vec<u32>; 4],
+    /// Indices into each group's [`Group::entries`]; rebuilt when the status changes.
+    groups: [Vec<u32>; 5],
     seen: Option<Arc<RepoStatus>>,
     used: Option<Instant>,
 }
@@ -185,7 +215,7 @@ impl RepoPanel {
         self.live.lock().unwrap_or_else(|p| p.into_inner()).clone()
     }
 
-    /// Indices into `RepoStatus::changes` of the rows in `group`.
+    /// Indices into [`Group::entries`] of the rows in `group`.
     pub fn group(&self, group: Group) -> &[u32] {
         self.groups.get(group.index()).map_or(&[], Vec::as_slice)
     }
@@ -344,8 +374,11 @@ impl GitPanel {
     }
 }
 
-fn groups_of(status: &RepoStatus) -> [Vec<u32>; 4] {
-    let mut groups: [Vec<u32>; 4] = Default::default();
+fn groups_of(status: &RepoStatus) -> [Vec<u32>; 5] {
+    let mut groups: [Vec<u32>; 5] = Default::default();
+    if let Some(g) = groups.get_mut(Group::Ignored.index()) {
+        g.extend((0..status.ignored.len()).filter_map(|i| u32::try_from(i).ok()));
+    }
     for (i, change) in status.changes.iter().enumerate() {
         let Ok(i) = u32::try_from(i) else {
             break;
@@ -384,6 +417,70 @@ fn change_in<'a>(status: &'a RepoStatus, path: &str) -> Option<&'a Change> {
 
 fn has_row(status: &RepoStatus, key: &RowKey) -> bool {
     change_in(status, &key.1).is_some_and(|c| if key.0 { c.staged } else { c.unstaged }.is_some())
+        || (!key.0
+            && status
+                .ignored
+                .binary_search_by(|c| (*c.path).cmp(&key.1))
+                .is_ok())
+}
+
+/// Which of `paths` are ignored, with their rules.
+fn ignored_among(status: &RepoStatus, paths: &[String]) -> Vec<IgnoredPath> {
+    paths
+        .iter()
+        .filter_map(|path| {
+            let entry = status.ignored_entry(path)?;
+            Some(IgnoredPath {
+                path: path.clone(),
+                rule: status.ignore_rule(&entry.path).cloned(),
+                folder: entry.folder && *entry.path == *path.trim_end_matches('/'),
+            })
+        })
+        .collect()
+}
+
+/// An ignore rule for people: the pattern, then its file (relative to the repository, or
+/// with `~` for the home folder) and line, e.g. `*.log  (.gitignore:2)`.
+pub fn rule_text(root: &Path, rule: &IgnoreRule) -> String {
+    match rule_source(root, rule) {
+        Some(source) => format!("{}  ({source}:{})", rule.pattern, rule.line),
+        None => rule.pattern.clone(),
+    }
+}
+
+/// The file of an ignore rule for people: relative to the repository, or with `~` for the
+/// home folder.
+pub fn rule_source(root: &Path, rule: &IgnoreRule) -> Option<String> {
+    let source = rule.source.as_ref()?;
+    let shown = match source.strip_prefix(root) {
+        Ok(rel) => rel.to_string_lossy().replace('\\', "/"),
+        Err(_) => {
+            let full = source.to_string_lossy().into_owned();
+            match crate::goto_cmds::home_dir()
+                .as_deref()
+                .and_then(|home| full.strip_prefix(home))
+            {
+                Some(rest) if rest.starts_with(['/', '\\']) => format!("~{rest}"),
+                _ => full,
+            }
+        }
+    };
+    Some(shown)
+}
+
+/// The paths of git's refusal to add ignored paths ("The following paths are ignored by
+/// one of your .gitignore files:" and one path per line, then hints); empty otherwise.
+pub(crate) fn refused_as_ignored(stderr: &str) -> Vec<String> {
+    let mut lines = stderr.lines();
+    if !lines.any(|l| l.contains("paths are ignored by one of your .gitignore files")) {
+        return Vec::new();
+    }
+    lines
+        .map(str::trim_end)
+        .take_while(|l| !l.is_empty() && !l.starts_with("hint:") && !l.starts_with("fatal:"))
+        .filter(|l| exec::check_path(l).is_ok())
+        .map(str::to_string)
+        .collect()
 }
 
 impl Session {
@@ -627,13 +724,47 @@ impl Session {
         });
     }
 
-    /// Stage `paths` (repo-relative). The paths are checked before anything starts.
-    pub fn git_panel_stage(&mut self, root: &Path, paths: Vec<String>) -> Result<(), FmError> {
-        let args = exec::with_paths(&["add"], &paths).map_err(git_err)?;
+    /// Stage `paths` (repo-relative). The paths are checked before anything starts. Ignored
+    /// paths need `force` (`git add -f`): without it the user is asked first.
+    pub fn git_panel_stage(
+        &mut self,
+        root: &Path,
+        paths: Vec<String>,
+        force: bool,
+    ) -> Result<(), FmError> {
+        let verb: &[&str] = if force { &["add", "-f"] } else { &["add"] };
+        let args = exec::with_paths(verb, &paths).map_err(git_err)?;
+        if !force && let Some(status) = self.git.status_of(root) {
+            let ignored = ignored_among(&status, &paths);
+            if !ignored.is_empty() {
+                if let Some(reason) = self.git_write_block(root) {
+                    return Err(FmError::InvalidParams(reason));
+                }
+                self.git_panel.entry(root).confirm = Some(Confirm::StageIgnored { paths, ignored });
+                return Ok(());
+            }
+        }
         self.git_start(root, OpKind::Stage, move |_root, run| {
             let n = paths.len();
             match run.step(&args, None, QUICK) {
                 Ok(out) if out.success() => done(format!("Staged {}", files(n))),
+                Ok(out) if !force && !refused_as_ignored(&out.stderr).is_empty() => {
+                    // A rule the status did not see: ask, as for the ones it did.
+                    let refused = refused_as_ignored(&out.stderr);
+                    let mut result = step_failed("Some files are ignored", Ok(out));
+                    result.confirm = Some(Confirm::StageIgnored {
+                        ignored: refused
+                            .iter()
+                            .map(|path| IgnoredPath {
+                                path: path.clone(),
+                                rule: None,
+                                folder: false,
+                            })
+                            .collect(),
+                        paths: refused,
+                    });
+                    result
+                }
                 other => step_failed("Stage failed", other),
             }
         })
@@ -1472,6 +1603,106 @@ pub(crate) mod tests {
         settle(&mut s, &root, |st| {
             st.changes.iter().all(|c| c.staged.is_none())
         });
+    }
+
+    #[test]
+    fn staging_an_ignored_file_asks_first_names_the_rule_then_forces() {
+        let t = repo();
+        let d = t.path();
+        std::fs::write(d.join(".gitignore"), "# logs\n*.log\n").expect("write");
+        std::fs::write(d.join("debug.log"), "l").expect("write");
+        let (mut s, root) = session_in(d);
+        settle(&mut s, &root, |st| {
+            st.ignored.iter().any(|c| &*c.path == "debug.log")
+        });
+        let ignored_rows = s
+            .git_panel
+            .get(&root)
+            .map_or(0, |p| p.group(Group::Ignored).len());
+        assert_eq!(ignored_rows, 1);
+
+        s.dispatch(
+            "git.check",
+            &with(
+                &root,
+                json!({"group": "ignored", "paths": ["debug.log"], "on": true}),
+            ),
+        )
+        .expect("check");
+        s.dispatch("git.stage", &repo_arg(&root)).expect("stage");
+        let panel = s.git_panel.get(&root).expect("panel");
+        assert!(panel.busy.is_none(), "nothing runs before the answer");
+        let Some(Confirm::StageIgnored { paths, ignored }) = panel.confirm.clone() else {
+            panic!("asks first: {:?}", panel.confirm);
+        };
+        assert_eq!(paths, ["debug.log"]);
+        let rule = ignored
+            .first()
+            .and_then(|i| i.rule.clone())
+            .expect("the rule");
+        assert_eq!((rule.pattern.as_str(), rule.line), ("*.log", 2));
+
+        // Cancel: nothing staged, still ticked.
+        s.dispatch("git.dismiss", &repo_arg(&root))
+            .expect("dismiss");
+        let panel = s.git_panel.get(&root).expect("panel");
+        assert!(panel.confirm.is_none());
+        assert!(panel.is_checked(Group::Ignored, "debug.log"));
+
+        // Stage anyway.
+        s.dispatch("git.stage", &with(&root, json!({"force": true})))
+            .expect("force");
+        let outcome = idle(&mut s, &root).outcome.expect("outcome");
+        assert!(outcome.ok, "{}", outcome.text);
+        settle(&mut s, &root, |st| {
+            st.changes
+                .iter()
+                .any(|c| &*c.path == "debug.log" && c.staged.is_some())
+        });
+    }
+
+    #[test]
+    fn rules_read_as_pattern_file_and_line() {
+        let root = Path::new("/r/repo");
+        let rule = |source: Option<&str>| IgnoreRule {
+            pattern: "*.log".to_string(),
+            source: source.map(PathBuf::from),
+            line: 2,
+        };
+        assert_eq!(
+            rule_text(root, &rule(Some("/r/repo/.gitignore"))),
+            "*.log  (.gitignore:2)"
+        );
+        assert_eq!(
+            rule_text(root, &rule(Some("/r/repo/src/.gitignore"))),
+            "*.log  (src/.gitignore:2)"
+        );
+        assert_eq!(
+            rule_text(root, &rule(Some("/etc/ignore"))),
+            "*.log  (/etc/ignore:2)"
+        );
+        assert_eq!(rule_text(root, &rule(None)), "*.log");
+        if let Some(home) = crate::goto_cmds::home_dir() {
+            let global = format!("{home}/.config/git/ignore");
+            assert_eq!(
+                rule_text(root, &rule(Some(&global))),
+                "*.log  (~/.config/git/ignore:2)"
+            );
+        }
+    }
+
+    #[test]
+    fn gits_refusal_of_ignored_paths_is_recognised() {
+        let stderr = "The following paths are ignored by one of your .gitignore files:\n.claude/settings.local.json\ndir/x.log\nhint: Use -f if you really want to add them.\nhint: Disable this message with \"git config set advice.addIgnoredFile false\"\n";
+        assert_eq!(
+            refused_as_ignored(stderr),
+            [".claude/settings.local.json", "dir/x.log"]
+        );
+        assert!(refused_as_ignored("fatal: pathspec 'x' did not match any files").is_empty());
+        // Hostile lines are not taken as paths.
+        let hostile =
+            "The following paths are ignored by one of your .gitignore files:\n../escape\n";
+        assert!(refused_as_ignored(hostile).is_empty());
     }
 
     #[test]

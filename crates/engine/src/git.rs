@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-pub use fm_git::{Change, Mark, RepoState, RepoStatus, branch, refs};
+pub use fm_git::{Change, IgnoreRule, Mark, RepoState, RepoStatus, branch, refs};
 use fm_vfs::{Scheme, VfsUri};
 
 use crate::jobs::JobLane;

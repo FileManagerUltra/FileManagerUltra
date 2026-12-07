@@ -66,7 +66,8 @@ fn paths(map: Option<&Obj>) -> Result<Option<Vec<String>>, FmError> {
 
 fn group(map: Option<&Obj>) -> Result<Group, FmError> {
     let name = text(map, "group")?.ok_or_else(|| bad("group is required"))?;
-    Group::parse(name).ok_or_else(|| bad("group must be conflicts, staged, changes or unversioned"))
+    Group::parse(name)
+        .ok_or_else(|| bad("group must be conflicts, staged, changes, unversioned or ignored"))
 }
 
 /// The repository to act on: the `repo` parameter (a repository already open) or the one
@@ -155,21 +156,22 @@ pub fn select() -> CommandSpec {
     }
 }
 
-/// `git.stage {paths?, repo?}` — `git add` the paths, default the checked Changes and
-/// Unversioned rows.
+/// `git.stage {paths?, force?, repo?}` — `git add` the paths, default the checked Changes,
+/// Unversioned and Ignored rows. Ignored paths ask first unless `force` (`git add -f`).
 pub fn stage() -> CommandSpec {
     CommandSpec {
         id: "git.stage",
         label: "Stage Checked Files",
         menu: &["Git", "Stage"],
         shortcut: None,
-        params: "{paths?: [string], repo?: string}",
+        params: "{paths?: [string], force?: bool, repo?: string}",
         enabled: git_on,
         run: |s, p: &Params| {
             let map = object(p)?;
+            let force = flag(map, "force")?.unwrap_or(false);
             let root = repo(s, map)?;
             let list = paths_or_checked(s, &root, map, false)?;
-            s.git_panel_stage(&root, list)
+            s.git_panel_stage(&root, list, force)
         },
     }
 }
@@ -395,14 +397,17 @@ pub fn collapse() -> CommandSpec {
         enabled: |_s| true,
         run: |s, p: &Params| {
             let map = object(p)?;
-            let which = group(map)?.index();
+            let which = group(map)?;
             let on = flag(map, "on")?;
             let pane = git_pane(s, map)?;
             let state = s
                 .layout
                 .state_mut(pane)
                 .ok_or_else(|| FmError::NotFound(format!("pane {pane}")))?;
-            if let Some(slot) = state.git.collapsed.get_mut(which) {
+            if which == Group::Ignored {
+                let open = &mut state.git.ignored_open;
+                *open = on.map_or(!*open, |folded| !folded);
+            } else if let Some(slot) = state.git.collapsed.get_mut(which.index()) {
                 *slot = on.unwrap_or(!*slot);
             }
             Ok(())
@@ -582,6 +587,19 @@ mod tests {
         );
         s.dispatch("git.collapse", &json!({"group": "changes", "on": false}))
             .expect("unfold");
+        assert_eq!(
+            s.layout.state(pane).expect("pane").git.collapsed,
+            [false; 3]
+        );
+        // Ignored starts folded and has its own flag.
+        let open = |s: &Session| s.layout.state(pane).expect("pane").git.ignored_open;
+        assert!(!open(&s));
+        s.dispatch("git.collapse", &json!({"group": "ignored"}))
+            .expect("unfold ignored");
+        assert!(open(&s));
+        s.dispatch("git.collapse", &json!({"group": "ignored", "on": true}))
+            .expect("fold ignored");
+        assert!(!open(&s));
         assert_eq!(
             s.layout.state(pane).expect("pane").git.collapsed,
             [false; 3]
