@@ -6707,3 +6707,82 @@ fn pane_switcher_dark_light() {
         results.add(h.try_snapshot(format!("pane_switcher_{name}")));
     }
 }
+
+/// While a commit runs (here held up by a slow hook) the pane shows what is running, the
+/// hook's latest line and Cancel; Cancel stops it and the pane reports it.
+#[cfg(unix)]
+#[test]
+fn git_pane_shows_live_output_and_cancels_a_slow_hook() {
+    use egui_kittest::kittest::Queryable;
+    use std::os::unix::fs::PermissionsExt;
+    let (dir, mut session, pane) = git_fixture();
+    let repo = std::fs::canonicalize(dir.path()).expect("canonical");
+    let hook = repo.join(".git/hooks/pre-commit");
+    std::fs::write(
+        &hook,
+        "#!/bin/sh\necho 'clippy: checking 12 crates'\nsleep 30\n",
+    )
+    .expect("hook");
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    let repo_s = repo.to_string_lossy().to_string();
+    *session.git_panel.message_mut(&repo) = "Slow hook".to_string();
+    session
+        .dispatch("git.commit", &serde_json::json!({ "repo": repo_s }))
+        .expect("commit starts");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while session
+        .git_panel
+        .get(&repo)
+        .and_then(|p| p.live_line())
+        .is_none()
+    {
+        assert!(Instant::now() < deadline, "no live output");
+        session.poll();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let tokens = Tokens::dark();
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(420.0, 480.0))
+        .build_ui_state(
+            move |ui, session: &mut Session| {
+                theme::apply_to(ui.ctx(), &tokens);
+                fm_ui::git_panel::show(ui, session, pane, &tokens);
+            },
+            session,
+        );
+    h.run_steps(2);
+    assert!(
+        h.query_by_label_contains("clippy: checking 12 crates")
+            .is_some()
+    );
+    h.get_by_label("Cancel").click();
+    h.run_steps(2);
+    let started = Instant::now();
+    loop {
+        h.state_mut().poll();
+        h.step();
+        if h.state()
+            .git_panel
+            .get(&repo)
+            .is_some_and(|p| p.busy.is_none())
+        {
+            break;
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "cancel did not stop the hook"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let outcome = h
+        .state()
+        .git_panel
+        .get(&repo)
+        .and_then(|p| p.outcome.clone())
+        .expect("outcome");
+    assert!(
+        !outcome.ok && outcome.text.contains("Cancelled"),
+        "{outcome:?}"
+    );
+    drop(dir);
+}

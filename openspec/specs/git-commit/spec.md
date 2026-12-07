@@ -92,6 +92,21 @@ Every write operation SHALL run on a job lane as an argument vector of the `git`
 - **WHEN** no `git` executable is on PATH
 - **THEN** the pane shows the read-only tree with a notice, and all write commands return an error
 
+### Requirement: Live output and cancel
+While a write operation runs, every line git and its hooks print (stdout and stderr, split on newlines and carriage returns, each capped at 1000 bytes) SHALL reach the Console as it arrives. The pane SHALL show what is running, how long it has been running, the latest line and a Cancel button, plus an Output button that opens the Console when it is closed. Cancel (`git.cancel {repo?}`, disabled when nothing runs) SHALL stop git together with every process it started (hooks and their children: its own process group on Unix, its process tree on Windows); the operation then reports "Cancelled", nothing is committed or pushed by it, and the commit message is kept. A timeout stops the same process tree.
+
+#### Scenario: Slow pre-commit hook
+- **WHEN** a pre-commit hook prints `checking 1 of 3` and then sleeps
+- **THEN** that line appears in the Console and in the pane while the commit is still running, with the elapsed time and Cancel
+
+#### Scenario: Cancel stops the hook
+- **WHEN** the user presses Cancel during that hook
+- **THEN** within two seconds the pane reports the commit as cancelled, the hook's own child processes no longer run, HEAD is unchanged and the message is kept
+
+#### Scenario: Nothing to cancel
+- **WHEN** no git operation runs
+- **THEN** `git.cancel` is disabled and running it changes nothing
+
 ### Requirement: Git commands
 `git.stage {paths}`, `git.unstage {paths}`, `git.commit {message, amend?}`, `git.commit_push {message, amend?}`, `git.rollback {paths, confirm}`, and `git.refresh` SHALL be registered commands. Malformed params (missing or non-array `paths`, non-string entries, paths outside the repository or containing NUL, oversized message or path lists, non-object params) SHALL return an error and run nothing.
 

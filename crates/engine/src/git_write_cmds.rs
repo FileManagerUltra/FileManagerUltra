@@ -334,6 +334,23 @@ pub fn dismiss() -> CommandSpec {
     }
 }
 
+/// `git.cancel {repo?}` — stop the running operation (git and the hooks it started).
+pub fn cancel() -> CommandSpec {
+    CommandSpec {
+        id: "git.cancel",
+        label: "Cancel Git Operation",
+        menu: &["Git", "Cancel"],
+        shortcut: None,
+        params: "{repo?: string}",
+        enabled: |s| git_on(s) && s.git_panel_busy(),
+        run: |s, p: &Params| {
+            let root = repo(s, object(p)?)?;
+            s.git_panel_cancel(&root);
+            Ok(())
+        },
+    }
+}
+
 /// `git.reveal {path, repo?}` — show a changed file in the latest Files pane.
 pub fn reveal() -> CommandSpec {
     CommandSpec {
@@ -483,6 +500,7 @@ pub fn specs() -> Vec<CommandSpec> {
         rollback(),
         amend(),
         dismiss(),
+        cancel(),
         reveal(),
         collapse(),
         pin(),

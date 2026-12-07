@@ -132,6 +132,14 @@ pub struct RepoPanel {
     pub amend: bool,
     pub selected: Option<RowKey>,
     pub busy: Option<OpKind>,
+    /// When the running operation started (the pane shows how long it has been going).
+    pub busy_since: Option<Instant>,
+    /// Cancel was asked for and git (with its hooks) is being stopped.
+    pub cancelling: bool,
+    /// Set by `git.cancel`: stops the running git and the processes it started.
+    cancel: Option<Arc<AtomicBool>>,
+    /// The last line git (or a hook) printed while the operation runs.
+    live: Arc<Mutex<Option<String>>>,
     pub outcome: Option<Outcome>,
     pub confirm: Option<Confirm>,
     /// HEAD was already pushed (amending then needs a force push).
@@ -145,6 +153,12 @@ pub struct RepoPanel {
 }
 
 impl RepoPanel {
+    /// The last output line of the running operation, if it printed anything yet.
+    pub fn live_line(&self) -> Option<String> {
+        self.busy?;
+        self.live.lock().unwrap_or_else(|p| p.into_inner()).clone()
+    }
+
     /// Indices into `RepoStatus::changes` of the rows in `group`.
     pub fn group(&self, group: Group) -> &[u32] {
         self.groups.get(group.index()).map_or(&[], Vec::as_slice)
@@ -728,17 +742,32 @@ impl Session {
     {
         let panel = self.git_panel.entry(root);
         panel.busy = Some(kind);
+        panel.busy_since = Some(Instant::now());
+        panel.cancelling = false;
         panel.outcome = None;
         panel.confirm = None;
-        let sink = self.console.trace_sink(Source::Git);
+        let stop = Arc::new(AtomicBool::new(false));
+        panel.cancel = Some(stop.clone());
+        let live = Arc::new(Mutex::new(None));
+        panel.live = live.clone();
+        let sink = Arc::new(self.console.trace_sink(Source::Git));
+        let line_sink = sink.clone();
+        // Every line git and its hooks print reaches the Console as it comes; the pane
+        // shows the latest one.
+        let on_line: exec::LineSink = Arc::new(move |line: &str| {
+            line_sink(format!("  {line}"));
+            *live.lock().unwrap_or_else(|p| p.into_inner()) = Some(line.to_string());
+        });
         let inbox = self.git_panel.done.clone();
         let root = root.to_path_buf();
         self.jobs.submit(JobLane::Local, move |ctx| {
-            let cancel = ctx.cancel_shared();
+            let job_cancel = ctx.cancel_shared();
+            let flags = [&*job_cancel, &*stop];
             let mut runner = Runner {
                 root: &root,
-                cancel: &cancel,
-                sink: &sink,
+                cancel: &flags,
+                sink: &*sink,
+                on_line,
                 log: String::new(),
             };
             let mut result = work(&root, &mut runner);
@@ -789,6 +818,9 @@ impl Session {
         } = result;
         let panel = self.git_panel.entry(root);
         panel.busy = None;
+        panel.busy_since = None;
+        panel.cancelling = false;
+        panel.cancel = None;
         if kind == OpKind::Head {
             match (ok, head) {
                 (true, Some(info)) => {
@@ -837,6 +869,24 @@ impl Session {
             &summary,
             Some(detail).filter(|d| !d.trim().is_empty()),
         );
+    }
+
+    /// Stop the running operation of `root`'s panel: git and the hooks it started are
+    /// killed, and the pane reports it as cancelled. Nothing running: nothing happens.
+    pub fn git_panel_cancel(&mut self, root: &Path) {
+        if let Some(panel) = self.git_panel.panels.get_mut(root)
+            && panel.busy.is_some()
+            && let Some(stop) = &panel.cancel
+        {
+            stop.store(true, std::sync::atomic::Ordering::Relaxed);
+            panel.cancelling = true;
+            self.console.push(
+                Source::Git,
+                Level::Info,
+                "Cancelling: stopping git and its hooks",
+                None,
+            );
+        }
     }
 
     /// Whether git work for the panel is outstanding (keeps the UI repainting).
@@ -895,7 +945,10 @@ fn step_failed(summary: &str, step: Result<Output, String>) -> OpResult {
             summary,
             "git did not finish in time and was stopped".to_string(),
         ),
-        Ok(out) if out.cancelled => failed(summary, "cancelled".to_string()),
+        Ok(out) if out.cancelled => failed(
+            summary,
+            "Cancelled: git and the hooks it started were stopped".to_string(),
+        ),
         Ok(out) => failed(summary, out.message()),
         Err(e) => failed(summary, e),
     }
@@ -904,8 +957,9 @@ fn step_failed(summary: &str, step: Result<Output, String>) -> OpResult {
 /// Runs the git commands of one operation, tracing each to the Console.
 struct Runner<'a> {
     root: &'a Path,
-    cancel: &'a AtomicBool,
+    cancel: &'a [&'a AtomicBool],
     sink: &'a (dyn Fn(String) + Send + Sync),
+    on_line: exec::LineSink,
     log: String,
 }
 
@@ -925,7 +979,8 @@ impl Runner<'_> {
             args,
             stdin,
             timeout,
-            cancel: Some(self.cancel),
+            cancel: self.cancel,
+            on_line: Some(self.on_line.clone()),
         })
         .map_err(|e| e.to_string())?;
         let code = out
@@ -1412,6 +1467,69 @@ mod tests {
                 fm_git::head_info(&root).expect("head").expect("c").message,
                 "init"
             );
+        }
+    }
+
+    /// A slow hook streams its output live (Console and pane) and Cancel stops it, the
+    /// hook's own child processes included, leaving the message and HEAD alone.
+    #[test]
+    fn a_slow_hook_streams_output_and_cancel_stops_it() {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let t = repo();
+            let d = t.path();
+            let hook = d.join(".git/hooks/pre-commit");
+            std::fs::write(
+                &hook,
+                "#!/bin/sh\necho 'checking 1 of 3'\nsleep 3\ntouch hook-finished\n",
+            )
+            .expect("hook");
+            std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+            std::fs::write(d.join("a.txt"), "two\n").expect("write");
+            let (mut s, root) = session_in(d);
+            settle(&mut s, &root, |st| !st.changes.is_empty());
+            s.dispatch("git.stage", &with(&root, json!({"paths": ["a.txt"]})))
+                .expect("stage");
+            idle(&mut s, &root);
+            settle(&mut s, &root, |st| {
+                st.changes.iter().any(|c| c.staged.is_some())
+            });
+            *s.git_panel.message_mut(&root) = "keep me".to_string();
+            assert!(!s.command_enabled("git.cancel"), "nothing to cancel yet");
+            s.dispatch("git.commit", &repo_arg(&root)).expect("starts");
+            let line = wait_for(&mut s, |s| s.git_panel.get(&root)?.live_line());
+            assert_eq!(line, "checking 1 of 3");
+            assert!(
+                s.git_panel
+                    .get(&root)
+                    .is_some_and(|p| p.busy_since.is_some())
+            );
+            assert!(s.command_enabled("git.cancel"));
+            let asked = Instant::now();
+            s.dispatch("git.cancel", &repo_arg(&root)).expect("cancel");
+            assert!(s.git_panel.get(&root).is_some_and(|p| p.cancelling));
+            let panel = idle(&mut s, &root);
+            assert!(asked.elapsed() < Duration::from_secs(2), "cancel was slow");
+            let outcome = panel.outcome.expect("outcome");
+            assert!(
+                !outcome.ok && outcome.text.contains("Cancelled"),
+                "{outcome:?}"
+            );
+            assert_eq!(panel.message, "keep me");
+            assert!(
+                s.console
+                    .entries()
+                    .any(|e| e.text.contains("checking 1 of 3"))
+            );
+            std::thread::sleep(Duration::from_millis(3500));
+            assert!(!d.join("hook-finished").exists(), "the hook kept running");
+            assert_eq!(
+                fm_git::head_info(&root).expect("head").expect("c").message,
+                "init"
+            );
+            let after = s.git_panel.get(&root).expect("panel");
+            assert!(after.live_line().is_none() && !after.cancelling);
         }
     }
 
