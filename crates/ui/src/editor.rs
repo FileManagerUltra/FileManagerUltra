@@ -953,6 +953,28 @@ fn text_area(
             }
         }
     }
+    // Scrolled all the way down, the last line sits at the bottom of the view, not alone at
+    // its top: however the scroll got there (wheel, keys, bar, selection drag).
+    let cols_fit = ((text_w / char_w).floor() as usize).max(1);
+    let last = last_top(
+        folds.visible_at(total - 1),
+        rows_fit,
+        |l| folds.prev_visible(l),
+        |l| {
+            if !wrap {
+                return 1;
+            }
+            let len = doc
+                .buffer
+                .line_text(l)
+                .map_or(0, |t| t.trim_end_matches(['\n', '\r']).chars().count());
+            len.div_ceil(cols_fit).max(1)
+        },
+    );
+    if top >= last {
+        top = last;
+        view.sub = 0.0;
+    }
     let code = &tokens.code;
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, 0.0, code.bg);
@@ -1413,6 +1435,31 @@ fn edge_scroll_px(ui: &Ui, p: Pos2, text: Rect) -> f32 {
     } else {
         0.0
     }
+}
+
+/// The highest top line that still fills the view: walking back from `last` (the last
+/// visible line) over `prev` while the lines' rows (`rows_of`) fit in `rows_fit`.
+fn last_top(
+    last: usize,
+    rows_fit: usize,
+    prev: impl Fn(usize) -> usize,
+    rows_of: impl Fn(usize) -> usize,
+) -> usize {
+    let mut top = last;
+    let mut used = rows_of(last);
+    while top > 0 {
+        let p = prev(top);
+        if p >= top {
+            break;
+        }
+        let rows = rows_of(p);
+        if used + rows > rows_fit {
+            break;
+        }
+        used += rows;
+        top = p;
+    }
+    top
 }
 
 /// Where the pointer acts on the text. Once it has left the window during a drag, egui keeps
@@ -2062,6 +2109,22 @@ mod tests {
         assert_eq!(seen.get(4).copied().flatten(), Some(pos2(100.0, 60.0)));
         // Back inside: the pointer again (egui alone reports nothing here).
         assert_eq!(seen.get(5).copied().flatten(), Some(pos2(120.0, 100.0)));
+    }
+
+    #[test]
+    fn scrolled_to_the_end_the_last_line_sits_at_the_bottom() {
+        let prev = |l: usize| l.saturating_sub(1);
+        // 100 lines, 30 fit: the top can go no further than line 70.
+        assert_eq!(last_top(99, 30, prev, |_| 1), 70);
+        // Fewer lines than fit: the top stays at the first line.
+        assert_eq!(last_top(9, 30, prev, |_| 1), 0);
+        // Folded lines (40..60 hidden) are skipped.
+        let folded = |l: usize| if l == 60 { 39 } else { l.saturating_sub(1) };
+        assert_eq!(last_top(99, 50, folded, |_| 1), 30);
+        // Wrapped lines take several rows: the last needs 3, the others 2 (3 + 2 + 2 + 2 fit 10).
+        assert_eq!(last_top(99, 10, prev, |l| if l == 99 { 3 } else { 2 }), 96);
+        // A last line taller than the view is still the top.
+        assert_eq!(last_top(99, 2, prev, |_| 5), 99);
     }
 
     #[test]
