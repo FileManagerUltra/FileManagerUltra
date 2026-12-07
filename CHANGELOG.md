@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The Switcher (Ctrl+Shift+Tab): press a letter to open a new pane of that type beside the one you are in (T for a terminal, G for Git, F for files…), even when one is already open, so a second terminal is two keystrokes away. Its right column lists your workspaces: press a number to switch to one, or W to add one. The arrow keys, Enter and the mouse work too.
 - Panes → New Pane opens a pane of a chosen type beside the focused one.
+- Git pane: while a commit or push runs, you see what is running, for how long, and the latest line git or a hook (tests, linters, signing) printed; everything it prints appears live in the Console. A Cancel button stops it, including anything the hooks started.
 - Diff: pictures (PNG, JPEG, WebP, GIF, SVG and more) are compared visually: side by side, with a swipe divider, or as a map of changed pixels. SVGs can switch to the text diff of their source.
 - Diff: picture comparison can show a transparency checkerboard behind the pictures, toggled from the mode bar; side by side now draws both pictures at the same zoom.
 - Terminal: double-click selects a word, triple-click (or double-clicking the selected word again) selects the line. Ctrl+C copies when text is selected; pressing it again, or with nothing selected, sends the interrupt.

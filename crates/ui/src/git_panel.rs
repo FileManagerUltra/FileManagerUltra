@@ -8,7 +8,7 @@ use std::collections::HashSet;
 use std::time::Duration;
 
 use egui::{
-    Align, Align2, Layout, Rect, RichText, Role, Sense, Stroke, Ui, WidgetInfo, pos2, vec2,
+    Align, Align2, FontId, Layout, Rect, RichText, Role, Sense, Stroke, Ui, WidgetInfo, pos2, vec2,
 };
 use fm_engine::Session;
 use fm_engine::git::{Change, Mark, RepoStatus};
@@ -184,6 +184,7 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) {
     let block = s.git_commit_block(&root);
     let write_block = s.git_write_block(&root);
     let git_missing = s.git_panel.available() == Some(false);
+    let console_open = s.console.open;
     let panel = s.git_panel.get(&root);
     let mut message = panel.map(|p| p.message.clone()).unwrap_or_default();
     let message_before = message.clone();
@@ -226,6 +227,7 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) {
             &repo,
             &mut cmds,
         );
+        busy_strip(ui, tokens, panel, console_open, &repo, &mut cmds);
         ui.separator();
         ui.with_layout(Layout::top_down(Align::Min), |ui| {
             let rows = build_rows(&status, panel, folded_groups, &folded_dirs);
@@ -402,6 +404,80 @@ fn toolbar(
     });
 }
 
+/// While an operation runs: what it is, how long it has taken, the last line git or a hook
+/// printed, a way to the full output (the Console) and Cancel. Laid out bottom-up.
+fn busy_strip(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    panel: Option<&RepoPanel>,
+    console_open: bool,
+    repo: &str,
+    cmds: &mut Cmds,
+) {
+    let Some(panel) = panel else {
+        return;
+    };
+    let Some(op) = panel.busy else {
+        return;
+    };
+    ui.ctx().request_repaint_after(Duration::from_millis(500));
+    // Bottom-up: the live line first, so it sits under the header row.
+    let live = panel.live_line();
+    let shown = live
+        .clone()
+        .unwrap_or_else(|| "Waiting for output…".to_string());
+    let line = ui.add(
+        egui::Label::new(
+            RichText::new(shown)
+                .font(FontId::monospace(tokens.font_size * 0.9))
+                .color(tokens.text_muted),
+        )
+        .truncate(),
+    );
+    if let Some(full) = live {
+        line.on_hover_text(full);
+    }
+    ui.horizontal(|ui| {
+        let size = ui.text_style_height(&egui::TextStyle::Body);
+        ui.add(crate::spinner::Spinner::new().size(size));
+        let secs = panel.busy_since.map_or(0, |t| t.elapsed().as_secs());
+        let what = if panel.cancelling {
+            "Cancelling".to_string()
+        } else {
+            op.label().to_string()
+        };
+        ui.label(
+            RichText::new(format!("{what}… {}:{:02}", secs / 60, secs % 60))
+                .color(tokens.text)
+                .font(tokens.font()),
+        );
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if kit::danger(
+                ui,
+                !panel.cancelling,
+                Glyph::Cross,
+                "Cancel",
+                "Stop git and the hooks it started; nothing is committed or pushed",
+            )
+            .clicked()
+            {
+                cmds.push(("git.cancel", json!({"repo": repo})));
+            }
+            if !console_open
+                && kit::button(
+                    ui,
+                    Glyph::Info,
+                    "Output",
+                    "Show everything git and its hooks print, in the Console",
+                )
+                .clicked()
+            {
+                cmds.push(("console.toggle", Value::Null));
+            }
+        });
+    });
+}
+
 #[allow(clippy::too_many_arguments)]
 fn commit_box(
     ui: &mut Ui,
@@ -438,9 +514,6 @@ fn commit_box(
         .clicked()
         {
             cmds.push(("git.commit_push", json!({"repo": repo})));
-        }
-        if let Some(op) = busy {
-            ui.label(tokens.muted(format!("{}…", op.label())));
         }
     });
     let edit = egui::TextEdit::multiline(message)

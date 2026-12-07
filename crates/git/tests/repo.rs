@@ -342,7 +342,8 @@ fn run_git(d: &Path, args: &[&str], stdin: Option<&[u8]>) -> fm_git::exec::Outpu
         args: &args,
         stdin,
         timeout: std::time::Duration::from_secs(20),
-        cancel: None,
+        cancel: &[],
+        on_line: None,
     })
     .unwrap()
 }
@@ -362,7 +363,8 @@ fn exec_stages_hostile_names_literally_and_commits_from_stdin() {
         args: &args,
         stdin: None,
         timeout: std::time::Duration::from_secs(20),
-        cancel: None,
+        cancel: &[],
+        on_line: None,
     })
     .unwrap();
     assert!(out.success(), "{}", out.message());
@@ -425,7 +427,8 @@ fn exec_reports_failures_timeouts_and_cancellation() {
             args: &args,
             stdin: None,
             timeout: std::time::Duration::from_millis(400),
-            cancel: None,
+            cancel: &[],
+            on_line: None,
         })
         .unwrap();
         assert!(out.timed_out && out.code.is_none());
@@ -437,7 +440,8 @@ fn exec_reports_failures_timeouts_and_cancellation() {
             args: &args,
             stdin: None,
             timeout: std::time::Duration::from_secs(20),
-            cancel: Some(&stop),
+            cancel: &[&stop],
+            on_line: None,
         })
         .unwrap();
         assert!(out.cancelled);
