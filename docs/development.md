@@ -247,10 +247,13 @@ With Preview focused, Ctrl+0 (Cmd+0 on macOS) resets its zoom rather than
 switching to workspace 10; Ctrl+1..9 still switch tabs. In Files, Ctrl+0
 continues to select workspace 10. Ctrl+Shift+1..9 work the same as Ctrl+1..9
 (the digit key counts, not the character it types); Ctrl+Shift+0 is Zoom Reset.
-Ctrl+Tab / Ctrl+Shift+Tab switch workspace tabs, a focused terminal included,
-in most-recently-used order by default (hold Ctrl and press Tab again to go
-further back) or tab order (Preferences › Workspaces). Dialogs, text fields and
-terminals otherwise keep their keyboard ownership.
+Ctrl+Tab switches workspace tabs, a focused terminal included, in
+most-recently-used order by default (hold Ctrl and press Tab again to go further
+back, Shift+Tab to step back) or tab order (Preferences › Workspaces).
+Ctrl+Shift+Tab outside such a walk opens the Pane Switcher (`pane.switcher`):
+letters open a new pane of a kind, digits switch workspace, `W`/`+` adds one; it
+owns every key while open. Dialogs, text fields and terminals otherwise keep
+their keyboard ownership.
 Check proportional typography, left-aligned navigation and flat, divider-separated sections
 with aligned controls; the file listing keeps its existing typography. Connections separates SMB
 security, remote timing and a bordered trusted-host list with aligned Forget buttons.

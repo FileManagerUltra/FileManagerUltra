@@ -94,7 +94,9 @@ pub fn specs() -> Vec<CommandSpec> {
             id: "workspace.prev",
             label: "Previous Workspace",
             menu: &["Workspace", "Previous"],
-            shortcut: Some("Ctrl+Shift+Tab"),
+            // Ctrl+Shift+Tab opens the Pane Switcher; it steps back only inside a held
+            // Ctrl+Tab walk (routed by the app's chord handling).
+            shortcut: None,
             params: "{hold?: bool (keep a recent-order walk open until workspace.walk_end)}",
             enabled: |s| s.workspaces.tabs.len() > 1,
             run: |s, p| s.workspace_step(false, hold_param(p)?),

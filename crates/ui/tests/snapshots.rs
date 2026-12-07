@@ -6624,3 +6624,86 @@ fn git_pane_result_bar_dark_light() {
         drop(dir);
     }
 }
+
+/// The Pane Switcher (Ctrl+Shift+Tab): pane kinds with letters on the left, open
+/// workspaces with digits and the New Workspace row on the right, in both themes, with
+/// one workspace and with three, and at a large interface zoom.
+#[test]
+fn pane_switcher_dark_light() {
+    let _gpu = lock_gpu();
+    let mut results = SnapshotResults::new();
+    // A registry-backed session; every pane shows the same fixed folder in the footer.
+    let fixed = |mut s: Session| {
+        let home = VfsUri::parse("/home/alice").expect("uri");
+        for id in s.layout.panes() {
+            if let Some(state) = s.layout.state_mut(id) {
+                state.location = home.clone();
+            }
+        }
+        with_fixed_places(s)
+    };
+    let three = || {
+        let mut s = Session::new().expect("session");
+        s.dispatch("pane.open", &serde_json::json!({ "kind": "git" }))
+            .expect("git");
+        for name in ["photos", "server"] {
+            s.dispatch("workspace.new", &serde_json::json!({ "name": name }))
+                .expect("new workspace");
+        }
+        s.dispatch("pane.open", &serde_json::json!({ "kind": "preview" }))
+            .expect("preview");
+        s.dispatch("workspace.switch", &serde_json::json!({ "n": 1 }))
+            .expect("back to the first");
+        fixed(s)
+    };
+    let cases: [(Tokens, &str, bool); 5] = [
+        (Tokens::dark(), "dark", true),
+        (Tokens::light(), "light", true),
+        (Tokens::dark(), "single_dark", false),
+        (Tokens::light(), "single_light", false),
+        (Tokens::dark().scaled(1.5), "zoomed_dark", true),
+    ];
+    for (tokens, name, many) in cases {
+        let Some(renderer) = renderer_or_skip() else {
+            return;
+        };
+        let mut session = if many {
+            three()
+        } else {
+            fixed(Session::new().expect("session"))
+        };
+        session
+            .dispatch("pane.switcher", &serde_json::Value::Null)
+            .expect("open");
+        if many {
+            // Show a selection in the workspace column too.
+            session.pane_switcher = Some(fm_engine::pane_open_cmds::PaneSwitcher {
+                column: fm_engine::pane_open_cmds::SwitcherColumn::Workspaces,
+                row: 1,
+            });
+        }
+        let size = if name.starts_with("zoomed") {
+            egui::vec2(1100.0, 760.0)
+        } else {
+            egui::vec2(820.0, 520.0)
+        };
+        let mut h = Harness::builder()
+            .renderer(renderer)
+            .with_accessibility_check(false)
+            .with_size(size)
+            .build_ui_state(
+                move |ui, session: &mut Session| {
+                    theme::apply_to(ui.ctx(), &tokens);
+                    ui.ctx().set_theme(if tokens.dark {
+                        egui::Theme::Dark
+                    } else {
+                        egui::Theme::Light
+                    });
+                    fm_ui::pane_switcher::show(ui.ctx(), session, &tokens);
+                },
+                session,
+            );
+        h.run();
+        results.add(h.try_snapshot(format!("pane_switcher_{name}")));
+    }
+}

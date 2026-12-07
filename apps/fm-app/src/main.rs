@@ -663,6 +663,8 @@ impl eframe::App for App {
         // After the dialogs that open it, so a nested chooser sits on top and gets Esc first.
         fm_ui::picker::show(&ctx, &mut self.session, &tokens);
         fm_ui::remote::host_key_alert(&ctx, &mut self.session, &tokens);
+        // Last, so it sits above every pane and dialog (it owns the keyboard while open).
+        fm_ui::pane_switcher::show(&ctx, &mut self.session, &tokens);
 
         // Licences first, so Esc closes it before the About window beneath it.
         fm_ui::about::licenses_dialog(&ctx, &tokens, &mut self.session.licenses_open);

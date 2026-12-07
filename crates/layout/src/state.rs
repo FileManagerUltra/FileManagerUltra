@@ -596,6 +596,22 @@ impl PaneKind {
         Self::ALL.into_iter().find(|k| k.as_str() == s)
     }
 
+    /// The key that picks this kind in the Pane Switcher (`None` for the legacy `Smb`).
+    /// `W` is reserved there for "New Workspace" and digits for workspaces.
+    pub fn switcher_key(self) -> Option<char> {
+        match self {
+            Self::Files => Some('F'),
+            Self::Terminal => Some('T'),
+            Self::Preview => Some('P'),
+            Self::Sftp => Some('S'),
+            Self::Network => Some('N'),
+            Self::Trash => Some('B'),
+            Self::Media => Some('M'),
+            Self::Git => Some('G'),
+            Self::Smb => None,
+        }
+    }
+
     /// Kinds that show a tree + listing (an `Sftp`/`Smb` pane is a Files pane on a server).
     pub fn is_files(self) -> bool {
         matches!(self, Self::Files | Self::Sftp | Self::Smb | Self::Network)
@@ -1288,6 +1304,24 @@ mod tests {
         }
         let legacy: PaneState = serde_json::from_value(v).expect("legacy");
         assert_eq!(legacy.places, PlacesState::default());
+    }
+
+    #[test]
+    fn switcher_keys_are_unique_and_cover_every_selectable_kind() {
+        let keys: Vec<char> = PaneKind::ALL
+            .iter()
+            .map(|k| k.switcher_key().expect("every selectable kind has a key"))
+            .collect();
+        let mut sorted = keys.clone();
+        sorted.sort_unstable();
+        sorted.dedup();
+        assert_eq!(
+            sorted.len(),
+            keys.len(),
+            "duplicate switcher key in {keys:?}"
+        );
+        assert!(keys.iter().all(|c| c.is_ascii_uppercase() && *c != 'W'));
+        assert_eq!(PaneKind::Smb.switcher_key(), None);
     }
 
     #[test]
