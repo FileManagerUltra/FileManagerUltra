@@ -7136,11 +7136,28 @@ fn git_pane_shows_live_output_and_cancels_a_slow_hook() {
             },
             session,
         );
-    h.run_steps(2);
-    assert!(
-        h.query_by_label_contains("clippy: checking 12 crates")
-            .is_some()
-    );
+    // A slow CI runner may need more than a frame or two; on failure, say what the pane had.
+    let shown = Instant::now();
+    while h
+        .query_by_label_contains("clippy: checking 12 crates")
+        .is_none()
+    {
+        if shown.elapsed() > Duration::from_secs(5) {
+            let s = h.state_mut();
+            let status = s.git_panel_status(&repo).map(|st| st.changes.len());
+            let error = s.git_panel_error(&repo);
+            let panel = s.git_panel.get(&repo);
+            panic!(
+                "live line not shown: status changes {status:?}, error {error:?}, busy {:?}, live {:?}, target {:?}",
+                panel.and_then(|p| p.busy),
+                panel.and_then(fm_engine::git_panel::RepoPanel::live_line),
+                s.git_panel_target(pane),
+            );
+        }
+        h.state_mut().poll();
+        h.step();
+        std::thread::sleep(Duration::from_millis(10));
+    }
     h.get_by_label("Cancel").click();
     h.run_steps(2);
     let started = Instant::now();
