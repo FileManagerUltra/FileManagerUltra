@@ -117,7 +117,7 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
                                         crate::locationbar::show_label(
                                             ui, s, pane, tokens, focused,
                                         );
-                                    } else if kind == PaneKind::Preview {
+                                    } else if kind == PaneKind::Content {
                                         crate::preview::header_title(ui, s, pane, tokens, focused);
                                     } else {
                                         ui.label(kind.label());
@@ -147,7 +147,7 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
             let zoomed;
             let tokens = match s.layout.state(pane).map(|st| st.view_scale()) {
                 Some(scale)
-                    if scale != 1.0 && !matches!(kind, PaneKind::Terminal | PaneKind::Preview) =>
+                    if scale != 1.0 && !matches!(kind, PaneKind::Terminal | PaneKind::Content) =>
                 {
                     crate::theme::scale_style(ui.style_mut(), scale);
                     zoomed = tokens.scaled(scale);
@@ -171,7 +171,7 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
                 crate::git_panel::show(ui, s, pane, tokens);
                 return;
             }
-            if kind == PaneKind::Preview {
+            if kind == PaneKind::Content {
                 open = crate::preview::show(ui, s, pane, tokens);
                 return;
             }
@@ -284,12 +284,12 @@ fn zoom_control(ui: &mut Ui, s: &mut Session, pane: PaneId, kind: PaneKind, toke
         return;
     };
     let (keys_in, keys_out, keys_reset) = match kind {
-        PaneKind::Preview => (" (Ctrl+=)", " (Ctrl+-)", " (Ctrl+0)"),
+        PaneKind::Content => (" (Ctrl+=)", " (Ctrl+-)", " (Ctrl+0)"),
         _ => ("", "", ""),
     };
     let what = match kind {
         PaneKind::Terminal => "terminal",
-        PaneKind::Preview => "preview",
+        PaneKind::Content => "preview",
         _ => "pane",
     };
     let percent = format!("{:.0}%", scale * 100.0);
@@ -591,7 +591,7 @@ fn kind_menu(ui: &mut Ui, s: &mut Session, pane: PaneId, current: PaneKind) {
                 kind,
                 PaneKind::Files
                     | PaneKind::Terminal
-                    | PaneKind::Preview
+                    | PaneKind::Content
                     | PaneKind::Sftp
                     | PaneKind::Network
                     | PaneKind::Trash
@@ -814,7 +814,7 @@ mod tests {
                 };
                 let what = match kind {
                     PaneKind::Terminal => "terminal",
-                    PaneKind::Preview => "preview",
+                    PaneKind::Content => "preview",
                     _ => "pane",
                 };
                 let (zoom_in, zoom_out) = (format!("Zoom {what} in"), format!("Zoom {what} out"));

@@ -264,7 +264,7 @@ mod tests {
 
     fn setup() -> (Session, PaneId) {
         let mut s = Session::new().expect("session");
-        s.dispatch("pane.kind.set", &json!({"kind": "preview"}))
+        s.dispatch("pane.kind.set", &json!({"kind": "content"}))
             .expect("preview");
         let pane = s.layout.focused();
         let mut slot = crate::preview_cmds::PreviewSlot::new();

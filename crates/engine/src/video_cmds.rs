@@ -575,7 +575,7 @@ mod tests {
     fn disabling_video_autoplay_leaves_the_poster_without_starting_a_decoder() {
         let mut s = Session::new().expect("session");
         s.prefs.preview_video_autoplay = false;
-        s.dispatch("pane.kind.set", &json!({"kind": "preview"}))
+        s.dispatch("pane.kind.set", &json!({"kind": "content"}))
             .expect("kind");
         let pane = s.layout.focused();
         let mut slot = PreviewSlot::new();
@@ -602,7 +602,7 @@ mod tests {
     #[test]
     fn a_video_opened_elsewhere_while_its_preview_loads_does_not_autoplay() {
         let mut s = Session::new().expect("session");
-        s.dispatch("pane.kind.set", &json!({"kind": "preview"}))
+        s.dispatch("pane.kind.set", &json!({"kind": "content"}))
             .expect("kind");
         let pane = s.layout.focused();
         let uri = fm_vfs::VfsUri::parse("/v.mp4").expect("uri");
@@ -658,7 +658,7 @@ mod tests {
     #[test]
     fn volume_mute_and_invalid_commands_do_not_restart_the_decoder() {
         let mut s = Session::new().expect("session");
-        s.dispatch("pane.kind.set", &json!({"kind": "preview"}))
+        s.dispatch("pane.kind.set", &json!({"kind": "content"}))
             .expect("kind");
         let pane = s.layout.focused();
         insert_video(&mut s, pane);
@@ -686,7 +686,7 @@ mod tests {
     #[test]
     fn starting_a_second_preview_video_pauses_the_first() {
         let mut s = Session::new().expect("session");
-        s.dispatch("pane.kind.set", &json!({"kind": "preview"}))
+        s.dispatch("pane.kind.set", &json!({"kind": "content"}))
             .expect("kind");
         let first = s.layout.focused();
         let second = s

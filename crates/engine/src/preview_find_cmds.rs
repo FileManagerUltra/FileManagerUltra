@@ -79,7 +79,7 @@ pub fn available(s: &Session) -> bool {
         || s.preview_slot(s.layout.focused()).is_some_and(|slot| {
             matches!(&slot.body, Body::Log(_))
                 || matches!(&slot.body, Body::Static(p) if searchable(p))
-        }) && s.focused_kind() == Some(fm_layout::PaneKind::Preview)
+        }) && s.focused_kind() == Some(fm_layout::PaneKind::Content)
 }
 
 fn text_available(s: &Session) -> bool {
@@ -104,7 +104,7 @@ fn can_navigate(s: &Session) -> bool {
 
 fn can_close(s: &Session) -> bool {
     crate::diff_find_cmds::can_close(s)
-        || s.focused_kind() == Some(fm_layout::PaneKind::Preview)
+        || s.focused_kind() == Some(fm_layout::PaneKind::Content)
             && s.preview_slot(s.layout.focused())
                 .is_some_and(|slot| slot.find.open)
 }
@@ -568,7 +568,7 @@ mod tests {
     fn session(p: Preview) -> (Session, PaneId) {
         let mut s = Session::new().expect("session");
         let pane = s.layout.focused();
-        s.layout.state_mut(pane).expect("pane").kind = fm_layout::PaneKind::Preview;
+        s.layout.state_mut(pane).expect("pane").kind = fm_layout::PaneKind::Content;
         let mut slot = PreviewSlot::new();
         slot.body = Body::Static(Arc::new(p));
         s.previews.slots.insert(pane, slot);
@@ -751,7 +751,7 @@ mod tests {
             .expect("split");
         let mut slot = PreviewSlot::new();
         slot.body = Body::Static(Arc::new(text(&["other"])));
-        s.layout.state_mut(other).expect("pane").kind = fm_layout::PaneKind::Preview;
+        s.layout.state_mut(other).expect("pane").kind = fm_layout::PaneKind::Content;
         s.previews.slots.insert(other, slot);
         s.dispatch("preview.find.open", &Params::Null)
             .expect("other open");

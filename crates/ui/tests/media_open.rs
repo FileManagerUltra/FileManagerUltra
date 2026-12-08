@@ -253,7 +253,7 @@ fn a_short_preview_keeps_the_whole_player_in_view() {
     for poster in [false, true] {
         let mut s = Session::new().expect("session");
         s.prefs.preview_video_autoplay = false;
-        s.dispatch("pane.kind.set", &json!({"kind": "preview"}))
+        s.dispatch("pane.kind.set", &json!({"kind": "content"}))
             .expect("preview");
         let pane = s.layout.focused();
         s.poll();
@@ -350,7 +350,7 @@ fn video_meta(path: &str, poster: bool, audio_tracks: usize) -> fm_engine::previ
 fn switching_videos_in_preview_does_not_move_the_player() {
     let mut s = Session::new().expect("session");
     s.prefs.preview_video_autoplay = false;
-    s.dispatch("pane.kind.set", &json!({"kind": "preview"}))
+    s.dispatch("pane.kind.set", &json!({"kind": "content"}))
         .expect("preview");
     let pane = s.layout.focused();
     s.poll();
@@ -424,7 +424,7 @@ fn the_poster_shows_only_for_a_paused_video() {
     for autoplay in [true, false] {
         let mut s = Session::new().expect("session");
         s.prefs.preview_video_autoplay = autoplay;
-        s.dispatch("pane.kind.set", &json!({"kind": "preview"}))
+        s.dispatch("pane.kind.set", &json!({"kind": "content"}))
             .expect("preview");
         let pane = s.layout.focused();
         s.poll();
@@ -501,7 +501,7 @@ fn image_textures(h: &Harness<'_, Session>) -> Vec<egui::TextureId> {
 #[test]
 fn selecting_another_image_shows_the_new_image() {
     let mut s = Session::new().expect("session");
-    s.dispatch("pane.kind.set", &json!({"kind": "preview"}))
+    s.dispatch("pane.kind.set", &json!({"kind": "content"}))
         .expect("preview");
     let pane = s.layout.focused();
     s.poll();
@@ -592,7 +592,7 @@ fn picture_size(h: &Harness<'_, Session>) -> Option<egui::Vec2> {
 #[test]
 fn the_rotate_buttons_turn_the_shown_picture() {
     let mut s = Session::new().expect("session");
-    s.dispatch("pane.kind.set", &json!({"kind": "preview"}))
+    s.dispatch("pane.kind.set", &json!({"kind": "content"}))
         .expect("preview");
     let pane = s.layout.focused();
     s.poll();
@@ -639,7 +639,7 @@ fn the_rotate_buttons_turn_the_shown_picture() {
 #[test]
 fn textures_of_panes_that_are_no_longer_drawn_are_released() {
     let mut s = Session::new().expect("session");
-    s.dispatch("pane.kind.set", &json!({"kind": "preview"}))
+    s.dispatch("pane.kind.set", &json!({"kind": "content"}))
         .expect("preview");
     let pane = s.layout.focused();
     s.poll();

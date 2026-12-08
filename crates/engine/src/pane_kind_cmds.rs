@@ -120,7 +120,7 @@ pub fn set_kind() -> CommandSpec {
             }
             match kind {
                 PaneKind::Files
-                | PaneKind::Preview
+                | PaneKind::Content
                 | PaneKind::Smb
                 | PaneKind::Media
                 | PaneKind::Git => {}

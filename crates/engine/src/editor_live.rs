@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use fm_content::snapshot::SnapshotVfs;
 use fm_content::{Limits, Preview};
-use fm_layout::{Axis, PaneId, PaneKind, PreviewSource};
+use fm_layout::{Axis, ContentSource, PaneId, PaneKind};
 use fm_vfs::{Entry, FmError, Vfs, VfsUri};
 
 use crate::editor_doc::Phase;
@@ -62,8 +62,8 @@ impl Session {
     fn live_source_ok(&self, follower: PaneId, src: PaneId) -> bool {
         src != follower
             && self.layout.state(src).is_some_and(|st| {
-                st.kind == PaneKind::Preview
-                    && !matches!(st.preview_source, PreviewSource::Editor(_))
+                st.kind == PaneKind::Content
+                    && !matches!(st.content_source, ContentSource::Editor(_))
             })
             && !self.editors.docs.contains_key(&follower)
     }
@@ -73,7 +73,7 @@ impl Session {
     pub(crate) fn live_preview_tick(&mut self, pane: PaneId, src: PaneId, now: Instant) -> bool {
         if !self.live_source_ok(pane, src) {
             if let Some(st) = self.layout.state_mut(pane) {
-                st.preview_source = PreviewSource::Follow;
+                st.content_source = ContentSource::Follow;
             }
             if let Some(slot) = self.previews.slots.get_mut(&pane) {
                 slot.live = None;
@@ -204,15 +204,15 @@ impl Session {
             .find(|p| {
                 self.layout
                     .state(*p)
-                    .is_some_and(|st| st.preview_source == PreviewSource::Editor(src))
+                    .is_some_and(|st| st.content_source == ContentSource::Editor(src))
             })
             .or_else(|| {
                 panes.iter().copied().find(|p| {
                     *p != src
                         && !self.editors.docs.contains_key(p)
                         && self.layout.state(*p).is_some_and(|st| {
-                            st.kind == PaneKind::Preview
-                                && !matches!(st.preview_source, PreviewSource::Editor(_))
+                            st.kind == PaneKind::Content
+                                && !matches!(st.content_source, ContentSource::Editor(_))
                         })
                 })
             });
@@ -221,7 +221,7 @@ impl Session {
             None => {
                 let p = self.layout.split(src, Axis::Horizontal, 0.5)?;
                 if let Some(st) = self.layout.state_mut(p) {
-                    st.kind = PaneKind::Preview;
+                    st.kind = PaneKind::Content;
                     st.edit = None;
                 }
                 p
@@ -233,7 +233,7 @@ impl Session {
             ));
         }
         if let Some(st) = self.layout.state_mut(follower) {
-            st.preview_source = PreviewSource::Editor(src);
+            st.content_source = ContentSource::Editor(src);
         }
         if let Some(slot) = self.previews.slots.get_mut(&follower) {
             slot.live = None;
@@ -322,8 +322,8 @@ mod tests {
             .panes()
             .into_iter()
             .find(|p| {
-                s.layout.state(*p).map(|st| st.preview_source)
-                    == Some(PreviewSource::Editor(editor))
+                s.layout.state(*p).map(|st| st.content_source)
+                    == Some(ContentSource::Editor(editor))
             })
             .expect("follower");
         s.dispatch(
@@ -340,8 +340,8 @@ mod tests {
         s.layout.close(editor).expect("close editor pane");
         s.poll();
         assert_eq!(
-            s.layout.state(follower).expect("follower").preview_source,
-            PreviewSource::Follow
+            s.layout.state(follower).expect("follower").content_source,
+            ContentSource::Follow
         );
     }
 

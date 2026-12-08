@@ -771,7 +771,7 @@ pub fn specs() -> Vec<CommandSpec> {
 
                 let items = if map.is_some_and(|m| m.contains_key("uris") || m.contains_key("pane"))
                     || (selected.is_none()
-                        && s.pane_kind(s.layout.focused()) == Some(PaneKind::Preview))
+                        && s.pane_kind(s.layout.focused()) == Some(PaneKind::Content))
                     || (selected.is_none() && !crate::file_cmds::focused_selection(s).is_empty())
                 {
                     Some(sources(s, map)?)
@@ -1197,7 +1197,7 @@ mod tests {
     fn preview_and_media_take_ownership_in_both_directions() {
         let mut s = queued(1);
         let pane = s.layout.focused();
-        s.dispatch("pane.kind.set", &json!({"kind": "preview"}))
+        s.dispatch("pane.kind.set", &json!({"kind": "content"}))
             .expect("preview");
         let mut slot = crate::preview_cmds::PreviewSlot::new();
         slot.body = crate::preview_cmds::Body::Static(Arc::new(fm_content::Preview::Meta(

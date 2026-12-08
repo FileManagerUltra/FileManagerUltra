@@ -40,7 +40,7 @@ fn split(s: &mut Session, axis: Axis) -> Result<(), FmError> {
     let converted = s
         .layout
         .state(new_id)
-        .is_some_and(|state| matches!(state.kind, PaneKind::Media | PaneKind::Preview));
+        .is_some_and(|state| matches!(state.kind, PaneKind::Media | PaneKind::Content));
     if converted {
         // Its stored folder is whatever the pane last listed, possibly a remote one that
         // is no longer connected: reading that would ask to log in. Keep a local or live
@@ -208,7 +208,7 @@ mod tests {
         {
             let state = s.layout.state_mut(pane).expect("pane");
             *state = fm_layout::PaneState::new(remote);
-            state.kind = fm_layout::PaneKind::Preview;
+            state.kind = fm_layout::PaneKind::Content;
         }
         (split_horizontal().run)(&mut s, &Params::Null).expect("split");
         let new = s.layout.focused();
@@ -222,7 +222,7 @@ mod tests {
         assert!(s.remote.sftp_prompt.is_none(), "no SFTP login dialog");
         assert_eq!(
             s.layout.state(pane).expect("preview").kind,
-            fm_layout::PaneKind::Preview,
+            fm_layout::PaneKind::Content,
             "the preview itself stays"
         );
 
@@ -234,7 +234,7 @@ mod tests {
             .state_mut(pane)
             .expect("pane")
             .navigate(docs.clone());
-        s.layout.state_mut(pane).expect("pane").kind = fm_layout::PaneKind::Preview;
+        s.layout.state_mut(pane).expect("pane").kind = fm_layout::PaneKind::Content;
         (split_vertical().run)(&mut s, &Params::Null).expect("split");
         let state = s.layout.state(s.layout.focused()).expect("new pane");
         assert_eq!(

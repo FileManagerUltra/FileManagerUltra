@@ -79,11 +79,11 @@ mod tests {
     fn zoom_is_pane_local_bounded_and_rejects_bad_params() {
         let mut s = Session::new().expect("session");
         let first = s.layout.focused();
-        s.layout.state_mut(first).expect("pane").kind = PaneKind::Preview;
+        s.layout.state_mut(first).expect("pane").kind = PaneKind::Content;
         s.dispatch("pane.split.horizontal", &Params::Null)
             .expect("split");
         let second = s.layout.focused();
-        s.layout.state_mut(second).expect("pane").kind = PaneKind::Preview;
+        s.layout.state_mut(second).expect("pane").kind = PaneKind::Content;
         for id in [
             "preview.scale.in",
             "preview.scale.out",

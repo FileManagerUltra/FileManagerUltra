@@ -219,7 +219,7 @@ fn view(s: &Session) -> Option<View> {
                 fullscreen: s.media_fullscreen_active(),
             })
         }
-        PaneKind::Preview => {
+        PaneKind::Content => {
             let slot = s.previews.slots.get(&s.layout.focused())?;
             if let Some(video) = &slot.video {
                 Some(View {

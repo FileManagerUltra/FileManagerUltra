@@ -157,7 +157,7 @@ fn is_files(s: &Session, pane: fm_layout::PaneId) -> bool {
 pub fn other_pane_dir(s: &Session) -> Option<VfsUri> {
     let focused = s.layout.focused();
     // A grid shows another pane's folder; copying into that same pane is not "the other pane".
-    let shown = focused_grid(s).and_then(|_| s.layout.preview_target(focused));
+    let shown = focused_grid(s).and_then(|_| s.layout.content_target(focused));
     let usable = |p: &fm_layout::PaneId| *p != focused && Some(*p) != shown && is_files(s, *p);
     let other = s
         .layout

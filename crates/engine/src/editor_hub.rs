@@ -687,7 +687,7 @@ impl Session {
             .layout
             .states
             .iter()
-            .filter(|(p, st)| st.kind == PaneKind::Preview && !self.editors.docs.contains_key(p))
+            .filter(|(p, st)| st.kind == PaneKind::Content && !self.editors.docs.contains_key(p))
             .filter_map(|(p, st)| st.edit.clone().map(|e| (*p, e)))
             .collect();
         for (pane, view) in restore {
@@ -715,7 +715,7 @@ impl Session {
             .filter(|(p, d)| {
                 self.layout
                     .state(**p)
-                    .is_some_and(|st| st.kind != PaneKind::Preview || st.edit.is_none())
+                    .is_some_and(|st| st.kind != PaneKind::Content || st.edit.is_none())
                     && !d.holds()
             })
             .map(|(p, _)| *p)
@@ -739,7 +739,7 @@ impl Session {
             let live = self
                 .layout
                 .state(*pane)
-                .is_some_and(|st| matches!(st.preview_source, fm_layout::PreviewSource::Editor(_)));
+                .is_some_and(|st| matches!(st.content_source, fm_layout::ContentSource::Editor(_)));
             if live {
                 continue;
             }

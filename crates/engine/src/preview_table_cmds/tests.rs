@@ -11,7 +11,7 @@ use fm_layout::PaneId;
 fn session(csv: &[u8]) -> (Session, PaneId) {
     let mut s = Session::new().expect("session");
     let pane = s.layout.focused();
-    s.layout.state_mut(pane).expect("pane").kind = PaneKind::Preview;
+    s.layout.state_mut(pane).expect("pane").kind = PaneKind::Content;
     let slot = s
         .previews
         .slots
@@ -214,7 +214,7 @@ fn bad_parameters_change_nothing() {
 fn commands_need_a_table() {
     let mut s = Session::new().expect("session");
     let pane = s.layout.focused();
-    s.layout.state_mut(pane).expect("pane").kind = PaneKind::Preview;
+    s.layout.state_mut(pane).expect("pane").kind = PaneKind::Content;
     assert!(!s.command_enabled("preview.table.sort"));
     assert!(
         s.dispatch("preview.table.sort", &json!({"column": 0, "order": "asc"}))

@@ -1577,7 +1577,7 @@ pub(crate) mod tests {
         });
         let files = s.layout.focused();
         let preview = s.layout.split(files, Axis::Horizontal, 0.5).expect("split");
-        s.layout.state_mut(preview).expect("pane").kind = PaneKind::Preview;
+        s.layout.state_mut(preview).expect("pane").kind = PaneKind::Content;
         s.layout.focus_pane(files).expect("focus");
         s.dispatch("git.panel.show", &Params::Null).expect("show");
 
@@ -2190,7 +2190,7 @@ pub(crate) mod tests {
         settle(&mut s, &root, is_move);
         let files = s.layout.focused();
         let preview = s.layout.split(files, Axis::Horizontal, 0.5).expect("split");
-        s.layout.state_mut(preview).expect("pane").kind = PaneKind::Preview;
+        s.layout.state_mut(preview).expect("pane").kind = PaneKind::Content;
         s.layout.focus_pane(files).expect("focus");
         s.dispatch("git.panel.show", &Params::Null).expect("show");
         s.dispatch(

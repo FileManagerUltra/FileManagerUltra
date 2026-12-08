@@ -50,7 +50,7 @@ fn open_in_preview(s: &mut Session, path: &Path) -> u64 {
     s.layout
         .panes()
         .into_iter()
-        .find(|p| s.pane_kind(*p) == Some(PaneKind::Preview))
+        .find(|p| s.pane_kind(*p) == Some(PaneKind::Content))
         .unwrap()
 }
 

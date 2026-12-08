@@ -1,6 +1,6 @@
 //! Open a pointed item in a preview without toggling an existing preview closed.
 
-use fm_layout::{Axis, PaneKind, PreviewSource};
+use fm_layout::{Axis, ContentSource, PaneKind};
 use fm_vfs::FmError;
 
 use crate::{CommandSpec, Params, Session, preview_cmds::Body};
@@ -13,7 +13,7 @@ fn source(s: &Session) -> Option<fm_layout::PaneId> {
         s.grid_selection
             .as_ref()
             .filter(|grid| grid.pane == focused)
-            .and_then(|_| s.layout.preview_target(focused))
+            .and_then(|_| s.layout.content_target(focused))
     }
 }
 
@@ -65,21 +65,21 @@ pub fn specs() -> Vec<CommandSpec> {
                 .layout
                 .panes()
                 .into_iter()
-                .filter(|id| s.pane_kind(*id) == Some(PaneKind::Preview))
-                .find(|id| s.layout.preview_target(*id) == Some(origin))
+                .filter(|id| s.pane_kind(*id) == Some(PaneKind::Content))
+                .find(|id| s.layout.content_target(*id) == Some(origin))
                 .or_else(|| {
                     s.layout
                         .panes()
                         .into_iter()
-                        .find(|id| s.pane_kind(*id) == Some(PaneKind::Preview))
+                        .find(|id| s.pane_kind(*id) == Some(PaneKind::Content))
                 });
             let preview = match existing {
                 Some(id) => id,
                 None => s.layout.split(origin, Axis::Horizontal, 0.55)?,
             };
             if let Some(state) = s.layout.state_mut(preview) {
-                state.kind = PaneKind::Preview;
-                state.preview_source = PreviewSource::Pane(origin);
+                state.kind = PaneKind::Content;
+                state.content_source = ContentSource::Pane(origin);
             }
             if let Some(state) = s.layout.state_mut(origin) {
                 if state.location != parent {

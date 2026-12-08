@@ -754,7 +754,7 @@ mod tests {
         run(&mut s, "pane.split.horizontal", Params::Null).expect("split");
         let pane = s.layout.focused();
         if let Some(st) = s.layout.state_mut(pane) {
-            st.kind = fm_layout::PaneKind::Preview;
+            st.kind = fm_layout::PaneKind::Content;
         }
         let mut slot = crate::preview_cmds::PreviewSlot::new();
         slot.wrap = Some(true);
@@ -771,7 +771,7 @@ mod tests {
             .layout
             .states
             .iter()
-            .find(|(_, st)| st.kind == fm_layout::PaneKind::Preview)
+            .find(|(_, st)| st.kind == fm_layout::PaneKind::Content)
             .map(|(id, _)| *id)
             .expect("preview pane");
         let slot = t.previews.slots.get(&restored).expect("slot");

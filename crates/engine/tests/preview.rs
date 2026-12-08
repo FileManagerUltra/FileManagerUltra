@@ -8,7 +8,7 @@ use serde_json::json;
 use fm_content::Preview;
 use fm_engine::Session;
 use fm_engine::preview_cmds::Body;
-use fm_layout::{PaneId, PaneKind, PreviewSource};
+use fm_layout::{ContentSource, PaneId, PaneKind};
 use fm_vfs::VfsUri;
 
 struct Rig {
@@ -38,7 +38,7 @@ fn open_in_preview_creates_once_then_reuses_and_retargets_existing_preview() {
         r.s.layout
             .panes()
             .into_iter()
-            .find(|id| r.s.pane_kind(*id) == Some(PaneKind::Preview))
+            .find(|id| r.s.pane_kind(*id) == Some(PaneKind::Content))
             .expect("preview");
     assert_eq!(r.s.layout.focused(), r.files);
     assert_eq!(
@@ -60,7 +60,7 @@ fn open_in_preview_creates_once_then_reuses_and_retargets_existing_preview() {
         .expect("reuse");
     assert_eq!(r.s.layout.zoomed, None);
     assert_eq!(r.s.layout.panes().len(), 2);
-    assert_eq!(r.s.pane_kind(preview), Some(PaneKind::Preview));
+    assert_eq!(r.s.pane_kind(preview), Some(PaneKind::Content));
     let other =
         r.s.layout
             .split(r.files, fm_layout::Axis::Vertical, 0.5)
@@ -68,13 +68,13 @@ fn open_in_preview_creates_once_then_reuses_and_retargets_existing_preview() {
     r.s.layout
         .state_mut(preview)
         .expect("preview")
-        .preview_source = PreviewSource::Pane(other);
+        .content_source = ContentSource::Pane(other);
     r.s.layout.focus_pane(r.files).expect("focus");
     let first = uri.parent().expect("parent").join("a.txt").expect("uri");
     r.s.dispatch("preview.open", &json!({"uri": first.to_string()}))
         .expect("retarget");
     assert_eq!(r.s.layout.panes().len(), 3);
-    assert_eq!(r.s.layout.preview_target(preview), Some(r.files));
+    assert_eq!(r.s.layout.content_target(preview), Some(r.files));
     assert!(pump(&mut r.s, |s| s.preview_slot(preview).is_some_and(
         |slot| slot.subject.as_ref().is_some_and(|e| e.uri == first)
             && matches!(slot.body, Body::Static(_))
@@ -172,7 +172,7 @@ fn rig(files: &[(&str, &[u8])]) -> Rig {
         .find(|p| {
             s.layout
                 .state(*p)
-                .is_some_and(|st| st.kind == PaneKind::Preview)
+                .is_some_and(|st| st.kind == PaneKind::Content)
         })
         .expect("preview pane");
     Rig {
@@ -242,8 +242,8 @@ fn toggle_opens_a_following_preview_and_keeps_focus() {
     let mut r = rig(&[("a.txt", b"hello")]);
     assert_eq!(r.s.layout.focused(), r.files);
     assert_eq!(
-        r.s.layout.state(r.preview).expect("st").preview_source,
-        PreviewSource::Follow
+        r.s.layout.state(r.preview).expect("st").content_source,
+        ContentSource::Follow
     );
     r.s.dispatch("view.preview.toggle", &json!({}))
         .expect("close");
@@ -1114,7 +1114,7 @@ fn source_pinning_and_missing_files_pane() {
     r.s.layout.focus_pane(r.files).expect("focus");
     r.s.dispatch("pane.preview.source", &json!({"source": other}))
         .expect("pin");
-    assert_eq!(r.s.layout.preview_target(r.preview), Some(other));
+    assert_eq!(r.s.layout.content_target(r.preview), Some(other));
     assert!(
         r.s.dispatch("pane.preview.source", &json!({"source": r.preview}))
             .is_err()
@@ -1122,8 +1122,8 @@ fn source_pinning_and_missing_files_pane() {
     r.s.dispatch("pane.preview.source", &json!({"source": "focus"}))
         .expect("follow");
     assert_eq!(
-        r.s.layout.state(r.preview).expect("st").preview_source,
-        PreviewSource::Follow
+        r.s.layout.state(r.preview).expect("st").content_source,
+        ContentSource::Follow
     );
 }
 

@@ -451,7 +451,7 @@ impl Session {
         let previews = layout
             .states
             .iter()
-            .filter(|(_, st)| st.kind == PaneKind::Preview)
+            .filter(|(_, st)| st.kind == PaneKind::Content)
             .filter_map(|(id, _)| {
                 let slot = self.previews.slots.get(id)?;
                 Some((
@@ -594,7 +594,7 @@ impl Session {
                 !matches!(
                     st.kind,
                     PaneKind::Terminal
-                        | PaneKind::Preview
+                        | PaneKind::Content
                         | PaneKind::Trash
                         | PaneKind::Media
                         | PaneKind::Git
@@ -639,7 +639,7 @@ impl Session {
         let map = layout.relabel(base);
         for (old, settings) in previews {
             let Some(new) = map.get(&old) else { continue };
-            if layout.state(*new).map(|s| s.kind) != Some(PaneKind::Preview) {
+            if layout.state(*new).map(|s| s.kind) != Some(PaneKind::Content) {
                 continue;
             }
             let mut slot = PreviewSlot::new();

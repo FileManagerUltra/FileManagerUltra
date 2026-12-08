@@ -238,7 +238,7 @@ pub fn paint_kind(p: &Painter, kind: PaneKind, c: Pos2, size: f32, color: Color3
     };
     match kind {
         PaneKind::Files => kit::paint(p, Glyph::Folder, c, size, color),
-        PaneKind::Preview => kit::paint(p, Glyph::Eye, c, size, color),
+        PaneKind::Content => kit::paint(p, Glyph::Eye, c, size, color),
         PaneKind::Trash => kit::paint(p, Glyph::Trash, c, size, color),
         PaneKind::Media => kit::paint(p, Glyph::Play, c, size, color),
         PaneKind::Terminal => {

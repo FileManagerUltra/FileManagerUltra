@@ -40,7 +40,7 @@ pub fn pane_scale(s: &Session, pane: PaneId) -> Option<f32> {
     let state = s.layout.state(pane)?;
     Some(match state.kind {
         PaneKind::Terminal => state.term_scale(),
-        PaneKind::Preview => s.previews.slots.get(&pane).map_or(1.0, |slot| slot.scale),
+        PaneKind::Content => s.previews.slots.get(&pane).map_or(1.0, |slot| slot.scale),
         _ => state.view_scale(),
     })
 }
@@ -55,7 +55,7 @@ fn change(s: &mut Session, params: &Params, mode: i8) -> Result<(), FmError> {
     let named = json!({ "pane": pane });
     match kind {
         PaneKind::Terminal => crate::term_zoom_cmds::change(s, &named, mode),
-        PaneKind::Preview => crate::preview_scale_cmds::change(s, &named, mode),
+        PaneKind::Content => crate::preview_scale_cmds::change(s, &named, mode),
         _ => {
             let state = s
                 .layout
@@ -152,7 +152,7 @@ mod tests {
 
     #[test]
     fn zooming_out_to_the_floor_and_back_in_returns_to_exactly_100() {
-        for kind in [PaneKind::Files, PaneKind::Terminal, PaneKind::Preview] {
+        for kind in [PaneKind::Files, PaneKind::Terminal, PaneKind::Content] {
             let (mut s, _, pane) = files_and(kind);
             let target = json!({ "pane": pane });
             for _ in 0..10 {
@@ -178,7 +178,7 @@ mod tests {
         assert!((state.term_scale() - 1.2).abs() < 1e-4);
         assert_eq!(state.view_scale(), 1.0, "terminal zoom, not the pane zoom");
 
-        let (mut s, _, preview) = files_and(PaneKind::Preview);
+        let (mut s, _, preview) = files_and(PaneKind::Content);
         s.dispatch("pane.scale.in", &json!({"pane": preview}))
             .expect("zoom");
         let slot = s.previews.slots.get(&preview).expect("slot");

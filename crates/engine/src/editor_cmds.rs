@@ -6,7 +6,7 @@
 use std::time::{Duration, Instant};
 
 use fm_editor::{Encoding, Eol, FindOptions, Finder, MAX_MATCHES, Pos, SearchCtl};
-use fm_layout::{Axis, PaneId, PaneKind, PreviewSource};
+use fm_layout::{Axis, ContentSource, PaneId, PaneKind};
 use fm_vfs::{Entry, EntryKind, FmError, VfsUri};
 use serde_json::{Map, Value};
 
@@ -103,7 +103,7 @@ fn edit_pane(s: &Session, map: Option<&Map<String, Value>>) -> Result<PaneId, Fm
 /// under the cursor.
 fn toggle_enabled(s: &Session) -> bool {
     match s.focused_kind() {
-        Some(PaneKind::Preview) => true,
+        Some(PaneKind::Content) => true,
         Some(kind) if kind.is_files() => s.layout.state(s.layout.focused()).is_some_and(|st| {
             !st.listing.on_parent
                 && !st.listing.on_current
@@ -151,14 +151,14 @@ impl Session {
         let is_preview = |s: &Session, p: &PaneId| {
             s.layout
                 .state(*p)
-                .is_some_and(|st| st.kind == PaneKind::Preview)
+                .is_some_and(|st| st.kind == PaneKind::Content)
         };
         if is_preview(self, &origin) {
             return Ok(origin);
         }
         if let Some(p) = panes
             .iter()
-            .find(|p| is_preview(self, p) && self.layout.preview_target(**p) == Some(origin))
+            .find(|p| is_preview(self, p) && self.layout.content_target(**p) == Some(origin))
         {
             return Ok(*p);
         }
@@ -168,11 +168,11 @@ impl Session {
         let from_files = self.layout.state(origin).is_some_and(|o| o.kind.is_files());
         let new_id = self.layout.split(origin, Axis::Horizontal, 0.55)?;
         if let Some(st) = self.layout.state_mut(new_id) {
-            st.kind = PaneKind::Preview;
-            st.preview_source = if from_files {
-                PreviewSource::Pane(origin)
+            st.kind = PaneKind::Content;
+            st.content_source = if from_files {
+                ContentSource::Pane(origin)
             } else {
-                PreviewSource::Follow
+                ContentSource::Follow
             };
             st.edit = None;
         }
@@ -212,7 +212,7 @@ impl Session {
         let before = self.layout.panes();
         let pane = match pane {
             Some(p) => {
-                if self.pane_kind(p) != Some(PaneKind::Preview) {
+                if self.pane_kind(p) != Some(PaneKind::Content) {
                     return Err(bad("pane: must be a Preview pane"));
                 }
                 p
@@ -570,11 +570,11 @@ pub fn specs() -> Vec<CommandSpec> {
                 let map = fields(p, &["pane"])?;
                 let pane = target_pane(s, map)?;
                 match s.pane_kind(pane) {
-                    Some(PaneKind::Preview) if s.editors.docs.contains_key(&pane) => {
+                    Some(PaneKind::Content) if s.editors.docs.contains_key(&pane) => {
                         s.editor_leave(pane, Some(Pending::Leave));
                         Ok(())
                     }
-                    Some(PaneKind::Preview) => {
+                    Some(PaneKind::Content) => {
                         let entry = s
                             .preview_subject(pane)
                             .ok_or_else(|| bad("the preview shows no single file to edit"))?;

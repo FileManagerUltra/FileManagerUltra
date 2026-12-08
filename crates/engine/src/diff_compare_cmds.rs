@@ -162,8 +162,8 @@ fn compare() -> CommandSpec {
                 .layout
                 .panes()
                 .into_iter()
-                .filter(|id| s.pane_kind(*id) == Some(PaneKind::Preview))
-                .find(|id| s.layout.preview_target(*id) == Some(origin))
+                .filter(|id| s.pane_kind(*id) == Some(PaneKind::Content))
+                .find(|id| s.layout.content_target(*id) == Some(origin))
                 .ok_or(FmError::NotFound("no preview pane".into()))?;
             s.pin_pair(pane, a, b);
             s.compare = None;

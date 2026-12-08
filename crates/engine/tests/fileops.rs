@@ -608,7 +608,7 @@ fn a_focused_thumbnail_grid_drives_the_file_commands() {
     let (files, grid) = (panes[0], panes[1]);
     s.layout.state_mut(files).expect("pane").location = uri("/d");
     s.layout.focus_pane(grid).expect("focus");
-    s.dispatch("pane.kind.set", &json!({"kind": "preview"}))
+    s.dispatch("pane.kind.set", &json!({"kind": "content"}))
         .expect("kind");
     s.grid_selection = Some(GridSelection {
         pane: grid,
@@ -640,7 +640,7 @@ fn clipboard_copy_cut_and_paste_run_the_pipelines() {
         .expect("split");
     let grid = s.layout.panes()[1];
     s.layout.focus_pane(grid).expect("focus");
-    s.dispatch("pane.kind.set", &json!({"kind": "preview"}))
+    s.dispatch("pane.kind.set", &json!({"kind": "content"}))
         .expect("kind");
     let select = |s: &mut Session, name: &str, dir: &str| {
         s.grid_selection = Some(GridSelection {
@@ -693,7 +693,7 @@ fn paste_refuses_when_the_os_clipboard_changed_or_params_are_bad() {
         .expect("split");
     let grid = s.layout.panes()[1];
     s.layout.focus_pane(grid).expect("focus");
-    s.dispatch("pane.kind.set", &json!({"kind": "preview"}))
+    s.dispatch("pane.kind.set", &json!({"kind": "content"}))
         .expect("kind");
     s.grid_selection = Some(GridSelection {
         pane: grid,

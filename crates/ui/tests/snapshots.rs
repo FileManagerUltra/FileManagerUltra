@@ -283,7 +283,7 @@ fn media_preview_controls(video: bool, in_media: bool, fullscreen: bool) {
         };
         let mut session = Session::new().expect("session");
         session
-            .dispatch("pane.kind.set", &serde_json::json!({"kind": "preview"}))
+            .dispatch("pane.kind.set", &serde_json::json!({"kind": "content"}))
             .expect("preview");
         let mut pane = session.layout.focused();
         session.poll();
@@ -430,7 +430,7 @@ fn video_preview_poster_before_the_first_frame() {
         let mut session = Session::new().expect("session");
         session.prefs.preview_video_autoplay = false;
         session
-            .dispatch("pane.kind.set", &serde_json::json!({"kind": "preview"}))
+            .dispatch("pane.kind.set", &serde_json::json!({"kind": "content"}))
             .expect("preview");
         let pane = session.layout.focused();
         session.poll();
@@ -5251,7 +5251,7 @@ fn preview_diff_split_and_unified_dark_light() {
                 .layout
                 .panes()
                 .into_iter()
-                .find(|p| session.pane_kind(*p) == Some(fm_layout::PaneKind::Preview))
+                .find(|p| session.pane_kind(*p) == Some(fm_layout::PaneKind::Content))
                 .expect("preview");
             let deadline = Instant::now() + Duration::from_secs(10);
             while Instant::now() < deadline {
@@ -7120,7 +7120,7 @@ fn pane_switcher_dark_light() {
             s.dispatch("workspace.new", &serde_json::json!({ "name": name }))
                 .expect("new workspace");
         }
-        s.dispatch("pane.open", &serde_json::json!({ "kind": "preview" }))
+        s.dispatch("pane.open", &serde_json::json!({ "kind": "content" }))
             .expect("preview");
         s.dispatch("workspace.switch", &serde_json::json!({ "n": 1 }))
             .expect("back to the first");

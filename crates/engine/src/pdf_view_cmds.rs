@@ -49,7 +49,7 @@ fn shown(s: &Session, pane: PaneId) -> Result<Shown, FmError> {
 /// Whether the focused pane shows an open PDF (menus and `enabled`).
 pub fn pdf_focused(s: &Session) -> bool {
     let pane = s.layout.focused();
-    s.focused_kind() == Some(fm_layout::PaneKind::Preview) && s.pdf_shown(pane).is_some()
+    s.focused_kind() == Some(fm_layout::PaneKind::Content) && s.pdf_shown(pane).is_some()
 }
 
 /// Only `pane` (and the listed keys) may appear.
@@ -709,7 +709,7 @@ pub(crate) mod tests {
     pub(crate) fn pdf_session(bytes: Vec<u8>) -> (Session, PaneId) {
         let mut s = Session::new().expect("session");
         let pane = s.layout.focused();
-        s.layout.state_mut(pane).expect("pane").kind = fm_layout::PaneKind::Preview;
+        s.layout.state_mut(pane).expect("pane").kind = fm_layout::PaneKind::Content;
         let mut slot = crate::preview_cmds::PreviewSlot::new();
         slot.body = Body::Static(Arc::new(fm_content::pdf_prev::open_bytes(
             Vec::new(),

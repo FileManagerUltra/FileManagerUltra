@@ -41,7 +41,7 @@ pub fn specs() -> Vec<CommandSpec> {
         menu: &["Preview", "Copy Code Block"],
         shortcut: None,
         params: "{pane?: id, block: zero-based code-block index, item?: grid-item index}",
-        enabled: |s| s.pane_kind(s.layout.focused()) == Some(PaneKind::Preview),
+        enabled: |s| s.pane_kind(s.layout.focused()) == Some(PaneKind::Content),
         run: |s, params: &Params| {
             let map = crate::file_cmds::object(params)?;
             let index = |name: &str| -> Result<Option<usize>, FmError> {
@@ -66,7 +66,7 @@ pub fn specs() -> Vec<CommandSpec> {
             let mut block = index("block")?
                 .ok_or_else(|| FmError::InvalidParams("block: index required".into()))?;
             let item = index("item")?;
-            if s.pane_kind(pane) != Some(PaneKind::Preview) {
+            if s.pane_kind(pane) != Some(PaneKind::Content) {
                 return Err(FmError::Unsupported("not a preview pane"));
             }
             let slot = s
@@ -105,7 +105,7 @@ mod tests {
     fn copies_only_requested_code_including_nested_and_grid_blocks() {
         let mut s = Session::new().expect("session");
         let pane = s.layout.focused();
-        s.layout.state_mut(pane).expect("pane").kind = PaneKind::Preview;
+        s.layout.state_mut(pane).expect("pane").kind = PaneKind::Content;
         let doc = Arc::new(Preview::Markdown(MdDoc {
             blocks: parse(
                 "# Title\n\n```rust\nfirst();\n```\n\n> ```\n> quoted();\n> ```\n\n- item\n\n  ```text\n  nested\n  ```",

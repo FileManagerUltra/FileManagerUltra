@@ -44,7 +44,7 @@ fn session(fs: Arc<dyn Vfs>, root: &VfsUri) -> (Session, PaneId, PaneId) {
         .layout
         .panes()
         .into_iter()
-        .find(|p| s.pane_kind(*p) == Some(PaneKind::Preview))
+        .find(|p| s.pane_kind(*p) == Some(PaneKind::Content))
         .expect("preview");
     (s, files, preview)
 }

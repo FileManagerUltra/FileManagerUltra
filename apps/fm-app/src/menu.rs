@@ -1351,7 +1351,7 @@ fn consume_shortcuts_inner(
             continue;
         }
         if id == FIND_FILES
-            && session.focused_kind() == Some(PaneKind::Preview)
+            && session.focused_kind() == Some(PaneKind::Content)
             && (dialogs.is_open() || on_form)
         {
             continue;
@@ -1373,7 +1373,7 @@ fn consume_shortcuts_inner(
             // In a Preview pane Ctrl+F searches the document, not the folder (the editor's
             // own find in Edit mode).
             let id = if id == FIND_FILES
-                && session.focused_kind() == Some(PaneKind::Preview)
+                && session.focused_kind() == Some(PaneKind::Content)
                 && !dialogs.is_open()
                 && !on_form
             {
@@ -1387,7 +1387,7 @@ fn consume_shortcuts_inner(
             };
             // The interface zoom chords (Ctrl+Shift+= / - / 0) zoom the whole app in every
             // pane; a pane's own zoom is its header's zoom button.
-            let id = if !typing && session.focused_kind() == Some(PaneKind::Preview) {
+            let id = if !typing && session.focused_kind() == Some(PaneKind::Content) {
                 match id {
                     // A diff borrows the F7 pair for change navigation (as in IDE diff viewers).
                     FILE_MKDIR if session.command_enabled(DIFF_NEXT) => DIFF_NEXT,
@@ -1433,7 +1433,7 @@ fn consume_shortcuts_inner(
     }
     if !terminal && !typing && !dialogs.is_open() {
         for (ix, key) in take_digit_chords(ctx) {
-            if key == egui::Key::Num0 && session.focused_kind() == Some(PaneKind::Preview) {
+            if key == egui::Key::Num0 && session.focused_kind() == Some(PaneKind::Content) {
                 dispatch(session, dialogs, PREVIEW_SCALE_RESET);
                 fired.push(PREVIEW_SCALE_RESET);
             } else {
@@ -1823,7 +1823,7 @@ mod tests {
             .layout
             .panes()
             .into_iter()
-            .find(|p| s.pane_kind(*p) == Some(PaneKind::Preview))
+            .find(|p| s.pane_kind(*p) == Some(PaneKind::Content))
             .expect("preview pane");
         s.layout.focus_pane(pane).expect("focus");
         let ctx = egui::Context::default();
@@ -1867,7 +1867,7 @@ mod tests {
     fn interface_zoom_chords_zoom_the_app_in_every_pane() {
         use egui::{Key, Modifiers};
         let ctrl_shift = Modifiers::COMMAND | Modifiers::SHIFT;
-        for kind in [PaneKind::Files, PaneKind::Preview, PaneKind::Terminal] {
+        for kind in [PaneKind::Files, PaneKind::Content, PaneKind::Terminal] {
             let mut s = Session::new().expect("session");
             let pane = s.layout.focused();
             s.layout.state_mut(pane).expect("pane").kind = kind;
@@ -1896,7 +1896,7 @@ mod tests {
             );
             let state = s.layout.state(pane).expect("pane");
             assert_eq!(state.term_scale(), 1.0, "{kind:?}: terminal zoom untouched");
-            if kind == PaneKind::Preview {
+            if kind == PaneKind::Content {
                 // No slot means the Preview was never zoomed (100%).
                 let scale = s.preview_slot(pane).map_or(1.0, |p| p.scale);
                 assert_eq!(scale, 1.0, "the Preview's own zoom is untouched");
@@ -1952,7 +1952,7 @@ mod tests {
         s.dispatch("workspace.switch", &serde_json::json!({"n": 1}))
             .expect("first tab");
         let pane = s.layout.focused();
-        s.layout.state_mut(pane).expect("pane").kind = PaneKind::Preview;
+        s.layout.state_mut(pane).expect("pane").kind = PaneKind::Content;
         s.dispatch(PREVIEW_SCALE_IN, &Params::Null).expect("zoom");
         let global = s.prefs.zoom;
         let ctx = egui::Context::default();
@@ -1986,7 +1986,7 @@ mod tests {
     fn ctrl_zero_stays_with_preview_text_fields_dialogs_and_terminal_input() {
         let mut s = Session::new().expect("session");
         let pane = s.layout.focused();
-        s.layout.state_mut(pane).expect("pane").kind = PaneKind::Preview;
+        s.layout.state_mut(pane).expect("pane").kind = PaneKind::Content;
         s.dispatch(PREVIEW_SCALE_IN, &Params::Null).expect("zoom");
         let scale = s.preview_slot(pane).expect("preview").scale;
         s.preferences_open = true;

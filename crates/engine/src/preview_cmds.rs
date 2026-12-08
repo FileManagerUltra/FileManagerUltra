@@ -12,7 +12,7 @@ use fm_content::log::{
     self, FollowUpdate, Level, LogDoc, LogFilter, LogLimits, apply_filter, parse_bound,
 };
 use fm_content::{Limits, Preview};
-use fm_layout::{Axis, PaneId, PaneKind, PreviewSource};
+use fm_layout::{Axis, ContentSource, PaneId, PaneKind};
 use fm_vfs::{Entry, EntryKind, FmError, Vfs, VfsUri};
 
 use crate::backends::lane_for;
@@ -423,7 +423,7 @@ impl Session {
             .layout
             .states
             .iter()
-            .filter(|(_, s)| s.kind == PaneKind::Preview)
+            .filter(|(_, s)| s.kind == PaneKind::Content)
             .map(|(id, _)| *id)
             .collect();
         let mut changed = false;
@@ -435,13 +435,13 @@ impl Session {
         changed |= before != self.previews.slots.len();
         let now = Instant::now();
         for pane in previews {
-            if let Some(PreviewSource::Editor(src)) =
-                self.layout.state(pane).map(|st| st.preview_source)
+            if let Some(ContentSource::Editor(src)) =
+                self.layout.state(pane).map(|st| st.content_source)
             {
                 changed |= self.live_preview_tick(pane, src, now);
                 continue;
             }
-            if let Some(git) = self.layout.preview_git_source(pane) {
+            if let Some(git) = self.layout.content_git_source(pane) {
                 let desired: Vec<Entry> = self
                     .git_selected_entry(git)
                     .map(|(entry, _)| entry)
@@ -456,7 +456,7 @@ impl Session {
                 changed |= self.advance_slot(pane, desired, now);
                 continue;
             }
-            let target = self.layout.preview_target(pane);
+            let target = self.layout.content_target(pane);
             if target.is_some_and(|target| !self.pane_view_ready(target))
                 && self
                     .previews
@@ -1255,7 +1255,7 @@ impl Session {
         let is_preview = |id: PaneId| {
             self.layout
                 .state(id)
-                .is_some_and(|s| s.kind == PaneKind::Preview)
+                .is_some_and(|s| s.kind == PaneKind::Content)
         };
         if let Some(p) = object(params)?
             .and_then(|m| m.get("pane"))
@@ -1326,7 +1326,7 @@ pub(crate) fn has_preview(s: &Session) -> bool {
     s.layout
         .states
         .values()
-        .any(|st| st.kind == PaneKind::Preview)
+        .any(|st| st.kind == PaneKind::Content)
 }
 
 fn has_structured(s: &Session) -> bool {
@@ -1389,7 +1389,7 @@ pub fn toggle() -> CommandSpec {
             let existing = s.layout.panes().into_iter().find(|p| {
                 s.layout
                     .state(*p)
-                    .is_some_and(|st| st.kind == PaneKind::Preview)
+                    .is_some_and(|st| st.kind == PaneKind::Content)
             });
             if let Some(p) = existing {
                 if s.layout.panes().len() > 1 {
@@ -1403,8 +1403,8 @@ pub fn toggle() -> CommandSpec {
             let origin = s.layout.focused();
             let new_id = s.layout.split(origin, Axis::Horizontal, 0.55)?;
             if let Some(st) = s.layout.state_mut(new_id) {
-                st.kind = PaneKind::Preview;
-                st.preview_source = PreviewSource::Follow;
+                st.kind = PaneKind::Content;
+                st.content_source = ContentSource::Follow;
             }
             s.layout.focus_pane(origin)
         },
@@ -1426,28 +1426,28 @@ pub fn source() -> CommandSpec {
                 FmError::InvalidParams("source: number or \"focus\" required".into())
             })?;
             let src = match (value.as_u64(), value.as_str()) {
-                (_, Some("focus")) => PreviewSource::Follow,
+                (_, Some("focus")) => ContentSource::Follow,
                 (Some(id), _) => {
                     let kind = s.layout.state(id).map(|st| st.kind);
-                    if kind == Some(PaneKind::Preview) && s.editors.docs.contains_key(&id) {
+                    if kind == Some(PaneKind::Content) && s.editors.docs.contains_key(&id) {
                         // A Preview pane in Edit mode: show its unsaved text live.
                         if id == preview
                             || s.editors.docs.contains_key(&preview)
                             || s.layout.state(id).is_some_and(|st| {
-                                matches!(st.preview_source, PreviewSource::Editor(_))
+                                matches!(st.content_source, ContentSource::Editor(_))
                             })
                         {
                             return Err(FmError::InvalidParams(format!(
                                 "pane {id} cannot be followed live from here"
                             )));
                         }
-                        PreviewSource::Editor(id)
+                        ContentSource::Editor(id)
                     } else if kind.is_none_or(|k| !k.is_files()) {
                         return Err(FmError::InvalidParams(format!(
                             "pane {id} is not a Files pane or an editor"
                         )));
                     } else {
-                        PreviewSource::Pane(id)
+                        ContentSource::Pane(id)
                     }
                 }
                 _ => {
@@ -1457,7 +1457,7 @@ pub fn source() -> CommandSpec {
                 }
             };
             if let Some(st) = s.layout.state_mut(preview) {
-                st.preview_source = src;
+                st.content_source = src;
             }
             if let Some(slot) = s.previews.slots.get_mut(&preview) {
                 slot.key = None;
@@ -1858,7 +1858,7 @@ mod tests {
         let mut s = Session::default();
         let pane = s.layout.focused();
         if let Some(st) = s.layout.state_mut(pane) {
-            st.kind = PaneKind::Preview;
+            st.kind = PaneKind::Content;
         }
         s.previews.slots.insert(pane, PreviewSlot::new());
         s.prefs.preview_wrap = true;

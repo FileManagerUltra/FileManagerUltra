@@ -11,7 +11,7 @@ use fm_content::{DirDoc, HexDoc, ImageDoc, MetaDoc, Preview, Span, StructDoc, Sv
 use fm_engine::Session;
 use fm_engine::prefs::SvgBackground;
 use fm_engine::preview_cmds::{Body, LogView, Zoom};
-use fm_layout::{PaneId, PreviewSource};
+use fm_layout::{ContentSource, PaneId};
 use serde_json::{Value, json};
 
 use crate::kit::{self, Glyph};
@@ -943,16 +943,16 @@ fn source_picker(ui: &mut Ui, s: &Session, pane: PaneId, actions: &mut Vec<Actio
         .filter(|p| {
             *p != pane
                 && !matches!(
-                    s.layout.state(*p).map(|st| st.preview_source),
-                    Some(PreviewSource::Editor(_))
+                    s.layout.state(*p).map(|st| st.content_source),
+                    Some(ContentSource::Editor(_))
                 )
         })
         .filter_map(|p| s.editor(p).map(|d| (p, d.name.clone())))
         .collect();
-    let current = match state.preview_source {
-        PreviewSource::Follow => "Active pane".to_string(),
-        PreviewSource::Pane(id) => format!("Pane {}", number(id)),
-        PreviewSource::Editor(id) => s
+    let current = match state.content_source {
+        ContentSource::Follow => "Active pane".to_string(),
+        ContentSource::Pane(id) => format!("Pane {}", number(id)),
+        ContentSource::Editor(id) => s
             .editor(id)
             .map_or_else(|| "Editor".to_string(), |d| format!("Live: {}", d.name)),
     };
@@ -965,7 +965,7 @@ fn source_picker(ui: &mut Ui, s: &Session, pane: PaneId, actions: &mut Vec<Actio
             ctx.data_mut(|d| d.insert_temp(crate::pane::source_open_id(), pass));
             if ui
                 .selectable_label(
-                    state.preview_source == PreviewSource::Follow,
+                    state.content_source == ContentSource::Follow,
                     "Active pane (follows focus)",
                 )
                 .on_hover_text("Preview whichever file pane has focus")
@@ -974,7 +974,7 @@ fn source_picker(ui: &mut Ui, s: &Session, pane: PaneId, actions: &mut Vec<Actio
                 actions.push(("pane.preview.source", json!({ "source": "focus" })));
             }
             for id in files.iter().copied() {
-                let on = state.preview_source == PreviewSource::Pane(id);
+                let on = state.content_source == ContentSource::Pane(id);
                 let label = if s.layout.focused() == id {
                     format!("Pane {} (focused)", number(id))
                 } else {
@@ -988,7 +988,7 @@ fn source_picker(ui: &mut Ui, s: &Session, pane: PaneId, actions: &mut Vec<Actio
             }
             if s.editor(pane).is_none() {
                 for (id, name) in &editors {
-                    let on = state.preview_source == PreviewSource::Editor(*id);
+                    let on = state.content_source == ContentSource::Editor(*id);
                     if ui
                         .selectable_label(on, format!("Live: {name}"))
                         .on_hover_text("Show this editor's unsaved text, updated as you type")
@@ -3796,7 +3796,7 @@ mod tests {
         use egui_kittest::{Harness, kittest::Queryable};
         for video in [false, true] {
             let mut s = Session::new().expect("session");
-            s.dispatch("pane.kind.set", &json!({"kind": "preview"}))
+            s.dispatch("pane.kind.set", &json!({"kind": "content"}))
                 .expect("preview");
             let pane = s.layout.focused();
             s.poll();
@@ -3978,7 +3978,7 @@ mod tests {
             .find(|p| {
                 s.layout
                     .state(*p)
-                    .is_some_and(|st| st.kind == PaneKind::Preview)
+                    .is_some_and(|st| st.kind == PaneKind::Content)
             })
             .expect("preview pane");
         for name in ["a.rs", "b.json", "c.md", "d.png", "e.bin", "f.log"] {
@@ -4098,7 +4098,7 @@ mod tests {
             .find(|p| {
                 s.layout
                     .state(*p)
-                    .is_some_and(|st| st.kind == PaneKind::Preview)
+                    .is_some_and(|st| st.kind == PaneKind::Content)
             })
             .expect("preview pane");
         let st = s.layout.state_mut(files_pane).expect("pane");
@@ -4227,7 +4227,7 @@ mod tests {
             .find(|p| {
                 s.layout
                     .state(*p)
-                    .is_some_and(|st| st.kind == PaneKind::Preview)
+                    .is_some_and(|st| st.kind == PaneKind::Content)
             })
             .expect("preview pane");
         let st = s.layout.state_mut(files_pane).expect("pane");

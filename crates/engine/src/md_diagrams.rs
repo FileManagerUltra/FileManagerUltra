@@ -475,7 +475,7 @@ fn previewed_blocks(
             .ok_or_else(|| FmError::InvalidParams("pane: pane id expected".into()))?,
         None => s.layout.focused(),
     };
-    if s.pane_kind(pane) != Some(PaneKind::Preview) {
+    if s.pane_kind(pane) != Some(PaneKind::Content) {
         return Err(FmError::InvalidParams("pane: not a preview pane".into()));
     }
     let slot = s
@@ -707,7 +707,7 @@ mod tests {
     fn previewing(markdown: &str, name: &str) -> (Session, PaneId) {
         let mut s = Session::new().expect("session");
         let pane = s.layout.focused();
-        s.layout.state_mut(pane).expect("pane").kind = PaneKind::Preview;
+        s.layout.state_mut(pane).expect("pane").kind = PaneKind::Content;
         let doc = Arc::new(Preview::Markdown(MdDoc {
             blocks: parse(markdown),
             source: Default::default(),

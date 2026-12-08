@@ -1566,7 +1566,7 @@ mod tests {
             .layout
             .panes()
             .into_iter()
-            .find(|p| s.pane_kind(*p) == Some(fm_layout::PaneKind::Preview))
+            .find(|p| s.pane_kind(*p) == Some(fm_layout::PaneKind::Content))
             .expect("preview");
         // Pictures open as pictures; the diff is one toggle away.
         while s.pane_diff(pane).is_none() {
@@ -2009,7 +2009,7 @@ mod folder_tests {
             .layout
             .panes()
             .into_iter()
-            .find(|p| s.pane_kind(*p) == Some(fm_layout::PaneKind::Preview))
+            .find(|p| s.pane_kind(*p) == Some(fm_layout::PaneKind::Content))
             .expect("preview");
         pump(&mut s, 500);
         assert!(s.pane_diff(pane).is_some_and(|d| d.active));

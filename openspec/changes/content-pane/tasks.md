@@ -1,7 +1,7 @@
 ## 1. Mechanical rename (no behaviour change; tree green after each step)
 
 - [x] 1.1 `crates/preview` → `crates/content` (`fm-content`): `git mv`, package and dependency names, `xtask/src/layers.rs`, notices paths, `deny.toml`, `THIRD-PARTY-NOTICES.md`, AGENTS.md/CLAUDE.md crate lists
-- [ ] 1.2 `fm-layout`: `PaneKind::Content` (deserialise `"Preview"` too), `preview_source` → `content_source` with alias, related types; tests for old workspaces
+- [x] 1.2 `fm-layout`: `PaneKind::Content` (deserialise `"Preview"` too), `preview_source` → `content_source` with alias, related types; tests for old workspaces
 - [ ] 1.3 `fm-engine`: `preview_*` modules and types → `content_*`, `preview.*` ids → `content.*`, `Prefs` `preview_*` fields → `content_*` with serde aliases, `pane.kind.set` alias `preview`; registry/fuzz tests; test loading 0.4.5 preferences
 - [ ] 1.4 `fm-ui` and `fm-app`: modules (`preview*.rs` → `content*.rs`), menus, shortcut tables, test and snapshot names (`git mv` the PNGs, never delete)
 - [ ] 1.5 Grep for `preview` in code: only the Preview mode, serde aliases and third-party names remain

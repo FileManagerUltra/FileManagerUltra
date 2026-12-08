@@ -387,7 +387,7 @@ impl Session {
             .layout
             .states
             .iter()
-            .filter(|(_, st)| st.kind == PaneKind::Preview)
+            .filter(|(_, st)| st.kind == PaneKind::Content)
             .map(|(id, _)| *id)
             .collect();
         let mut changed = false;
@@ -432,7 +432,7 @@ impl Session {
             };
             let git_row = self
                 .layout
-                .preview_git_source(pane)
+                .content_git_source(pane)
                 .and_then(|git| self.git_selected_entry(git))
                 .map(|(_, staged)| staged);
             if self.diffs.panes.get(&pane).is_none_or(|d| {

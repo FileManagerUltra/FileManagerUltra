@@ -60,7 +60,7 @@ File commands (`file.*`, `nav.*`, drag & drop) SHALL be disabled when the focuse
 - **THEN** it is disabled (running it anyway is a no-op)
 
 ### Requirement: Preview is a supported pane kind
-`PaneKind::Preview` SHALL appear in the type switcher and be accepted by `pane.kind.set`; switching to it SHALL not change any Files pane, and switching away SHALL stop any playback.
+`PaneKind::Content` SHALL appear in the type switcher and be accepted by `pane.kind.set`; switching to it SHALL not change any Files pane, and switching away SHALL stop any playback.
 
 #### Scenario: Switch to preview
 - **WHEN** `pane.kind.set {kind: "preview"}` runs on a Files pane

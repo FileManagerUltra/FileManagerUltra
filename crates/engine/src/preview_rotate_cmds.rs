@@ -97,7 +97,7 @@ mod tests {
     fn session() -> (Session, fm_layout::PaneId) {
         let mut s = Session::new().expect("session");
         let pane = s.layout.focused();
-        s.layout.state_mut(pane).expect("pane").kind = PaneKind::Preview;
+        s.layout.state_mut(pane).expect("pane").kind = PaneKind::Content;
         (s, pane)
     }
 

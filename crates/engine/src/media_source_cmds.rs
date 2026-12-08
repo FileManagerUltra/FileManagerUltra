@@ -607,7 +607,7 @@ pub fn specs() -> Vec<CommandSpec> {
                         .ok_or_else(|| bad("uri must be a local folder path"))?;
                     VfsUri::parse(raw).map_err(|_| bad("invalid media folder"))?
                 } else if map.is_some_and(|map| map.contains_key("pane"))
-                    || s.pane_kind(s.layout.focused()) == Some(fm_layout::PaneKind::Preview)
+                    || s.pane_kind(s.layout.focused()) == Some(fm_layout::PaneKind::Content)
                 {
                     let input = crate::media_entry_cmds::sources(s, map)?;
                     input

@@ -17,7 +17,7 @@ pub struct TextSelection {
 
 fn document(s: &Session) -> Option<(PaneId, &Arc<Preview>, bool)> {
     let pane = s.layout.focused();
-    if s.pane_kind(pane) != Some(PaneKind::Preview) {
+    if s.pane_kind(pane) != Some(PaneKind::Content) {
         return None;
     }
     let slot = s.preview_slot(pane)?;
@@ -156,7 +156,7 @@ mod tests {
                 .is_err()
         );
         let pane = s.layout.focused();
-        s.layout.state_mut(pane).expect("pane").kind = PaneKind::Preview;
+        s.layout.state_mut(pane).expect("pane").kind = PaneKind::Content;
         let mut slot = PreviewSlot::new();
         let lines: Vec<String> = (0..100).map(|n| format!("row-{n:03} 漢")).collect();
         let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
@@ -238,7 +238,7 @@ mod tests {
     fn rich_markdown_copy_preserves_tasks_tables_and_nested_blocks() {
         let mut s = Session::new().expect("session");
         let pane = s.layout.focused();
-        s.layout.state_mut(pane).expect("pane").kind = PaneKind::Preview;
+        s.layout.state_mut(pane).expect("pane").kind = PaneKind::Content;
         let mut slot = PreviewSlot::new();
         slot.body = Body::Static(Arc::new(Preview::Markdown(fm_content::markdown::MdDoc {
             blocks: fm_content::markdown::parse(

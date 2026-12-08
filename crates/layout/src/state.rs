@@ -520,7 +520,8 @@ pub enum PaneKind {
     #[default]
     Files,
     Terminal,
-    Preview,
+    /// Shows the selected file or folder: preview, editing, compare, log (was `Preview`).
+    Content,
     Sftp,
     /// Legacy: SMB connects through the Network pane now. Kept so saved workspaces load.
     Smb,
@@ -539,7 +540,7 @@ impl<'de> serde::Deserialize<'de> for PaneKind {
         let value = <String as serde::Deserialize>::deserialize(deserializer)?;
         Ok(match value.as_str() {
             "Terminal" => Self::Terminal,
-            "Preview" => Self::Preview,
+            "Content" | "Preview" => Self::Content,
             "Sftp" => Self::Sftp,
             "Smb" => Self::Smb,
             "Network" => Self::Network,
@@ -556,7 +557,7 @@ impl PaneKind {
     pub const ALL: [PaneKind; 8] = [
         Self::Files,
         Self::Terminal,
-        Self::Preview,
+        Self::Content,
         Self::Sftp,
         Self::Network,
         Self::Trash,
@@ -568,7 +569,7 @@ impl PaneKind {
         match self {
             Self::Files => "files",
             Self::Terminal => "terminal",
-            Self::Preview => "preview",
+            Self::Content => "content",
             Self::Sftp => "sftp",
             Self::Smb => "smb",
             Self::Network => "network",
@@ -582,7 +583,7 @@ impl PaneKind {
         match self {
             Self::Files => "Files",
             Self::Terminal => "Terminal",
-            Self::Preview => "Preview",
+            Self::Content => "Preview",
             Self::Sftp => "SFTP",
             Self::Smb => "SMB",
             Self::Network => "Network",
@@ -592,7 +593,11 @@ impl PaneKind {
         }
     }
 
+    /// Accepts `preview`, the name before 0.4.7, as `content`.
     pub fn parse(s: &str) -> Option<Self> {
+        if s == "preview" {
+            return Some(Self::Content);
+        }
         Self::ALL.into_iter().find(|k| k.as_str() == s)
     }
 
@@ -602,7 +607,7 @@ impl PaneKind {
         match self {
             Self::Files => Some('F'),
             Self::Terminal => Some('T'),
-            Self::Preview => Some('P'),
+            Self::Content => Some('P'),
             Self::Sftp => Some('S'),
             Self::Network => Some('N'),
             Self::Trash => Some('B'),
@@ -620,7 +625,7 @@ impl PaneKind {
 
 /// Which Files pane a Preview pane shows the selection of.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub enum PreviewSource {
+pub enum ContentSource {
     /// The most recently focused Files pane.
     #[default]
     Follow,
@@ -651,8 +656,8 @@ pub struct PaneState {
     #[serde(default = "default_col_widths")]
     pub col_widths: [f32; 3],
     /// Preview panes: which Files pane to show.
-    #[serde(default)]
-    pub preview_source: PreviewSource,
+    #[serde(default, alias = "preview_source")]
+    pub content_source: ContentSource,
     /// Which Places sections are collapsed (persisted per pane).
     #[serde(default)]
     pub places: PlacesState,
@@ -906,7 +911,7 @@ impl PaneState {
             listing: ListingState::default(),
             tree_width: DEFAULT_TREE_WIDTH,
             col_widths: DEFAULT_COL_WIDTHS,
-            preview_source: PreviewSource::Follow,
+            content_source: ContentSource::Follow,
             places: PlacesState::default(),
             media: MediaPaneState::default(),
             git: GitPaneState::default(),
@@ -932,7 +937,7 @@ impl PaneState {
         pane.listing.sort = self.listing.sort.clone();
         pane.tree_width = self.tree_width;
         pane.col_widths = self.col_widths;
-        pane.preview_source = self.preview_source;
+        pane.content_source = self.content_source;
         pane.places = self.places;
         pane.git = self.git.clone();
         pane.term_scale = self.term_scale;
@@ -1150,7 +1155,7 @@ mod tests {
     fn edit_state_is_optional_and_not_part_of_the_set_up() {
         let uri = |s: &str| VfsUri::parse(s).expect("uri");
         let mut pane = PaneState::new(uri("/home/u"));
-        pane.kind = PaneKind::Preview;
+        pane.kind = PaneKind::Content;
         // A state file from before Edit mode has no `edit` key: it loads as preview.
         let mut old = serde_json::to_value(&pane).expect("json");
         assert!(old.get("edit").is_none(), "absent field is not written");
@@ -1324,6 +1329,26 @@ mod tests {
         );
         assert!(keys.iter().all(|c| c.is_ascii_uppercase() && *c != 'W'));
         assert_eq!(PaneKind::Smb.switcher_key(), None);
+    }
+
+    #[test]
+    fn a_045_preview_pane_loads_as_a_content_pane_and_saves_under_the_new_names() {
+        let mut v =
+            serde_json::to_value(PaneState::new(VfsUri::parse("/d").expect("uri"))).expect("value");
+        if let Some(o) = v.as_object_mut() {
+            o.insert("kind".into(), "Preview".into());
+            o.remove("content_source");
+            o.insert("preview_source".into(), serde_json::json!({ "Pane": 7 }));
+        }
+        let old: PaneState = serde_json::from_value(v).expect("0.4.5 pane");
+        assert_eq!(old.kind, PaneKind::Content);
+        assert_eq!(old.content_source, ContentSource::Pane(7));
+        let saved = serde_json::to_value(&old).expect("value");
+        assert_eq!(saved["kind"], "Content");
+        assert_eq!(saved["content_source"], serde_json::json!({ "Pane": 7 }));
+        assert!(saved.get("preview_source").is_none());
+        assert_eq!(PaneKind::parse("preview"), Some(PaneKind::Content));
+        assert_eq!(PaneKind::parse("content"), Some(PaneKind::Content));
     }
 
     #[test]

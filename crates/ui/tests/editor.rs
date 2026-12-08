@@ -243,7 +243,7 @@ fn live_preview_split_dark_light() {
             .layout
             .panes()
             .into_iter()
-            .find(|p| *p != editor && s.pane_kind(*p) == Some(fm_layout::PaneKind::Preview))
+            .find(|p| *p != editor && s.pane_kind(*p) == Some(fm_layout::PaneKind::Content))
             .expect("follower");
         let deadline = Instant::now() + Duration::from_secs(10);
         while !s.previews.slot(follower).is_some_and(|slot| {

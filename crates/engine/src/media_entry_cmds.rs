@@ -31,11 +31,11 @@ pub(crate) fn sources(s: &Session, map: Option<&Obj>) -> Result<MediaInput, FmEr
         )
     } else {
         let focused = s.layout.focused();
-        (explicit.is_none() && s.pane_kind(focused) == Some(PaneKind::Preview)).then_some(focused)
+        (explicit.is_none() && s.pane_kind(focused) == Some(PaneKind::Content)).then_some(focused)
     };
     let mut position = 0.0;
     let items = if let Some(pane) = preview {
-        if s.pane_kind(pane) != Some(PaneKind::Preview) {
+        if s.pane_kind(pane) != Some(PaneKind::Content) {
             return Err(bad("pane must identify a Preview pane"));
         }
         let slot = s
@@ -183,7 +183,7 @@ mod tests {
         let path = dir.path().join("preview.mp3");
         let uri = VfsUri::parse(path.to_str().expect("utf8")).expect("uri");
         let mut s = Session::new().expect("session");
-        s.dispatch("pane.kind.set", &json!({"kind": "preview"}))
+        s.dispatch("pane.kind.set", &json!({"kind": "content"}))
             .expect("preview");
         let pane = s.layout.focused();
         let mut slot = PreviewSlot::new();

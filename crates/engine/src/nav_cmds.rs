@@ -9,11 +9,11 @@ use crate::session::Session;
 pub(crate) fn nav_pane(s: &Session) -> fm_layout::PaneId {
     let focused = s.layout.focused();
     s.layout
-        .preview_target(focused)
+        .content_target(focused)
         .filter(|_| {
             s.layout
                 .state(focused)
-                .is_some_and(|p| p.kind == fm_layout::PaneKind::Preview)
+                .is_some_and(|p| p.kind == fm_layout::PaneKind::Content)
         })
         .unwrap_or(focused)
 }
@@ -209,8 +209,8 @@ pub fn refresh() -> CommandSpec {
             // A Preview pane has no folder of its own: refresh the Files pane it shows.
             let pane = s.layout.focused();
             let pane = match s.layout.state(pane) {
-                Some(st) if st.kind == fm_layout::PaneKind::Preview => {
-                    s.layout.preview_target(pane).unwrap_or(pane)
+                Some(st) if st.kind == fm_layout::PaneKind::Content => {
+                    s.layout.content_target(pane).unwrap_or(pane)
                 }
                 _ => pane,
             };
@@ -408,7 +408,7 @@ mod tests {
             .split(files, fm_layout::Axis::Horizontal, 0.5)
             .expect("split");
         let st = s.layout.state_mut(preview).expect("state");
-        st.kind = fm_layout::PaneKind::Preview;
+        st.kind = fm_layout::PaneKind::Content;
         st.location = VfsUri::parse("network:///").expect("uri");
         s.layout.focus_pane(preview).expect("focus");
         mem.put_str("/home/alice/new.txt", b"n").expect("put");

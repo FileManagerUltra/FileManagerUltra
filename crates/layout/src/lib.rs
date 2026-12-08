@@ -11,10 +11,10 @@ mod state;
 
 pub use node::{Axis, Edge, MAX_RATIO, MIN_RATIO, PaneNode};
 pub use state::{
-    DEFAULT_COL_WIDTHS, DEFAULT_TREE_WIDTH, DiffMode, DiffSide, DiffState, EditViewState, Focus,
-    GitPaneState, History, ImageCompare, ListingState, MAX_COL_WIDTH, MAX_TERM_SCALE,
-    MIN_COL_WIDTH, MIN_TERM_SCALE, MediaPaneState, PaneKind, PaneState, PlacesState, PreviewSource,
-    SortDir, SortKey, SortSpec, TreeState, zoom_step,
+    ContentSource, DEFAULT_COL_WIDTHS, DEFAULT_TREE_WIDTH, DiffMode, DiffSide, DiffState,
+    EditViewState, Focus, GitPaneState, History, ImageCompare, ListingState, MAX_COL_WIDTH,
+    MAX_TERM_SCALE, MIN_COL_WIDTH, MIN_TERM_SCALE, MediaPaneState, PaneKind, PaneState,
+    PlacesState, SortDir, SortKey, SortSpec, TreeState, zoom_step,
 };
 
 /// Stable id of a pane (leaf). Never reused within a layout.
@@ -87,18 +87,18 @@ impl Layout {
             }
         }
         for st in self.states.values_mut() {
-            match st.preview_source {
-                PreviewSource::Pane(p) => {
-                    st.preview_source = map
+            match st.content_source {
+                ContentSource::Pane(p) => {
+                    st.content_source = map
                         .get(&p)
-                        .map_or(PreviewSource::Follow, |n| PreviewSource::Pane(*n));
+                        .map_or(ContentSource::Follow, |n| ContentSource::Pane(*n));
                 }
-                PreviewSource::Editor(p) => {
-                    st.preview_source = map
+                ContentSource::Editor(p) => {
+                    st.content_source = map
                         .get(&p)
-                        .map_or(PreviewSource::Follow, |n| PreviewSource::Editor(*n));
+                        .map_or(ContentSource::Follow, |n| ContentSource::Editor(*n));
                 }
-                PreviewSource::Follow => {}
+                ContentSource::Follow => {}
             }
         }
         let remap = |p: PaneId| map.get(&p).copied();
@@ -199,9 +199,9 @@ impl Layout {
         self.root.close_leaf(target);
         self.states.remove(&target);
         for st in self.states.values_mut() {
-            if matches!(st.preview_source, PreviewSource::Pane(p) | PreviewSource::Editor(p) if p == target)
+            if matches!(st.content_source, ContentSource::Pane(p) | ContentSource::Editor(p) if p == target)
             {
-                st.preview_source = PreviewSource::Follow;
+                st.content_source = ContentSource::Follow;
             }
         }
         if self.focus.last_files == Some(target) {
@@ -301,10 +301,10 @@ impl Layout {
 
     /// The Git pane a following Preview shows (the selected change), when a Git pane was
     /// focused more recently than any Files pane and the Preview is not pinned elsewhere.
-    pub fn preview_git_source(&self, preview: PaneId) -> Option<PaneId> {
+    pub fn content_git_source(&self, preview: PaneId) -> Option<PaneId> {
         let follows = matches!(
-            self.states.get(&preview).map(|s| s.preview_source),
-            Some(PreviewSource::Follow)
+            self.states.get(&preview).map(|s| s.content_source),
+            Some(ContentSource::Follow)
         );
         self.focus
             .last_git
@@ -322,11 +322,11 @@ impl Layout {
     }
 
     /// The Files pane a Preview pane shows, or `None` when the layout has no Files pane.
-    pub fn preview_target(&self, preview: PaneId) -> Option<PaneId> {
+    pub fn content_target(&self, preview: PaneId) -> Option<PaneId> {
         let is_files =
             |id: &PaneId| *id != preview && self.states.get(id).is_some_and(|s| s.kind.is_files());
-        let pinned = match self.states.get(&preview).map(|s| s.preview_source) {
-            Some(PreviewSource::Pane(id)) => Some(id),
+        let pinned = match self.states.get(&preview).map(|s| s.content_source) {
+            Some(ContentSource::Pane(id)) => Some(id),
             _ => None,
         };
         pinned
@@ -896,10 +896,10 @@ mod tests {
         let mut l = Layout::single(VfsUri::root_file());
         let b = l.split(1, Axis::Horizontal, 0.5).expect("split");
         let p = l.split(b, Axis::Horizontal, 0.5).expect("split");
-        l.state_mut(p).expect("state").kind = PaneKind::Preview;
+        l.state_mut(p).expect("state").kind = PaneKind::Content;
         l.touch_files_focus();
         assert_eq!(
-            l.preview_target(p),
+            l.content_target(p),
             Some(1),
             "touch happened on the preview itself"
         );
@@ -908,7 +908,7 @@ mod tests {
         l.focus_pane(p).expect("focus");
         l.touch_files_focus();
         assert_eq!(
-            l.preview_target(p),
+            l.content_target(p),
             Some(b),
             "focusing the preview keeps the last Files pane"
         );
@@ -920,25 +920,25 @@ mod tests {
         let g = l.split(1, Axis::Horizontal, 0.5).expect("split");
         let p = l.split(g, Axis::Horizontal, 0.5).expect("split");
         l.state_mut(g).expect("state").kind = PaneKind::Git;
-        l.state_mut(p).expect("state").kind = PaneKind::Preview;
+        l.state_mut(p).expect("state").kind = PaneKind::Content;
         l.touch_files_focus();
-        assert_eq!(l.preview_git_source(p), None);
+        assert_eq!(l.content_git_source(p), None);
         l.focus_pane(g).expect("focus");
         l.touch_files_focus();
-        assert_eq!(l.preview_git_source(p), Some(g));
+        assert_eq!(l.content_git_source(p), Some(g));
         l.focus_pane(p).expect("focus");
         l.touch_files_focus();
-        assert_eq!(l.preview_git_source(p), Some(g), "the preview keeps it");
-        l.state_mut(p).expect("state").preview_source = PreviewSource::Pane(1);
-        assert_eq!(l.preview_git_source(p), None, "a pinned preview ignores it");
-        l.state_mut(p).expect("state").preview_source = PreviewSource::Follow;
+        assert_eq!(l.content_git_source(p), Some(g), "the preview keeps it");
+        l.state_mut(p).expect("state").content_source = ContentSource::Pane(1);
+        assert_eq!(l.content_git_source(p), None, "a pinned preview ignores it");
+        l.state_mut(p).expect("state").content_source = ContentSource::Follow;
         l.focus_pane(1).expect("focus");
         l.touch_files_focus();
-        assert_eq!(l.preview_git_source(p), None);
+        assert_eq!(l.content_git_source(p), None);
         l.focus_pane(g).expect("focus");
         l.touch_files_focus();
         l.close(g).expect("close");
-        assert_eq!(l.preview_git_source(p), None);
+        assert_eq!(l.content_git_source(p), None);
     }
 
     #[test]
@@ -946,22 +946,22 @@ mod tests {
         let mut l = Layout::single(VfsUri::root_file());
         let b = l.split(1, Axis::Horizontal, 0.5).expect("split");
         let p = l.split(b, Axis::Horizontal, 0.5).expect("split");
-        l.state_mut(p).expect("state").kind = PaneKind::Preview;
-        l.state_mut(p).expect("state").preview_source = PreviewSource::Pane(1);
-        assert_eq!(l.preview_target(p), Some(1));
+        l.state_mut(p).expect("state").kind = PaneKind::Content;
+        l.state_mut(p).expect("state").content_source = ContentSource::Pane(1);
+        assert_eq!(l.content_target(p), Some(1));
         l.state_mut(1).expect("state").kind = PaneKind::Terminal;
         assert_eq!(
-            l.preview_target(p),
+            l.content_target(p),
             Some(b),
             "a pinned non-Files pane is ignored"
         );
         l.state_mut(1).expect("state").kind = PaneKind::Files;
         l.close(1).expect("close");
         assert_eq!(
-            l.state(p).expect("state").preview_source,
-            PreviewSource::Follow
+            l.state(p).expect("state").content_source,
+            ContentSource::Follow
         );
-        assert_eq!(l.preview_target(p), Some(b));
+        assert_eq!(l.content_target(p), Some(b));
     }
 
     #[test]
@@ -970,28 +970,28 @@ mod tests {
         let editor = l.split(1, Axis::Horizontal, 0.5).expect("split");
         let live = l.split(editor, Axis::Horizontal, 0.5).expect("split");
         for p in [editor, live] {
-            l.state_mut(p).expect("state").kind = PaneKind::Preview;
+            l.state_mut(p).expect("state").kind = PaneKind::Content;
         }
-        l.state_mut(live).expect("state").preview_source = PreviewSource::Editor(editor);
+        l.state_mut(live).expect("state").content_source = ContentSource::Editor(editor);
         let mut moved = l.clone();
         let map = moved.relabel(10);
         let (new_editor, new_live) = (map[&editor], map[&live]);
         assert_eq!(
-            moved.state(new_live).expect("state").preview_source,
-            PreviewSource::Editor(new_editor)
+            moved.state(new_live).expect("state").content_source,
+            ContentSource::Editor(new_editor)
         );
         l.close(editor).expect("close");
         assert_eq!(
-            l.state(live).expect("state").preview_source,
-            PreviewSource::Follow
+            l.state(live).expect("state").content_source,
+            ContentSource::Follow
         );
     }
 
     #[test]
     fn preview_without_files_pane_has_no_target() {
         let mut l = Layout::single(VfsUri::root_file());
-        l.state_mut(1).expect("state").kind = PaneKind::Preview;
-        assert_eq!(l.preview_target(1), None);
+        l.state_mut(1).expect("state").kind = PaneKind::Content;
+        assert_eq!(l.content_target(1), None);
     }
 
     #[test]
@@ -999,13 +999,13 @@ mod tests {
         let mut l = Layout::single(VfsUri::root_file());
         let b = l.split(1, Axis::Horizontal, 0.5).expect("split");
         let c = l.split(b, Axis::Vertical, 0.5).expect("split");
-        l.state_mut(c).expect("state").preview_source = PreviewSource::Pane(1);
+        l.state_mut(c).expect("state").content_source = ContentSource::Pane(1);
         let map = l.relabel(1000);
         assert_eq!(l.panes(), vec![1000, 1001, 1002]);
         assert_eq!(map.get(&1), Some(&1000));
         assert_eq!(
-            l.state(1002).expect("state").preview_source,
-            PreviewSource::Pane(1000)
+            l.state(1002).expect("state").content_source,
+            ContentSource::Pane(1000)
         );
         assert!(l.states.keys().all(|k| *k >= 1000));
         let d = l.split(1000, Axis::Vertical, 0.5).expect("split");

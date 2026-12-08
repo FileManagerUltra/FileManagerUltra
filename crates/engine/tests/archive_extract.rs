@@ -547,7 +547,7 @@ fn a_preview_inside_an_encrypted_zip_shows_after_the_password() {
         .layout
         .panes()
         .into_iter()
-        .find(|id| s.pane_kind(*id) == Some(PaneKind::Preview))
+        .find(|id| s.pane_kind(*id) == Some(PaneKind::Content))
         .expect("preview pane");
     let body_text = |s: &Session| match s.preview_slot(pane).map(|slot| &slot.body) {
         Some(Body::Static(p)) => match &**p {
