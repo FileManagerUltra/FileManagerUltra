@@ -15,9 +15,9 @@ use fm_vfs::{EntryKind, FmError, Scheme, Vfs, VfsUri};
 
 mod patch;
 
+use crate::content_cmds::Body;
 use crate::file_cmds::object;
 use crate::jobs::JobLane;
-use crate::preview_cmds::Body;
 use crate::registry::{CommandSpec, Params};
 use crate::session::Session;
 
@@ -221,9 +221,9 @@ fn diffable_by_default(body: &Body) -> bool {
     match body {
         Body::Static(p) => matches!(
             &**p,
-            fm_content::Preview::Text(_)
-                | fm_content::Preview::Structured(_)
-                | fm_content::Preview::Markdown(_)
+            fm_content::Content::Text(_)
+                | fm_content::Content::Structured(_)
+                | fm_content::Content::Markdown(_)
         ),
         Body::Log(_) => true,
         _ => false,
@@ -383,7 +383,7 @@ impl Session {
     }
 
     fn sync_pane_diffs(&mut self) -> bool {
-        let previews: Vec<PaneId> = self
+        let contents: Vec<PaneId> = self
             .layout
             .states
             .iter()
@@ -393,11 +393,11 @@ impl Session {
         let mut changed = false;
         // Panes parked in other workspaces keep their compare state for when the tab returns.
         let parked: std::collections::HashSet<PaneId> = self.workspaces.parked_panes().collect();
-        let keep = |id: &PaneId| previews.contains(id) || parked.contains(id);
+        let keep = |id: &PaneId| contents.contains(id) || parked.contains(id);
         self.diffs.panes.retain(|id, _| keep(id));
         self.diffs.sticky.retain(|id, _| keep(id));
         self.diffs.pins.retain(|id, _| keep(id));
-        for pane in previews {
+        for pane in contents {
             if let Some(d) = self.diffs.panes.get(&pane)
                 && let DiffSide::Rev { repo, rev, .. } = &d.state.left
             {
@@ -417,7 +417,7 @@ impl Session {
                 continue;
             }
             let subject = self
-                .previews
+                .contents
                 .slot(pane)
                 .filter(|slot| slot.subjects.len() <= 1)
                 .and_then(|slot| slot.subject.clone())
@@ -506,7 +506,7 @@ impl Session {
             let by_default = git_row.is_some_and(|staged| staged || modified)
                 || modified
                     && self
-                        .previews
+                        .contents
                         .slot(pane)
                         .is_some_and(|slot| diffable_by_default(&slot.body));
             if let Some(d) = self.diffs.panes.get_mut(&pane) {
@@ -523,7 +523,7 @@ impl Session {
     /// The two files a pane compares with each other: an explicit "Compare with…" pair while
     /// its selection is unchanged, else exactly two selected files.
     fn pair_target(&mut self, pane: PaneId) -> Option<(VfsUri, VfsUri)> {
-        let slot = self.previews.slot(pane)?;
+        let slot = self.contents.slot(pane)?;
         let selection: Vec<VfsUri> = if slot.subjects.is_empty() {
             slot.subject.iter().map(|e| e.uri.clone()).collect()
         } else {
@@ -624,7 +624,7 @@ impl Session {
     }
 
     fn pane_diff_mut(&mut self, params: &Params) -> Result<(PaneId, &mut PaneDiff), FmError> {
-        let pane = self.preview_pane(params)?;
+        let pane = self.content_pane(params)?;
         self.diffs
             .panes
             .get_mut(&pane)
@@ -653,24 +653,24 @@ fn locate(path: &str) -> Result<(String, String), FmError> {
 
 /// The Preview pane a command acts on has a comparable file.
 fn has_target(s: &Session) -> bool {
-    s.preview_pane(&Params::Null)
+    s.content_pane(&Params::Null)
         .is_ok_and(|pane| s.diffs.panes.contains_key(&pane))
 }
 
 /// The pane's diff compares a file with a git revision (so a revision can be chosen).
 fn has_rev(s: &Session) -> bool {
-    s.preview_pane(&Params::Null)
+    s.content_pane(&Params::Null)
         .is_ok_and(|pane| s.diffs.panes.get(&pane).is_some_and(|d| !d.is_pair()))
 }
 
 fn showing(s: &Session) -> bool {
-    s.preview_pane(&Params::Null)
+    s.content_pane(&Params::Null)
         .is_ok_and(|pane| s.diffs.panes.get(&pane).is_some_and(|d| d.active))
 }
 
 fn toggle() -> CommandSpec {
     CommandSpec {
-        id: "preview.diff.toggle",
+        id: "content.diff.toggle",
         label: "Show Diff",
         menu: &["View", "Preview Diff"],
         shortcut: None,
@@ -697,7 +697,7 @@ fn toggle() -> CommandSpec {
 /// repository's refs on a worker each time it opens.
 fn picker() -> CommandSpec {
     CommandSpec {
-        id: "preview.diff.picker",
+        id: "content.diff.picker",
         label: "Choose Diff Revision",
         menu: &["View", "Preview Diff", "Choose Revision"],
         shortcut: None,
@@ -765,7 +765,7 @@ fn step(forward: bool) -> impl Fn(&mut Session, &Params) -> Result<(), FmError> 
 
 fn next() -> CommandSpec {
     CommandSpec {
-        id: "preview.diff.next",
+        id: "content.diff.next",
         label: "Next Change",
         menu: &["View", "Preview Diff", "Next Change"],
         shortcut: Some("F7"),
@@ -777,7 +777,7 @@ fn next() -> CommandSpec {
 
 fn prev() -> CommandSpec {
     CommandSpec {
-        id: "preview.diff.prev",
+        id: "content.diff.prev",
         label: "Previous Change",
         menu: &["View", "Preview Diff", "Previous Change"],
         shortcut: Some("Shift+F7"),
@@ -789,7 +789,7 @@ fn prev() -> CommandSpec {
 
 fn mode() -> CommandSpec {
     CommandSpec {
-        id: "preview.diff.mode",
+        id: "content.diff.mode",
         label: "Diff Layout",
         menu: &["View", "Preview Diff", "Toggle Unified"],
         shortcut: None,
@@ -822,13 +822,13 @@ fn mode() -> CommandSpec {
 /// on the right where additions show in green.
 fn swap() -> CommandSpec {
     CommandSpec {
-        id: "preview.diff.swap",
+        id: "content.diff.swap",
         label: "Swap Diff Sides",
         menu: &["View", "Preview Diff", "Swap Sides"],
         shortcut: None,
         params: "{pane?: number} (two-file comparison only)",
         enabled: |s| {
-            s.preview_pane(&Params::Null).is_ok_and(|pane| {
+            s.content_pane(&Params::Null).is_ok_and(|pane| {
                 s.diffs
                     .panes
                     .get(&pane)
@@ -851,7 +851,7 @@ fn swap() -> CommandSpec {
 
 fn eol() -> CommandSpec {
     CommandSpec {
-        id: "preview.diff.eol",
+        id: "content.diff.eol",
         label: "Ignore Line Endings",
         menu: &["View", "Preview Diff", "Ignore Line Endings"],
         shortcut: None,
@@ -867,7 +867,7 @@ fn eol() -> CommandSpec {
 
 fn reload() -> CommandSpec {
     CommandSpec {
-        id: "preview.diff.reload",
+        id: "content.diff.reload",
         label: "Reload Diff",
         menu: &["View", "Preview Diff", "Reload"],
         shortcut: None,
@@ -885,7 +885,7 @@ fn reload() -> CommandSpec {
 /// (branch, tag, commit or an expression such as `HEAD~3`).
 fn rev() -> CommandSpec {
     CommandSpec {
-        id: "preview.diff.rev",
+        id: "content.diff.rev",
         label: "Set Diff Revision",
         menu: &["View", "Preview Diff", "Set Revision"],
         shortcut: None,

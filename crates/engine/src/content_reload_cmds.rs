@@ -5,17 +5,17 @@ use crate::registry::CommandSpec;
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![CommandSpec {
-        id: "preview.reload",
+        id: "content.reload",
         label: "Reload Selected Files Preview",
         menu: &["View", "Reload Selected Files Preview"],
         shortcut: None,
         params: "{pane?: number}",
         enabled: |s| {
-            s.previews.slots.values().any(|slot| {
+            s.contents.slots.values().any(|slot| {
                 slot.subjects.len() > 1
                     && matches!(
                         slot.body,
-                        crate::preview_cmds::Body::Log(_) | crate::preview_cmds::Body::Grid(_)
+                        crate::content_cmds::Body::Log(_) | crate::content_cmds::Body::Grid(_)
                     )
             })
         },
@@ -27,7 +27,7 @@ pub fn specs() -> Vec<CommandSpec> {
                     "pane: unsigned integer required".into(),
                 ));
             }
-            s.reload_preview(params)
+            s.reload_content(params)
         },
     }]
 }

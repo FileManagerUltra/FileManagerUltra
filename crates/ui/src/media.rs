@@ -1781,7 +1781,7 @@ fn video(
     ui.painter().rect_filled(rect, 0.0, tokens.bg);
     if let Some(frame) = state.and_then(|video| video.frame.as_ref()) {
         let texture =
-            crate::preview::video_texture(ui.ctx(), Id::NULL.with(("media-video", pane)), frame);
+            crate::content::video_texture(ui.ctx(), Id::NULL.with(("media-video", pane)), frame);
         let scale = (width / frame.width.max(1) as f32).min(height / frame.height.max(1) as f32);
         let size = egui::vec2(frame.width as f32, frame.height as f32) * scale;
         let picture = egui::Rect::from_center_size(rect.center(), size);

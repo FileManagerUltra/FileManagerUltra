@@ -441,7 +441,7 @@ fn render_through_a_vfs() {
     let uri = fm_vfs::VfsUri::parse("/t/data.csv").expect("uri");
     let entry = Vfs::stat(&vfs, &uri).expect("stat");
     match crate::render(&vfs, &entry, &Limits::default()) {
-        Preview::Table(t) => {
+        Content::Table(t) => {
             assert_eq!(t.columns.len(), 2);
             assert_eq!(t.sample.len(), 2);
             assert!(t.header && t.sample_complete);

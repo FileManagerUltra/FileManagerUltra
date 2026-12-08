@@ -3,7 +3,7 @@
 use fm_layout::{Axis, ContentSource, PaneKind};
 use fm_vfs::FmError;
 
-use crate::{CommandSpec, Params, Session, preview_cmds::Body};
+use crate::{CommandSpec, Params, Session, content_cmds::Body};
 
 fn source(s: &Session) -> Option<fm_layout::PaneId> {
     let focused = s.layout.focused();
@@ -19,7 +19,7 @@ fn source(s: &Session) -> Option<fm_layout::PaneId> {
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![CommandSpec {
-        id: "preview.open",
+        id: "content.open",
         label: "Open in Preview Panel",
         menu: &["File", "Open in Preview Panel"],
         shortcut: None,
@@ -40,10 +40,10 @@ pub fn specs() -> Vec<CommandSpec> {
                         .any(|entry| entry.uri == uri)
                 })
             } else {
-                s.preview_slot(focused)
+                s.content_slot(focused)
                     .is_some_and(|slot| match &slot.body {
                         Body::Static(doc) => match &**doc {
-                            fm_content::Preview::Dir(dir) => dir.items.iter().any(|e| e.uri == uri),
+                            fm_content::Content::Dir(dir) => dir.items.iter().any(|e| e.uri == uri),
                             _ => false,
                         },
                         _ => false,
@@ -73,11 +73,11 @@ pub fn specs() -> Vec<CommandSpec> {
                         .into_iter()
                         .find(|id| s.pane_kind(*id) == Some(PaneKind::Content))
                 });
-            let preview = match existing {
+            let content = match existing {
                 Some(id) => id,
                 None => s.layout.split(origin, Axis::Horizontal, 0.55)?,
             };
-            if let Some(state) = s.layout.state_mut(preview) {
+            if let Some(state) = s.layout.state_mut(content) {
                 state.kind = PaneKind::Content;
                 state.content_source = ContentSource::Pane(origin);
             }

@@ -1562,7 +1562,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_preview_diffs_the_row_selected_in_the_git_pane() {
+    fn the_content_diffs_the_row_selected_in_the_git_pane() {
         use fm_layout::{Axis, DiffSide};
         let t = repo();
         let d = t.path();
@@ -1576,8 +1576,8 @@ pub(crate) mod tests {
                 .any(|c| c.staged.is_some() && c.unstaged.is_some())
         });
         let files = s.layout.focused();
-        let preview = s.layout.split(files, Axis::Horizontal, 0.5).expect("split");
-        s.layout.state_mut(preview).expect("pane").kind = PaneKind::Content;
+        let content = s.layout.split(files, Axis::Horizontal, 0.5).expect("split");
+        s.layout.state_mut(content).expect("pane").kind = PaneKind::Content;
         s.layout.focus_pane(files).expect("focus");
         s.dispatch("git.panel.show", &Params::Null).expect("show");
 
@@ -1588,7 +1588,7 @@ pub(crate) mod tests {
             )
             .expect("select");
             let diff = wait_for(&mut s, |s| {
-                s.pane_diff(preview)
+                s.pane_diff(content)
                     .filter(|d| d.git_staged == Some(staged))
                     .cloned()
             });
@@ -1605,8 +1605,8 @@ pub(crate) mod tests {
 
         s.layout.focus_pane(files).expect("focus");
         wait_for(&mut s, |s| {
-            s.pane_diff(preview).is_none().then_some(()).or_else(|| {
-                s.pane_diff(preview)
+            s.pane_diff(content).is_none().then_some(()).or_else(|| {
+                s.pane_diff(content)
                     .filter(|d| d.git_staged.is_none())
                     .map(|_| ())
             })
@@ -2189,8 +2189,8 @@ pub(crate) mod tests {
         let (mut s, root) = session_in(t.path());
         settle(&mut s, &root, is_move);
         let files = s.layout.focused();
-        let preview = s.layout.split(files, Axis::Horizontal, 0.5).expect("split");
-        s.layout.state_mut(preview).expect("pane").kind = PaneKind::Content;
+        let content = s.layout.split(files, Axis::Horizontal, 0.5).expect("split");
+        s.layout.state_mut(content).expect("pane").kind = PaneKind::Content;
         s.layout.focus_pane(files).expect("focus");
         s.dispatch("git.panel.show", &Params::Null).expect("show");
         s.dispatch(
@@ -2199,7 +2199,7 @@ pub(crate) mod tests {
         )
         .expect("select");
         let diff = wait_for(&mut s, |s| {
-            s.pane_diff(preview)
+            s.pane_diff(content)
                 .filter(|d| d.git_staged == Some(false))
                 .cloned()
         });

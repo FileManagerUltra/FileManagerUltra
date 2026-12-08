@@ -1,5 +1,5 @@
 use egui::{Context, Id, RichText, TextEdit, Ui};
-use fm_engine::preview_cmds::LogView;
+use fm_engine::content_cmds::LogView;
 use fm_layout::PaneId;
 use jiff::civil::{Date, DateTime, Time};
 use jiff::{Timestamp, tz::TimeZone};
@@ -331,7 +331,7 @@ impl TimePicker {
                     {
                         match self.params() {
                             Ok(params) => {
-                                actions.push(("preview.log.time_range", params));
+                                actions.push(("content.log.time_range", params));
                                 self.open = false;
                             }
                             Err(error) => self.error = Some(error),
@@ -345,7 +345,7 @@ impl TimePicker {
                     )
                     .clicked()
                     {
-                        actions.push(("preview.log.time_range", json!({})));
+                        actions.push(("content.log.time_range", json!({})));
                         self.open = false;
                     }
                     if kit::cancel(
@@ -617,7 +617,7 @@ mod tests {
             assert_eq!(
                 harness.state().1,
                 vec![(
-                    "preview.log.time_range",
+                    "content.log.time_range",
                     json!({"from": "2024-05-02 12:00:00", "to": ""})
                 )]
             );

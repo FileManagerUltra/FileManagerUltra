@@ -439,7 +439,7 @@ mod tests {
     }
 
     #[test]
-    fn draw_fills_the_preview_edge_and_keeps_the_declared_size() {
+    fn draw_fills_the_content_edge_and_keeps_the_declared_size() {
         let limits = Limits::default();
         let icon = br##"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="8"><rect width="16" height="8" fill="#00ff00"/></svg>"##;
         let doc = draw(icon, &limits).expect("icon");

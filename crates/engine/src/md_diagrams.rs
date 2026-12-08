@@ -16,12 +16,12 @@ use std::time::SystemTime;
 use crossbeam_channel::{Receiver, Sender};
 use fm_content::markdown::MdBlock;
 use fm_content::mermaid::{self, Cancel, Diagram, DiagramError, Palette};
-use fm_content::{Limits, Preview};
+use fm_content::{Content, Limits};
 use fm_layout::{PaneId, PaneKind};
 use fm_vfs::{FmError, VfsUri};
 use serde_json::Value;
 
-use crate::preview_cmds::Body;
+use crate::content_cmds::Body;
 use crate::registry::CommandSpec;
 
 /// Drawn diagrams kept in memory (least recently drawn go first).
@@ -465,7 +465,7 @@ pub fn palette_json(palette: &Palette) -> Value {
 
 /// The pane of `params` (default: focused) and the Mermaid blocks of the Markdown document
 /// it shows that may be drawn (the first [`mermaid::MAX_PER_DOCUMENT`]).
-fn previewed_blocks(
+fn shown_blocks(
     s: &crate::Session,
     map: &serde_json::Map<String, Value>,
 ) -> Result<(PaneId, Vec<(usize, String)>), FmError> {
@@ -479,12 +479,12 @@ fn previewed_blocks(
         return Err(FmError::InvalidParams("pane: not a preview pane".into()));
     }
     let slot = s
-        .preview_slot(pane)
+        .content_slot(pane)
         .ok_or(FmError::Unsupported("nothing is previewed"))?;
-    let (Body::Static(preview), Some(_)) = (&slot.body, &slot.subject) else {
+    let (Body::Static(content), Some(_)) = (&slot.body, &slot.subject) else {
         return Err(FmError::Unsupported("not a Markdown preview"));
     };
-    let Preview::Markdown(doc) = &**preview else {
+    let Content::Markdown(doc) = &**content else {
         return Err(FmError::Unsupported("not a Markdown preview"));
     };
     let blocks = mermaid_blocks(&doc.blocks)
@@ -499,12 +499,12 @@ fn previewed_blocks(
 /// or draw it again.
 fn toggle_source() -> CommandSpec {
     CommandSpec {
-        id: "preview.md_diagrams.toggle_source",
+        id: "content.md_diagrams.toggle_source",
         label: "Show Diagram Source",
         menu: &["Preview", "Show Diagram Source"],
         shortcut: None,
         params: "{pane?: number, block: code-block index of a drawable Mermaid block}: switch that block between diagram and source code",
-        enabled: |s| s.prefs.preview_mermaid,
+        enabled: |s| s.prefs.content_mermaid,
         run: |s, params| {
             let map = crate::file_cmds::object(params)?
                 .ok_or_else(|| FmError::InvalidParams("parameters object expected".into()))?;
@@ -513,17 +513,17 @@ fn toggle_source() -> CommandSpec {
                 .and_then(Value::as_u64)
                 .and_then(|n| usize::try_from(n).ok())
                 .ok_or_else(|| FmError::InvalidParams("block: index expected".into()))?;
-            if !s.prefs.preview_mermaid {
+            if !s.prefs.content_mermaid {
                 return Err(FmError::Unsupported("Mermaid diagrams are turned off"));
             }
-            let (pane, drawable) = previewed_blocks(s, map)?;
+            let (pane, drawable) = shown_blocks(s, map)?;
             if !drawable.iter().any(|(i, _)| *i == block) {
                 return Err(FmError::InvalidParams(format!(
                     "block: {block} is not a drawable Mermaid block"
                 )));
             }
             let slot = s
-                .previews
+                .contents
                 .slots
                 .get_mut(&pane)
                 .ok_or(FmError::Unsupported("nothing is previewed"))?;
@@ -548,12 +548,12 @@ fn toggle_source() -> CommandSpec {
 /// the clipboard as an opaque picture with a margin of its background colour.
 fn copy_image() -> CommandSpec {
     CommandSpec {
-        id: "preview.md_diagrams.copy_image",
+        id: "content.md_diagrams.copy_image",
         label: "Copy Diagram as Image",
         menu: &["Preview", "Copy Diagram as Image"],
         shortcut: None,
         params: "{pane?: number, block: code-block index of a drawn Mermaid block, palette: as for preview.md_diagrams.want, scale: number 0.25-8}",
-        enabled: |s| s.prefs.preview_mermaid,
+        enabled: |s| s.prefs.content_mermaid,
         run: |s, params| {
             let map = crate::file_cmds::object(params)?
                 .ok_or_else(|| FmError::InvalidParams("parameters object expected".into()))?;
@@ -564,10 +564,10 @@ fn copy_image() -> CommandSpec {
                 .ok_or_else(|| FmError::InvalidParams("block: index expected".into()))?;
             let palette = palette_param(map.get("palette"))?;
             let scale = scale_param(map.get("scale"))?;
-            if !s.prefs.preview_mermaid {
+            if !s.prefs.content_mermaid {
                 return Err(FmError::Unsupported("Mermaid diagrams are turned off"));
             }
-            let (_, drawable) = previewed_blocks(s, map)?;
+            let (_, drawable) = shown_blocks(s, map)?;
             let (_, source) = drawable.iter().find(|(i, _)| *i == block).ok_or_else(|| {
                 FmError::InvalidParams(format!("block: {block} is not a drawable Mermaid block"))
             })?;
@@ -595,7 +595,7 @@ fn copy_image() -> CommandSpec {
 /// `preview.md_diagrams.clear_cache`: draw every Mermaid diagram again.
 fn clear_cache() -> CommandSpec {
     CommandSpec {
-        id: "preview.md_diagrams.clear_cache",
+        id: "content.md_diagrams.clear_cache",
         label: "Clear Diagram Cache",
         menu: &["Preview", "Clear Diagram Cache"],
         shortcut: None,
@@ -621,16 +621,16 @@ pub fn specs() -> Vec<CommandSpec> {
         copy_image(),
         clear_cache(),
         CommandSpec {
-            id: "preview.md_diagrams.want",
+            id: "content.md_diagrams.want",
             label: "Draw Mermaid Diagrams",
             menu: &["Preview", "Draw Mermaid Diagrams"],
             shortcut: None,
             params: "{pane?: number, blocks: [code-block index] (Mermaid blocks, at most 50), palette: {dark, background, node_fill, node_border, text, line, cluster_fill, cluster_border, label_background, note_fill, note_border} (#rrggbb), scale: number 0.25-8}: queue the diagrams of the previewed Markdown file",
-            enabled: |s| s.prefs.preview_mermaid,
+            enabled: |s| s.prefs.content_mermaid,
             run: |s, params| {
                 let map = crate::file_cmds::object(params)?
                     .ok_or_else(|| FmError::InvalidParams("parameters object expected".into()))?;
-                if !s.prefs.preview_mermaid {
+                if !s.prefs.content_mermaid {
                     return Err(FmError::Unsupported("Mermaid diagrams are turned off"));
                 }
                 let indices = map
@@ -651,7 +651,7 @@ pub fn specs() -> Vec<CommandSpec> {
                     .collect::<Result<Vec<_>, _>>()?;
                 let palette = palette_param(map.get("palette"))?;
                 let scale = scale_param(map.get("scale"))?;
-                let (pane, drawable) = previewed_blocks(s, map)?;
+                let (pane, drawable) = shown_blocks(s, map)?;
                 let mut sources = Vec::with_capacity(indices.len());
                 for index in indices {
                     let (_, source) =
@@ -663,7 +663,7 @@ pub fn specs() -> Vec<CommandSpec> {
                     sources.push(source.as_str());
                 }
                 let subject = s
-                    .preview_slot(pane)
+                    .content_slot(pane)
                     .and_then(|slot| slot.subject.as_ref())
                     .ok_or(FmError::Unsupported("nothing is previewed"))?;
                 let shown = (subject.uri.clone(), subject.modified);
@@ -679,7 +679,7 @@ mod tests {
     #![allow(clippy::expect_used, clippy::unwrap_used)]
     use super::*;
     use crate::Session;
-    use crate::preview_cmds::PreviewSlot;
+    use crate::content_cmds::ContentSlot;
     use crate::registry::Params;
     use fm_content::markdown::{MdDoc, parse};
     use fm_vfs::{Entry, EntryKind};
@@ -704,29 +704,29 @@ mod tests {
 
     const DOC: &str = "# Title\n\n```rust\nfn x() {}\n```\n\n```mermaid\nflowchart LR\nA-->B\n```\n\n> ```Mermaid\n> sequenceDiagram\n> A->>B: hi\n> ```\n\n```mermaid\nflowchart LR\n A[[[ --> }}}\n```";
 
-    fn previewing(markdown: &str, name: &str) -> (Session, PaneId) {
+    fn showing(markdown: &str, name: &str) -> (Session, PaneId) {
         let mut s = Session::new().expect("session");
         let pane = s.layout.focused();
         s.layout.state_mut(pane).expect("pane").kind = PaneKind::Content;
-        let doc = Arc::new(Preview::Markdown(MdDoc {
+        let doc = Arc::new(Content::Markdown(MdDoc {
             blocks: parse(markdown),
             source: Default::default(),
             truncated: false,
             total_bytes: 0,
         }));
-        let mut slot = PreviewSlot::new();
+        let mut slot = ContentSlot::new();
         slot.body = Body::Static(doc);
         slot.subject = Some(Entry::new(
             VfsUri::parse(&format!("/tmp/{name}.md")).expect("uri"),
             EntryKind::File,
         ));
-        s.previews.slots.insert(pane, slot);
+        s.contents.slots.insert(pane, slot);
         (s, pane)
     }
 
     fn want(s: &mut Session, blocks: Value) -> Result<(), FmError> {
         s.dispatch(
-            "preview.md_diagrams.want",
+            "content.md_diagrams.want",
             &json!({"blocks": blocks, "palette": palette_json(&palette(false)), "scale": 1.0}),
         )
     }
@@ -740,10 +740,10 @@ mod tests {
     }
 
     fn source_of(s: &Session, pane: PaneId, n: usize) -> String {
-        let Body::Static(p) = &s.preview_slot(pane).expect("slot").body else {
+        let Body::Static(p) = &s.content_slot(pane).expect("slot").body else {
             panic!("static")
         };
-        let Preview::Markdown(doc) = &**p else {
+        let Content::Markdown(doc) = &**p else {
             panic!("md")
         };
         mermaid_blocks(&doc.blocks)[n].1.to_owned()
@@ -759,7 +759,7 @@ mod tests {
 
     #[test]
     fn diagrams_go_from_pending_to_ready_or_failed_and_wake_the_ui() {
-        let (mut s, pane) = previewing(DOC, "a");
+        let (mut s, pane) = showing(DOC, "a");
         let woke = Arc::new(AtomicUsize::new(0));
         let counter = woke.clone();
         s.md_diagrams.set_waker(move || {
@@ -800,7 +800,7 @@ mod tests {
 
     #[test]
     fn bad_params_are_errors_and_queue_nothing() {
-        let (mut s, _) = previewing(DOC, "b");
+        let (mut s, _) = showing(DOC, "b");
         let base =
             || json!({"blocks": [1], "palette": palette_json(&palette(false)), "scale": 1.0});
         let mut cases = Vec::new();
@@ -832,7 +832,7 @@ mod tests {
         cases.push(json!(null));
         for params in cases {
             assert!(
-                s.dispatch("preview.md_diagrams.want", &params).is_err(),
+                s.dispatch("content.md_diagrams.want", &params).is_err(),
                 "{params}"
             );
         }
@@ -841,16 +841,16 @@ mod tests {
 
     #[test]
     fn show_source_toggles_one_block_per_document() {
-        let (mut s, pane) = previewing(DOC, "t");
+        let (mut s, pane) = showing(DOC, "t");
         let toggle = |s: &mut Session, params: Value| {
-            s.dispatch("preview.md_diagrams.toggle_source", &params)
+            s.dispatch("content.md_diagrams.toggle_source", &params)
         };
         toggle(&mut s, json!({"block": 3})).expect("show source");
         toggle(&mut s, json!({"block": 1, "pane": pane})).expect("show source");
-        let slot = s.preview_slot(pane).expect("slot");
+        let slot = s.content_slot(pane).expect("slot");
         assert_eq!(slot.diagram_sources(), [3, 1]);
         toggle(&mut s, json!({"block": 3})).expect("draw again");
-        assert_eq!(s.preview_slot(pane).expect("slot").diagram_sources(), [1]);
+        assert_eq!(s.content_slot(pane).expect("slot").diagram_sources(), [1]);
         for bad in [
             json!({"block": 0}),
             json!({"block": 99}),
@@ -861,30 +861,30 @@ mod tests {
         ] {
             assert!(toggle(&mut s, bad.clone()).is_err(), "{bad}");
         }
-        assert_eq!(s.preview_slot(pane).expect("slot").diagram_sources(), [1]);
+        assert_eq!(s.content_slot(pane).expect("slot").diagram_sources(), [1]);
         // Another file starts with every diagram drawn.
-        s.previews.slots.get_mut(&pane).expect("slot").subject = Some(Entry::new(
+        s.contents.slots.get_mut(&pane).expect("slot").subject = Some(Entry::new(
             VfsUri::parse("/tmp/other.md").expect("uri"),
             EntryKind::File,
         ));
         assert!(
-            s.preview_slot(pane)
+            s.content_slot(pane)
                 .expect("slot")
                 .diagram_sources()
                 .is_empty()
         );
-        s.prefs.preview_mermaid = false;
+        s.prefs.content_mermaid = false;
         assert!(toggle(&mut s, json!({"block": 1})).is_err());
     }
 
     #[test]
     fn a_drawn_diagram_is_copied_as_an_opaque_image() {
-        let (mut s, _) = previewing(DOC, "img");
+        let (mut s, _) = showing(DOC, "img");
         let params = |block: usize, scale: f64| json!({"block": block, "palette": palette_json(&palette(true)), "scale": scale});
-        let copy = |s: &mut Session, p: Value| s.dispatch("preview.md_diagrams.copy_image", &p);
+        let copy = |s: &mut Session, p: Value| s.dispatch("content.md_diagrams.copy_image", &p);
         assert!(copy(&mut s, params(1, 1.0)).is_err(), "not drawn yet");
         s.dispatch(
-            "preview.md_diagrams.want",
+            "content.md_diagrams.want",
             &json!({"blocks": [1, 3], "palette": palette_json(&palette(true)), "scale": 1.0}),
         )
         .expect("want");
@@ -921,7 +921,7 @@ mod tests {
 
     #[test]
     fn clearing_the_cache_draws_diagrams_again() {
-        let (mut s, pane) = previewing(DOC, "clear");
+        let (mut s, pane) = showing(DOC, "clear");
         let p = palette(false);
         want(&mut s, json!([1, 3])).expect("want");
         settle(&s);
@@ -931,7 +931,7 @@ mod tests {
             panic!("drawn")
         };
         assert!(s.md_diagrams.has_failed(&bad));
-        s.dispatch("preview.md_diagrams.clear_cache", &Params::Null)
+        s.dispatch("content.md_diagrams.clear_cache", &Params::Null)
             .expect("clear");
         assert!(
             s.md_diagrams.state(&good, &p, 1.0).is_none(),
@@ -951,12 +951,12 @@ mod tests {
         assert!(!Arc::ptr_eq(&before, &after), "a fresh drawing");
         for bad in [json!({"x": 1}), json!([1]), json!("now")] {
             assert!(
-                s.dispatch("preview.md_diagrams.clear_cache", &bad).is_err(),
+                s.dispatch("content.md_diagrams.clear_cache", &bad).is_err(),
                 "{bad}"
             );
         }
         assert!(
-            s.dispatch("preview.md_diagrams.clear_cache", &json!({}))
+            s.dispatch("content.md_diagrams.clear_cache", &json!({}))
                 .is_ok()
         );
     }
@@ -989,16 +989,16 @@ mod tests {
 
     #[test]
     fn turned_off_means_no_drawing() {
-        let (mut s, _) = previewing(DOC, "c");
-        s.prefs.preview_mermaid = false;
-        assert!(!s.command_enabled("preview.md_diagrams.want"));
+        let (mut s, _) = showing(DOC, "c");
+        s.prefs.content_mermaid = false;
+        assert!(!s.command_enabled("content.md_diagrams.want"));
         assert!(want(&mut s, json!([1])).is_err());
     }
 
     #[test]
     fn only_the_first_fifty_diagrams_are_drawable() {
         let doc = "```mermaid\nflowchart LR\nA-->B\n```\n\n".repeat(55);
-        let (mut s, _) = previewing(&doc, "d");
+        let (mut s, _) = showing(&doc, "d");
         assert!(want(&mut s, json!([49])).is_ok());
         assert!(want(&mut s, json!([50])).is_err(), "the 51st stays code");
         settle(&s);

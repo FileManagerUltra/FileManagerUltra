@@ -1,7 +1,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use fm_content::Preview;
+use fm_content::Content;
 use fm_content::table::query::{Condition, Op, SortKey};
 use fm_content::table::{TableOptions, render};
 use fm_testkit::MemFs;
@@ -15,7 +15,7 @@ pub(crate) fn open_table(csv: &[u8], memory_cap: u64) -> TableView {
     fs.put_str("/t/data.csv", csv).expect("write");
     let uri = VfsUri::parse("/t/data.csv").expect("uri");
     let entry = fs.stat(&uri).expect("stat");
-    let Ok(Preview::Table(doc)) = render(
+    let Ok(Content::Table(doc)) = render(
         &fs,
         &entry,
         &fm_content::Limits::default(),

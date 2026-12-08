@@ -749,18 +749,18 @@ mod tests {
     }
 
     #[test]
-    fn preview_settings_travel_with_the_workspace() {
+    fn content_settings_travel_with_the_workspace() {
         let mut s = session();
         run(&mut s, "pane.split.horizontal", Params::Null).expect("split");
         let pane = s.layout.focused();
         if let Some(st) = s.layout.state_mut(pane) {
             st.kind = fm_layout::PaneKind::Content;
         }
-        let mut slot = crate::preview_cmds::PreviewSlot::new();
+        let mut slot = crate::content_cmds::ContentSlot::new();
         slot.wrap = Some(true);
         slot.thumbs = true;
         slot.thumb_size = 2;
-        s.previews.slots.insert(pane, slot);
+        s.contents.slots.insert(pane, slot);
         run(&mut s, "workspace.save", json!({"name": "P"})).expect("save");
         run(&mut s, "workspace.startup", Params::Null).expect("startup");
         let text = s.workspace_tick().expect("file");
@@ -774,7 +774,7 @@ mod tests {
             .find(|(_, st)| st.kind == fm_layout::PaneKind::Content)
             .map(|(id, _)| *id)
             .expect("preview pane");
-        let slot = t.previews.slots.get(&restored).expect("slot");
+        let slot = t.contents.slots.get(&restored).expect("slot");
         assert!(slot.wrap == Some(true) && slot.thumbs && slot.thumb_size == 2);
     }
 

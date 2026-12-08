@@ -11,7 +11,7 @@ use crate::registry::CommandSpec;
 pub(crate) struct MediaInput {
     pub items: Vec<VfsUri>,
     pub position: f64,
-    pub preview: Option<fm_layout::PaneId>,
+    pub content: Option<fm_layout::PaneId>,
 }
 
 fn bad(message: &str) -> FmError {
@@ -24,7 +24,7 @@ pub(crate) fn sources(s: &Session, map: Option<&Obj>) -> Result<MediaInput, FmEr
     if explicit.is_some() && pane.is_some() {
         return Err(bad("choose either uris or a Preview pane"));
     }
-    let preview = if let Some(pane) = pane {
+    let content = if let Some(pane) = pane {
         Some(
             pane.as_u64()
                 .ok_or_else(|| bad("pane must be a Preview pane id"))?,
@@ -34,12 +34,12 @@ pub(crate) fn sources(s: &Session, map: Option<&Obj>) -> Result<MediaInput, FmEr
         (explicit.is_none() && s.pane_kind(focused) == Some(PaneKind::Content)).then_some(focused)
     };
     let mut position = 0.0;
-    let items = if let Some(pane) = preview {
+    let items = if let Some(pane) = content {
         if s.pane_kind(pane) != Some(PaneKind::Content) {
             return Err(bad("pane must identify a Preview pane"));
         }
         let slot = s
-            .previews
+            .contents
             .slots
             .get(&pane)
             .filter(|slot| slot.playback_ready())
@@ -92,7 +92,7 @@ pub(crate) fn sources(s: &Session, map: Option<&Obj>) -> Result<MediaInput, FmEr
     Ok(MediaInput {
         items,
         position,
-        preview,
+        content,
     })
 }
 
@@ -132,8 +132,8 @@ impl Session {
         Ok(first)
     }
 
-    pub(crate) fn stop_handed_off_preview(&mut self, pane: Option<fm_layout::PaneId>) {
-        if let Some(slot) = pane.and_then(|pane| self.previews.slots.get_mut(&pane)) {
+    pub(crate) fn stop_handed_off_content(&mut self, pane: Option<fm_layout::PaneId>) {
+        if let Some(slot) = pane.and_then(|pane| self.contents.slots.get_mut(&pane)) {
             if let Some(audio) = &mut slot.audio {
                 audio.stop();
             }
@@ -172,22 +172,22 @@ pub fn specs() -> Vec<CommandSpec> {
 mod tests {
     use super::*;
     use crate::audio_owner::AudioOwner;
-    use crate::preview_cmds::{Body, PreviewSlot};
+    use crate::content_cmds::{Body, ContentSlot};
     use crate::registry::Params;
-    use fm_content::{MetaDoc, Preview, audio::AudioDoc};
+    use fm_content::{Content, MetaDoc, audio::AudioDoc};
     use serde_json::json;
     use std::sync::Arc;
 
     fn setup() -> (Session, fm_layout::PaneId, VfsUri) {
         let dir = tempfile::tempdir().expect("tempdir");
-        let path = dir.path().join("preview.mp3");
+        let path = dir.path().join("content.mp3");
         let uri = VfsUri::parse(path.to_str().expect("utf8")).expect("uri");
         let mut s = Session::new().expect("session");
         s.dispatch("pane.kind.set", &json!({"kind": "content"}))
-            .expect("preview");
+            .expect("content");
         let pane = s.layout.focused();
-        let mut slot = PreviewSlot::new();
-        slot.body = Body::Static(Arc::new(Preview::Meta(MetaDoc {
+        let mut slot = ContentSlot::new();
+        slot.body = Body::Static(Arc::new(Content::Meta(MetaDoc {
             rows: Vec::new(),
             hint: None,
             poster: None,
@@ -197,10 +197,10 @@ mod tests {
                 duration: Some(120.0),
             }),
         })));
-        s.previews.slots.insert(pane, slot);
-        s.audio_preview_tick();
+        s.contents.slots.insert(pane, slot);
+        s.audio_content_tick();
         let audio = s
-            .previews
+            .contents
             .slots
             .get_mut(&pane)
             .expect("slot")
@@ -209,7 +209,7 @@ mod tests {
             .expect("audio");
         audio.position = 90.0;
         audio.playing = true;
-        s.audio_owner = AudioOwner::PreviewAudio(pane);
+        s.audio_owner = AudioOwner::ContentAudio(pane);
         for name in ["a.mp3", "b.mp3", "c.mp3"] {
             s.media
                 .queue
@@ -221,10 +221,10 @@ mod tests {
     }
 
     #[test]
-    fn opening_a_previewed_file_elsewhere_pauses_its_preview() {
+    fn opening_a_shown_file_elsewhere_pauses_its_content() {
         let (mut s, pane, uri) = setup();
         let playing = |s: &Session| {
-            s.previews
+            s.contents
                 .slots
                 .get(&pane)
                 .and_then(|slot| slot.audio.as_ref())
@@ -235,13 +235,13 @@ mod tests {
             .expect("parent")
             .join("other.mp3")
             .expect("uri");
-        s.pause_previews_of(&other);
+        s.pause_contents_of(&other);
         assert!(playing(&s), "another file's preview keeps playing");
         // A double-click plays it in the Media pane (or the default app): one player only.
         s.dispatch("media.play", &json!({"uris": [uri.to_string()]}))
             .expect("play");
         assert!(!playing(&s), "the preview pauses");
-        assert_ne!(s.audio_owner, AudioOwner::PreviewAudio(pane));
+        assert_ne!(s.audio_owner, AudioOwner::ContentAudio(pane));
     }
 
     #[test]
@@ -267,7 +267,7 @@ mod tests {
     }
 
     #[test]
-    fn preview_actions_have_distinct_placement_and_playback_semantics() {
+    fn content_actions_have_distinct_placement_and_playback_semantics() {
         for id in ["media.enqueue", "media.play_next", "media.play"] {
             let (mut s, pane, uri) = setup();
             let before = s.media.queue.items().to_vec();
@@ -281,7 +281,7 @@ mod tests {
             );
             let index = if id == "media.enqueue" { 3 } else { 2 };
             assert_eq!(s.media.queue.items()[index], uri);
-            let audio = s.previews.slots[&pane].audio.as_ref().expect("audio");
+            let audio = s.contents.slots[&pane].audio.as_ref().expect("audio");
             assert_eq!(audio.position, 90.0);
             if id == "media.play" {
                 assert_eq!(s.media.queue.current_index(), Some(2));
@@ -294,7 +294,7 @@ mod tests {
                 assert_eq!(s.media.queue.current_index(), Some(1));
                 assert!(!s.media.playing);
                 assert!(audio.playing);
-                assert_eq!(s.audio_owner, AudioOwner::PreviewAudio(pane));
+                assert_eq!(s.audio_owner, AudioOwner::ContentAudio(pane));
             }
         }
     }
@@ -336,14 +336,14 @@ mod tests {
     }
 
     #[test]
-    fn preview_video_actions_transfer_position_only_for_play_and_stop_its_decoder() {
+    fn content_video_actions_transfer_position_only_for_play_and_stop_its_decoder() {
         for command in ["media.enqueue", "media.play_next", "media.play"] {
             let (mut s, pane, audio_uri) = setup();
             let path = audio_uri.local_path().expect("path").with_extension("mkv");
             let video_uri = VfsUri::parse(path.to_str().expect("utf8")).expect("uri");
-            let slot = s.previews.slots.get_mut(&pane).expect("slot");
+            let slot = s.contents.slots.get_mut(&pane).expect("slot");
             slot.audio = None;
-            slot.body = Body::Static(Arc::new(Preview::Meta(MetaDoc {
+            slot.body = Body::Static(Arc::new(Content::Meta(MetaDoc {
                 rows: Vec::new(),
                 hint: None,
                 poster: None,
@@ -361,7 +361,7 @@ mod tests {
                 }),
             })));
             s.video_tick();
-            s.previews
+            s.contents
                 .slots
                 .get_mut(&pane)
                 .expect("slot")
@@ -369,13 +369,13 @@ mod tests {
                 .as_mut()
                 .expect("video")
                 .pos = 90.0;
-            s.audio_owner = AudioOwner::PreviewVideo(pane);
+            s.audio_owner = AudioOwner::ContentVideo(pane);
             assert!(s.command_enabled(command));
             s.dispatch(command, &json!({"pane": pane})).expect("action");
             let index = if command == "media.enqueue" { 3 } else { 2 };
             assert_eq!(s.media.queue.items()[index], video_uri);
             assert_eq!(s.media.queue.items().len(), 4);
-            let video = s.previews.slots[&pane].video.as_ref().expect("video");
+            let video = s.contents.slots[&pane].video.as_ref().expect("video");
             if command == "media.play" {
                 assert!(!video.playing);
                 assert!(video.player_is_idle());
@@ -387,20 +387,20 @@ mod tests {
                 assert!(video.playing);
                 assert_eq!(video.pos, 90.0);
                 assert_eq!(s.media.queue.current_index(), Some(1));
-                assert_eq!(s.audio_owner, AudioOwner::PreviewVideo(pane));
+                assert_eq!(s.audio_owner, AudioOwner::ContentVideo(pane));
             }
         }
     }
 
     #[test]
-    fn bad_sources_leave_preview_and_queue_unchanged() {
+    fn bad_sources_leave_content_and_queue_unchanged() {
         let (mut s, pane, _) = setup();
         let before = s.media.queue.clone();
         let panes = s.layout.panes().len();
         for command in ["media.play", "media.play_next", "media.enqueue"] {
             for params in [
                 json!({"pane": -1}),
-                json!({"pane": "preview"}),
+                json!({"pane": "content"}),
                 json!({"pane": 999}),
                 json!({"uris": ["/song.mp3"], "pane": pane}),
                 json!({"uris": ["https://alice:secret@host/song.mp3"]}),
@@ -412,7 +412,7 @@ mod tests {
                 assert_eq!(s.media.queue, before);
                 assert_eq!(s.layout.panes().len(), panes);
                 assert!(
-                    s.previews.slots[&pane]
+                    s.contents.slots[&pane]
                         .audio
                         .as_ref()
                         .expect("audio")

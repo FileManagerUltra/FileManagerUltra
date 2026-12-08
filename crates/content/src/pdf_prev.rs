@@ -10,7 +10,7 @@ use fm_pdf::text::PageText;
 use fm_pdf::{Document, MAX_FILE_BYTES, OpenError, Secret};
 use fm_vfs::{Entry, FmError, Vfs};
 
-use crate::{MetaDoc, Preview, base_meta, text};
+use crate::{Content, MetaDoc, base_meta, text};
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -114,10 +114,10 @@ impl PdfDoc {
 }
 
 /// Read and open a PDF.
-pub fn render(vfs: &dyn Vfs, entry: &Entry) -> Result<Preview, FmError> {
+pub fn render(vfs: &dyn Vfs, entry: &Entry) -> Result<Content, FmError> {
     let rows = base_meta(entry);
     let card = |hint: String| {
-        Preview::Meta(MetaDoc {
+        Content::Meta(MetaDoc {
             rows: base_meta(entry),
             hint: Some(hint),
             poster: None,
@@ -137,11 +137,11 @@ pub fn render(vfs: &dyn Vfs, entry: &Entry) -> Result<Preview, FmError> {
 }
 
 /// Open already-read bytes (also used after saving a filled copy).
-pub fn open_bytes(mut rows: Vec<(String, String)>, bytes: Arc<[u8]>) -> Preview {
+pub fn open_bytes(mut rows: Vec<(String, String)>, bytes: Arc<[u8]>) -> Content {
     match Document::open(bytes.clone(), None) {
         Ok(doc) => {
             rows.extend(doc.info().rows());
-            Preview::Pdf(PdfDoc {
+            Content::Pdf(PdfDoc {
                 rows,
                 bytes,
                 state: PdfState::Ready(Arc::new(doc)),
@@ -151,7 +151,7 @@ pub fn open_bytes(mut rows: Vec<(String, String)>, bytes: Arc<[u8]>) -> Preview 
         }
         Err(OpenError::NeedsPassword { wrong }) => {
             rows.push(("Encryption".into(), "Password-protected".into()));
-            Preview::Pdf(PdfDoc {
+            Content::Pdf(PdfDoc {
                 rows,
                 bytes,
                 state: PdfState::Locked { wrong },
@@ -159,7 +159,7 @@ pub fn open_bytes(mut rows: Vec<(String, String)>, bytes: Arc<[u8]>) -> Preview 
                 id: next_id(),
             })
         }
-        Err(e) => Preview::Meta(MetaDoc {
+        Err(e) => Content::Meta(MetaDoc {
             rows,
             hint: Some(format!("{e}.")),
             poster: None,
@@ -206,13 +206,13 @@ mod tests {
     fn opens_documents_and_password_files() {
         let vfs = MemFs::new();
         let e = put(&vfs, "/a.pdf", &fm_pdf::fixtures::text_pages(3));
-        let Preview::Pdf(doc) = render(&vfs, &e).expect("render") else {
+        let Content::Pdf(doc) = render(&vfs, &e).expect("render") else {
             panic!("not a pdf preview");
         };
         assert_eq!(doc.document().map(|d| d.page_count()), Some(3));
         assert!(doc.rows.iter().any(|(k, v)| k == "Pages" && v == "3"));
         let e = put(&vfs, "/b.pdf", &fm_pdf::fixtures::encrypted("pw"));
-        let Preview::Pdf(locked) = render(&vfs, &e).expect("render") else {
+        let Content::Pdf(locked) = render(&vfs, &e).expect("render") else {
             panic!("not a pdf preview");
         };
         assert!(matches!(locked.state, PdfState::Locked { wrong: false }));
@@ -227,7 +227,7 @@ mod tests {
         let vfs = MemFs::new();
         let e = put(&vfs, "/c.pdf", b"%PDF-1.7\nnothing here");
         match render(&vfs, &e).expect("render") {
-            Preview::Meta(m) => assert!(m.hint.unwrap_or_default().contains("could not be read")),
+            Content::Meta(m) => assert!(m.hint.unwrap_or_default().contains("could not be read")),
             other => panic!("{other:?}"),
         }
     }

@@ -11,12 +11,12 @@ use crate::audio_owner::AudioOwner;
 use fm_content::player::{
     Decoding, Frame, HwAccel, MAX_WIDTH, MIN_WIDTH, Overlay, PlaySpec, Player,
 };
-use fm_content::{Preview, VideoInfo};
+use fm_content::{Content, VideoInfo};
 use fm_layout::PaneId;
 use fm_media::Gain;
 
+use crate::content_cmds::{Body, ContentSlot};
 use crate::file_cmds::object;
-use crate::preview_cmds::{Body, PreviewSlot};
 use crate::registry::{CommandSpec, Params};
 use crate::session::Session;
 use fm_vfs::FmError;
@@ -172,10 +172,10 @@ pub fn width_bucket(pixels: f32) -> u32 {
     ((px / step).ceil() * step).clamp(f64::from(MIN_WIDTH), f64::from(MAX_WIDTH)) as u32
 }
 
-fn video_info(slot: &PreviewSlot) -> Option<&VideoInfo> {
+fn video_info(slot: &ContentSlot) -> Option<&VideoInfo> {
     match &slot.body {
         Body::Static(p) => match &**p {
-            Preview::Meta(m) => m.video.as_ref(),
+            Content::Meta(m) => m.video.as_ref(),
             _ => None,
         },
         _ => None,
@@ -191,9 +191,9 @@ impl Session {
         let held = self
             .opened_elsewhere
             .as_ref()
-            .filter(|(uri, _)| !self.preview_may_autoplay(Some(uri)))
+            .filter(|(uri, _)| !self.content_may_autoplay(Some(uri)))
             .and_then(|(uri, _)| uri.local_path_string());
-        for (pane, slot) in self.previews.slots.iter_mut() {
+        for (pane, slot) in self.contents.slots.iter_mut() {
             // A video in a background workspace stops (the decoder is killed).
             let active = self.layout.states.contains_key(pane);
             let info = if active && slot.playback_ready() {
@@ -212,7 +212,7 @@ impl Session {
                     .as_ref()
                     .is_some_and(|v| !v.playing && v.info.path == info.path);
                 let opened = held.as_deref() == Some(info.path.as_str());
-                let autoplay = self.prefs.preview_video_autoplay && !was_paused && !opened;
+                let autoplay = self.prefs.content_video_autoplay && !was_paused && !opened;
                 slot.video = Some(VideoState::new(info, autoplay));
                 if autoplay {
                     started = Some(*pane);
@@ -221,10 +221,10 @@ impl Session {
             }
         }
         if let Some(pane) = started {
-            self.claim_audio(AudioOwner::PreviewVideo(pane));
+            self.claim_audio(AudioOwner::ContentVideo(pane));
         }
         let hardware = self.prefs.media_hardware_decoding;
-        for slot in self.previews.slots.values_mut() {
+        for slot in self.contents.slots.values_mut() {
             if let Some(v) = &mut slot.video {
                 v.set_hardware(hardware);
                 changed |= pump(v);
@@ -330,8 +330,8 @@ fn video_slot<'a>(
     s: &'a mut Session,
     params: &Params,
 ) -> Result<(PaneId, &'a mut VideoState), FmError> {
-    let pane = s.preview_pane(params)?;
-    s.previews
+    let pane = s.content_pane(params)?;
+    s.contents
         .slots
         .get_mut(&pane)
         .and_then(|slot| slot.video.as_mut())
@@ -340,7 +340,7 @@ fn video_slot<'a>(
 }
 
 fn has_video(s: &Session) -> bool {
-    s.previews.slots.values().any(|slot| slot.video.is_some())
+    s.contents.slots.values().any(|slot| slot.video.is_some())
 }
 
 fn number(params: &Params, key: &str) -> Result<Option<f64>, FmError> {
@@ -357,7 +357,7 @@ fn number(params: &Params, key: &str) -> Result<Option<f64>, FmError> {
 /// `preview.video.play {on?: bool, pane?: number}` — play or pause (toggles without `on`).
 pub fn play() -> CommandSpec {
     CommandSpec {
-        id: "preview.video.play",
+        id: "content.video.play",
         label: "Play / Pause Video",
         menu: &["View", "Preview", "Play / pause video"],
         shortcut: None,
@@ -374,7 +374,7 @@ pub fn play() -> CommandSpec {
             let want = on.unwrap_or(!video_slot(s, p)?.1.playing);
             let pane = video_slot(s, p)?.0;
             if want {
-                s.claim_audio(AudioOwner::PreviewVideo(pane));
+                s.claim_audio(AudioOwner::ContentVideo(pane));
             }
             let (_, v) = video_slot(s, p)?;
             if want == v.playing {
@@ -390,7 +390,7 @@ pub fn play() -> CommandSpec {
             } else {
                 v.player = None;
                 v.need_start = false;
-                s.release_audio(AudioOwner::PreviewVideo(pane));
+                s.release_audio(AudioOwner::ContentVideo(pane));
             }
             Ok(())
         },
@@ -400,7 +400,7 @@ pub fn play() -> CommandSpec {
 /// `preview.video.seek {to: number, pane?: number}` — jump to `to` seconds.
 pub fn seek() -> CommandSpec {
     CommandSpec {
-        id: "preview.video.seek",
+        id: "content.video.seek",
         label: "Seek Video",
         menu: &["View", "Preview", "Seek video"],
         shortcut: None,
@@ -423,7 +423,7 @@ pub fn seek() -> CommandSpec {
 /// decoding happens at this width (rounded up to a step, clamped, never above the source).
 pub fn fit() -> CommandSpec {
     CommandSpec {
-        id: "preview.video.fit",
+        id: "content.video.fit",
         label: "Fit Video Decode Size",
         menu: &["View", "Preview", "Fit video size"],
         shortcut: None,
@@ -452,7 +452,7 @@ pub fn specs() -> Vec<CommandSpec> {
 
 fn volume() -> CommandSpec {
     CommandSpec {
-        id: "preview.video.volume",
+        id: "content.video.volume",
         label: "Video Volume",
         menu: &["View", "Preview", "Video volume"],
         shortcut: None,
@@ -472,7 +472,7 @@ fn volume() -> CommandSpec {
 
 fn mute() -> CommandSpec {
     CommandSpec {
-        id: "preview.video.mute",
+        id: "content.video.mute",
         label: "Mute Video",
         menu: &["View", "Preview", "Mute video"],
         shortcut: None,
@@ -505,11 +505,11 @@ mod tests {
     fn commands_without_a_video_fail_gracefully() {
         let mut s = Session::new().expect("session");
         for (id, params) in [
-            ("preview.video.play", json!({})),
-            ("preview.video.seek", json!({ "to": 3 })),
-            ("preview.video.fit", json!({ "width": 640 })),
-            ("preview.video.seek", json!({ "to": "x" })),
-            ("preview.video.fit", json!({ "width": -1 })),
+            ("content.video.play", json!({})),
+            ("content.video.seek", json!({ "to": 3 })),
+            ("content.video.fit", json!({ "width": 640 })),
+            ("content.video.seek", json!({ "to": "x" })),
+            ("content.video.fit", json!({ "width": -1 })),
         ] {
             assert!(s.dispatch(id, &params).is_err(), "{id} {params}");
         }
@@ -574,33 +574,33 @@ mod tests {
     #[test]
     fn disabling_video_autoplay_leaves_the_poster_without_starting_a_decoder() {
         let mut s = Session::new().expect("session");
-        s.prefs.preview_video_autoplay = false;
+        s.prefs.content_video_autoplay = false;
         s.dispatch("pane.kind.set", &json!({"kind": "content"}))
             .expect("kind");
         let pane = s.layout.focused();
-        let mut slot = PreviewSlot::new();
-        slot.body = Body::Static(Arc::new(Preview::Meta(fm_content::MetaDoc {
+        let mut slot = ContentSlot::new();
+        slot.body = Body::Static(Arc::new(Content::Meta(fm_content::MetaDoc {
             rows: vec![],
             hint: None,
             poster: None,
             audio: None,
             video: Some(state().info),
         })));
-        s.previews.slots.insert(pane, slot);
+        s.contents.slots.insert(pane, slot);
         s.video_tick();
-        let video = s.previews.slots[&pane].video.as_ref().expect("video");
+        let video = s.contents.slots[&pane].video.as_ref().expect("video");
         assert!(!video.playing && video.player_is_idle());
         assert!(
             s.dispatch(
                 "prefs.set",
-                &json!({"key": "preview_video_autoplay", "value": "yes"})
+                &json!({"key": "content_video_autoplay", "value": "yes"})
             )
             .is_err()
         );
     }
 
     #[test]
-    fn a_video_opened_elsewhere_while_its_preview_loads_does_not_autoplay() {
+    fn a_video_opened_elsewhere_while_its_content_loads_does_not_autoplay() {
         let mut s = Session::new().expect("session");
         s.dispatch("pane.kind.set", &json!({"kind": "content"}))
             .expect("kind");
@@ -610,11 +610,11 @@ mod tests {
         info.path = uri.local_path_string().expect("local");
         let show = |s: &mut Session, info: &VideoInfo| {
             let slot = s
-                .previews
+                .contents
                 .slots
                 .entry(pane)
-                .or_insert_with(PreviewSlot::new);
-            slot.body = Body::Static(Arc::new(Preview::Meta(fm_content::MetaDoc {
+                .or_insert_with(ContentSlot::new);
+            slot.body = Body::Static(Arc::new(Content::Meta(fm_content::MetaDoc {
                 rows: vec![],
                 hint: None,
                 poster: None,
@@ -622,14 +622,14 @@ mod tests {
                 video: Some(info.clone()),
             })));
             s.video_tick();
-            s.previews.slots[&pane]
+            s.contents.slots[&pane]
                 .video
                 .as_ref()
                 .expect("video")
                 .playing
         };
         // The double-click opens the file before the first click's preview has loaded.
-        s.pause_previews_of(&uri);
+        s.pause_contents_of(&uri);
         assert!(!show(&mut s, &info), "loaded after the open: stays paused");
         info.duration = 11.0;
         assert!(!show(&mut s, &info), "a refreshed probe keeps it paused");
@@ -650,9 +650,9 @@ mod tests {
     }
 
     fn insert_video(s: &mut Session, pane: PaneId) {
-        let mut slot = PreviewSlot::new();
+        let mut slot = ContentSlot::new();
         slot.video = Some(state());
-        s.previews.slots.insert(pane, slot);
+        s.contents.slots.insert(pane, slot);
     }
 
     #[test]
@@ -663,18 +663,18 @@ mod tests {
         let pane = s.layout.focused();
         insert_video(&mut s, pane);
         for (command, params) in [
-            ("preview.video.volume", json!({"value": -1})),
-            ("preview.video.volume", json!({"value": 101})),
-            ("preview.video.volume", json!({"value": "loud"})),
-            ("preview.video.mute", json!({"on": 1})),
+            ("content.video.volume", json!({"value": -1})),
+            ("content.video.volume", json!({"value": 101})),
+            ("content.video.volume", json!({"value": "loud"})),
+            ("content.video.mute", json!({"on": 1})),
         ] {
             assert!(s.dispatch(command, &params).is_err(), "{command}");
         }
-        s.dispatch("preview.video.volume", &json!({"value": 37}))
+        s.dispatch("content.video.volume", &json!({"value": 37}))
             .expect("volume");
-        s.dispatch("preview.video.mute", &json!({"on": true}))
+        s.dispatch("content.video.mute", &json!({"on": true}))
             .expect("mute");
-        let video = s.previews.slots[&pane].video.as_ref().expect("video");
+        let video = s.contents.slots[&pane].video.as_ref().expect("video");
         assert_eq!(video.volume, 37.0);
         assert!(video.muted);
         assert!(
@@ -684,7 +684,7 @@ mod tests {
     }
 
     #[test]
-    fn starting_a_second_preview_video_pauses_the_first() {
+    fn starting_a_second_content_video_pauses_the_first() {
         let mut s = Session::new().expect("session");
         s.dispatch("pane.kind.set", &json!({"kind": "content"}))
             .expect("kind");
@@ -695,12 +695,12 @@ mod tests {
             .expect("split");
         insert_video(&mut s, first);
         insert_video(&mut s, second);
-        s.dispatch("preview.video.play", &json!({"pane": second, "on": true}))
+        s.dispatch("content.video.play", &json!({"pane": second, "on": true}))
             .expect("play");
-        let old = s.previews.slots[&first].video.as_ref().expect("video");
+        let old = s.contents.slots[&first].video.as_ref().expect("video");
         assert!(!old.playing && !old.need_start && old.player.is_none());
         assert!(
-            s.previews.slots[&second]
+            s.contents.slots[&second]
                 .video
                 .as_ref()
                 .expect("video")

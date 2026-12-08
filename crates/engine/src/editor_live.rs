@@ -8,12 +8,12 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use fm_content::snapshot::SnapshotVfs;
-use fm_content::{Limits, Preview};
+use fm_content::{Content, Limits};
 use fm_layout::{Axis, ContentSource, PaneId, PaneKind};
 use fm_vfs::{Entry, FmError, Vfs, VfsUri};
 
+use crate::content_cmds::{Body, ContentHub, ContentSlot, Msg};
 use crate::editor_doc::Phase;
-use crate::preview_cmds::{Body, Msg, PreviewHub, PreviewSlot};
 use crate::registry::{CommandSpec, Params};
 use crate::session::Session;
 
@@ -75,16 +75,16 @@ impl Session {
             if let Some(st) = self.layout.state_mut(pane) {
                 st.content_source = ContentSource::Follow;
             }
-            if let Some(slot) = self.previews.slots.get_mut(&pane) {
+            if let Some(slot) = self.contents.slots.get_mut(&pane) {
                 slot.live = None;
             }
             return true;
         }
         let slot = self
-            .previews
+            .contents
             .slots
             .entry(pane)
-            .or_insert_with(PreviewSlot::new);
+            .or_insert_with(ContentSlot::new);
         slot.target = None;
         let snapshot = self.editors.docs.get(&src).map(|doc| {
             (
@@ -96,10 +96,10 @@ impl Session {
         });
         let Some((ready, uri, version, bytes)) = snapshot else {
             // The source pane shows its file as a preview: so does the follower.
-            if let Some(slot) = self.previews.slots.get_mut(&pane) {
+            if let Some(slot) = self.contents.slots.get_mut(&pane) {
                 slot.live = None;
             }
-            let desired: Vec<Entry> = self.preview_subject(src).into_iter().collect();
+            let desired: Vec<Entry> = self.content_subject(src).into_iter().collect();
             return self.advance_slot(pane, desired, now);
         };
         if !ready {
@@ -113,7 +113,7 @@ impl Session {
         if bytes > LIVE_MAX_BYTES {
             live.shown = Some(key);
             live.due = None;
-            slot.body = Body::Static(Arc::new(Preview::Error(format!(
+            slot.body = Body::Static(Arc::new(Content::Error(format!(
                 "Live preview is off for files over {} MiB",
                 LIVE_MAX_BYTES >> 20
             ))));
@@ -140,13 +140,13 @@ impl Session {
         let vfs = Arc::new(SnapshotVfs::new(uri.clone(), &text));
         drop(text);
         let entry = vfs.entry();
-        let token = self.previews.token();
+        let token = self.contents.token();
         let (log_limits, filters, budget) = (
             self.prefs.log_limits(),
-            self.prefs.preview_filters.clone(),
-            self.prefs.preview_budget(),
+            self.prefs.content_filters.clone(),
+            self.prefs.content_budget(),
         );
-        let Some(slot) = self.previews.slots.get_mut(&pane) else {
+        let Some(slot) = self.contents.slots.get_mut(&pane) else {
             return false;
         };
         let live = slot.live.get_or_insert_with(LiveState::default);
@@ -160,12 +160,12 @@ impl Session {
         if matches!(slot.body, Body::Empty) {
             slot.body = Body::Loading;
         }
-        let inbox = self.previews.inbox.clone();
+        let inbox = self.contents.inbox.clone();
         let spawned = std::thread::Builder::new()
             .name("fm-live-preview".into())
             .spawn(move || {
                 let vfs: Arc<dyn Vfs> = vfs;
-                let preview = crate::preview_cmds::render_budgeted(
+                let content = crate::content_cmds::render_budgeted(
                     vfs,
                     entry,
                     Limits::default(),
@@ -175,19 +175,19 @@ impl Session {
                     filters,
                     budget,
                 );
-                PreviewHub::push(
+                ContentHub::push(
                     &inbox,
                     Msg::Rendered {
                         pane,
                         token,
-                        preview: Box::new(preview),
+                        content: Box::new(content),
                     },
                 );
             });
         if spawned.is_err()
-            && let Some(slot) = self.previews.slots.get_mut(&pane)
+            && let Some(slot) = self.contents.slots.get_mut(&pane)
         {
-            slot.body = Body::Static(Arc::new(Preview::Error(
+            slot.body = Body::Static(Arc::new(Content::Error(
                 "could not start the live preview".into(),
             )));
         }
@@ -235,7 +235,7 @@ impl Session {
         if let Some(st) = self.layout.state_mut(follower) {
             st.content_source = ContentSource::Editor(src);
         }
-        if let Some(slot) = self.previews.slots.get_mut(&follower) {
+        if let Some(slot) = self.contents.slots.get_mut(&follower) {
             slot.live = None;
         }
         self.layout.focus_pane(src)?;
@@ -292,9 +292,9 @@ mod tests {
     }
 
     fn markdown_heading(s: &Session, pane: PaneId) -> Option<String> {
-        match &s.previews.slot(pane)?.body {
+        match &s.contents.slot(pane)?.body {
             Body::Static(p) => match &**p {
-                Preview::Markdown(doc) => Some(format!("{doc:?}")),
+                Content::Markdown(doc) => Some(format!("{doc:?}")),
                 _ => None,
             },
             _ => None,

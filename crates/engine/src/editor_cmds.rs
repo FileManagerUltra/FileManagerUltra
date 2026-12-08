@@ -148,21 +148,21 @@ impl Session {
     /// `origin`, else any Preview pane, else a new one split off beside `origin`.
     pub(crate) fn editor_pane_for(&mut self, origin: PaneId) -> Result<PaneId, FmError> {
         let panes = self.layout.panes();
-        let is_preview = |s: &Session, p: &PaneId| {
+        let is_content = |s: &Session, p: &PaneId| {
             s.layout
                 .state(*p)
                 .is_some_and(|st| st.kind == PaneKind::Content)
         };
-        if is_preview(self, &origin) {
+        if is_content(self, &origin) {
             return Ok(origin);
         }
         if let Some(p) = panes
             .iter()
-            .find(|p| is_preview(self, p) && self.layout.content_target(**p) == Some(origin))
+            .find(|p| is_content(self, p) && self.layout.content_target(**p) == Some(origin))
         {
             return Ok(*p);
         }
-        if let Some(p) = panes.iter().find(|p| is_preview(self, p)) {
+        if let Some(p) = panes.iter().find(|p| is_content(self, p)) {
             return Ok(*p);
         }
         let from_files = self.layout.state(origin).is_some_and(|o| o.kind.is_files());
@@ -188,7 +188,7 @@ impl Session {
             .and_then(|list| list.iter().find(|e| e.uri == *uri).cloned());
         cached
             .or_else(|| {
-                self.previews
+                self.contents
                     .slots
                     .values()
                     .filter_map(|slot| slot.subject.as_ref())
@@ -576,19 +576,19 @@ pub fn specs() -> Vec<CommandSpec> {
                     }
                     Some(PaneKind::Content) => {
                         let entry = s
-                            .preview_subject(pane)
+                            .content_subject(pane)
                             .ok_or_else(|| bad("the preview shows no single file to edit"))?;
                         check_editable(&entry)?;
-                        if let Some(crate::preview_cmds::Body::Static(doc)) =
-                            s.previews.slot(pane).map(|sl| &sl.body)
+                        if let Some(crate::content_cmds::Body::Static(doc)) =
+                            s.contents.slot(pane).map(|sl| &sl.body)
                             && (matches!(
                                 &**doc,
-                                fm_content::Preview::Image(_)
-                                    | fm_content::Preview::Pdf(_)
-                                    | fm_content::Preview::Dir(_)
-                                    | fm_content::Preview::Hex(_)
-                                    | fm_content::Preview::Meta(_)
-                            ) || matches!(&**doc, fm_content::Preview::Markdown(m) if m.source.lang == "rtf"))
+                                fm_content::Content::Image(_)
+                                    | fm_content::Content::Pdf(_)
+                                    | fm_content::Content::Dir(_)
+                                    | fm_content::Content::Hex(_)
+                                    | fm_content::Content::Meta(_)
+                            ) || matches!(&**doc, fm_content::Content::Markdown(m) if m.source.lang == "rtf"))
                         {
                             return Err(bad("this type of file cannot be edited"));
                         }

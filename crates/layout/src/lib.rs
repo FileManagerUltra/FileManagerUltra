@@ -301,9 +301,9 @@ impl Layout {
 
     /// The Git pane a following Preview shows (the selected change), when a Git pane was
     /// focused more recently than any Files pane and the Preview is not pinned elsewhere.
-    pub fn content_git_source(&self, preview: PaneId) -> Option<PaneId> {
+    pub fn content_git_source(&self, content: PaneId) -> Option<PaneId> {
         let follows = matches!(
-            self.states.get(&preview).map(|s| s.content_source),
+            self.states.get(&content).map(|s| s.content_source),
             Some(ContentSource::Follow)
         );
         self.focus
@@ -322,10 +322,10 @@ impl Layout {
     }
 
     /// The Files pane a Preview pane shows, or `None` when the layout has no Files pane.
-    pub fn content_target(&self, preview: PaneId) -> Option<PaneId> {
+    pub fn content_target(&self, content: PaneId) -> Option<PaneId> {
         let is_files =
-            |id: &PaneId| *id != preview && self.states.get(id).is_some_and(|s| s.kind.is_files());
-        let pinned = match self.states.get(&preview).map(|s| s.content_source) {
+            |id: &PaneId| *id != content && self.states.get(id).is_some_and(|s| s.kind.is_files());
+        let pinned = match self.states.get(&content).map(|s| s.content_source) {
             Some(ContentSource::Pane(id)) => Some(id),
             _ => None,
         };
@@ -892,7 +892,7 @@ mod tests {
     }
 
     #[test]
-    fn preview_follows_the_last_focused_files_pane() {
+    fn content_follows_the_last_focused_files_pane() {
         let mut l = Layout::single(VfsUri::root_file());
         let b = l.split(1, Axis::Horizontal, 0.5).expect("split");
         let p = l.split(b, Axis::Horizontal, 0.5).expect("split");
@@ -915,7 +915,7 @@ mod tests {
     }
 
     #[test]
-    fn preview_shows_a_git_pane_until_a_files_pane_is_focused_again() {
+    fn content_shows_a_git_pane_until_a_files_pane_is_focused_again() {
         let mut l = Layout::single(VfsUri::root_file());
         let g = l.split(1, Axis::Horizontal, 0.5).expect("split");
         let p = l.split(g, Axis::Horizontal, 0.5).expect("split");
@@ -988,7 +988,7 @@ mod tests {
     }
 
     #[test]
-    fn preview_without_files_pane_has_no_target() {
+    fn content_without_files_pane_has_no_target() {
         let mut l = Layout::single(VfsUri::root_file());
         l.state_mut(1).expect("state").kind = PaneKind::Content;
         assert_eq!(l.content_target(1), None);

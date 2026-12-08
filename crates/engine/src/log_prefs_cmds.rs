@@ -6,7 +6,7 @@ use crate::registry::CommandSpec;
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![CommandSpec {
-        id: "prefs.preview.log",
+        id: "prefs.content.log",
         label: "Log Preview Settings",
         menu: &["File", "Preferences", "Log preview"],
         shortcut: None,
@@ -36,7 +36,7 @@ pub fn specs() -> Vec<CommandSpec> {
             let tail = number("tail_mib", 0..=*LOG_TAIL_RANGE.end())?;
             if let Some(value) = poll {
                 s.prefs.log_poll_ms = value;
-                for slot in s.previews.slots.values_mut() {
+                for slot in s.contents.slots.values_mut() {
                     if let Some(view) = slot.log_mut() {
                         view.reschedule_follow();
                     }
@@ -74,12 +74,12 @@ mod tests {
             json!({"tail_mib": false}),
             json!({"poll_ms": 1000, "tail_mib": 65}),
         ] {
-            assert!(s.dispatch("prefs.preview.log", &bad).is_err(), "{bad}");
+            assert!(s.dispatch("prefs.content.log", &bad).is_err(), "{bad}");
             assert_eq!(s.prefs, defaults);
         }
         for tail in [0, 1, 16, 64] {
             s.dispatch(
-                "prefs.preview.log",
+                "prefs.content.log",
                 &json!({"poll_ms": 2000, "tail_mib": tail}),
             )
             .expect("settings");

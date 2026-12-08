@@ -246,8 +246,8 @@ fn live_preview_split_dark_light() {
             .find(|p| *p != editor && s.pane_kind(*p) == Some(fm_layout::PaneKind::Content))
             .expect("follower");
         let deadline = Instant::now() + Duration::from_secs(10);
-        while !s.previews.slot(follower).is_some_and(|slot| {
-            matches!(&slot.body, fm_engine::preview_cmds::Body::Static(p) if format!("{p:?}").contains("unsaved bullet"))
+        while !s.contents.slot(follower).is_some_and(|slot| {
+            matches!(&slot.body, fm_engine::content_cmds::Body::Static(p) if format!("{p:?}").contains("unsaved bullet"))
         }) {
             assert!(Instant::now() < deadline, "live preview never rendered");
             s.poll();
@@ -270,7 +270,7 @@ fn live_preview_split_dark_light() {
             ui.columns(2, |cols| {
                 if let [left, right] = cols {
                     fm_ui::editor::show(left, &mut s, editor, &tokens);
-                    fm_ui::preview::show(right, &mut s, follower, &tokens);
+                    fm_ui::content::show(right, &mut s, follower, &tokens);
                 }
             });
         });
@@ -346,10 +346,10 @@ fn pane_zoom_scales_the_text() {
     let mut results = SnapshotResults::new();
     let (mut s, pane) = editing("main.rs", RUST);
     for _ in 0..2 {
-        s.dispatch("preview.scale.in", &json!({ "pane": pane }))
+        s.dispatch("content.scale.in", &json!({ "pane": pane }))
             .expect("zoom in");
     }
-    let scale = s.preview_slot(pane).map_or(1.0, |slot| slot.scale);
+    let scale = s.content_slot(pane).map_or(1.0, |slot| slot.scale);
     assert!(scale > 1.2, "zoomed to {scale}");
     snapshot("editor_zoomed_dark", s, pane, Tokens::dark(), &mut results);
 }

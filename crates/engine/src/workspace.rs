@@ -16,7 +16,7 @@ use fm_vfs::{FmError, Scheme, VfsUri};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::preview_cmds::{PreviewSlot, Zoom};
+use crate::content_cmds::{ContentSlot, Zoom};
 use crate::session::Session;
 
 /// Most workspaces that can be saved (open tabs are not limited).
@@ -33,7 +33,7 @@ const PANE_RANGE: PaneId = 1 << 20;
 
 /// What a Preview pane remembers about its view (the content itself is re-rendered).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct PreviewSettings {
+pub struct ContentSettings {
     #[serde(default)]
     pub pretty: bool,
     #[serde(default)]
@@ -55,8 +55,8 @@ fn zoom_fit() -> Zoom {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct Snapshot {
     layout: Layout,
-    #[serde(default)]
-    previews: BTreeMap<PaneId, PreviewSettings>,
+    #[serde(default, alias = "previews")]
+    contents: BTreeMap<PaneId, ContentSettings>,
 }
 
 /// A saved workspace.
@@ -171,7 +171,7 @@ impl Workspaces {
     pub(crate) fn new(first: &Layout) -> Self {
         let baseline = serde_json::to_value(Snapshot {
             layout: first.clone(),
-            previews: BTreeMap::new(),
+            contents: BTreeMap::new(),
         })
         .map(|v| fingerprint(&v))
         .unwrap_or_default();
@@ -340,15 +340,15 @@ fn fingerprint(value: &Value) -> String {
 fn comparable(value: &Value) -> Option<Value> {
     let Snapshot {
         mut layout,
-        previews,
+        contents,
     } = serde_json::from_value(value.clone()).ok()?;
     let map = layout.relabel(1);
     let layout = layout.setup_only();
-    let previews = previews
+    let contents = contents
         .into_iter()
         .filter_map(|(old, settings)| map.get(&old).map(|new| (*new, settings)))
         .collect();
-    serde_json::to_value(Snapshot { layout, previews }).ok()
+    serde_json::to_value(Snapshot { layout, contents }).ok()
 }
 
 /// One Files pane at home, with the tree rooted at the filesystem root.
@@ -448,15 +448,15 @@ impl Session {
     }
 
     fn capture(&self, layout: &Layout) -> Snapshot {
-        let previews = layout
+        let contents = layout
             .states
             .iter()
             .filter(|(_, st)| st.kind == PaneKind::Content)
             .filter_map(|(id, _)| {
-                let slot = self.previews.slots.get(id)?;
+                let slot = self.contents.slots.get(id)?;
                 Some((
                     *id,
-                    PreviewSettings {
+                    ContentSettings {
                         pretty: slot.pretty,
                         wrap: slot.wrap == Some(true),
                         thumbs: slot.thumbs,
@@ -475,7 +475,7 @@ impl Session {
                     .and_then(|dir| VfsUri::parse(&dir).ok());
             }
         }
-        Snapshot { layout, previews }
+        Snapshot { layout, contents }
     }
 
     fn tab_value(&self, ix: usize) -> Option<Value> {
@@ -571,13 +571,13 @@ impl Session {
     fn forget_layout(&mut self, layout: &Layout) {
         for pane in layout.states.keys().copied() {
             self.drop_terminal(pane);
-            self.previews.slots.remove(&pane);
+            self.contents.slots.remove(&pane);
             self.thumbs.cancel(pane);
             self.invalidate_view(pane);
         }
         // No thumbnail grid left anywhere: give back the in-memory thumbnails (the disk
         // cache still serves them when a grid opens again).
-        if !self.previews.slots.values().any(|slot| slot.thumbs) {
+        if !self.contents.slots.values().any(|slot| slot.thumbs) {
             self.thumbs.clear_memory();
         }
     }
@@ -613,7 +613,7 @@ impl Session {
             .map_err(|e| FmError::InvalidParams(format!("saved workspace: {e}")))?;
         let Snapshot {
             mut layout,
-            previews,
+            contents,
         } = snap;
         layout.validate()?;
         for st in layout.states.values_mut() {
@@ -637,12 +637,12 @@ impl Session {
         layout.normalize_media_panes();
         let base = self.workspaces.alloc_base();
         let map = layout.relabel(base);
-        for (old, settings) in previews {
+        for (old, settings) in contents {
             let Some(new) = map.get(&old) else { continue };
             if layout.state(*new).map(|s| s.kind) != Some(PaneKind::Content) {
                 continue;
             }
-            let mut slot = PreviewSlot::new();
+            let mut slot = ContentSlot::new();
             slot.pretty = settings.pretty;
             slot.wrap = settings.wrap.then_some(true);
             slot.thumbs = settings.thumbs;
@@ -650,7 +650,7 @@ impl Session {
                 .thumb_size
                 .min(fm_content::thumbs::EDGES.len().saturating_sub(1));
             slot.zoom = settings.zoom;
-            self.previews.slots.insert(*new, slot);
+            self.contents.slots.insert(*new, slot);
         }
         Ok(layout)
     }
@@ -1204,7 +1204,7 @@ mod tests {
         }
         let value = serde_json::to_value(Snapshot {
             layout,
-            previews: BTreeMap::new(),
+            contents: BTreeMap::new(),
         })
         .expect("json");
         let restored = s.restore(&value).expect("restore");
@@ -1225,7 +1225,7 @@ mod tests {
         layout.state_mut(second).expect("second").kind = PaneKind::Media;
         let value = serde_json::to_value(Snapshot {
             layout,
-            previews: BTreeMap::new(),
+            contents: BTreeMap::new(),
         })
         .expect("json");
         let restored = s.restore(&value).expect("restore");
@@ -1247,7 +1247,7 @@ mod tests {
         let layout = Layout::single_rooted(loc.clone(), VfsUri::parse("/home/u").expect("uri"), 10);
         let value = serde_json::to_value(Snapshot {
             layout,
-            previews: BTreeMap::new(),
+            contents: BTreeMap::new(),
         })
         .expect("json");
         let restored = s.restore(&value).expect("restore");

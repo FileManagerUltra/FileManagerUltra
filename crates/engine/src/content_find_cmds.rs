@@ -4,14 +4,14 @@ use std::{ops::Range, sync::Arc};
 
 use crossbeam_channel::Receiver;
 use fm_content::{
-    Preview, TextDoc,
+    Content, TextDoc,
     markdown::{Inline, MdBlock},
 };
 use fm_layout::PaneId;
 use fm_vfs::FmError;
 use regex::RegexBuilder;
 
-use crate::{CommandSpec, Params, Session, preview_cmds::Body};
+use crate::{CommandSpec, Params, Session, content_cmds::Body};
 
 pub const MAX_QUERY: usize = 1024;
 pub const MAX_MATCHES: usize = 10_000;
@@ -41,7 +41,7 @@ pub struct Matches {
 
 #[derive(Debug)]
 struct Pending {
-    document: Arc<Preview>,
+    document: Arc<Content>,
     pretty: bool,
     options: Options,
     diagrams: Vec<usize>,
@@ -59,7 +59,7 @@ pub struct Find {
     /// UI focus and reveal requests; each is handled once by the pane's widgets.
     pub focus: u64,
     pub reveal: u64,
-    document: Option<Arc<Preview>>,
+    document: Option<Arc<Content>>,
     pretty: bool,
     /// Code blocks drawn as diagrams when the matches were computed.
     diagrams: Vec<usize>,
@@ -67,16 +67,16 @@ pub struct Find {
     pending: Option<Pending>,
 }
 
-pub fn searchable(p: &Preview) -> bool {
+pub fn searchable(p: &Content) -> bool {
     matches!(
         p,
-        Preview::Text(_) | Preview::Structured(_) | Preview::Markdown(_)
-    ) || matches!(p, Preview::Pdf(d) if d.document().is_some())
+        Content::Text(_) | Content::Structured(_) | Content::Markdown(_)
+    ) || matches!(p, Content::Pdf(d) if d.document().is_some())
 }
 
 pub fn available(s: &Session) -> bool {
     crate::diff_find_cmds::available(s)
-        || s.preview_slot(s.layout.focused()).is_some_and(|slot| {
+        || s.content_slot(s.layout.focused()).is_some_and(|slot| {
             matches!(&slot.body, Body::Log(_))
                 || matches!(&slot.body, Body::Static(p) if searchable(p))
         }) && s.focused_kind() == Some(fm_layout::PaneKind::Content)
@@ -85,14 +85,14 @@ pub fn available(s: &Session) -> bool {
 fn text_available(s: &Session) -> bool {
     crate::diff_find_cmds::available(s)
         || available(s)
-            && s.preview_slot(s.layout.focused())
+            && s.content_slot(s.layout.focused())
                 .is_some_and(|slot| matches!(&slot.body, Body::Static(p) if searchable(p)))
 }
 
 fn can_navigate(s: &Session) -> bool {
     crate::diff_find_cmds::can_navigate(s)
         || text_available(s)
-            && s.preview_slot(s.layout.focused()).is_some_and(|slot| {
+            && s.content_slot(s.layout.focused()).is_some_and(|slot| {
                 slot.find.open
                     && slot
                         .find
@@ -105,18 +105,18 @@ fn can_navigate(s: &Session) -> bool {
 fn can_close(s: &Session) -> bool {
     crate::diff_find_cmds::can_close(s)
         || s.focused_kind() == Some(fm_layout::PaneKind::Content)
-            && s.preview_slot(s.layout.focused())
+            && s.content_slot(s.layout.focused())
                 .is_some_and(|slot| slot.find.open)
 }
 
 /// Code-block indices (as in `preview.code.copy`) the preview draws as diagrams rather than
 /// text: Mermaid blocks while the preference is on, except those that failed to draw or that
 /// the user switched to their source. Find keeps their segment but reports no matches in them.
-fn diagram_blocks(s: &Session, p: &Preview, pretty: bool, as_source: &[usize]) -> Vec<usize> {
-    let Preview::Markdown(doc) = p else {
+fn diagram_blocks(s: &Session, p: &Content, pretty: bool, as_source: &[usize]) -> Vec<usize> {
+    let Content::Markdown(doc) = p else {
         return Vec::new();
     };
-    if pretty || !s.prefs.preview_mermaid {
+    if pretty || !s.prefs.content_mermaid {
         return Vec::new();
     }
     crate::md_diagrams::mermaid_blocks(&doc.blocks)
@@ -127,7 +127,7 @@ fn diagram_blocks(s: &Session, p: &Preview, pretty: bool, as_source: &[usize]) -
         .collect()
 }
 
-fn segments(p: &Preview, pretty: bool, diagrams: &[usize], visit: &mut impl FnMut(String)) {
+fn segments(p: &Content, pretty: bool, diagrams: &[usize], visit: &mut impl FnMut(String)) {
     fn text(doc: &TextDoc, visit: &mut impl FnMut(String)) {
         for line in &doc.lines {
             visit(line.iter().map(|span| span.text.as_str()).collect());
@@ -174,8 +174,8 @@ fn segments(p: &Preview, pretty: bool, diagrams: &[usize], visit: &mut impl FnMu
         }
     }
     match p {
-        Preview::Text(doc) => text(doc, visit),
-        Preview::Structured(doc) => text(
+        Content::Text(doc) => text(doc, visit),
+        Content::Structured(doc) => text(
             if pretty {
                 doc.pretty.as_ref().unwrap_or(&doc.raw)
             } else {
@@ -183,9 +183,9 @@ fn segments(p: &Preview, pretty: bool, diagrams: &[usize], visit: &mut impl FnMu
             },
             visit,
         ),
-        Preview::Markdown(doc) if pretty => text(&doc.source, visit),
-        Preview::Markdown(doc) => markdown(&doc.blocks, diagrams, &mut 0, visit),
-        Preview::Pdf(doc) => {
+        Content::Markdown(doc) if pretty => text(&doc.source, visit),
+        Content::Markdown(doc) => markdown(&doc.blocks, diagrams, &mut 0, visit),
+        Content::Pdf(doc) => {
             let pages = doc.document().map_or(0, |d| d.page_count());
             for page in 0..pages.min(MAX_PDF_FIND_PAGES) {
                 visit(
@@ -201,12 +201,12 @@ fn segments(p: &Preview, pretty: bool, diagrams: &[usize], visit: &mut impl FnMu
 }
 
 #[cfg(test)]
-fn search(p: &Preview, pretty: bool, options: &Options) -> Result<Matches, String> {
+fn search(p: &Content, pretty: bool, options: &Options) -> Result<Matches, String> {
     search_skipping(p, pretty, &[], options)
 }
 
 fn search_skipping(
-    p: &Preview,
+    p: &Content,
     pretty: bool,
     diagrams: &[usize],
     options: &Options,
@@ -249,7 +249,7 @@ fn search_skipping(
         }
         segment += 1;
     });
-    if let Preview::Pdf(_) = p
+    if let Content::Pdf(_) = p
         && !any_text
     {
         return Err("This PDF has no searchable text. It may be a scanned image of pages.".into());
@@ -260,7 +260,7 @@ fn search_skipping(
 /// Poll/start at most one bounded search worker per pane; stale results are discarded.
 pub fn prepare(s: &mut Session, pane: PaneId) {
     if !pdf_text_ready(s, pane) {
-        if let Some(slot) = s.previews.slots.get_mut(&pane) {
+        if let Some(slot) = s.contents.slots.get_mut(&pane) {
             slot.find.busy = true;
         }
         return;
@@ -270,13 +270,13 @@ pub fn prepare(s: &mut Session, pane: PaneId) {
 
 /// A PDF is searched once the text of its pages is extracted (on the PDF pool).
 fn pdf_text_ready(s: &Session, pane: PaneId) -> bool {
-    let Some(slot) = s.previews.slots.get(&pane) else {
+    let Some(slot) = s.contents.slots.get(&pane) else {
         return true;
     };
     let Body::Static(p) = &slot.body else {
         return true;
     };
-    let Preview::Pdf(d) = &**p else {
+    let Content::Pdf(d) = &**p else {
         return true;
     };
     let Some(doc) = d.document() else {
@@ -298,7 +298,7 @@ fn pdf_text_ready(s: &Session, pane: PaneId) -> bool {
 }
 
 fn prepare_ready(s: &mut Session, pane: PaneId) {
-    let diagrams = match s.previews.slots.get(&pane) {
+    let diagrams = match s.contents.slots.get(&pane) {
         Some(slot) => match &slot.body {
             Body::Static(p) => {
                 diagram_blocks(s, p, slot.pretty || slot.source, slot.diagram_sources())
@@ -307,7 +307,7 @@ fn prepare_ready(s: &mut Session, pane: PaneId) {
         },
         None => return,
     };
-    let Some(slot) = s.previews.slots.get_mut(&pane) else {
+    let Some(slot) = s.contents.slots.get_mut(&pane) else {
         return;
     };
     let find = &mut slot.find;
@@ -423,12 +423,12 @@ fn change(s: &mut Session, params: &Params, mode: &str) -> Result<(), FmError> {
             }
         }
     }
-    let pane = s.preview_pane(params)?;
+    let pane = s.content_pane(params)?;
     if crate::diff_find_cmds::active(s, pane) {
         return crate::diff_find_cmds::change(s, pane, object, mode);
     }
     let slot = s
-        .previews
+        .contents
         .slots
         .get_mut(&pane)
         .ok_or(FmError::Unsupported("no loaded preview"))?;
@@ -494,7 +494,7 @@ fn change(s: &mut Session, params: &Params, mode: &str) -> Result<(), FmError> {
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec {
-            id: "preview.find.open",
+            id: "content.find.open",
             label: "Find in Preview",
             menu: &["Preview", "Find"],
             shortcut: Some("Ctrl+F"),
@@ -503,7 +503,7 @@ pub fn specs() -> Vec<CommandSpec> {
             run: |s, p| change(s, p, "open"),
         },
         CommandSpec {
-            id: "preview.find.close",
+            id: "content.find.close",
             label: "Close Preview Find",
             menu: &["Preview", "Close Find"],
             shortcut: Some("Escape"),
@@ -512,7 +512,7 @@ pub fn specs() -> Vec<CommandSpec> {
             run: |s, p| change(s, p, "close"),
         },
         CommandSpec {
-            id: "preview.find.set",
+            id: "content.find.set",
             label: "Set Preview Find Options",
             menu: &["Preview", "Find Options"],
             shortcut: None,
@@ -521,7 +521,7 @@ pub fn specs() -> Vec<CommandSpec> {
             run: |s, p| change(s, p, "set"),
         },
         CommandSpec {
-            id: "preview.find.next",
+            id: "content.find.next",
             label: "Next Preview Match",
             menu: &["Preview", "Next Match"],
             shortcut: Some("F3"),
@@ -530,7 +530,7 @@ pub fn specs() -> Vec<CommandSpec> {
             run: |s, p| change(s, p, "next"),
         },
         CommandSpec {
-            id: "preview.find.previous",
+            id: "content.find.previous",
             label: "Previous Preview Match",
             menu: &["Preview", "Previous Match"],
             shortcut: Some("Shift+F3"),
@@ -544,12 +544,12 @@ pub fn specs() -> Vec<CommandSpec> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::preview_cmds::PreviewSlot;
+    use crate::content_cmds::ContentSlot;
     use fm_content::{Class, Span};
     use serde_json::json;
 
-    fn text(lines: &[&str]) -> Preview {
-        Preview::Text(TextDoc {
+    fn text(lines: &[&str]) -> Content {
+        Content::Text(TextDoc {
             lines: lines
                 .iter()
                 .map(|text| {
@@ -565,13 +565,13 @@ mod tests {
         })
     }
 
-    fn session(p: Preview) -> (Session, PaneId) {
+    fn session(p: Content) -> (Session, PaneId) {
         let mut s = Session::new().expect("session");
         let pane = s.layout.focused();
         s.layout.state_mut(pane).expect("pane").kind = fm_layout::PaneKind::Content;
-        let mut slot = PreviewSlot::new();
+        let mut slot = ContentSlot::new();
         slot.body = Body::Static(Arc::new(p));
-        s.previews.slots.insert(pane, slot);
+        s.contents.slots.insert(pane, slot);
         (s, pane)
     }
 
@@ -579,7 +579,7 @@ mod tests {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         loop {
             prepare(s, pane);
-            let find = &s.preview_slot(pane).expect("slot").find;
+            let find = &s.content_slot(pane).expect("slot").find;
             if !find.busy {
                 break;
             }
@@ -630,7 +630,7 @@ mod tests {
 
     #[test]
     fn drawn_diagrams_keep_their_segment_but_have_no_matches() {
-        let p = Preview::Markdown(fm_content::markdown::MdDoc {
+        let p = Content::Markdown(fm_content::markdown::MdDoc {
             blocks: fm_content::markdown::parse(
                 "foo\n\n```mermaid\nflowchart LR\nfoo-->bar\n```\n\n```text\nfoo\n```\n\n```mermaid\nflowchart LR\n foo[[[ }}}\n```\n\nfoo",
             ),
@@ -668,7 +668,7 @@ mod tests {
             diagram_blocks(&s, &p, true, &[]).is_empty(),
             "source view searches all"
         );
-        s.prefs.preview_mermaid = false;
+        s.prefs.content_mermaid = false;
         assert!(
             diagram_blocks(&s, &p, false, &[]).is_empty(),
             "preference off"
@@ -677,7 +677,7 @@ mod tests {
 
     #[test]
     fn markdown_segments_match_render_order_and_exclude_chrome() {
-        let p = Preview::Markdown(fm_content::markdown::MdDoc {
+        let p = Content::Markdown(fm_content::markdown::MdDoc {
             blocks: fm_content::markdown::parse(
                 "# **needle**\n\n> quoted needle\n\n- needle\n\n```needle\nneedle\n```\n\n| needle | other |\n| --- | --- |\n| cell | needle |\n",
             ),
@@ -700,13 +700,13 @@ mod tests {
             vec![0, 1, 2, 3, 4, 7]
         );
         let joined = text(&["raw"]);
-        let Preview::Text(raw) = joined else {
+        let Content::Text(raw) = joined else {
             panic!("text")
         };
-        let Preview::Text(pretty) = text(&["pretty", "needle"]) else {
+        let Content::Text(pretty) = text(&["pretty", "needle"]) else {
             panic!("text")
         };
-        let p = Preview::Structured(fm_content::StructDoc {
+        let p = Content::Structured(fm_content::StructDoc {
             format: fm_content::Format::Json,
             raw,
             pretty: Ok(pretty),
@@ -726,37 +726,37 @@ mod tests {
     #[test]
     fn asynchronous_search_rejects_stale_results_wraps_and_is_pane_local() {
         let (mut s, pane) = session(text(&["old old"]));
-        s.dispatch("preview.find.open", &Params::Null)
+        s.dispatch("content.find.open", &Params::Null)
             .expect("open");
-        s.dispatch("preview.find.set", &json!({"query": "old"}))
+        s.dispatch("content.find.set", &json!({"query": "old"}))
             .expect("query");
         prepare(&mut s, pane);
-        s.previews.slots.get_mut(&pane).expect("slot").body =
+        s.contents.slots.get_mut(&pane).expect("slot").body =
             Body::Static(Arc::new(text(&["new", "new", "new"])));
-        s.dispatch("preview.find.set", &json!({"query": "new"}))
+        s.dispatch("content.find.set", &json!({"query": "new"}))
             .expect("new query");
         wait(&mut s, pane);
-        let find = &s.preview_slot(pane).expect("slot").find;
+        let find = &s.content_slot(pane).expect("slot").find;
         assert_eq!(find.matches.as_ref().expect("matches").hits.len(), 3);
         assert_eq!(find.current, 0);
-        s.dispatch("preview.find.previous", &Params::Null)
+        s.dispatch("content.find.previous", &Params::Null)
             .expect("previous");
-        assert_eq!(s.preview_slot(pane).expect("slot").find.current, 2);
-        s.dispatch("preview.find.next", &Params::Null)
+        assert_eq!(s.content_slot(pane).expect("slot").find.current, 2);
+        s.dispatch("content.find.next", &Params::Null)
             .expect("next");
-        assert_eq!(s.preview_slot(pane).expect("slot").find.current, 0);
+        assert_eq!(s.content_slot(pane).expect("slot").find.current, 0);
         let other = s
             .layout
             .split(pane, fm_layout::Axis::Horizontal, 0.5)
             .expect("split");
-        let mut slot = PreviewSlot::new();
+        let mut slot = ContentSlot::new();
         slot.body = Body::Static(Arc::new(text(&["other"])));
         s.layout.state_mut(other).expect("pane").kind = fm_layout::PaneKind::Content;
-        s.previews.slots.insert(other, slot);
-        s.dispatch("preview.find.open", &Params::Null)
+        s.contents.slots.insert(other, slot);
+        s.dispatch("content.find.open", &Params::Null)
             .expect("other open");
         assert!(
-            s.preview_slot(other)
+            s.content_slot(other)
                 .expect("other")
                 .find
                 .options
@@ -764,23 +764,23 @@ mod tests {
                 .is_empty()
         );
         assert_eq!(
-            s.preview_slot(pane).expect("first").find.options.query,
+            s.content_slot(pane).expect("first").find.options.query,
             "new"
         );
-        s.dispatch("preview.find.close", &json!({"pane": pane}))
+        s.dispatch("content.find.close", &json!({"pane": pane}))
             .expect("close");
-        assert!(!s.preview_slot(pane).expect("first").find.open);
+        assert!(!s.content_slot(pane).expect("first").find.open);
     }
 
     #[test]
     fn malformed_parameters_errors_and_match_limits_are_explicit() {
         let (mut s, pane) = session(text(&["x"]));
         for id in [
-            "preview.find.open",
-            "preview.find.close",
-            "preview.find.set",
-            "preview.find.next",
-            "preview.find.previous",
+            "content.find.open",
+            "content.find.close",
+            "content.find.set",
+            "content.find.next",
+            "content.find.previous",
         ] {
             for bad in [
                 json!([]),
@@ -799,19 +799,19 @@ mod tests {
             json!({"whole_word": "yes"}),
             json!({"case_sensitive": null}),
         ] {
-            assert!(s.dispatch("preview.find.set", &bad).is_err());
+            assert!(s.dispatch("content.find.set", &bad).is_err());
         }
-        s.dispatch("preview.find.open", &Params::Null)
+        s.dispatch("content.find.open", &Params::Null)
             .expect("open");
-        s.dispatch("preview.find.set", &json!({"query": "[", "regex": true}))
+        s.dispatch("content.find.set", &json!({"query": "[", "regex": true}))
             .expect("pattern");
         wait(&mut s, pane);
-        assert!(s.preview_slot(pane).expect("slot").find.error.is_some());
-        s.dispatch("preview.find.set", &json!({"query": "x", "regex": false}))
+        assert!(s.content_slot(pane).expect("slot").find.error.is_some());
+        s.dispatch("content.find.set", &json!({"query": "x", "regex": false}))
             .expect("recover");
         wait(&mut s, pane);
         assert_eq!(
-            s.preview_slot(pane)
+            s.content_slot(pane)
                 .expect("slot")
                 .find
                 .matches
@@ -832,12 +832,12 @@ mod tests {
         .expect("bounded");
         assert_eq!(result.hits.len(), MAX_MATCHES);
         assert!(result.capped);
-        s.previews.slots.get_mut(&pane).expect("slot").body =
-            Body::Static(Arc::new(Preview::Error("unavailable".into())));
+        s.contents.slots.get_mut(&pane).expect("slot").body =
+            Body::Static(Arc::new(Content::Error("unavailable".into())));
         prepare(&mut s, pane);
-        assert!(!s.command_enabled("preview.find.open"));
-        assert!(s.preview_slot(pane).expect("slot").find.matches.is_none());
-        assert!(s.dispatch("preview.find.open", &Params::Null).is_err());
-        assert!(s.dispatch("preview.find.close", &Params::Null).is_ok());
+        assert!(!s.command_enabled("content.find.open"));
+        assert!(s.content_slot(pane).expect("slot").find.matches.is_none());
+        assert!(s.dispatch("content.find.open", &Params::Null).is_err());
+        assert!(s.dispatch("content.find.close", &Params::Null).is_ok());
     }
 }

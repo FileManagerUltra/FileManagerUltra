@@ -118,7 +118,7 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
                                             ui, s, pane, tokens, focused,
                                         );
                                     } else if kind == PaneKind::Content {
-                                        crate::preview::header_title(ui, s, pane, tokens, focused);
+                                        crate::content::header_title(ui, s, pane, tokens, focused);
                                     } else {
                                         ui.label(kind.label());
                                     }
@@ -172,7 +172,7 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
                 return;
             }
             if kind == PaneKind::Content {
-                open = crate::preview::show(ui, s, pane, tokens);
+                open = crate::content::show(ui, s, pane, tokens);
                 return;
             }
             if kind == PaneKind::Media {
@@ -289,7 +289,7 @@ fn zoom_control(ui: &mut Ui, s: &mut Session, pane: PaneId, kind: PaneKind, toke
     };
     let what = match kind {
         PaneKind::Terminal => "terminal",
-        PaneKind::Content => "preview",
+        PaneKind::Content => "content",
         _ => "pane",
     };
     let percent = format!("{:.0}%", scale * 100.0);
@@ -814,7 +814,7 @@ mod tests {
                 };
                 let what = match kind {
                     PaneKind::Terminal => "terminal",
-                    PaneKind::Content => "preview",
+                    PaneKind::Content => "content",
                     _ => "pane",
                 };
                 let (zoom_in, zoom_out) = (format!("Zoom {what} in"), format!("Zoom {what} out"));

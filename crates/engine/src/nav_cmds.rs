@@ -399,18 +399,18 @@ mod tests {
     }
 
     #[test]
-    fn refresh_in_a_preview_pane_refreshes_the_files_pane_it_shows() {
+    fn refresh_in_a_content_pane_refreshes_the_files_pane_it_shows() {
         let (mut s, mem, home) = mem_session();
         wait_ready(&mut s, &home);
         let files = s.layout.focused();
-        let preview = s
+        let content = s
             .layout
             .split(files, fm_layout::Axis::Horizontal, 0.5)
             .expect("split");
-        let st = s.layout.state_mut(preview).expect("state");
+        let st = s.layout.state_mut(content).expect("state");
         st.kind = fm_layout::PaneKind::Content;
         st.location = VfsUri::parse("network:///").expect("uri");
-        s.layout.focus_pane(preview).expect("focus");
+        s.layout.focus_pane(content).expect("focus");
         mem.put_str("/home/alice/new.txt", b"n").expect("put");
         (refresh().run)(&mut s, &Params::Null).expect("refresh from preview");
         wait_ready(&mut s, &home);

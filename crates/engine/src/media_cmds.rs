@@ -547,7 +547,7 @@ impl Session {
                     };
                     let result = match fm_content::image_prev::decode_still(&entry, &bytes, &limits)
                     {
-                        fm_content::Preview::Image(image) => {
+                        fm_content::Content::Image(image) => {
                             let file = crate::media_cover_file::export(&image);
                             Ok((image, file))
                         }
@@ -793,11 +793,11 @@ pub fn specs() -> Vec<CommandSpec> {
                 s.show_media_pane()?;
                 if let Some(input) = items {
                     for uri in &input.items {
-                        s.pause_previews_of(uri);
+                        s.pause_contents_of(uri);
                     }
                     let first = s.media_insert_next(input.items)?;
                     s.media_start_at(first, input.position)?;
-                    s.stop_handed_off_preview(input.preview);
+                    s.stop_handed_off_content(input.content);
                     return Ok(());
                 } else if let Some(index) = selected {
                     return s.media_play_row(index, from_start);
@@ -1194,34 +1194,34 @@ mod tests {
     }
 
     #[test]
-    fn preview_and_media_take_ownership_in_both_directions() {
+    fn content_and_media_take_ownership_in_both_directions() {
         let mut s = queued(1);
         let pane = s.layout.focused();
         s.dispatch("pane.kind.set", &json!({"kind": "content"}))
-            .expect("preview");
-        let mut slot = crate::preview_cmds::PreviewSlot::new();
-        slot.body = crate::preview_cmds::Body::Static(Arc::new(fm_content::Preview::Meta(
+            .expect("content");
+        let mut slot = crate::content_cmds::ContentSlot::new();
+        slot.body = crate::content_cmds::Body::Static(Arc::new(fm_content::Content::Meta(
             fm_content::MetaDoc {
                 rows: vec![],
                 hint: None,
                 poster: None,
                 video: None,
                 audio: Some(fm_content::audio::AudioDoc {
-                    path: "/nonexistent-fm-media-tests/preview.mp3".into(),
+                    path: "/nonexistent-fm-media-tests/content.mp3".into(),
                     duration: Some(60.0),
                 }),
             },
         )));
-        s.previews.slots.insert(pane, slot);
-        s.audio_preview_tick();
-        s.dispatch("preview.audio.play", &json!({"pane": pane, "on": true}))
+        s.contents.slots.insert(pane, slot);
+        s.audio_content_tick();
+        s.dispatch("content.audio.play", &json!({"pane": pane, "on": true}))
             .expect("preview play");
         assert!(!s.media.playing);
-        assert_eq!(s.audio_owner, AudioOwner::PreviewAudio(pane));
+        assert_eq!(s.audio_owner, AudioOwner::ContentAudio(pane));
         s.dispatch("media.toggle", &Params::Null)
             .expect("media resume");
         assert!(
-            !s.previews.slots[&pane]
+            !s.contents.slots[&pane]
                 .audio
                 .as_ref()
                 .expect("audio")
@@ -1230,14 +1230,14 @@ mod tests {
         assert!(s.media.playing);
         assert_eq!(s.audio_owner, AudioOwner::Media);
 
-        s.claim_audio(AudioOwner::PreviewVideo(pane));
+        s.claim_audio(AudioOwner::ContentVideo(pane));
         assert!(!s.media.playing);
         s.media_apply_status(status(PlaybackState::Finished));
         assert!(
             !s.media.playing,
             "late completion cannot take ownership back"
         );
-        assert_eq!(s.audio_owner, AudioOwner::PreviewVideo(pane));
+        assert_eq!(s.audio_owner, AudioOwner::ContentVideo(pane));
     }
 
     #[test]

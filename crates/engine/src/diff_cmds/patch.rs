@@ -54,13 +54,13 @@ impl PaneDiff {
 /// `preview.diff.save_patch {uri: string, overwrite?: bool, pane?: number}`
 pub(super) fn spec() -> CommandSpec {
     CommandSpec {
-        id: "preview.diff.save_patch",
+        id: "content.diff.save_patch",
         label: "Save Diff as Patch…",
         menu: &["View", "Preview Diff", "Save as Patch…"],
         shortcut: None,
         params: "{uri: string (the .patch file to write), overwrite?: bool, pane?: number}",
         enabled: |s| {
-            s.preview_pane(&Params::Null)
+            s.content_pane(&Params::Null)
                 .is_ok_and(|pane| s.diffs.panes.get(&pane).is_some_and(|d| d.active))
         },
         run: |s, p: &Params| {

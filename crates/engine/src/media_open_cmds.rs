@@ -59,19 +59,19 @@ pub fn media_open_kind(uri: &VfsUri) -> Option<MediaKind> {
 impl Session {
     /// `uri` was just opened elsewhere (default app or Media pane): pause any Preview
     /// pane playing it, so the two players never run at once.
-    pub fn pause_previews_of(&mut self, uri: &VfsUri) {
+    pub fn pause_contents_of(&mut self, uri: &VfsUri) {
         use crate::audio_owner::AudioOwner;
         // The first click of the double-click may still be loading the preview.
         self.opened_elsewhere = Some((uri.clone(), std::time::Instant::now()));
         let panes: Vec<fm_layout::PaneId> = self
-            .previews
+            .contents
             .slots
             .iter()
             .filter(|(_, slot)| slot.subject.as_ref().is_some_and(|e| e.uri == *uri))
             .map(|(pane, _)| *pane)
             .collect();
         for pane in panes {
-            if let Some(slot) = self.previews.slots.get_mut(&pane) {
+            if let Some(slot) = self.contents.slots.get_mut(&pane) {
                 if let Some(video) = slot.video.as_mut().filter(|v| v.playing) {
                     video.pause();
                 }
@@ -79,14 +79,14 @@ impl Session {
                     audio.pause();
                 }
             }
-            self.release_audio(AudioOwner::PreviewVideo(pane));
-            self.release_audio(AudioOwner::PreviewAudio(pane));
+            self.release_audio(AudioOwner::ContentVideo(pane));
+            self.release_audio(AudioOwner::ContentAudio(pane));
         }
     }
 
     /// Whether a Preview of `uri` may start playing by itself: not right after the file was
     /// opened in another player.
-    pub(crate) fn preview_may_autoplay(&self, uri: Option<&VfsUri>) -> bool {
+    pub(crate) fn content_may_autoplay(&self, uri: Option<&VfsUri>) -> bool {
         !self
             .opened_elsewhere
             .as_ref()

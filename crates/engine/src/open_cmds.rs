@@ -180,15 +180,15 @@ pub fn plan(s: &mut Session, uri: &VfsUri) -> OpenPlan {
 /// items and subjects of a loaded preview (a folder or multi-file grid shows entries the
 /// panes have not listed).
 fn known_entry(s: &Session, uri: &VfsUri) -> Option<Entry> {
-    use crate::preview_cmds::Body;
+    use crate::content_cmds::Body;
     let cached = uri
         .parent()
         .and_then(|p| s.dirs.entries(&p))
         .and_then(|list| list.iter().find(|e| e.uri == *uri).cloned());
     cached.or_else(|| {
-        s.previews.slots.values().find_map(|slot| {
-            let from_doc = |doc: &fm_content::Preview| match doc {
-                fm_content::Preview::Dir(d) => d.items.iter().find(|e| e.uri == *uri).cloned(),
+        s.contents.slots.values().find_map(|slot| {
+            let from_doc = |doc: &fm_content::Content| match doc {
+                fm_content::Content::Dir(d) => d.items.iter().find(|e| e.uri == *uri).cloned(),
                 _ => None,
             };
             slot.subjects
@@ -338,7 +338,7 @@ pub fn open_file() -> CommandSpec {
                     ));
                 }
                 let name = safe_file_name(&entry.name);
-                s.pause_previews_of(&uri);
+                s.pause_contents_of(&uri);
                 s.submit_op(crate::fileops::OpRequest::OpenRemote {
                     uri,
                     name,
@@ -365,7 +365,7 @@ pub fn open_file() -> CommandSpec {
             s.jobs
                 .submit(lane_for(uri.scheme()), move |_ctx| launch(&path, mode));
             if mode == Mode::Default {
-                s.pause_previews_of(&uri);
+                s.pause_contents_of(&uri);
                 s.offer_media_open_hint(&uri);
             }
             Ok(())
@@ -658,7 +658,7 @@ mod tests {
     }
 
     #[test]
-    fn files_shown_only_in_a_preview_open_instead_of_navigating() {
+    fn files_shown_only_in_a_content_open_instead_of_navigating() {
         let dir = tempfile::tempdir().expect("tmp");
         std::fs::write(dir.path().join("a.txt"), "x").expect("write");
         std::fs::create_dir(dir.path().join("sub")).expect("mkdir");
@@ -673,11 +673,11 @@ mod tests {
             false,
         )
         .expect("summary");
-        let mut slot = crate::preview_cmds::PreviewSlot::new();
+        let mut slot = crate::content_cmds::ContentSlot::new();
         slot.subject = Some(subject);
         slot.body =
-            crate::preview_cmds::Body::Static(std::sync::Arc::new(fm_content::Preview::Dir(doc)));
-        s.previews.slots.insert(1, slot);
+            crate::content_cmds::Body::Static(std::sync::Arc::new(fm_content::Content::Dir(doc)));
+        s.contents.slots.insert(1, slot);
 
         let file = folder.join("a.txt").expect("join");
         assert!(s.dirs.entries(&folder).is_none(), "not listed by any pane");

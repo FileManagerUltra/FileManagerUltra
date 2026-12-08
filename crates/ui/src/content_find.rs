@@ -5,7 +5,7 @@ use std::{ops::Range, sync::Arc};
 use egui::{Id, Ui, text::LayoutJob};
 use fm_engine::{
     Session,
-    preview_find_cmds::{MAX_QUERY, Matches, searchable},
+    content_find_cmds::{MAX_QUERY, Matches, searchable},
 };
 use fm_layout::PaneId;
 use serde_json::json;
@@ -28,7 +28,7 @@ fn frame_id() -> Id {
 }
 
 pub(super) fn begin(ui: &Ui, s: &Session, pane: PaneId) {
-    let find = s.preview_slot(pane).map(|slot| &slot.find);
+    let find = s.content_slot(pane).map(|slot| &slot.find);
     ui.data_mut(|d| {
         d.remove::<Frame>(frame_id());
         if let Some(find) = find.filter(|find| find.open)
@@ -53,7 +53,7 @@ pub(super) fn end(ui: &Ui, s: &Session, pane: PaneId) {
     ui.data_mut(|d| {
         if d.get_temp::<Frame>(frame_id())
             .is_some_and(|frame| frame.revealed)
-            && let Some(slot) = s.preview_slot(pane)
+            && let Some(slot) = s.content_slot(pane)
         {
             d.insert_temp(Id::NULL.with(("pv-find-reveal", pane)), slot.find.reveal);
         }
@@ -68,7 +68,7 @@ pub(super) fn bar(
     tokens: &Tokens,
     actions: &mut Vec<Action>,
 ) {
-    let Some(slot) = s.preview_slot(pane) else {
+    let Some(slot) = s.content_slot(pane) else {
         return;
     };
     if !matches!(&slot.body, Body::Static(p) if searchable(p)) {
@@ -83,8 +83,8 @@ pub(super) fn bar(
         let query_id = Id::NULL.with(("pv-find-query", pane));
         if ui.memory(|m| m.has_focus(query_id)) {
             for (modifiers, id) in [
-                (egui::Modifiers::SHIFT, "preview.find.previous"),
-                (egui::Modifiers::NONE, "preview.find.next"),
+                (egui::Modifiers::SHIFT, "content.find.previous"),
+                (egui::Modifiers::NONE, "content.find.next"),
             ] {
                 if ui.input_mut(|i| i.consume_key(modifiers, egui::Key::Enter)) {
                     actions.push((id, json!({})));
@@ -129,13 +129,13 @@ pub(super) fn bar(
         for (label, id, glyph, tip) in [
             (
                 "Previous",
-                "preview.find.previous",
+                "content.find.previous",
                 Glyph::Up,
                 "Go to the previous match",
             ),
             (
                 "Next",
-                "preview.find.next",
+                "content.find.next",
                 Glyph::Down,
                 "Go to the next match",
             ),
@@ -151,13 +151,13 @@ pub(super) fn bar(
         ui.checkbox(&mut options.regex, ".*")
             .on_hover_text("Use a regular expression");
         if kit::cancel(ui, "Close", "Close find (Escape)").clicked() {
-            actions.push(("preview.find.close", json!({})));
+            actions.push(("content.find.close", json!({})));
             response.surrender_focus();
         }
     });
     if options != find.options {
         actions.push((
-            "preview.find.set",
+            "content.find.set",
             json!({
                 "query": options.query, "case_sensitive": options.case_sensitive,
                 "whole_word": options.whole_word, "regex": options.regex,
@@ -324,7 +324,7 @@ pub(super) fn label_with_galley(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fm_engine::preview_find_cmds::Hit;
+    use fm_engine::content_find_cmds::Hit;
 
     #[test]
     fn highlighting_preserves_unicode_syntax_sections_and_plain_text() {

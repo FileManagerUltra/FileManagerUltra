@@ -67,7 +67,7 @@ pub enum Counter {
     /// Thumbnails loaded from the disk cache.
     ThumbsFromDisk,
     /// Preview renders started.
-    PreviewRenders,
+    ContentRenders,
 }
 
 const COUNTERS: usize = 12;
@@ -83,7 +83,7 @@ const COUNTER_NAMES: [&str; COUNTERS] = [
     "cmds",
     "thumb_made",
     "thumb_disk",
-    "preview_renders",
+    "content_renders",
 ];
 static COUNTS: [AtomicU64; COUNTERS] = [const { AtomicU64::new(0) }; COUNTERS];
 
@@ -110,7 +110,7 @@ pub struct UiSample {
     pub frame: FrameStats,
     pub panes: usize,
     pub workspaces: usize,
-    pub previews: usize,
+    pub contents: usize,
     pub terminals: usize,
     pub thumb_bytes: u64,
     pub live_players: usize,
@@ -223,7 +223,7 @@ pub fn ui_sample_due() -> bool {
 /// A [`UiSample`]: `frame` from the frame loop, the rest read from the session.
 pub fn session_sample(s: &crate::Session, frame: FrameStats) -> UiSample {
     let mut videos: Vec<(u32, u32)> = s
-        .previews
+        .contents
         .slots
         .values()
         .filter_map(|slot| slot.video.as_ref()?.frame.as_ref())
@@ -237,7 +237,7 @@ pub fn session_sample(s: &crate::Session, frame: FrameStats) -> UiSample {
         frame,
         panes: s.layout.panes().len(),
         workspaces: s.workspaces.tabs.len(),
-        previews: s.previews.slots.len(),
+        contents: s.contents.slots.len(),
         terminals: s.terminals.len(),
         thumb_bytes: s.thumbs.memory_bytes() as u64,
         live_players: fm_content::player::live_players(),
@@ -612,7 +612,7 @@ impl WriterState {
                 ui.live_players,
                 ui.panes,
                 ui.workspaces,
-                ui.previews,
+                ui.contents,
                 ui.terminals,
                 mib(ui.thumb_bytes),
                 frame.pixels_per_point,

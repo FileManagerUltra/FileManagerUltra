@@ -5,17 +5,17 @@
 
 use std::sync::Arc;
 
-use fm_content::Preview;
+use fm_content::Content;
 use fm_layout::PaneId;
 use fm_pdf::render::page_pixels;
 use fm_pdf::{LinkTarget, MAX_PIXELS, Secret, Tile};
 use fm_vfs::FmError;
 use serde_json::{Map, Value};
 
+use crate::content_cmds::Body;
 use crate::file_cmds::object;
 use crate::pdf_service::{RenderKey, TILE};
 use crate::pdf_view::{PdfColors, PdfFit, PdfMsg, PdfSelection, Shown, push};
-use crate::preview_cmds::Body;
 use crate::registry::{CommandSpec, Params};
 use crate::session::Session;
 
@@ -34,7 +34,7 @@ fn no_pdf() -> FmError {
 
 /// The focused (or named) Preview pane, which must show a PDF.
 pub(crate) fn pdf_pane(s: &Session, params: &Params) -> Result<PaneId, FmError> {
-    let pane = s.preview_pane(params)?;
+    let pane = s.content_pane(params)?;
     if s.pdf_view(pane).is_none() {
         return Err(no_pdf());
     }
@@ -139,7 +139,7 @@ fn fit(s: &mut Session, params: &Params) -> Result<(), FmError> {
             .and_then(PdfFit::from_id)
             .ok_or_else(|| FmError::InvalidParams("mode must be width, page or actual".into()))?,
     };
-    if let Some(slot) = s.previews.slots.get_mut(&pane) {
+    if let Some(slot) = s.contents.slots.get_mut(&pane) {
         // Like images: choosing a fit mode drops extra magnification.
         slot.scale = 1.0;
         if let Some(v) = slot.pdf.as_mut() {
@@ -217,7 +217,7 @@ fn link(s: &mut Session, params: &Params) -> Result<(), FmError> {
                 ));
             }
             s.dispatch(
-                "preview.open_link",
+                "content.open_link",
                 &serde_json::json!({ "url": uri, "pane": pane }),
             )
         }
@@ -557,9 +557,9 @@ fn floor_char(s: &str, mut i: usize) -> usize {
 
 /// Body of `Preview::Pdf` replaced by the unlocked document (used by `poll`).
 pub(crate) fn replace_body(s: &mut Session, pane: PaneId, doc: fm_content::pdf_prev::PdfDoc) {
-    if let Some(slot) = s.previews.slots.get_mut(&pane) {
+    if let Some(slot) = s.contents.slots.get_mut(&pane) {
         let id = doc.id;
-        slot.body = Body::Static(Arc::new(Preview::Pdf(doc)));
+        slot.body = Body::Static(Arc::new(Content::Pdf(doc)));
         if let Some(v) = slot.pdf.as_mut() {
             v.source_id = id;
         }
@@ -569,7 +569,7 @@ pub(crate) fn replace_body(s: &mut Session, pane: PaneId, doc: fm_content::pdf_p
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec {
-            id: "preview.pdf.page",
+            id: "content.pdf.page",
             label: "Go to Page",
             menu: &["Preview", "PDF", "Go to Page"],
             shortcut: None,
@@ -578,7 +578,7 @@ pub fn specs() -> Vec<CommandSpec> {
             run: page,
         },
         CommandSpec {
-            id: "preview.pdf.next",
+            id: "content.pdf.next",
             label: "Next Page",
             menu: &["Preview", "PDF", "Next Page"],
             shortcut: None,
@@ -587,7 +587,7 @@ pub fn specs() -> Vec<CommandSpec> {
             run: |s, p| step(s, p, 1),
         },
         CommandSpec {
-            id: "preview.pdf.prev",
+            id: "content.pdf.prev",
             label: "Previous Page",
             menu: &["Preview", "PDF", "Previous Page"],
             shortcut: None,
@@ -596,7 +596,7 @@ pub fn specs() -> Vec<CommandSpec> {
             run: |s, p| step(s, p, -1),
         },
         CommandSpec {
-            id: "preview.pdf.first",
+            id: "content.pdf.first",
             label: "First Page",
             menu: &["Preview", "PDF", "First Page"],
             shortcut: None,
@@ -605,7 +605,7 @@ pub fn specs() -> Vec<CommandSpec> {
             run: |s, p| step(s, p, isize::MIN),
         },
         CommandSpec {
-            id: "preview.pdf.last",
+            id: "content.pdf.last",
             label: "Last Page",
             menu: &["Preview", "PDF", "Last Page"],
             shortcut: None,
@@ -614,7 +614,7 @@ pub fn specs() -> Vec<CommandSpec> {
             run: |s, p| step(s, p, isize::MAX),
         },
         CommandSpec {
-            id: "preview.pdf.fit",
+            id: "content.pdf.fit",
             label: "Page Fit",
             menu: &["Preview", "PDF", "Page Fit"],
             shortcut: None,
@@ -623,7 +623,7 @@ pub fn specs() -> Vec<CommandSpec> {
             run: fit,
         },
         CommandSpec {
-            id: "preview.pdf.colors",
+            id: "content.pdf.colors",
             label: "Page Colours",
             menu: &["Preview", "PDF", "Page Colours"],
             shortcut: None,
@@ -632,7 +632,7 @@ pub fn specs() -> Vec<CommandSpec> {
             run: colors,
         },
         CommandSpec {
-            id: "preview.pdf.outline.toggle",
+            id: "content.pdf.outline.toggle",
             label: "Show Bookmarks",
             menu: &["Preview", "PDF", "Bookmarks"],
             shortcut: None,
@@ -641,7 +641,7 @@ pub fn specs() -> Vec<CommandSpec> {
             run: |s, p| toggle(s, p, "outline"),
         },
         CommandSpec {
-            id: "preview.pdf.outline.go",
+            id: "content.pdf.outline.go",
             label: "Go to Bookmark",
             menu: &["Preview", "PDF", "Go to Bookmark"],
             shortcut: None,
@@ -650,7 +650,7 @@ pub fn specs() -> Vec<CommandSpec> {
             run: outline_go,
         },
         CommandSpec {
-            id: "preview.pdf.link",
+            id: "content.pdf.link",
             label: "Follow PDF Link",
             menu: &["Preview", "PDF", "Follow Link"],
             shortcut: None,
@@ -659,7 +659,7 @@ pub fn specs() -> Vec<CommandSpec> {
             run: link,
         },
         CommandSpec {
-            id: "preview.pdf.visible",
+            id: "content.pdf.visible",
             label: "Report Visible PDF Pages",
             menu: &["Preview", "PDF", "Visible Pages"],
             shortcut: None,
@@ -668,7 +668,7 @@ pub fn specs() -> Vec<CommandSpec> {
             run: visible,
         },
         CommandSpec {
-            id: "preview.pdf.password",
+            id: "content.pdf.password",
             label: "Unlock PDF",
             menu: &["Preview", "PDF", "Unlock"],
             shortcut: None,
@@ -680,7 +680,7 @@ pub fn specs() -> Vec<CommandSpec> {
             run: password,
         },
         CommandSpec {
-            id: "preview.pdf.signatures.toggle",
+            id: "content.pdf.signatures.toggle",
             label: "Show Signatures",
             menu: &["Preview", "PDF", "Signatures"],
             shortcut: None,
@@ -689,7 +689,7 @@ pub fn specs() -> Vec<CommandSpec> {
             run: |s, p| toggle(s, p, "signatures"),
         },
         CommandSpec {
-            id: "preview.pdf.select",
+            id: "content.pdf.select",
             label: "Select PDF Text",
             menu: &["Preview", "PDF", "Select Text"],
             shortcut: None,
@@ -710,12 +710,12 @@ pub(crate) mod tests {
         let mut s = Session::new().expect("session");
         let pane = s.layout.focused();
         s.layout.state_mut(pane).expect("pane").kind = fm_layout::PaneKind::Content;
-        let mut slot = crate::preview_cmds::PreviewSlot::new();
+        let mut slot = crate::content_cmds::ContentSlot::new();
         slot.body = Body::Static(Arc::new(fm_content::pdf_prev::open_bytes(
             Vec::new(),
             bytes.into(),
         )));
-        s.previews.slots.insert(pane, slot);
+        s.contents.slots.insert(pane, slot);
         s.sync_pdf_views();
         (s, pane)
     }
@@ -728,16 +728,16 @@ pub(crate) mod tests {
             v["pane"] = json!(pane);
             v
         };
-        s.dispatch("preview.pdf.page", &p(json!({"page": 3})))
+        s.dispatch("content.pdf.page", &p(json!({"page": 3})))
             .expect("page 3");
         assert_eq!(s.pdf_view(pane).map(|v| v.page), Some(2));
-        s.dispatch("preview.pdf.page", &p(json!({"page": "ii"})))
+        s.dispatch("content.pdf.page", &p(json!({"page": "ii"})))
             .expect("label");
         assert_eq!(s.pdf_view(pane).map(|v| v.page), Some(1));
-        s.dispatch("preview.pdf.next", &p(json!({}))).expect("next");
-        s.dispatch("preview.pdf.last", &p(json!({}))).expect("last");
+        s.dispatch("content.pdf.next", &p(json!({}))).expect("next");
+        s.dispatch("content.pdf.last", &p(json!({}))).expect("last");
         assert_eq!(s.pdf_view(pane).map(|v| v.page), Some(4));
-        s.dispatch("preview.pdf.next", &p(json!({})))
+        s.dispatch("content.pdf.next", &p(json!({})))
             .expect("clamped");
         assert_eq!(s.pdf_view(pane).map(|v| v.page), Some(4));
         for bad in [
@@ -750,7 +750,7 @@ pub(crate) mod tests {
             json!({"bogus": 1}),
         ] {
             assert!(
-                s.dispatch("preview.pdf.page", &p(bad.clone())).is_err(),
+                s.dispatch("content.pdf.page", &p(bad.clone())).is_err(),
                 "{bad}"
             );
             assert_eq!(
@@ -759,11 +759,11 @@ pub(crate) mod tests {
                 "unchanged after {bad}"
             );
         }
-        s.dispatch("preview.pdf.outline.go", &p(json!({"index": 2})))
+        s.dispatch("content.pdf.outline.go", &p(json!({"index": 2})))
             .expect("bookmark");
         assert_eq!(s.pdf_view(pane).map(|v| v.page), Some(4));
         assert!(
-            s.dispatch("preview.pdf.outline.go", &p(json!({"index": 9})))
+            s.dispatch("content.pdf.outline.go", &p(json!({"index": 9})))
                 .is_err()
         );
     }
@@ -771,26 +771,26 @@ pub(crate) mod tests {
     #[test]
     fn fit_and_colours_are_remembered() {
         let (mut s, pane) = pdf_session(fm_pdf::fixtures::text_pages(1));
-        if let Some(slot) = s.previews.slots.get_mut(&pane) {
+        if let Some(slot) = s.contents.slots.get_mut(&pane) {
             slot.scale = 2.0;
         }
-        s.dispatch("preview.pdf.fit", &json!({"mode": "page", "pane": pane}))
+        s.dispatch("content.pdf.fit", &json!({"mode": "page", "pane": pane}))
             .expect("fit");
         assert_eq!(s.prefs.pdf_fit, PdfFit::Page);
         assert_eq!(
-            s.preview_slot(pane).map(|sl| sl.scale),
+            s.content_slot(pane).map(|sl| sl.scale),
             Some(1.0),
             "zoom reset"
         );
-        s.dispatch("preview.pdf.colors", &json!({"mode": "dark", "pane": pane}))
+        s.dispatch("content.pdf.colors", &json!({"mode": "dark", "pane": pane}))
             .expect("colors");
         assert_eq!(s.prefs.pdf_colors, PdfColors::Dark);
         assert!(
-            s.dispatch("preview.pdf.fit", &json!({"mode": "huge", "pane": pane}))
+            s.dispatch("content.pdf.fit", &json!({"mode": "huge", "pane": pane}))
                 .is_err()
         );
         assert!(
-            s.dispatch("preview.pdf.colors", &json!({"mode": 3, "pane": pane}))
+            s.dispatch("content.pdf.colors", &json!({"mode": 3, "pane": pane}))
                 .is_err()
         );
     }
@@ -808,10 +808,10 @@ pub(crate) mod tests {
         ] {
             let mut b = bad.clone();
             b["pane"] = json!(pane);
-            assert!(s.dispatch("preview.pdf.visible", &b).is_err(), "{bad}");
+            assert!(s.dispatch("content.pdf.visible", &b).is_err(), "{bad}");
         }
         s.dispatch(
-            "preview.pdf.visible",
+            "content.pdf.visible",
             &json!({"pages": [0, 1], "scale": 0.5, "current": 1, "pane": pane}),
         )
         .expect("visible");
@@ -838,7 +838,7 @@ pub(crate) mod tests {
     fn password_unlocks_and_wrong_ones_are_reported() {
         let (mut s, pane) = pdf_session(fm_pdf::fixtures::encrypted("pw"));
         assert!(s.pdf_shown(pane).is_none(), "locked");
-        assert!(s.command_enabled("preview.pdf.password") || s.layout.focused() != pane);
+        assert!(s.command_enabled("content.pdf.password") || s.layout.focused() != pane);
         let wait = |s: &mut Session| {
             let start = std::time::Instant::now();
             while s.pdf_view(pane).is_some_and(|v| v.unlocking) {
@@ -848,7 +848,7 @@ pub(crate) mod tests {
             }
         };
         s.dispatch(
-            "preview.pdf.password",
+            "content.pdf.password",
             &json!({"password": "nope", "pane": pane}),
         )
         .expect("try");
@@ -859,7 +859,7 @@ pub(crate) mod tests {
             .expect("error");
         assert!(!err.contains("nope"));
         s.dispatch(
-            "preview.pdf.password",
+            "content.pdf.password",
             &json!({"password": "pw", "pane": pane}),
         )
         .expect("try again");
@@ -867,7 +867,7 @@ pub(crate) mod tests {
         assert!(s.pdf_shown(pane).is_some(), "unlocked");
         assert!(
             s.dispatch(
-                "preview.pdf.password",
+                "content.pdf.password",
                 &json!({"password": "pw", "pane": pane})
             )
             .is_err(),
@@ -875,7 +875,7 @@ pub(crate) mod tests {
         );
         assert!(s.pdf_view(pane).is_some_and(|v| v.password.is_some()));
         // Another file in the pane: the password is gone with the old view.
-        if let Some(slot) = s.previews.slots.get_mut(&pane) {
+        if let Some(slot) = s.contents.slots.get_mut(&pane) {
             slot.body = Body::Static(Arc::new(fm_content::pdf_prev::open_bytes(
                 Vec::new(),
                 fm_pdf::fixtures::encrypted("pw").into(),
@@ -901,13 +901,13 @@ pub(crate) mod tests {
         assert!(text.contains("Page 1") && text.contains("Page 2"), "{text}");
         assert!(
             s.dispatch(
-                "preview.pdf.select",
+                "content.pdf.select",
                 &json!({"start": {"page": 9, "offset": 0}, "end": {"page": 0, "offset": 1}, "pane": pane})
             )
             .is_err()
         );
         s.dispatch(
-            "preview.pdf.select",
+            "content.pdf.select",
             &json!({"start": {"page": 0, "offset": 5}, "end": {"page": 0, "offset": 0}, "pane": pane}),
         )
         .expect("select");

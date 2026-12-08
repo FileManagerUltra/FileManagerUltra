@@ -23,7 +23,7 @@ enum Topic {
     Appearance,
     Files,
     FileOperations,
-    Preview,
+    Content,
     Editor,
     Media,
     Terminal,
@@ -39,7 +39,7 @@ impl Topic {
         Self::Appearance,
         Self::Files,
         Self::FileOperations,
-        Self::Preview,
+        Self::Content,
         Self::Editor,
         Self::Media,
         Self::Terminal,
@@ -55,7 +55,7 @@ impl Topic {
             Self::Appearance => "Appearance",
             Self::Files => "Files",
             Self::FileOperations => "Copy and move",
-            Self::Preview => "Preview",
+            Self::Content => "Preview",
             Self::Editor => "Editor",
             Self::Media => "Media",
             Self::Terminal => "Terminal",
@@ -691,7 +691,7 @@ fn settings(ui: &mut egui::Ui, s: &mut Session, tokens: &Tokens, topic: Topic) {
                     )
                     .clicked()
                     {
-                        s.dispatch_or_notice("preview.md_diagrams.clear_cache", &Params::Null);
+                        s.dispatch_or_notice("content.md_diagrams.clear_cache", &Params::Null);
                     }
                 },
             );
@@ -701,19 +701,19 @@ fn settings(ui: &mut egui::Ui, s: &mut Session, tokens: &Tokens, topic: Topic) {
                 "Preview",
                 Some("A preview that takes longer is abandoned with an error card."),
                 |ui| {
-                    let mut secs = s.prefs.preview_time_secs;
+                    let mut secs = s.prefs.content_time_secs;
                     ui.horizontal(|ui| {
                         let caption = ui.label("Time limit");
                         let response = ui
                             .add_sized(
                                 [110.0, ui.spacing().interact_size.y],
                                 egui::DragValue::new(&mut secs)
-                                    .range(fm_engine::prefs::PREVIEW_TIME_RANGE)
+                                    .range(fm_engine::prefs::CONTENT_TIME_RANGE)
                                     .suffix(" s"),
                             )
                             .labelled_by(caption.id);
                         if response.changed() {
-                            set(s, "preview_time_secs", json!(secs));
+                            set(s, "content_time_secs", json!(secs));
                         }
                     });
                 },
@@ -887,7 +887,7 @@ fn settings(ui: &mut egui::Ui, s: &mut Session, tokens: &Tokens, topic: Topic) {
                 "Keep links inside a copied folder pointing to the copy. Links are never followed.",
             );
         }
-        Topic::Preview => {
+        Topic::Content => {
             section_heading(ui, tokens, "Scrolling");
             let mut pct = s.prefs.scroll_speed_pct.clamp(
                 *fm_engine::prefs::SCROLL_SPEED_RANGE.start(),
@@ -912,28 +912,28 @@ fn settings(ui: &mut egui::Ui, s: &mut Session, tokens: &Tokens, topic: Topic) {
             hint(ui, tokens, "Applies to previews and the editor.");
             ui.add_space(18.0);
             section_heading(ui, tokens, "Playback");
-            let mut autoplay = s.prefs.preview_audio_autoplay;
+            let mut autoplay = s.prefs.content_audio_autoplay;
             if ui
                 .checkbox(&mut autoplay, "Autoplay audio previews")
                 .changed()
             {
-                set(s, "preview_audio_autoplay", json!(autoplay));
+                set(s, "content_audio_autoplay", json!(autoplay));
             }
             hint(
                 ui,
                 tokens,
                 "Off by default: select a music file and press Play to listen.",
             );
-            let mut video_autoplay = s.prefs.preview_video_autoplay;
+            let mut video_autoplay = s.prefs.content_video_autoplay;
             if ui
                 .checkbox(&mut video_autoplay, "Autoplay video previews")
                 .changed()
             {
-                set(s, "preview_video_autoplay", json!(video_autoplay));
+                set(s, "content_video_autoplay", json!(video_autoplay));
             }
             ui.add_space(18.0);
             section_heading(ui, tokens, "Folders");
-            let mut recursive = s.prefs.recursive_preview;
+            let mut recursive = s.prefs.recursive_content;
             let response = ui
                 .checkbox(&mut recursive, "Recursive folder preview")
                 .on_hover_text(
@@ -942,7 +942,7 @@ fn settings(ui: &mut egui::Ui, s: &mut Session, tokens: &Tokens, topic: Topic) {
                      links are never followed.",
                 );
             if response.changed() {
-                s.dispatch_or_notice("prefs.preview.recursive", &json!({"value": recursive}));
+                s.dispatch_or_notice("prefs.content.recursive", &json!({"value": recursive}));
             }
             let mut compact = s.prefs.compact_thumb_names;
             let response = ui
@@ -952,21 +952,21 @@ fn settings(ui: &mut egui::Ui, s: &mut Session, tokens: &Tokens, topic: Topic) {
                      Off: the whole name is always shown, wrapped over several lines.",
                 );
             if response.changed() {
-                s.dispatch_or_notice("prefs.preview.compact_names", &json!({"value": compact}));
+                s.dispatch_or_notice("prefs.content.compact_names", &json!({"value": compact}));
             }
             ui.add_space(18.0);
             section_heading(ui, tokens, "Text");
-            let mut wrap = s.prefs.preview_wrap;
+            let mut wrap = s.prefs.content_wrap;
             let response = ui.checkbox(&mut wrap, "Wrap long lines").on_hover_text(
                 "Wrap long lines in text previews instead of scrolling sideways. \
                  The Wrap button in a preview's toolbar overrides this for that pane.",
             );
             if response.changed() {
-                s.dispatch_or_notice("prefs.preview.wrap", &json!({"value": wrap}));
+                s.dispatch_or_notice("prefs.content.wrap", &json!({"value": wrap}));
             }
             ui.add_space(18.0);
             section_heading(ui, tokens, "Markdown");
-            let mut remote = s.prefs.preview_remote_images;
+            let mut remote = s.prefs.content_remote_images;
             let response = ui
                 .checkbox(&mut remote, "Load remote images in Markdown")
                 .on_hover_text(
@@ -975,9 +975,9 @@ fn settings(ui: &mut egui::Ui, s: &mut Session, tokens: &Tokens, topic: Topic) {
                      local addresses are never contacted. Relative images load regardless.",
                 );
             if response.changed() {
-                s.dispatch_or_notice("prefs.preview.remote_images", &json!({"value": remote}));
+                s.dispatch_or_notice("prefs.content.remote_images", &json!({"value": remote}));
             }
-            let mut mermaid = s.prefs.preview_mermaid;
+            let mut mermaid = s.prefs.content_mermaid;
             let response = ui
                 .checkbox(&mut mermaid, "Draw Mermaid diagrams")
                 .on_hover_text(
@@ -986,7 +986,7 @@ fn settings(ui: &mut egui::Ui, s: &mut Session, tokens: &Tokens, topic: Topic) {
                      with the reason. Turn off to always see the code.",
                 );
             if response.changed() {
-                s.dispatch_or_notice("prefs.preview.mermaid", &json!({"value": mermaid}));
+                s.dispatch_or_notice("prefs.content.mermaid", &json!({"value": mermaid}));
             }
             ui.add_space(18.0);
             section_heading(ui, tokens, "Log previews");
@@ -1032,12 +1032,12 @@ fn settings(ui: &mut egui::Ui, s: &mut Session, tokens: &Tokens, topic: Topic) {
             );
             if changed {
                 s.dispatch_or_notice(
-                    "prefs.preview.log",
+                    "prefs.content.log",
                     &json!({"poll_ms": poll, "tail_mib": tail}),
                 );
             }
             ui.add_space(18.0);
-            crate::preview_filters::show(ui, s, tokens);
+            crate::content_filters::show(ui, s, tokens);
         }
         Topic::Terminal => {
             section_heading(ui, tokens, "New terminals");
@@ -1277,7 +1277,7 @@ fn cache_location(ui: &mut egui::Ui, s: &mut Session, tokens: &Tokens) {
     )
     .clicked()
     {
-        s.dispatch_or_notice("preview.thumbs.clear_cache", &Params::Null);
+        s.dispatch_or_notice("content.thumbs.clear_cache", &Params::Null);
     }
     ui.data_mut(|d| d.insert_temp(id, text));
 }
@@ -2307,10 +2307,10 @@ mod tests {
             assert_eq!(h.state().prefs.retarget_links, !retarget);
             h.get_by_label("Preview").click();
             h.run();
-            let recursive = h.state().prefs.recursive_preview;
+            let recursive = h.state().prefs.recursive_content;
             h.get_by_label("Recursive folder preview").click();
             h.run();
-            assert_eq!(h.state().prefs.recursive_preview, !recursive);
+            assert_eq!(h.state().prefs.recursive_content, !recursive);
             h.get_by_label("Connections").click();
             h.run();
             let encryption = h.state().prefs.smb_require_encryption;
@@ -2563,21 +2563,21 @@ mod tests {
     }
 
     #[test]
-    fn preview_audio_autoplay_is_opt_in() {
+    fn content_audio_autoplay_is_opt_in() {
         let mut h = harness(Tokens::dark(), egui::vec2(900.0, 650.0));
         h.get_by_label("Preview").click();
         h.run();
-        assert!(!h.state().prefs.preview_audio_autoplay);
-        assert!(h.state().prefs.preview_video_autoplay);
+        assert!(!h.state().prefs.content_audio_autoplay);
+        assert!(h.state().prefs.content_video_autoplay);
         h.get_by_label("Autoplay video previews").click();
         h.run();
-        assert!(!h.state().prefs.preview_video_autoplay);
+        assert!(!h.state().prefs.content_video_autoplay);
         h.get_by_label("Autoplay audio previews").click();
         h.run();
-        assert!(h.state().prefs.preview_audio_autoplay);
+        assert!(h.state().prefs.content_audio_autoplay);
         h.get_by_label("Autoplay audio previews").click();
         h.run();
-        assert!(!h.state().prefs.preview_audio_autoplay);
+        assert!(!h.state().prefs.content_audio_autoplay);
     }
 
     #[test]

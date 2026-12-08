@@ -9,7 +9,7 @@ use std::sync::Arc;
 use egui::{Align2, CursorIcon, FontId, Id, Pos2, Rect, RichText, Sense, Stroke, Ui, vec2};
 use fm_content::table::delimiter_label;
 use fm_content::table::query::Op;
-use fm_engine::preview_table::{TableView, ViewStatus};
+use fm_engine::content_table::{TableView, ViewStatus};
 use fm_layout::PaneId;
 use serde_json::json;
 
@@ -139,7 +139,7 @@ pub(super) fn toolbar_options(ui: &mut Ui, v: &TableView, source: bool, actions:
                     .on_hover_text("Split fields on this separator")
                     .clicked()
                 {
-                    actions.push(("preview.table.dialect", json!({ "delimiter": id })));
+                    actions.push(("content.table.dialect", json!({ "delimiter": id })));
                 }
             }
         })
@@ -164,7 +164,7 @@ pub(super) fn toolbar_options(ui: &mut Ui, v: &TableView, source: bool, actions:
                     .on_hover_text("Choose whether the first row holds column names")
                     .clicked()
                 {
-                    actions.push(("preview.table.dialect", json!({ "header": id })));
+                    actions.push(("content.table.dialect", json!({ "header": id })));
                 }
             }
         })
@@ -180,7 +180,7 @@ pub(super) fn toolbar_options(ui: &mut Ui, v: &TableView, source: bool, actions:
     )
     .clicked()
     {
-        actions.push(("preview.table.record", json!({})));
+        actions.push(("content.table.record", json!({})));
     }
 }
 
@@ -267,14 +267,14 @@ pub(super) fn filter_bar(
         }
         if changed {
             st.pattern_error = if st.regex {
-                fm_engine::preview_table_cmds::pattern_error(&st.query)
+                fm_engine::content_table_cmds::pattern_error(&st.query)
             } else {
                 None
             };
             // An invalid pattern is reported here and leaves the rows as they are.
             if st.pattern_error.is_none() {
                 actions.push((
-                    "preview.table.filter",
+                    "content.table.filter",
                     json!({ "query": st.query, "regex": st.regex, "column": st.column }),
                 ));
             }
@@ -298,7 +298,7 @@ pub(super) fn filter_bar(
                 .on_hover_text("Remove this condition")
                 .clicked()
             {
-                actions.push(("preview.table.condition.remove", json!({ "index": i })));
+                actions.push(("content.table.condition.remove", json!({ "index": i })));
             }
         }
         if !v.filter.is_empty()
@@ -306,7 +306,7 @@ pub(super) fn filter_bar(
         {
             st.query.clear();
             st.pattern_error = None;
-            actions.push(("preview.table.filter.clear", json!({})));
+            actions.push(("content.table.filter.clear", json!({})));
         }
         ui.separator();
         let goto = ui.add(
@@ -316,7 +316,7 @@ pub(super) fn filter_bar(
         );
         if goto.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
             if let Ok(row) = st.goto.trim().replace(',', "").parse::<u64>() {
-                actions.push(("preview.table.goto", json!({ "row": row })));
+                actions.push(("content.table.goto", json!({ "row": row })));
             }
             st.goto.clear();
         }
@@ -355,7 +355,7 @@ pub(super) fn filter_bar(
             .clicked();
             if add_clicked || (submit && ready) {
                 actions.push((
-                    "preview.table.condition.add",
+                    "content.table.condition.add",
                     json!({ "column": column, "op": op.id(), "value": value }),
                 ));
                 close = true;
@@ -836,7 +836,7 @@ fn grid(
             });
             if resp.clicked() && command {
                 actions.push((
-                    "preview.table.select",
+                    "content.table.select",
                     json!({ "column": c, "whole": "column", "extend": shift }),
                 ));
             } else if resp.clicked() {
@@ -854,7 +854,7 @@ fn grid(
                     (next, false)
                 };
                 actions.push((
-                    "preview.table.sort",
+                    "content.table.sort",
                     json!({ "column": c, "order": order, "add": add }),
                 ));
             }
@@ -873,7 +873,7 @@ fn grid(
                     .on_hover_text("Sort rows by this column, smallest first")
                     .clicked()
                 {
-                    actions.push(("preview.table.sort", json!({ "column": c, "order": "asc" })));
+                    actions.push(("content.table.sort", json!({ "column": c, "order": "asc" })));
                     ui.close();
                 }
                 if ui
@@ -882,7 +882,7 @@ fn grid(
                     .clicked()
                 {
                     actions.push((
-                        "preview.table.sort",
+                        "content.table.sort",
                         json!({ "column": c, "order": "desc" }),
                     ));
                     ui.close();
@@ -894,7 +894,7 @@ fn grid(
                         .clicked()
                 {
                     actions.push((
-                        "preview.table.sort",
+                        "content.table.sort",
                         json!({ "column": c, "order": "none", "add": true }),
                     ));
                     ui.close();
@@ -906,7 +906,7 @@ fn grid(
                     .clicked()
                 {
                     actions.push((
-                        "preview.table.select",
+                        "content.table.select",
                         json!({ "column": c, "whole": "column" }),
                     ));
                     ui.close();
@@ -950,7 +950,7 @@ fn grid(
                     .on_hover_text("Hide this column from the table")
                     .clicked()
                 {
-                    actions.push(("preview.table.column.hide", json!({ "column": c })));
+                    actions.push(("content.table.column.hide", json!({ "column": c })));
                     ui.close();
                 }
                 if !v.hidden.is_empty()
@@ -959,7 +959,7 @@ fn grid(
                         .on_hover_text("Bring back every hidden column")
                         .clicked()
                 {
-                    actions.push(("preview.table.columns.show_all", json!({})));
+                    actions.push(("content.table.columns.show_all", json!({})));
                     ui.close();
                 }
                 if ui
@@ -967,7 +967,7 @@ fn grid(
                     .on_hover_text("Copy the header row to the clipboard")
                     .clicked()
                 {
-                    actions.push(("preview.table.copy", json!({ "what": "header" })));
+                    actions.push(("content.table.copy", json!({ "what": "header" })));
                     ui.close();
                 }
             });
@@ -1042,7 +1042,7 @@ fn grid(
     {
         st.last_hit = Some((row, col));
         actions.push((
-            "preview.table.select",
+            "content.table.select",
             json!({ "row": row, "column": col, "extend": shift }),
         ));
     } else if cells_resp.dragged()
@@ -1053,7 +1053,7 @@ fn grid(
         {
             st.last_hit = Some(cell);
             actions.push((
-                "preview.table.select",
+                "content.table.select",
                 json!({ "row": cell.0, "column": cell.1, "extend": true }),
             ));
         }
@@ -1084,16 +1084,16 @@ fn grid(
         let inside = v.sel.is_some_and(|s| s.contains(row, col));
         if cells_resp.secondary_clicked() {
             if !inside {
-                actions.push(("preview.table.select", json!({ "row": row, "column": col })));
+                actions.push(("content.table.select", json!({ "row": row, "column": col })));
             }
         } else if shift || v.selected != Some((row, col)) || multi {
             actions.push((
-                "preview.table.select",
+                "content.table.select",
                 json!({ "row": row, "column": col, "extend": shift }),
             ));
         }
         if cells_resp.double_clicked() && !v.record {
-            actions.push(("preview.table.record", json!({ "show": true })));
+            actions.push(("content.table.record", json!({ "show": true })));
         }
     }
     let gutter = ui.interact(num_rect, id.with("gutter"), Sense::click_and_drag());
@@ -1108,7 +1108,7 @@ fn grid(
         if st.last_hit != Some((row, usize::MAX)) || gutter.clicked() {
             st.last_hit = Some((row, usize::MAX));
             actions.push((
-                "preview.table.select",
+                "content.table.select",
                 json!({ "row": row, "whole": "row", "extend": extend }),
             ));
         }
@@ -1131,7 +1131,7 @@ fn grid(
         .interact(corner, id.with("corner"), Sense::click())
         .on_hover_text("Select everything (Ctrl+A)");
     if corner_resp.clicked() && rows_total > 0 {
-        actions.push(("preview.table.select", json!({ "whole": "all" })));
+        actions.push(("content.table.select", json!({ "whole": "all" })));
     }
     cells_resp.context_menu(|ui| {
         let selected = v.selected.is_some();
@@ -1146,7 +1146,7 @@ fn grid(
                 .on_disabled_hover_text(hint)
                 .clicked()
             {
-                actions.push(("preview.table.copy", params));
+                actions.push(("content.table.copy", params));
                 ui.close();
             }
         };
@@ -1210,7 +1210,7 @@ fn grid(
             .on_hover_text("Select every cell of the table (Ctrl+A)")
             .clicked()
         {
-            actions.push(("preview.table.select", json!({ "whole": "all" })));
+            actions.push(("content.table.select", json!({ "whole": "all" })));
             ui.close();
         }
         if ui
@@ -1224,7 +1224,7 @@ fn grid(
             )
             .clicked()
         {
-            actions.push(("preview.table.record", json!({})));
+            actions.push(("content.table.record", json!({})));
             ui.close();
         }
     });
@@ -1364,10 +1364,10 @@ fn keyboard(ui: &mut Ui, v: &TableView, cols: &[usize], page: u64, actions: &mut
         } else if key(Modifiers::NONE, Key::End) {
             target = Some((row, cols.len().saturating_sub(1)));
         } else if key(Modifiers::NONE, Key::Enter) {
-            actions.push(("preview.table.record", json!({})));
+            actions.push(("content.table.record", json!({})));
             used = true;
         } else if key(Modifiers::COMMAND, Key::A) {
-            actions.push(("preview.table.select", json!({ "whole": "all" })));
+            actions.push(("content.table.select", json!({ "whole": "all" })));
             used = true;
         } else if v.selected.is_some() {
             let mut copy = key(Modifiers::COMMAND, Key::C);
@@ -1380,7 +1380,7 @@ fn keyboard(ui: &mut Ui, v: &TableView, cols: &[usize], page: u64, actions: &mut
                 }
             });
             if copy {
-                actions.push(("preview.table.copy", json!({ "what": "selection" })));
+                actions.push(("content.table.copy", json!({ "what": "selection" })));
                 used = true;
             }
         }
@@ -1389,7 +1389,7 @@ fn keyboard(ui: &mut Ui, v: &TableView, cols: &[usize], page: u64, actions: &mut
         && let Some(col) = cols.get(c)
     {
         actions.push((
-            "preview.table.select",
+            "content.table.select",
             json!({ "row": r, "column": col, "extend": extend }),
         ));
         used = true;

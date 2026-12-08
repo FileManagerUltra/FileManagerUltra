@@ -6,7 +6,7 @@ use egui::{
 };
 use fm_engine::{
     Session,
-    preview_types::{FilterGroup, PreviewType},
+    content_types::{ContentType, FilterGroup},
 };
 use serde_json::json;
 
@@ -21,7 +21,7 @@ use crate::{
 /// A pattern being edited in place; `row: None` is a new pattern at the end of the list.
 #[derive(Clone)]
 struct Editing {
-    kind: PreviewType,
+    kind: ContentType,
     row: Option<usize>,
     /// The pattern as saved; the edit is dropped when that row changes underneath it.
     saved: String,
@@ -31,36 +31,36 @@ struct Editing {
 
 const ROW_LIMIT: usize = 257;
 /// Tall enough to list every type without scrolling.
-const VISIBLE_ROWS: f32 = PreviewType::ALL.len() as f32;
+const VISIBLE_ROWS: f32 = ContentType::ALL.len() as f32;
 const TYPES_WIDTH: f32 = 190.0;
 
 fn selected_id() -> Id {
-    Id::NULL.with("preview-filter-selected")
+    Id::NULL.with("content-filter-selected")
 }
 
-fn pattern_id(kind: PreviewType) -> Id {
-    Id::NULL.with(("preview-filter-pattern", kind))
+fn pattern_id(kind: ContentType) -> Id {
+    Id::NULL.with(("content-filter-pattern", kind))
 }
 
 fn edit_id() -> Id {
-    Id::NULL.with("preview-filter-edit")
+    Id::NULL.with("content-filter-edit")
 }
 
 fn error_id() -> Id {
-    Id::NULL.with("preview-filter-error")
+    Id::NULL.with("content-filter-error")
 }
 
-fn type_widget(kind: PreviewType) -> Id {
-    Id::NULL.with(("preview-filter-type-row", kind))
+fn type_widget(kind: ContentType) -> Id {
+    Id::NULL.with(("content-filter-type-row", kind))
 }
 
-fn pattern_widget(kind: PreviewType, row: usize) -> Id {
-    Id::NULL.with(("preview-filter-pattern-row", kind, row))
+fn pattern_widget(kind: ContentType, row: usize) -> Id {
+    Id::NULL.with(("content-filter-pattern-row", kind, row))
 }
 
 fn apply(s: &mut Session, groups: &[FilterGroup]) -> Result<(), String> {
     let value = serde_json::to_value(groups).map_err(|error| error.to_string())?;
-    s.dispatch("prefs.preview.filters", &json!({"groups": value}))
+    s.dispatch("prefs.content.filters", &json!({"groups": value}))
         .map_err(|error| error.to_string())
 }
 
@@ -75,13 +75,13 @@ pub(crate) fn show(ui: &mut Ui, s: &mut Session, tokens: &Tokens) {
         tokens,
         "Select a file type to see the filename patterns that open it in that preview.",
     );
-    let groups = s.prefs.preview_filters.0.clone();
+    let groups = s.prefs.content_filters.0.clone();
     let Some(first) = groups.first().map(|g| g.kind) else {
         return;
     };
     let selected = ui
         .ctx()
-        .data_mut(|data| data.get_temp::<PreviewType>(selected_id()))
+        .data_mut(|data| data.get_temp::<ContentType>(selected_id()))
         .filter(|kind| groups.iter().any(|g| g.kind == *kind))
         .unwrap_or(first);
     let index = groups.iter().position(|g| g.kind == selected).unwrap_or(0);
@@ -117,12 +117,12 @@ pub(crate) fn show(ui: &mut Ui, s: &mut Session, tokens: &Tokens) {
         "Replace all file-type patterns with the built-in defaults",
     )
     .clicked()
-        && s.dispatch_or_notice("prefs.preview.filters", &json!({"reset": true}))
+        && s.dispatch_or_notice("prefs.content.filters", &json!({"reset": true}))
     {
         ui.ctx().data_mut(|data| {
             data.remove::<Editing>(edit_id());
             data.remove::<String>(error_id());
-            for kind in PreviewType::ALL {
+            for kind in ContentType::ALL {
                 data.remove::<usize>(pattern_id(kind));
             }
         });
@@ -161,7 +161,7 @@ fn panel<R>(
                 ui.painter().rect_filled(line, 0.0, tokens.border);
                 let height = rows * row_height(tokens);
                 egui::ScrollArea::vertical()
-                    .id_salt(("preview-filter-list", caption.split(' ').next()))
+                    .id_salt(("content-filter-list", caption.split(' ').next()))
                     .auto_shrink([false, false])
                     .max_height(height)
                     .min_scrolled_height(height)
@@ -255,7 +255,7 @@ fn types_panel(
 ) {
     let label = groups.get(index).map_or("", |g| g.kind.label());
     let mut moved: Option<usize> = None;
-    let mut select: Option<PreviewType> = None;
+    let mut select: Option<ContentType> = None;
     panel(
         ui,
         tokens,
@@ -293,7 +293,7 @@ fn types_panel(
                 let focusable = i == index;
                 if focusable {
                     // Into the patterns, at the remembered selection or the first one.
-                    let enter_patterns = |select: &mut Option<PreviewType>| {
+                    let enter_patterns = |select: &mut Option<ContentType>| {
                         let remembered = pattern_id(group.kind);
                         let len = group.patterns.len();
                         let row = ctx
@@ -913,14 +913,14 @@ mod tests {
         h.run();
     }
 
-    fn patterns(h: &Harness<'_, Session>, kind: PreviewType) -> Vec<String> {
-        h.state().prefs.preview_filters.patterns(kind).to_vec()
+    fn patterns(h: &Harness<'_, Session>, kind: ContentType) -> Vec<String> {
+        h.state().prefs.content_filters.patterns(kind).to_vec()
     }
 
-    fn position(h: &Harness<'_, Session>, kind: PreviewType) -> Option<usize> {
+    fn position(h: &Harness<'_, Session>, kind: ContentType) -> Option<usize> {
         h.state()
             .prefs
-            .preview_filters
+            .content_filters
             .0
             .iter()
             .position(|g| g.kind == kind)
@@ -950,8 +950,8 @@ mod tests {
         assert!(
             !h.state()
                 .prefs
-                .preview_filters
-                .patterns(PreviewType::Logs)
+                .content_filters
+                .patterns(ContentType::Logs)
                 .iter()
                 .any(|p| p == "*.log.gz"),
             "the keyboard selection is what Remove acts on"
@@ -1013,14 +1013,14 @@ mod tests {
         h.get_by_role(Role::TextInput).type_text("*.heic");
         h.key_press(Key::Enter);
         h.run();
-        assert!(patterns(&h, PreviewType::Images).contains(&"*.heic".to_string()));
+        assert!(patterns(&h, ContentType::Images).contains(&"*.heic".to_string()));
         assert!(
             h.get_by_label("*.heic").accesskit_node().is_focused(),
             "after Enter the keyboard is back on the list, on the new pattern"
         );
         h.key_press(Key::Delete);
         h.run();
-        assert!(!patterns(&h, PreviewType::Images).contains(&"*.heic".to_string()));
+        assert!(!patterns(&h, ContentType::Images).contains(&"*.heic".to_string()));
         assert!(
             h.get_by_label("*.ico").accesskit_node().is_focused(),
             "after Delete the neighbouring pattern has the keyboard"
@@ -1031,7 +1031,7 @@ mod tests {
     fn select_type_then_add_edit_remove_reorder_and_restore() {
         for tokens in [Tokens::dark(), Tokens::light()] {
             let mut h = harness(tokens);
-            let original = h.state().prefs.preview_filters.clone();
+            let original = h.state().prefs.content_filters.clone();
             // The first type is selected and its patterns are listed.
             h.get_by_label("Filename patterns for Logs");
             h.get_by_label("syslog");
@@ -1056,33 +1056,33 @@ mod tests {
             h.get_by_label("*.pdf").click();
             h.run();
             type_text(&mut h, "*.pdfx", true);
-            assert_eq!(patterns(&h, PreviewType::Pdf), ["*.pdfx"]);
+            assert_eq!(patterns(&h, ContentType::Pdf), ["*.pdfx"]);
             assert_eq!(h.query_all_by_role(Role::TextInput).count(), 0);
 
             // Empty edits are rejected and the field stays open with the error.
             h.get_by_label("Edit selected pattern").click();
             h.run();
             type_text(&mut h, "", true);
-            assert_eq!(patterns(&h, PreviewType::Pdf), ["*.pdfx"]);
+            assert_eq!(patterns(&h, ContentType::Pdf), ["*.pdfx"]);
             h.get_by_label_contains("cannot be empty");
             // Escape abandons the edit.
             type_text(&mut h, "*.nope", false);
             h.key_press(Key::Escape);
             h.run();
-            assert_eq!(patterns(&h, PreviewType::Pdf), ["*.pdfx"]);
+            assert_eq!(patterns(&h, ContentType::Pdf), ["*.pdfx"]);
             assert_eq!(h.query_all_by_role(Role::TextInput).count(), 0);
 
             // + opens an empty row at the end.
             h.get_by_label("Add PDF pattern").click();
             h.run();
             type_text(&mut h, "*.doc", true);
-            assert_eq!(patterns(&h, PreviewType::Pdf), ["*.pdfx", "*.doc"]);
+            assert_eq!(patterns(&h, ContentType::Pdf), ["*.pdfx", "*.doc"]);
 
-            let before = h.state().prefs.preview_filters.clone();
+            let before = h.state().prefs.content_filters.clone();
             h.get_by_label("Add PDF pattern").click();
             h.run();
             type_text(&mut h, "a/b", true);
-            assert_eq!(h.state().prefs.preview_filters, before);
+            assert_eq!(h.state().prefs.content_filters, before);
             h.get_by_label_contains("without paths");
             h.key_press(Key::Escape);
             h.run();
@@ -1091,19 +1091,19 @@ mod tests {
             h.run();
             h.get_by_label("Remove selected pattern").click();
             h.run();
-            assert_eq!(patterns(&h, PreviewType::Pdf), ["*.doc"]);
+            assert_eq!(patterns(&h, ContentType::Pdf), ["*.doc"]);
             h.get_by_label("Remove selected pattern").click();
             h.run();
-            assert!(patterns(&h, PreviewType::Pdf).is_empty());
+            assert!(patterns(&h, ContentType::Pdf).is_empty());
             h.get_by_label("No patterns: recognised by content only");
 
-            let pdf = position(&h, PreviewType::Pdf).expect("pdf");
+            let pdf = position(&h, ContentType::Pdf).expect("pdf");
             h.get_by_label("Move PDF up: check it earlier").click();
             h.run();
-            assert_eq!(position(&h, PreviewType::Pdf), Some(pdf - 1));
+            assert_eq!(position(&h, ContentType::Pdf), Some(pdf - 1));
             h.get_by_label("Move PDF down: check it later").click();
             h.run();
-            assert_eq!(position(&h, PreviewType::Pdf), Some(pdf));
+            assert_eq!(position(&h, ContentType::Pdf), Some(pdf));
 
             h.get_by_label("Logs").click();
             h.run();
@@ -1115,7 +1115,7 @@ mod tests {
 
             h.get_by_label("Restore default file types").click();
             h.run();
-            assert_eq!(h.state().prefs.preview_filters, original);
+            assert_eq!(h.state().prefs.content_filters, original);
         }
     }
 }

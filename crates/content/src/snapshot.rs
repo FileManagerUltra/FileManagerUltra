@@ -124,10 +124,10 @@ mod tests {
     fn markdown_renders_from_the_snapshot() {
         let uri = VfsUri::parse("/notes/a.md").expect("uri");
         let vfs = SnapshotVfs::new(uri, "# Live\n\nchanged text\n");
-        let preview = crate::render(&vfs, &vfs.entry(), &crate::Limits::default());
+        let content = crate::render(&vfs, &vfs.entry(), &crate::Limits::default());
         assert!(
-            matches!(preview, crate::Preview::Markdown(_)),
-            "{preview:?}"
+            matches!(content, crate::Content::Markdown(_)),
+            "{content:?}"
         );
     }
 }

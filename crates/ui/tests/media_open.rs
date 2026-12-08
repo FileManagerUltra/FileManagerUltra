@@ -249,17 +249,17 @@ fn preferences_offer_the_open_choice_per_kind() {
 
 /// In a short pane the picture shrinks so the controls and media actions stay in view.
 #[test]
-fn a_short_preview_keeps_the_whole_player_in_view() {
+fn a_short_content_keeps_the_whole_player_in_view() {
     for poster in [false, true] {
         let mut s = Session::new().expect("session");
-        s.prefs.preview_video_autoplay = false;
+        s.prefs.content_video_autoplay = false;
         s.dispatch("pane.kind.set", &json!({"kind": "content"}))
-            .expect("preview");
+            .expect("content");
         let pane = s.layout.focused();
         s.poll();
         let (w, h) = (160u32, 90u32);
-        s.previews.slots.get_mut(&pane).expect("slot").body = fm_engine::preview_cmds::Body::Static(
-            std::sync::Arc::new(fm_content::Preview::Meta(fm_content::MetaDoc {
+        s.contents.slots.get_mut(&pane).expect("slot").body = fm_engine::content_cmds::Body::Static(
+            std::sync::Arc::new(fm_content::Content::Meta(fm_content::MetaDoc {
                 rows: vec![("Duration".into(), "3:35".into())],
                 hint: None,
                 poster: poster.then(|| {
@@ -294,7 +294,7 @@ fn a_short_preview_keeps_the_whole_player_in_view() {
                 move |ui, s| {
                     fm_ui::theme::apply_to(ui.ctx(), &tokens);
                     egui::CentralPanel::default().show(ui, |ui| {
-                        fm_ui::preview::show(ui, s, pane, &tokens);
+                        fm_ui::content::show(ui, s, pane, &tokens);
                     });
                 },
                 s,
@@ -305,14 +305,14 @@ fn a_short_preview_keeps_the_whole_player_in_view() {
     }
 }
 
-fn video_meta(path: &str, poster: bool, audio_tracks: usize) -> fm_engine::preview_cmds::Body {
+fn video_meta(path: &str, poster: bool, audio_tracks: usize) -> fm_engine::content_cmds::Body {
     let (w, h) = (160u32, 90u32);
     let track = |n: usize| fm_content::AudioTrack {
         label: format!("Track {n}"),
         format: None,
         delay: 0.0,
     };
-    fm_engine::preview_cmds::Body::Static(std::sync::Arc::new(fm_content::Preview::Meta(
+    fm_engine::content_cmds::Body::Static(std::sync::Arc::new(fm_content::Content::Meta(
         fm_content::MetaDoc {
             rows: vec![("Duration".into(), "3:35".into())],
             hint: None,
@@ -347,14 +347,14 @@ fn video_meta(path: &str, poster: bool, audio_tracks: usize) -> fm_engine::previ
 /// Switching videos keeps the player in place through every step the app goes through:
 /// loading, the new preview drawn before its player exists, then the player.
 #[test]
-fn switching_videos_in_preview_does_not_move_the_player() {
+fn switching_videos_in_content_does_not_move_the_player() {
     let mut s = Session::new().expect("session");
-    s.prefs.preview_video_autoplay = false;
+    s.prefs.content_video_autoplay = false;
     s.dispatch("pane.kind.set", &json!({"kind": "content"}))
-        .expect("preview");
+        .expect("content");
     let pane = s.layout.focused();
     s.poll();
-    s.previews.slots.get_mut(&pane).expect("slot").body = video_meta("/a.mkv", true, 1);
+    s.contents.slots.get_mut(&pane).expect("slot").body = video_meta("/a.mkv", true, 1);
     let tokens = Tokens::dark();
     // The engine ticks only when the test says so, like a new preview arriving mid-frame.
     let mut h = Harness::builder()
@@ -362,7 +362,7 @@ fn switching_videos_in_preview_does_not_move_the_player() {
         .build_ui_state(
             move |ui, s: &mut Session| {
                 egui::CentralPanel::default().show(ui, |ui| {
-                    fm_ui::preview::show(ui, s, pane, &tokens);
+                    fm_ui::content::show(ui, s, pane, &tokens);
                 });
             },
             s,
@@ -385,16 +385,16 @@ fn switching_videos_in_preview_does_not_move_the_player() {
         ("/d.mkv", true, 1),
     ] {
         {
-            let slot = h.state_mut().previews.slots.get_mut(&pane).expect("slot");
+            let slot = h.state_mut().contents.slots.get_mut(&pane).expect("slot");
             let uri = fm_vfs::VfsUri::parse(path).expect("uri");
             slot.subject = Some(fm_vfs::Entry::new(uri, fm_vfs::EntryKind::File));
-            slot.body = fm_engine::preview_cmds::Body::Loading;
+            slot.body = fm_engine::content_cmds::Body::Loading;
         }
         h.state_mut().poll();
         h.step();
         // The preview arrives and is drawn once before the engine creates its player.
         h.state_mut()
-            .previews
+            .contents
             .slots
             .get_mut(&pane)
             .expect("slot")
@@ -423,19 +423,19 @@ fn switching_videos_in_preview_does_not_move_the_player() {
 fn the_poster_shows_only_for_a_paused_video() {
     for autoplay in [true, false] {
         let mut s = Session::new().expect("session");
-        s.prefs.preview_video_autoplay = autoplay;
+        s.prefs.content_video_autoplay = autoplay;
         s.dispatch("pane.kind.set", &json!({"kind": "content"}))
-            .expect("preview");
+            .expect("content");
         let pane = s.layout.focused();
         s.poll();
-        s.previews.slots.get_mut(&pane).expect("slot").body = video_meta("/a.mkv", true, 1);
+        s.contents.slots.get_mut(&pane).expect("slot").body = video_meta("/a.mkv", true, 1);
         let tokens = Tokens::dark();
         let mut h = Harness::builder()
             .with_size(egui::vec2(900.0, 600.0))
             .build_ui_state(
                 move |ui, s: &mut Session| {
                     egui::CentralPanel::default().show(ui, |ui| {
-                        fm_ui::preview::show(ui, s, pane, &tokens);
+                        fm_ui::content::show(ui, s, pane, &tokens);
                     });
                 },
                 s,
@@ -448,7 +448,7 @@ fn the_poster_shows_only_for_a_paused_video() {
         }
         let playing = h
             .state()
-            .previews
+            .contents
             .slots
             .get(&pane)
             .and_then(|slot| slot.video.as_ref())
@@ -464,8 +464,8 @@ fn the_poster_shows_only_for_a_paused_video() {
     }
 }
 
-fn image_body(width: u32, height: u32, shade: u8) -> fm_engine::preview_cmds::Body {
-    fm_engine::preview_cmds::Body::Static(std::sync::Arc::new(fm_content::Preview::Image(
+fn image_body(width: u32, height: u32, shade: u8) -> fm_engine::content_cmds::Body {
+    fm_engine::content_cmds::Body::Static(std::sync::Arc::new(fm_content::Content::Image(
         fm_content::ImageDoc {
             width,
             height,
@@ -502,17 +502,17 @@ fn image_textures(h: &Harness<'_, Session>) -> Vec<egui::TextureId> {
 fn selecting_another_image_shows_the_new_image() {
     let mut s = Session::new().expect("session");
     s.dispatch("pane.kind.set", &json!({"kind": "content"}))
-        .expect("preview");
+        .expect("content");
     let pane = s.layout.focused();
     s.poll();
-    s.previews.slots.get_mut(&pane).expect("slot").body = image_body(40, 30, 50);
+    s.contents.slots.get_mut(&pane).expect("slot").body = image_body(40, 30, 50);
     let tokens = Tokens::dark();
     let mut h = Harness::builder()
         .with_size(egui::vec2(900.0, 600.0))
         .build_ui_state(
             move |ui, s: &mut Session| {
                 egui::CentralPanel::default().show(ui, |ui| {
-                    fm_ui::preview::show(ui, s, pane, &tokens);
+                    fm_ui::content::show(ui, s, pane, &tokens);
                 });
             },
             s,
@@ -523,13 +523,13 @@ fn selecting_another_image_shows_the_new_image() {
     for (n, (w, height)) in [(30, 40), (40, 30), (64, 64)].into_iter().enumerate() {
         // Dropping the old body first makes its memory free for the new one.
         h.state_mut()
-            .previews
+            .contents
             .slots
             .get_mut(&pane)
             .expect("slot")
-            .body = fm_engine::preview_cmds::Body::Empty;
+            .body = fm_engine::content_cmds::Body::Empty;
         h.state_mut()
-            .previews
+            .contents
             .slots
             .get_mut(&pane)
             .expect("slot")
@@ -593,10 +593,10 @@ fn picture_size(h: &Harness<'_, Session>) -> Option<egui::Vec2> {
 fn the_rotate_buttons_turn_the_shown_picture() {
     let mut s = Session::new().expect("session");
     s.dispatch("pane.kind.set", &json!({"kind": "content"}))
-        .expect("preview");
+        .expect("content");
     let pane = s.layout.focused();
     s.poll();
-    let slot = s.previews.slots.get_mut(&pane).expect("slot");
+    let slot = s.contents.slots.get_mut(&pane).expect("slot");
     slot.subject = Some(fm_vfs::Entry::new(
         fm_vfs::VfsUri::parse("/photos/wide.png").expect("uri"),
         fm_vfs::EntryKind::File,
@@ -608,7 +608,7 @@ fn the_rotate_buttons_turn_the_shown_picture() {
         .build_ui_state(
             move |ui, s: &mut Session| {
                 egui::CentralPanel::default().show(ui, |ui| {
-                    fm_ui::preview::show(ui, s, pane, &tokens);
+                    fm_ui::content::show(ui, s, pane, &tokens);
                 });
             },
             s,
@@ -640,10 +640,10 @@ fn the_rotate_buttons_turn_the_shown_picture() {
 fn textures_of_panes_that_are_no_longer_drawn_are_released() {
     let mut s = Session::new().expect("session");
     s.dispatch("pane.kind.set", &json!({"kind": "content"}))
-        .expect("preview");
+        .expect("content");
     let pane = s.layout.focused();
     s.poll();
-    s.previews.slots.get_mut(&pane).expect("slot").body = image_body(400, 300, 70);
+    s.contents.slots.get_mut(&pane).expect("slot").body = image_body(400, 300, 70);
     let tokens = Tokens::dark();
     let shown = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
     let draw = shown.clone();
@@ -653,7 +653,7 @@ fn textures_of_panes_that_are_no_longer_drawn_are_released() {
             move |ui, s: &mut Session| {
                 egui::CentralPanel::default().show(ui, |ui| {
                     if draw.load(std::sync::atomic::Ordering::Relaxed) {
-                        fm_ui::preview::show(ui, s, pane, &tokens);
+                        fm_ui::content::show(ui, s, pane, &tokens);
                     }
                 });
                 fm_ui::frame_cache::sweep(ui.ctx());

@@ -136,7 +136,7 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> bool
     let text_rect = Rect::from_min_max(avail.min, pos2(avail.max.x, avail.max.y - status_h));
     // The pane's zoom (header button, Ctrl+= / Ctrl+-) scales the text, like the rendered
     // preview's content; the bars above keep their size.
-    let scale = s.preview_slot(pane).map_or(1.0, |slot| slot.scale);
+    let scale = s.content_slot(pane).map_or(1.0, |slot| slot.scale);
     let mut text_tokens = *tokens;
     if scale.is_finite() && scale > 0.0 && (scale - 1.0).abs() > f32::EPSILON {
         text_tokens.font_size = (tokens.font_size * scale).max(4.0);
@@ -1941,10 +1941,10 @@ fn key_action(key: Key, m: Modifiers, rows_fit: usize) -> Option<(&'static str, 
         Key::F4 if m.is_none() => Some(("editor.toggle", json!({}))),
         // The pane's zoom, as in the rendered preview (Ctrl+Shift stays the app's zoom).
         Key::Plus | Key::Equals if m.command && !m.shift && !m.alt => {
-            Some(("preview.scale.in", json!({})))
+            Some(("content.scale.in", json!({})))
         }
-        Key::Minus if m.command && !m.shift && !m.alt => Some(("preview.scale.out", json!({}))),
-        Key::Num0 if m.command && !m.shift && !m.alt => Some(("preview.scale.reset", json!({}))),
+        Key::Minus if m.command && !m.shift && !m.alt => Some(("content.scale.out", json!({}))),
+        Key::Num0 if m.command && !m.shift && !m.alt => Some(("content.scale.reset", json!({}))),
         Key::OpenBracket | Key::OpenCurlyBracket if m.command && m.shift => {
             Some(("editor.fold", json!({})))
         }
@@ -2290,7 +2290,7 @@ mod tests {
         );
         assert_eq!(
             key_action(Key::Equals, Modifiers::COMMAND, 10).map(|a| a.0),
-            Some("preview.scale.in")
+            Some("content.scale.in")
         );
         assert_eq!(
             key_action(Key::Equals, Modifiers::COMMAND | Modifiers::SHIFT, 10).map(|a| a.0),
@@ -2299,7 +2299,7 @@ mod tests {
         );
         assert_eq!(
             key_action(Key::Num0, Modifiers::COMMAND, 10).map(|a| a.0),
-            Some("preview.scale.reset")
+            Some("content.scale.reset")
         );
         let tab = key_action(Key::Tab, Modifiers::SHIFT, 10).map(|a| a.1);
         assert_eq!(tab, Some(json!({"op": "outdent"})));

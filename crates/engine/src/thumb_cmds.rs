@@ -6,14 +6,14 @@
 
 use std::sync::Arc;
 
-use fm_content::Preview;
+use fm_content::Content;
 use fm_content::arrange::ThumbSort;
 use fm_content::thumbs::EDGES;
 use fm_layout::PaneId;
 use fm_vfs::{Entry, FmError};
 
+use crate::content_cmds::{Body, ContentSlot, has_content};
 use crate::file_cmds::object;
-use crate::preview_cmds::{Body, PreviewSlot, has_preview};
 use crate::registry::{CommandSpec, Params};
 use crate::session::Session;
 
@@ -21,19 +21,19 @@ const MAX_WINDOW: u64 = 10_000;
 const SIZE_NAMES: [&str; 3] = ["small", "medium", "large"];
 
 /// The preview's directory items, if the pane currently shows a folder.
-fn dir_items(slot: &PreviewSlot) -> Option<(Arc<Preview>, Entry)> {
+fn dir_items(slot: &ContentSlot) -> Option<(Arc<Content>, Entry)> {
     let Body::Static(p) = &slot.body else {
         return None;
     };
     let subject = slot.subject.clone()?;
-    matches!(&**p, Preview::Dir(_)).then(|| (p.clone(), subject))
+    matches!(&**p, Content::Dir(_)).then(|| (p.clone(), subject))
 }
 
-fn slot_mut(s: &mut Session, pane: PaneId) -> &mut PreviewSlot {
-    s.previews
+fn slot_mut(s: &mut Session, pane: PaneId) -> &mut ContentSlot {
+    s.contents
         .slots
         .entry(pane)
-        .or_insert_with(PreviewSlot::new)
+        .or_insert_with(ContentSlot::new)
 }
 
 /// Queue the entries around `window` (visible ones first, then a screenful after and before).
@@ -42,7 +42,7 @@ pub(crate) fn request(
     pane: PaneId,
     window: (usize, usize),
 ) -> Result<(), FmError> {
-    let Some(slot) = s.previews.slots.get_mut(&pane) else {
+    let Some(slot) = s.contents.slots.get_mut(&pane) else {
         return Ok(());
     };
     if !slot.thumbs {
@@ -50,10 +50,10 @@ pub(crate) fn request(
     }
     slot.thumb_window = Some(window);
     let edge = EDGES.get(slot.thumb_size).copied().unwrap_or(EDGES[0]);
-    let Some((preview, subject)) = dir_items(slot) else {
+    let Some((content, subject)) = dir_items(slot) else {
         return Ok(());
     };
-    let Preview::Dir(doc) = &*preview else {
+    let Content::Dir(doc) = &*content else {
         return Ok(());
     };
     let (first, count) = window;
@@ -73,7 +73,7 @@ pub(crate) fn request(
         .cloned()
         .collect();
     let vfs = s.backends.require(&subject.uri)?;
-    let rules = s.prefs.preview_filters.compile()?;
+    let rules = s.prefs.content_filters.compile()?;
     s.thumbs.want_configured(pane, &vfs, &order, edge, &rules);
     Ok(())
 }
@@ -81,14 +81,14 @@ pub(crate) fn request(
 /// `preview.thumbs.toggle {on?: bool, pane?: number}` — thumbnail grid for folders.
 pub fn toggle() -> CommandSpec {
     CommandSpec {
-        id: "preview.thumbs.toggle",
+        id: "content.thumbs.toggle",
         label: "Preview Thumbnails",
         menu: &["View", "Preview Thumbnails"],
         shortcut: None,
         params: "{on?: bool, pane?: number}",
-        enabled: has_preview,
+        enabled: has_content,
         run: |s, p: &Params| {
-            let pane = s.preview_pane(p)?;
+            let pane = s.content_pane(p)?;
             let on = object(p)?
                 .and_then(|m| m.get("on"))
                 .map(|v| {
@@ -110,14 +110,14 @@ pub fn toggle() -> CommandSpec {
 /// `preview.thumbs.size {size?: "small"|"medium"|"large", pane?: number}`; no size cycles.
 pub fn size() -> CommandSpec {
     CommandSpec {
-        id: "preview.thumbs.size",
+        id: "content.thumbs.size",
         label: "Thumbnail Size",
         menu: &["View", "Thumbnail Size"],
         shortcut: None,
         params: "{size?: \"small\"|\"medium\"|\"large\", pane?: number}",
-        enabled: has_preview,
+        enabled: has_content,
         run: |s, p: &Params| {
-            let pane = s.preview_pane(p)?;
+            let pane = s.content_pane(p)?;
             let named = match object(p)?.and_then(|m| m.get("size")) {
                 None => None,
                 Some(v) => {
@@ -142,14 +142,14 @@ pub fn size() -> CommandSpec {
 /// `preview.thumbs.sort {by: "name"|"modified"|"type", pane?: number}`.
 pub fn sort() -> CommandSpec {
     CommandSpec {
-        id: "preview.thumbs.sort",
+        id: "content.thumbs.sort",
         label: "Thumbnail Sort",
         menu: &["View", "Thumbnail Sort"],
         shortcut: None,
         params: "{by: \"name\"|\"modified\"|\"type\", pane?: number}",
-        enabled: has_preview,
+        enabled: has_content,
         run: |s, p: &Params| {
-            let pane = s.preview_pane(p)?;
+            let pane = s.content_pane(p)?;
             let by = object(p)?
                 .and_then(|m| m.get("by"))
                 .and_then(Params::as_str)
@@ -167,14 +167,14 @@ pub fn sort() -> CommandSpec {
 /// `preview.thumbs.group {on?: bool, pane?: number}` — subfolder headings in recursive grids.
 pub fn group() -> CommandSpec {
     CommandSpec {
-        id: "preview.thumbs.group",
+        id: "content.thumbs.group",
         label: "Group Thumbnails by Folder",
         menu: &["View", "Group Thumbnails by Folder"],
         shortcut: None,
         params: "{on?: bool, pane?: number}",
-        enabled: has_preview,
+        enabled: has_content,
         run: |s, p: &Params| {
-            let pane = s.preview_pane(p)?;
+            let pane = s.content_pane(p)?;
             let on = object(p)?
                 .and_then(|m| m.get("on"))
                 .map(|v| {
@@ -203,14 +203,14 @@ fn rearranged(s: &mut Session, pane: PaneId) -> Result<(), FmError> {
 /// `preview.thumbs.visible {first, count, pane?}` — sent by the grid when its window changes.
 pub fn visible() -> CommandSpec {
     CommandSpec {
-        id: "preview.thumbs.visible",
+        id: "content.thumbs.visible",
         label: "Thumbnail Window",
         menu: &["View", "Thumbnail Window"],
         shortcut: None,
         params: "{first: number, count: number (<= 10000), pane?: number}",
-        enabled: has_preview,
+        enabled: has_content,
         run: |s, p: &Params| {
-            let pane = s.preview_pane(p)?;
+            let pane = s.content_pane(p)?;
             let num = |key: &str| {
                 object(p)?
                     .and_then(|m| m.get(key))
@@ -228,7 +228,7 @@ pub fn visible() -> CommandSpec {
 /// `preview.thumbs.clear_cache` — forget every thumbnail, in memory and on disk.
 pub fn clear_cache() -> CommandSpec {
     CommandSpec {
-        id: "preview.thumbs.clear_cache",
+        id: "content.thumbs.clear_cache",
         label: "Clear Thumbnail Cache",
         menu: &["View", "Clear Thumbnail Cache"],
         shortcut: None,
@@ -238,7 +238,7 @@ pub fn clear_cache() -> CommandSpec {
             s.thumbs.clear_memory();
             s.thumbs.clear_disk();
             let panes: Vec<(PaneId, Option<(usize, usize)>)> = s
-                .previews
+                .contents
                 .slots
                 .iter()
                 .map(|(id, sl)| (*id, sl.thumb_window))

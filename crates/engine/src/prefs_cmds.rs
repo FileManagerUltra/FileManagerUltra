@@ -134,16 +134,16 @@ pub fn terminal_shell() -> CommandSpec {
 /// images. Off by default; without `value` the setting is toggled.
 pub fn remote_images() -> CommandSpec {
     CommandSpec {
-        id: "prefs.preview.remote_images",
+        id: "prefs.content.remote_images",
         label: "Load Remote Images in Markdown",
         menu: &["File", "Preferences", "Load remote images in Markdown"],
         shortcut: None,
         params: "value?: bool",
         enabled: |_session| true,
         run: |session, params| {
-            session.prefs.preview_remote_images = match object(params)?.and_then(|m| m.get("value"))
+            session.prefs.content_remote_images = match object(params)?.and_then(|m| m.get("value"))
             {
-                None => !session.prefs.preview_remote_images,
+                None => !session.prefs.content_remote_images,
                 Some(v) => v.as_bool().ok_or_else(|| {
                     FmError::InvalidParams("value must be true or false".to_string())
                 })?,
@@ -157,7 +157,7 @@ pub fn remote_images() -> CommandSpec {
 /// default (the whole name is shown); without `value` the setting is toggled.
 pub fn compact_thumb_names() -> CommandSpec {
     CommandSpec {
-        id: "prefs.preview.compact_names",
+        id: "prefs.content.compact_names",
         label: "Compact Thumbnail Names",
         menu: &["File", "Preferences", "Compact thumbnail names"],
         shortcut: None,
@@ -179,15 +179,15 @@ pub fn compact_thumb_names() -> CommandSpec {
 /// diagrams. On by default; without `value` the setting is toggled.
 pub fn mermaid() -> CommandSpec {
     CommandSpec {
-        id: "prefs.preview.mermaid",
+        id: "prefs.content.mermaid",
         label: "Draw Mermaid Diagrams",
         menu: &["File", "Preferences", "Draw Mermaid diagrams"],
         shortcut: None,
         params: "value?: bool",
         enabled: |_session| true,
         run: |session, params| {
-            session.prefs.preview_mermaid = match object(params)?.and_then(|m| m.get("value")) {
-                None => !session.prefs.preview_mermaid,
+            session.prefs.content_mermaid = match object(params)?.and_then(|m| m.get("value")) {
+                None => !session.prefs.content_mermaid,
                 Some(v) => v.as_bool().ok_or_else(|| {
                     FmError::InvalidParams("value must be true or false".to_string())
                 })?,
@@ -199,17 +199,17 @@ pub fn mermaid() -> CommandSpec {
 
 /// `prefs.preview.wrap` — whether text previews wrap long lines by default (the Wrap button
 /// of a pane overrides it for that pane). Without `value` the setting is toggled.
-pub fn preview_wrap() -> CommandSpec {
+pub fn content_wrap() -> CommandSpec {
     CommandSpec {
-        id: "prefs.preview.wrap",
+        id: "prefs.content.wrap",
         label: "Wrap Long Lines in Previews",
         menu: &["File", "Preferences", "Wrap long lines in previews"],
         shortcut: None,
         params: "value?: bool",
         enabled: |_session| true,
         run: |session, params| {
-            session.prefs.preview_wrap = match object(params)?.and_then(|m| m.get("value")) {
-                None => !session.prefs.preview_wrap,
+            session.prefs.content_wrap = match object(params)?.and_then(|m| m.get("value")) {
+                None => !session.prefs.content_wrap,
                 Some(v) => v.as_bool().ok_or_else(|| {
                     FmError::InvalidParams("value must be true or false".to_string())
                 })?,
@@ -221,9 +221,9 @@ pub fn preview_wrap() -> CommandSpec {
 
 /// `prefs.preview.recursive` — whether a folder in the preview pane counts and thumbnails
 /// every file below it. Without `value` the setting is toggled.
-pub fn recursive_preview() -> CommandSpec {
+pub fn recursive_content() -> CommandSpec {
     CommandSpec {
-        id: "prefs.preview.recursive",
+        id: "prefs.content.recursive",
         label: "Recursive Folder Preview",
         menu: &["File", "Preferences", "Recursive folder preview"],
         shortcut: None,
@@ -231,18 +231,18 @@ pub fn recursive_preview() -> CommandSpec {
         enabled: |_session| true,
         run: |session, params| {
             let value = match object(params)?.and_then(|m| m.get("value")) {
-                None => !session.prefs.recursive_preview,
+                None => !session.prefs.recursive_content,
                 Some(v) => v.as_bool().ok_or_else(|| {
                     FmError::InvalidParams("value must be true or false".to_string())
                 })?,
             };
-            if value != session.prefs.recursive_preview {
-                session.prefs.recursive_preview = value;
+            if value != session.prefs.recursive_content {
+                session.prefs.recursive_content = value;
                 // The render key includes the scope, so folders re-render; the grids ask
                 // for their window again once the new item list lands.
-                let panes: Vec<_> = session.previews.slots.keys().copied().collect();
+                let panes: Vec<_> = session.contents.slots.keys().copied().collect();
                 for pane in panes {
-                    if let Some(slot) = session.previews.slots.get_mut(&pane) {
+                    if let Some(slot) = session.contents.slots.get_mut(&pane) {
                         slot.thumb_window = None;
                     }
                     session.thumbs.cancel(pane);
@@ -441,52 +441,52 @@ mod tests {
     #[test]
     fn remote_images_default_off_toggle_and_reject_bad_values() {
         let mut s = Session::default();
-        assert!(!s.prefs.preview_remote_images);
+        assert!(!s.prefs.content_remote_images);
         (remote_images().run)(&mut s, &Params::Null).expect("toggle");
-        assert!(s.prefs.preview_remote_images);
+        assert!(s.prefs.content_remote_images);
         (remote_images().run)(&mut s, &json!({"value": false})).expect("set");
-        assert!(!s.prefs.preview_remote_images);
+        assert!(!s.prefs.content_remote_images);
         assert!((remote_images().run)(&mut s, &json!({"value": "yes"})).is_err());
-        assert!(!s.prefs.preview_remote_images, "unchanged on error");
+        assert!(!s.prefs.content_remote_images, "unchanged on error");
     }
 
     #[test]
-    fn preview_wrap_default_off_toggle_and_reject_bad_values() {
+    fn content_wrap_default_off_toggle_and_reject_bad_values() {
         let mut s = Session::default();
-        assert!(!s.prefs.preview_wrap);
-        (preview_wrap().run)(&mut s, &Params::Null).expect("toggle");
-        assert!(s.prefs.preview_wrap);
-        assert!((preview_wrap().run)(&mut s, &json!({"value": 1})).is_err());
-        assert!(s.prefs.preview_wrap, "unchanged on error");
+        assert!(!s.prefs.content_wrap);
+        (content_wrap().run)(&mut s, &Params::Null).expect("toggle");
+        assert!(s.prefs.content_wrap);
+        assert!((content_wrap().run)(&mut s, &json!({"value": 1})).is_err());
+        assert!(s.prefs.content_wrap, "unchanged on error");
         let old: crate::prefs::Prefs = toml::from_str("check_updates = true").expect("parse");
-        assert!(!old.preview_wrap);
+        assert!(!old.content_wrap);
     }
 
     #[test]
     fn mermaid_default_on_toggle_round_trip_and_reject_bad_values() {
         let mut s = Session::default();
-        assert!(s.prefs.preview_mermaid, "diagrams are drawn by default");
+        assert!(s.prefs.content_mermaid, "diagrams are drawn by default");
         (mermaid().run)(&mut s, &Params::Null).expect("toggle");
-        assert!(!s.prefs.preview_mermaid);
+        assert!(!s.prefs.content_mermaid);
         (mermaid().run)(&mut s, &json!({"value": true})).expect("set");
-        assert!(s.prefs.preview_mermaid);
+        assert!(s.prefs.content_mermaid);
         assert!((mermaid().run)(&mut s, &json!({"value": 1})).is_err());
-        assert!(s.prefs.preview_mermaid, "unchanged on error");
+        assert!(s.prefs.content_mermaid, "unchanged on error");
         // An older prefs.toml without the key keeps the default.
         let old: crate::prefs::Prefs = toml::from_str("check_updates = true").expect("parse");
-        assert!(old.preview_mermaid);
+        assert!(old.content_mermaid);
     }
 
     #[test]
-    fn recursive_preview_toggles_and_rejects_bad_values() {
+    fn recursive_content_toggles_and_rejects_bad_values() {
         let mut s = Session::default();
-        assert!(!s.prefs.recursive_preview);
-        (recursive_preview().run)(&mut s, &Params::Null).expect("toggle");
-        assert!(s.prefs.recursive_preview);
-        (recursive_preview().run)(&mut s, &json!({"value": false})).expect("set");
-        assert!(!s.prefs.recursive_preview);
-        assert!((recursive_preview().run)(&mut s, &json!({"value": 3})).is_err());
-        assert!(!s.prefs.recursive_preview, "unchanged on error");
+        assert!(!s.prefs.recursive_content);
+        (recursive_content().run)(&mut s, &Params::Null).expect("toggle");
+        assert!(s.prefs.recursive_content);
+        (recursive_content().run)(&mut s, &json!({"value": false})).expect("set");
+        assert!(!s.prefs.recursive_content);
+        assert!((recursive_content().run)(&mut s, &json!({"value": 3})).is_err());
+        assert!(!s.prefs.recursive_content, "unchanged on error");
     }
 
     #[test]

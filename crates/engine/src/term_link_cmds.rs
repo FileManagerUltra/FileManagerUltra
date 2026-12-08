@@ -35,7 +35,7 @@ pub fn specs() -> Vec<CommandSpec> {
                 .ok_or_else(|| FmError::NotFound(format!("terminal {pane}")))?;
             let link = fm_term::link_at(&snap, row, col)
                 .ok_or_else(|| FmError::NotFound("no link at that position".into()))?;
-            s.dispatch("preview.open_link", &serde_json::json!({ "url": link.url }))
+            s.dispatch("content.open_link", &serde_json::json!({ "url": link.url }))
         },
     }]
 }

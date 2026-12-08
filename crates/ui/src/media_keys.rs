@@ -60,8 +60,8 @@ pub enum KeyAction {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Target {
     Media,
-    PreviewVideo,
-    PreviewAudio,
+    ContentVideo,
+    ContentAudio,
 }
 
 /// What the planner needs to know about the playback it drives.
@@ -146,14 +146,14 @@ fn command(target: Target, leaf: &str) -> &'static str {
         (Target::Media, "seek") => "media.seek",
         (Target::Media, "volume") => "media.volume",
         (Target::Media, "mute") => "media.mute",
-        (Target::PreviewVideo, "seek") => "preview.video.seek",
-        (Target::PreviewVideo, "volume") => "preview.video.volume",
-        (Target::PreviewVideo, "mute") => "preview.video.mute",
-        (Target::PreviewVideo, _) => "preview.video.play",
-        (Target::PreviewAudio, "seek") => "preview.audio.seek",
-        (Target::PreviewAudio, "volume") => "preview.audio.volume",
-        (Target::PreviewAudio, "mute") => "preview.audio.mute",
-        (Target::PreviewAudio, _) => "preview.audio.play",
+        (Target::ContentVideo, "seek") => "content.video.seek",
+        (Target::ContentVideo, "volume") => "content.video.volume",
+        (Target::ContentVideo, "mute") => "content.video.mute",
+        (Target::ContentVideo, _) => "content.video.play",
+        (Target::ContentAudio, "seek") => "content.audio.seek",
+        (Target::ContentAudio, "volume") => "content.audio.volume",
+        (Target::ContentAudio, "mute") => "content.audio.mute",
+        (Target::ContentAudio, _) => "content.audio.play",
         (Target::Media, _) => "media.toggle",
     }
 }
@@ -220,10 +220,10 @@ fn view(s: &Session) -> Option<View> {
             })
         }
         PaneKind::Content => {
-            let slot = s.previews.slots.get(&s.layout.focused())?;
+            let slot = s.contents.slots.get(&s.layout.focused())?;
             if let Some(video) = &slot.video {
                 Some(View {
-                    target: Target::PreviewVideo,
+                    target: Target::ContentVideo,
                     position: video.pos,
                     duration: Some(video.info.duration).filter(|d| *d > 0.0),
                     volume: video.volume,
@@ -233,7 +233,7 @@ fn view(s: &Session) -> Option<View> {
             } else {
                 let audio = slot.audio.as_ref()?;
                 Some(View {
-                    target: Target::PreviewAudio,
+                    target: Target::ContentAudio,
                     position: audio.position,
                     duration: audio.doc.duration,
                     volume: audio.volume,
@@ -410,18 +410,18 @@ mod tests {
     }
 
     #[test]
-    fn preview_gets_only_the_transport_subset() {
+    fn content_gets_only_the_transport_subset() {
         let v = View {
-            target: Target::PreviewVideo,
+            target: Target::ContentVideo,
             ..media_view()
         };
         assert_eq!(
             run(Key::Space, Modifiers::NONE, &v).expect("toggle").0,
-            "preview.video.play"
+            "content.video.play"
         );
         assert_eq!(
             run(Key::L, Modifiers::NONE, &v).expect("seek"),
-            ("preview.video.seek", json!({"to": 40.0}))
+            ("content.video.seek", json!({"to": 40.0}))
         );
         for key in [Key::N, Key::P, Key::F, Key::C, Key::Comma] {
             assert!(run(key, Modifiers::NONE, &v).is_none(), "{key:?}");

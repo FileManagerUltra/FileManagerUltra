@@ -183,7 +183,7 @@ pub fn finish(ctx: &Context, s: &mut Session, pane_rect: Rect, tokens: &Tokens) 
     });
     let dest = zone.dest.clone();
     let rect = zone.rect;
-    match s.preview_drop(&payload.sources, &dest, mods, DropOrigin::Internal) {
+    match s.content_drop(&payload.sources, &dest, mods, DropOrigin::Internal) {
         DropResolution::Do(action) => {
             paint_feedback(
                 ctx,

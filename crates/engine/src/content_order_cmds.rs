@@ -1,18 +1,18 @@
 use fm_vfs::FmError;
 
+use crate::content_cmds::log_cmd;
 use crate::file_cmds::object;
-use crate::preview_cmds::log_cmd;
 use crate::registry::CommandSpec;
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![CommandSpec {
-        id: "preview.log.order",
+        id: "content.log.order",
         label: "Log: Toggle Source Order",
         menu: &["View", "Toggle Log Source Order"],
         shortcut: None,
         params: "{mode?: \"concatenate\"|\"chronological\" (omitted toggles), pane?: number}",
         enabled: |s| {
-            s.previews
+            s.contents
                 .slots
                 .values()
                 .any(|slot| slot.log().is_some_and(|view| !view.sources.is_empty()))

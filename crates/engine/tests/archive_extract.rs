@@ -515,9 +515,9 @@ fn encrypted_entries_are_known_for_the_lock_badge() {
 }
 
 #[test]
-fn a_preview_inside_an_encrypted_zip_shows_after_the_password() {
-    use fm_content::Preview;
-    use fm_engine::preview_cmds::Body;
+fn a_content_inside_an_encrypted_zip_shows_after_the_password() {
+    use fm_content::Content;
+    use fm_engine::content_cmds::Body;
     use fm_layout::PaneKind;
     let f = fixture();
     let zip = f.work.join("secret.zip");
@@ -541,18 +541,18 @@ fn a_preview_inside_an_encrypted_zip_shows_after_the_password() {
     poll_until(&mut s, "the docs listing", |s| {
         s.dirs.state(&docs).is_ready()
     });
-    s.dispatch("preview.open", &json!({"uri": file.to_string()}))
-        .expect("preview");
+    s.dispatch("content.open", &json!({"uri": file.to_string()}))
+        .expect("content");
     let pane = s
         .layout
         .panes()
         .into_iter()
         .find(|id| s.pane_kind(*id) == Some(PaneKind::Content))
         .expect("preview pane");
-    let body_text = |s: &Session| match s.preview_slot(pane).map(|slot| &slot.body) {
+    let body_text = |s: &Session| match s.content_slot(pane).map(|slot| &slot.body) {
         Some(Body::Static(p)) => match &**p {
-            Preview::Error(e) => Some(format!("error: {e}")),
-            Preview::Text(_) => Some("text".to_string()),
+            Content::Error(e) => Some(format!("error: {e}")),
+            Content::Text(_) => Some("text".to_string()),
             other => Some(format!("{other:?}").chars().take(40).collect()),
         },
         _ => None,

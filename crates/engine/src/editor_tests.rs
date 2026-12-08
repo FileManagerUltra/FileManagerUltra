@@ -38,15 +38,15 @@ fn session(fs: Arc<dyn Vfs>, root: &VfsUri) -> (Session, PaneId, PaneId) {
         s.backends.register_at(root.authority(), fs);
     }
     let files = s.layout.focused();
-    s.dispatch("view.preview.toggle", &json!(null))
+    s.dispatch("view.content.toggle", &json!(null))
         .expect("preview pane");
-    let preview = s
+    let content = s
         .layout
         .panes()
         .into_iter()
         .find(|p| s.pane_kind(*p) == Some(PaneKind::Content))
-        .expect("preview");
-    (s, files, preview)
+        .expect("content");
+    (s, files, content)
 }
 
 fn open(s: &mut Session, file: &VfsUri) -> PaneId {
@@ -80,9 +80,9 @@ fn edits_round_trip_on_local_smb_and_sftp_backends() {
         let file = root.join("notes.txt").expect("file");
         mem.put_file(&file, b"one\r\ntwo\r\n").expect("put");
         let mem = Arc::new(mem);
-        let (mut s, _, preview) = session(mem.clone(), &root);
+        let (mut s, _, content) = session(mem.clone(), &root);
         let pane = open(&mut s, &file);
-        assert_eq!(pane, preview, "the Preview pane edits the file");
+        assert_eq!(pane, content, "the Preview pane edits the file");
         let doc = s.editor(pane).expect("doc");
         assert_eq!(doc.buffer.to_text(), "one\r\ntwo\r\n");
         assert_eq!(doc.eol, fm_editor::Eol::CrLf);
@@ -409,8 +409,8 @@ fn toggling_back_to_preview_saves_first() {
 fn pane_state_restores_edit_mode() {
     let mem = Arc::new(MemFs::new());
     mem.put_file(&uri("/w/a.txt"), b"1\n2\n3\n").expect("put");
-    let (mut s, _, preview) = session(mem, &uri("/w"));
-    s.layout.state_mut(preview).expect("pane").edit = Some(fm_layout::EditViewState {
+    let (mut s, _, content) = session(mem, &uri("/w"));
+    s.layout.state_mut(content).expect("pane").edit = Some(fm_layout::EditViewState {
         uri: uri("/w/a.txt"),
         line: 2,
         col: 1,
@@ -419,9 +419,9 @@ fn pane_state_restores_edit_mode() {
         folds: Vec::new(),
     });
     settle(&mut s, "restore", |s| {
-        s.editor(preview).is_some_and(|d| d.phase == Phase::Ready)
+        s.editor(content).is_some_and(|d| d.phase == Phase::Ready)
     });
-    let doc = s.editor(preview).expect("doc");
+    let doc = s.editor(content).expect("doc");
     let pos = doc.buffer.char_to_pos(doc.caret).expect("pos");
     assert_eq!((pos.line, pos.col), (2, 1));
     assert!(doc.wrap);
@@ -457,7 +457,7 @@ fn a_late_source_listing_does_not_count_as_leaving() {
     let other = root.join("other.txt").expect("other");
     mem.put_file(&file, b"one\n").expect("put");
     mem.put_file(&other, b"two\n").expect("put");
-    let (mut s, _files, _preview) = session(Arc::new(mem), &root);
+    let (mut s, _files, _content) = session(Arc::new(mem), &root);
     let pane = open(&mut s, &file);
     type_text(&mut s, pane, "draft ");
     if let Some(doc) = s.editor_mut(pane) {

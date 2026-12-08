@@ -58,7 +58,7 @@ pub fn slot_for(rect: Rect, pos: Pos2) -> Slot {
 }
 
 /// The area the dragged pane would occupy.
-pub fn preview_rect(rect: Rect, slot: Slot) -> Rect {
+pub fn content_rect(rect: Rect, slot: Slot) -> Rect {
     let c = rect.center();
     match slot {
         Slot::Center => rect.shrink(rect.width().min(rect.height()) * 0.08),
@@ -113,14 +113,14 @@ pub fn finish(ctx: &Context, s: &mut Session, pane: PaneId, rect: Rect, tokens: 
 fn paint(ctx: &Context, pane: PaneId, rect: Rect, slot: Slot, tokens: &Tokens) {
     let layer = LayerId::new(Order::Foreground, Id::NULL.with(("fm-pane-drop", pane)));
     let painter = ctx.layer_painter(layer);
-    let preview = preview_rect(rect, slot).shrink(2.0);
+    let content = content_rect(rect, slot).shrink(2.0);
     painter.rect_filled(
-        preview,
+        content,
         tokens.corner_radius,
         tokens.accent.gamma_multiply(0.28),
     );
     painter.rect_stroke(
-        preview,
+        content,
         tokens.corner_radius,
         egui::Stroke::new(tokens.border_width.max(2.0), tokens.accent),
         egui::StrokeKind::Inside,
@@ -166,14 +166,14 @@ mod tests {
     }
 
     #[test]
-    fn previews_cover_the_half_the_pane_would_take() {
+    fn contents_cover_the_half_the_pane_would_take() {
         let r = rect();
-        let left = preview_rect(r, Slot::Edge(Edge::Left));
+        let left = content_rect(r, Slot::Edge(Edge::Left));
         assert_eq!(left.width(), r.width() / 2.0);
         assert_eq!(left.height(), r.height());
-        let bottom = preview_rect(r, Slot::Edge(Edge::Bottom));
+        let bottom = content_rect(r, Slot::Edge(Edge::Bottom));
         assert_eq!(bottom.height(), r.height() / 2.0);
-        assert!(r.contains_rect(preview_rect(r, Slot::Center)));
+        assert!(r.contains_rect(content_rect(r, Slot::Center)));
     }
 
     /// The drop overlay paints a filled + stroked preview in both palettes.
@@ -191,7 +191,7 @@ mod tests {
                 |ctx| paint(ctx, 1, r, slot, &tokens),
             );
             output.textures_delta.clear();
-            let want = preview_rect(r, slot).shrink(2.0);
+            let want = content_rect(r, slot).shrink(2.0);
             let mut filled = false;
             let mut outlined = false;
             for clipped in &output.shapes {

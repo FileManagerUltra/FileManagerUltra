@@ -40,7 +40,7 @@ pub fn pane_scale(s: &Session, pane: PaneId) -> Option<f32> {
     let state = s.layout.state(pane)?;
     Some(match state.kind {
         PaneKind::Terminal => state.term_scale(),
-        PaneKind::Content => s.previews.slots.get(&pane).map_or(1.0, |slot| slot.scale),
+        PaneKind::Content => s.contents.slots.get(&pane).map_or(1.0, |slot| slot.scale),
         _ => state.view_scale(),
     })
 }
@@ -55,7 +55,7 @@ fn change(s: &mut Session, params: &Params, mode: i8) -> Result<(), FmError> {
     let named = json!({ "pane": pane });
     match kind {
         PaneKind::Terminal => crate::term_zoom_cmds::change(s, &named, mode),
-        PaneKind::Content => crate::preview_scale_cmds::change(s, &named, mode),
+        PaneKind::Content => crate::content_scale_cmds::change(s, &named, mode),
         _ => {
             let state = s
                 .layout
@@ -170,7 +170,7 @@ mod tests {
     }
 
     #[test]
-    fn terminal_and_preview_panes_use_their_own_zoom() {
+    fn terminal_and_content_panes_use_their_own_zoom() {
         let (mut s, _, term) = files_and(PaneKind::Terminal);
         s.dispatch("pane.scale.in", &json!({"pane": term}))
             .expect("zoom");
@@ -178,16 +178,16 @@ mod tests {
         assert!((state.term_scale() - 1.2).abs() < 1e-4);
         assert_eq!(state.view_scale(), 1.0, "terminal zoom, not the pane zoom");
 
-        let (mut s, _, preview) = files_and(PaneKind::Content);
-        s.dispatch("pane.scale.in", &json!({"pane": preview}))
+        let (mut s, _, content) = files_and(PaneKind::Content);
+        s.dispatch("pane.scale.in", &json!({"pane": content}))
             .expect("zoom");
-        let slot = s.previews.slots.get(&preview).expect("slot");
+        let slot = s.contents.slots.get(&content).expect("slot");
         assert!((slot.scale - 1.2).abs() < 1e-4);
-        assert!((scale(&s, preview) - 1.2).abs() < 1e-4);
-        assert_eq!(s.layout.state(preview).expect("pane").view_scale(), 1.0);
-        s.dispatch("pane.scale.reset", &json!({"pane": preview}))
+        assert!((scale(&s, content) - 1.2).abs() < 1e-4);
+        assert_eq!(s.layout.state(content).expect("pane").view_scale(), 1.0);
+        s.dispatch("pane.scale.reset", &json!({"pane": content}))
             .expect("reset");
-        assert_eq!(scale(&s, preview), 1.0);
+        assert_eq!(scale(&s, content), 1.0);
     }
 
     #[test]

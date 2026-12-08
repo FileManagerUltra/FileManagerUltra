@@ -43,7 +43,7 @@ pub(super) fn show(ui: &mut Ui, s: &mut Session, tokens: &Tokens) {
          bottom only: their colours and background are part of the picture.",
     );
     ui.add_space(6.0);
-    preview(ui, &current, tokens);
+    content(ui, &current, tokens);
     ui.add_space(8.0);
 
     super::section(ui, tokens, "Subtitle presets", None, |ui| {
@@ -223,7 +223,7 @@ pub(super) fn show(ui: &mut Ui, s: &mut Session, tokens: &Tokens) {
 }
 
 /// A dark and a bright sample scene with the sample text, plus the contrast verdict.
-fn preview(ui: &mut Ui, current: &SubtitleStyle, tokens: &Tokens) {
+fn content(ui: &mut Ui, current: &SubtitleStyle, tokens: &Tokens) {
     let width = ui.available_width().clamp(200.0, 640.0);
     let height = 170.0;
     let (rect, response) = ui.allocate_exact_size(vec2(width, height), egui::Sense::hover());

@@ -8,7 +8,7 @@ use std::sync::Arc;
 use fm_archive::NodeKind;
 use fm_archive::index::ROOT;
 use fm_archive::{FormatId, LazyArchive};
-use fm_content::{MetaDoc, Preview};
+use fm_content::{Content, MetaDoc};
 use fm_vfs::{Entry, Vfs, VfsUri};
 
 use crate::archive_ops::{group, human};
@@ -31,7 +31,7 @@ fn plural(n: usize, one: &str, many: &str) -> String {
 
 /// The card for `entry` when it is an archive file, `None` for anything else. Blocks while
 /// the archive is indexed: call it from the preview worker.
-pub(crate) fn card(vfs: &Arc<dyn Vfs>, entry: &Entry) -> Option<Preview> {
+pub(crate) fn card(vfs: &Arc<dyn Vfs>, entry: &Entry) -> Option<Content> {
     if !entry.is_file() || !crate::archive_cmds::is_archive_name(&entry.name) {
         return None;
     }
@@ -66,8 +66,8 @@ pub(crate) fn card(vfs: &Arc<dyn Vfs>, entry: &Entry) -> Option<Preview> {
     Some(meta(rows, hint))
 }
 
-fn meta(rows: Vec<(String, String)>, hint: Option<String>) -> Preview {
-    Preview::Meta(MetaDoc {
+fn meta(rows: Vec<(String, String)>, hint: Option<String>) -> Content {
+    Content::Meta(MetaDoc {
         rows,
         hint,
         poster: None,

@@ -253,25 +253,25 @@ pub struct Prefs {
     #[serde(default = "default_true")]
     pub retarget_links: bool,
     /// A folder in the preview pane counts (and thumbnails) every file below it.
-    #[serde(default)]
-    pub recursive_preview: bool,
+    #[serde(default, alias = "recursive_preview")]
+    pub recursive_content: bool,
     /// Thumbnail tiles cut long file names to one line (default: the whole name is shown).
     #[serde(default)]
     pub compact_thumb_names: bool,
     /// Markdown previews may fetch `http`/`https` images (capability `preview-pane`).
-    #[serde(default)]
-    pub preview_remote_images: bool,
+    #[serde(default, alias = "preview_remote_images")]
+    pub content_remote_images: bool,
     /// Markdown previews draw Mermaid code blocks as diagrams (change `markdown-mermaid`).
-    #[serde(default = "default_true")]
-    pub preview_mermaid: bool,
+    #[serde(default = "default_true", alias = "preview_mermaid")]
+    pub content_mermaid: bool,
     /// Text previews wrap long lines unless a pane was toggled by hand.
-    #[serde(default)]
-    pub preview_wrap: bool,
+    #[serde(default, alias = "preview_wrap")]
+    pub content_wrap: bool,
     /// Browsing music stays quiet unless explicitly enabled.
-    #[serde(default)]
-    pub preview_audio_autoplay: bool,
-    #[serde(default = "default_true")]
-    pub preview_video_autoplay: bool,
+    #[serde(default, alias = "preview_audio_autoplay")]
+    pub content_audio_autoplay: bool,
+    #[serde(default = "default_true", alias = "preview_video_autoplay")]
+    pub content_video_autoplay: bool,
     #[serde(default = "default_true")]
     pub media_background_audio: bool,
     #[serde(default = "default_true")]
@@ -324,8 +324,8 @@ pub struct Prefs {
     /// Zero removes the initial-window limit, not the preview safety caps.
     #[serde(default = "default_log_tail_mib")]
     pub log_tail_mib: u64,
-    #[serde(default)]
-    pub preview_filters: crate::preview_types::PreviewFilters,
+    #[serde(default, alias = "preview_filters")]
+    pub content_filters: crate::content_types::ContentFilters,
     /// Show git status in listings and trees (capability `git-status`).
     #[serde(default = "default_true")]
     pub git_enabled: bool,
@@ -400,8 +400,8 @@ pub struct Prefs {
     #[serde(default)]
     pub thumb_cache_dir: Option<String>,
     /// Longest a preview may take to render.
-    #[serde(default = "default_preview_secs")]
-    pub preview_time_secs: u64,
+    #[serde(default = "default_content_secs", alias = "preview_time_secs")]
+    pub content_time_secs: u64,
     /// Behind SVG pictures in Preview.
     #[serde(default)]
     pub svg_background: SvgBackground,
@@ -418,7 +418,7 @@ pub const THUMB_MEMORY_RANGE: std::ops::RangeInclusive<u64> = 32..=2048;
 /// Default size of the in-memory thumbnail cache, in MiB.
 pub const THUMB_MEMORY_DEFAULT_MIB: u64 = 128;
 pub const THUMB_DISK_RANGE: std::ops::RangeInclusive<u64> = 32..=8192;
-pub const PREVIEW_TIME_RANGE: std::ops::RangeInclusive<u64> = 2..=120;
+pub const CONTENT_TIME_RANGE: std::ops::RangeInclusive<u64> = 2..=120;
 
 fn default_font_size() -> f32 {
     14.0
@@ -429,7 +429,7 @@ fn default_thumb_memory() -> u64 {
 fn default_thumb_disk() -> u64 {
     256
 }
-fn default_preview_secs() -> u64 {
+fn default_content_secs() -> u64 {
     15
 }
 
@@ -687,13 +687,13 @@ impl Default for Prefs {
             window_geometry: None,
             last_dir: None,
             retarget_links: true,
-            recursive_preview: false,
+            recursive_content: false,
             compact_thumb_names: false,
-            preview_remote_images: false,
-            preview_mermaid: true,
-            preview_wrap: false,
-            preview_audio_autoplay: false,
-            preview_video_autoplay: true,
+            content_remote_images: false,
+            content_mermaid: true,
+            content_wrap: false,
+            content_audio_autoplay: false,
+            content_video_autoplay: true,
             media_background_audio: true,
             media_gapless: true,
             media_hardware_decoding: true,
@@ -713,7 +713,7 @@ impl Default for Prefs {
             subtitle_style: Default::default(),
             log_poll_ms: default_log_poll_ms(),
             log_tail_mib: default_log_tail_mib(),
-            preview_filters: crate::preview_types::PreviewFilters::default(),
+            content_filters: crate::content_types::ContentFilters::default(),
             git_enabled: true,
             git_gutter: true,
             git_tint: true,
@@ -740,7 +740,7 @@ impl Default for Prefs {
             thumb_memory_mib: default_thumb_memory(),
             thumb_disk_mib: default_thumb_disk(),
             thumb_cache_dir: None,
-            preview_time_secs: default_preview_secs(),
+            content_time_secs: default_content_secs(),
             svg_background: SvgBackground::default(),
             pdf_fit: Default::default(),
             pdf_colors: Default::default(),
@@ -783,10 +783,10 @@ impl Prefs {
         }
     }
 
-    pub fn preview_budget(&self) -> std::time::Duration {
+    pub fn content_budget(&self) -> std::time::Duration {
         std::time::Duration::from_secs(
-            self.preview_time_secs
-                .clamp(*PREVIEW_TIME_RANGE.start(), *PREVIEW_TIME_RANGE.end()),
+            self.content_time_secs
+                .clamp(*CONTENT_TIME_RANGE.start(), *CONTENT_TIME_RANGE.end()),
         )
     }
 
@@ -890,9 +890,9 @@ pub fn load(path: &Path) -> Prefs {
         Err(_) => return Prefs::default(),
     };
     let mut prefs: Prefs = toml::from_str(&text).unwrap_or_else(|_| salvage(&text));
-    if let Err(error) = prefs.preview_filters.compile() {
+    if let Err(error) = prefs.content_filters.compile() {
         eprintln!("Invalid preview filename filters; restoring defaults: {error}");
-        prefs.preview_filters = crate::preview_types::PreviewFilters::default();
+        prefs.content_filters = crate::content_types::ContentFilters::default();
     }
     // A hand-edited file may hold junk bookmarks: drop them rather than the whole file.
     prefs.bookmarks.retain(Bookmark::is_valid);
@@ -1085,7 +1085,7 @@ mod tests {
             }),
             last_dir: Some("/home/alice".to_string()),
             retarget_links: false,
-            recursive_preview: true,
+            recursive_content: true,
             profiles: vec![
                 Profile {
                     name: "nas".to_string(),
@@ -1173,7 +1173,7 @@ mod tests {
             }),
             last_dir: Some("/tmp".to_string()),
             retarget_links: true,
-            recursive_preview: false,
+            recursive_content: false,
             profiles: Vec::new(),
             bookmarks: vec![Bookmark {
                 name: "Photos".into(),
@@ -1202,6 +1202,13 @@ mod tests {
                 "compact_thumb_names",
                 "confirm_delete",
                 "confirm_run",
+                "content_audio_autoplay",
+                "content_filters",
+                "content_mermaid",
+                "content_remote_images",
+                "content_time_secs",
+                "content_video_autoplay",
+                "content_wrap",
                 "date_format",
                 "density",
                 "diagnostics_log",
@@ -1223,15 +1230,8 @@ mod tests {
                 "media_skip_forward_secs",
                 "pdf_colors",
                 "pdf_fit",
-                "preview_audio_autoplay",
-                "preview_filters",
-                "preview_mermaid",
-                "preview_remote_images",
-                "preview_time_secs",
-                "preview_video_autoplay",
-                "preview_wrap",
                 "profiles",
-                "recursive_preview",
+                "recursive_content",
                 "remote_keepalive_secs",
                 "remote_poll_secs",
                 "remote_timeout_secs",
@@ -1385,6 +1385,25 @@ mod tests {
             }
             .is_valid()
         );
+    }
+
+    #[test]
+    fn preferences_from_0_4_5_load_into_content_settings_and_save_under_new_names() {
+        let old = "recursive_preview = true\npreview_remote_images = true\n\
+                   preview_mermaid = false\npreview_wrap = true\n\
+                   preview_audio_autoplay = true\npreview_video_autoplay = false\n\
+                   preview_time_secs = 42\n";
+        let prefs: Prefs = toml::from_str(old).expect("0.4.5 preferences");
+        assert!(prefs.recursive_content);
+        assert!(prefs.content_remote_images);
+        assert!(!prefs.content_mermaid);
+        assert!(prefs.content_wrap);
+        assert!(prefs.content_audio_autoplay);
+        assert!(!prefs.content_video_autoplay);
+        assert_eq!(prefs.content_time_secs, 42);
+        let encoded = toml::to_string(&prefs).expect("encode");
+        assert!(encoded.contains("content_wrap = true"));
+        assert!(!encoded.contains("preview_"));
     }
 
     #[test]

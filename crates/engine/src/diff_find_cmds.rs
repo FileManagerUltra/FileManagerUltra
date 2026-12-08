@@ -10,8 +10,8 @@ use serde_json::Map;
 
 use crate::{
     Params, Session,
+    content_find_cmds::{MAX_MATCHES, MAX_QUERY},
     diff_cmds::{DiffStatus, Outcome, Row, Tag},
-    preview_find_cmds::{MAX_MATCHES, MAX_QUERY},
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -41,7 +41,7 @@ pub(crate) fn active(s: &Session, pane: PaneId) -> bool {
 }
 
 fn focused_active(s: &Session) -> bool {
-    s.preview_pane(&Params::Null)
+    s.content_pane(&Params::Null)
         .is_ok_and(|pane| active(s, pane))
 }
 
@@ -50,7 +50,7 @@ pub(crate) fn available(s: &Session) -> bool {
 }
 
 pub(crate) fn can_navigate(s: &Session) -> bool {
-    s.preview_pane(&Params::Null).is_ok_and(|pane| {
+    s.content_pane(&Params::Null).is_ok_and(|pane| {
         s.diffs
             .finds
             .get(&pane)
@@ -59,7 +59,7 @@ pub(crate) fn can_navigate(s: &Session) -> bool {
 }
 
 pub(crate) fn can_close(s: &Session) -> bool {
-    s.preview_pane(&Params::Null).is_ok_and(|pane| {
+    s.content_pane(&Params::Null).is_ok_and(|pane| {
         s.diffs
             .finds
             .get(&pane)

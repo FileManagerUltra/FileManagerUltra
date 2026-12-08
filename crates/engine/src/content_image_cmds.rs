@@ -5,7 +5,7 @@
 
 use fm_vfs::FmError;
 
-use crate::{CommandSpec, Params, Session, preview_cmds::has_preview};
+use crate::{CommandSpec, Params, Session, content_cmds::has_content};
 
 /// Largest edge a sharper decode may ask for: 8192² RGBA is 256 MiB, enough for the
 /// photos people take while keeping a hostile request bounded.
@@ -33,18 +33,18 @@ fn full(s: &mut Session, params: &Params) -> Result<(), FmError> {
         .filter(|e| *e > 0)
         .ok_or_else(bad_params)?
         .min(MAX_EDGE);
-    let pane = s.preview_pane(params)?;
-    s.preview_full_image(pane, edge).map(|_| ())
+    let pane = s.content_pane(params)?;
+    s.content_full_image(pane, edge).map(|_| ())
 }
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![CommandSpec {
-        id: "preview.image.full",
+        id: "content.image.full",
         label: "Load Sharper Picture",
         menu: &["Preview", "Load Sharper Picture"],
         shortcut: None,
         params: "{pane?: number (default the focused Preview), edge: number (longest side in pixels, at most 8192)}",
-        enabled: has_preview,
+        enabled: has_content,
         run: full,
     }]
 }

@@ -14,7 +14,7 @@ enum Group {
     Navigation,
     Selection,
     Operations,
-    Preview,
+    Content,
     LogsAndDiff,
     Editor,
     Terminal,
@@ -30,7 +30,7 @@ impl Group {
             Self::Navigation => "Files and folder navigation",
             Self::Selection => "File selection and clipboard",
             Self::Operations => "File operations",
-            Self::Preview => "Preview and thumbnails",
+            Self::Content => "Preview and thumbnails",
             Self::LogsAndDiff => "Logs and diffs",
             Self::Editor => "Text editor",
             Self::Terminal => "Terminal pane",
@@ -48,7 +48,7 @@ struct Row {
 
 fn group(spec: &CommandSpec) -> Group {
     match spec.id {
-        "view.preview.toggle" => Group::Panes,
+        "view.content.toggle" => Group::Panes,
         "view.filter" | "view.hidden.toggle" | "bookmark.add" => Group::Navigation,
         "edit.undo" => Group::Operations,
         id if id.starts_with("workspace.") => Group::Workspaces,
@@ -56,10 +56,10 @@ fn group(spec: &CommandSpec) -> Group {
         id if id.starts_with("nav.") => Group::Navigation,
         id if id.starts_with("edit.") || id.starts_with("file.clip_") => Group::Selection,
         id if id.starts_with("file.") || id.starts_with("search.") => Group::Operations,
-        id if id.starts_with("preview.log.") || id.starts_with("preview.diff.") => {
+        id if id.starts_with("content.log.") || id.starts_with("content.diff.") => {
             Group::LogsAndDiff
         }
-        id if id.starts_with("preview.") => Group::Preview,
+        id if id.starts_with("content.") => Group::Content,
         id if id.starts_with("term.") => Group::Terminal,
         id if id.starts_with("editor.") => Group::Editor,
         _ => Group::Application,
@@ -85,17 +85,17 @@ fn context(spec: &CommandSpec) -> &'static str {
             "Files pane; in a diff, F7 and Shift+F7 navigate changes."
         }
         Group::Operations => "Files pane, outside dialogs and text fields.",
-        Group::Preview if spec.id == "preview.find.open" => {
+        Group::Content if spec.id == "content.find.open" => {
             "Focused Preview; logs open their existing Filter search."
         }
-        Group::Preview if spec.id == "preview.scale.reset" => {
+        Group::Content if spec.id == "content.scale.reset" => {
             "Focused Preview owns Ctrl+0 for zoom reset; elsewhere it switches to workspace 10."
         }
-        Group::Preview if spec.id == "preview.find.close" => {
+        Group::Content if spec.id == "content.find.close" => {
             "Close Preview Find or log filters; retain applied log filters."
         }
-        Group::Preview => "Focused Preview; text fields keep their editing shortcuts.",
-        Group::LogsAndDiff if spec.id.starts_with("preview.diff.") => "An active diff in Preview.",
+        Group::Content => "Focused Preview; text fields keep their editing shortcuts.",
+        Group::LogsAndDiff if spec.id.starts_with("content.diff.") => "An active diff in Preview.",
         Group::LogsAndDiff => "Log preview.",
         Group::Editor if spec.id == "editor.toggle" => {
             "Files pane: edit the item under the cursor; Preview pane: switch preview and Edit mode."
@@ -109,9 +109,9 @@ fn context(spec: &CommandSpec) -> &'static str {
 fn command_keys(spec: &CommandSpec) -> String {
     match spec.id {
         "file.delete" => "F8 / Delete / Ctrl+Backspace",
-        "preview.scale.in" => "Ctrl+= / Ctrl++",
-        "preview.find.next" => "F3 / Enter (in Find)",
-        "preview.find.previous" => "Shift+F3 / Shift+Enter (in Find)",
+        "content.scale.in" => "Ctrl+= / Ctrl++",
+        "content.find.next" => "F3 / Enter (in Find)",
+        "content.find.previous" => "Shift+F3 / Shift+Enter (in Find)",
         "view.zoom.in" => "Ctrl+Shift++ / Ctrl+Shift+=",
         _ => spec.shortcut.unwrap_or_default(),
     }
@@ -229,43 +229,43 @@ fn rows(s: &Session, mac: bool) -> Vec<Row> {
             "File listing.",
         ),
         (
-            Group::Preview,
+            Group::Content,
             "Scroll preview",
             "Up / Down / Left / Right",
             "Preview body; horizontal arrows scroll horizontally.",
         ),
         (
-            Group::Preview,
+            Group::Content,
             "Page through preview",
             "PageUp / PageDown",
             "Preview body.",
         ),
         (
-            Group::Preview,
+            Group::Content,
             "Start or end of preview",
             "Home / End",
             "Preview body.",
         ),
         (
-            Group::Preview,
+            Group::Content,
             "Move thumbnail cursor",
             "Up / Down / Left / Right / Home / End / PageUp / PageDown",
             "Thumbnail grid.",
         ),
         (
-            Group::Preview,
+            Group::Content,
             "Extend thumbnail selection",
             "Shift+Arrow / Shift+Home / Shift+End / Shift+PageUp / Shift+PageDown",
             "Thumbnail grid.",
         ),
         (
-            Group::Preview,
+            Group::Content,
             "Select all thumbnails",
             "Ctrl+A",
             "Thumbnail grid.",
         ),
         (
-            Group::Preview,
+            Group::Content,
             "Clear preview text selection",
             "Escape",
             "Preview body when Find is closed.",

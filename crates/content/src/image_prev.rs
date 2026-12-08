@@ -6,15 +6,15 @@ use fm_vfs::{Entry, FmError, Vfs};
 use image::metadata::Orientation;
 use image::{AnimationDecoder, DynamicImage, ImageDecoder, ImageFormat, ImageReader};
 
-use crate::{ImageDoc, Limits, MetaDoc, Preview, base_meta, text};
+use crate::{Content, ImageDoc, Limits, MetaDoc, base_meta, text};
 
 const ANIM_EDGE: u32 = 800;
 const ANIM_BYTES: usize = 96 << 20;
 
-fn error_card(entry: &Entry, why: String) -> Preview {
+fn error_card(entry: &Entry, why: String) -> Content {
     let mut rows = base_meta(entry);
     rows.push(("Image".into(), why));
-    Preview::Meta(MetaDoc {
+    Content::Meta(MetaDoc {
         rows,
         hint: Some("The image was not decoded.".into()),
         poster: None,
@@ -101,7 +101,7 @@ fn name(f: ImageFormat) -> &'static str {
     }
 }
 
-pub fn render(vfs: &dyn Vfs, entry: &Entry, limits: &Limits) -> Result<Preview, FmError> {
+pub fn render(vfs: &dyn Vfs, entry: &Entry, limits: &Limits) -> Result<Content, FmError> {
     if entry.size.is_some_and(|s| s > limits.image_bytes) {
         return Ok(error_card(entry, "file is too large to preview".into()));
     }
@@ -112,7 +112,7 @@ pub fn render(vfs: &dyn Vfs, entry: &Entry, limits: &Limits) -> Result<Preview, 
     Ok(decode(entry, &bytes, limits))
 }
 
-pub fn decode(entry: &Entry, bytes: &[u8], limits: &Limits) -> Preview {
+pub fn decode(entry: &Entry, bytes: &[u8], limits: &Limits) -> Content {
     if crate::raw_prev::is_tiff(bytes) {
         return crate::raw_prev::decode(entry, bytes, limits);
     }
@@ -120,7 +120,7 @@ pub fn decode(entry: &Entry, bytes: &[u8], limits: &Limits) -> Preview {
 }
 
 /// Like [`decode`] but never decodes animation frames (thumbnails want the first frame only).
-pub fn decode_still(entry: &Entry, bytes: &[u8], limits: &Limits) -> Preview {
+pub fn decode_still(entry: &Entry, bytes: &[u8], limits: &Limits) -> Content {
     if crate::raw_prev::is_tiff(bytes) {
         return crate::raw_prev::decode(entry, bytes, limits);
     }
@@ -135,7 +135,7 @@ pub(crate) fn decode_embedded(
     limits: &Limits,
     orientation: u16,
     format: &'static str,
-) -> Preview {
+) -> Content {
     decode_with(entry, jpeg, limits, false, orientation, Some(format))
 }
 
@@ -181,7 +181,7 @@ fn decode_with(
     animate: bool,
     orientation: u16,
     label: Option<&'static str>,
-) -> Preview {
+) -> Content {
     let reader = match ImageReader::new(Cursor::new(bytes)).with_guessed_format() {
         Ok(r) => r,
         Err(e) => return error_card(entry, e.to_string()),
@@ -206,7 +206,7 @@ fn decode_with(
         && let Some(doc) = gif(bytes, (w, h), lim.clone(), limits)
         && doc.frames.len() > 1
     {
-        return Preview::Image(doc);
+        return Content::Image(doc);
     }
     let mut reader = ImageReader::with_format(Cursor::new(bytes), format);
     reader.limits(lim);
@@ -223,7 +223,7 @@ fn decode_with(
         (w, h)
     };
     let rgba = img.to_rgba8();
-    Preview::Image(ImageDoc {
+    Content::Image(ImageDoc {
         width: rgba.width(),
         height: rgba.height(),
         frames: vec![(rgba.into_raw(), 0)],
@@ -310,7 +310,7 @@ mod tests {
     fn photos_are_shown_the_way_the_camera_says() {
         let jpeg = entry_named("/photo.jpg");
         // 6: turn 90° clockwise. The left half (red) ends up on top.
-        let Preview::Image(doc) = decode(&jpeg, &jpeg_with_orientation(6), &Limits::default())
+        let Content::Image(doc) = decode(&jpeg, &jpeg_with_orientation(6), &Limits::default())
         else {
             panic!("not an image");
         };
@@ -318,7 +318,7 @@ mod tests {
         let (rgba, _) = doc.frames.first().expect("frame");
         assert!(red(rgba, 32, (16, 8)) && !red(rgba, 32, (16, 56)));
         // 8: turn 90° counter-clockwise. The red half ends up at the bottom.
-        let Preview::Image(doc) =
+        let Content::Image(doc) =
             decode_still(&jpeg, &jpeg_with_orientation(8), &Limits::default())
         else {
             panic!("not an image");
@@ -328,7 +328,7 @@ mod tests {
         assert!(!red(rgba, 32, (16, 8)) && red(rgba, 32, (16, 56)));
         // 1 (upright) and 3 (upside down) keep the shape; 3 puts red on the right.
         for (orientation, red_left) in [(1, true), (3, false)] {
-            let Preview::Image(doc) = decode(
+            let Content::Image(doc) = decode(
                 &jpeg,
                 &jpeg_with_orientation(orientation),
                 &Limits::default(),
@@ -355,7 +355,7 @@ mod tests {
             image_edge: 8,
             ..Limits::default()
         };
-        let Preview::Image(d) = decode(&entry(), &png(32, 16), &lim) else {
+        let Content::Image(d) = decode(&entry(), &png(32, 16), &lim) else {
             panic!("image")
         };
         assert_eq!((d.width, d.height), (8, 4));
@@ -371,7 +371,7 @@ mod tests {
         };
         assert!(matches!(
             decode(&entry(), &png(64, 64), &lim),
-            Preview::Meta(_)
+            Content::Meta(_)
         ));
     }
 
@@ -379,12 +379,12 @@ mod tests {
     fn garbage_and_truncated_are_cards() {
         assert!(matches!(
             decode(&entry(), b"not an image", &Limits::default()),
-            Preview::Meta(_)
+            Content::Meta(_)
         ));
         let p = png(16, 16);
         assert!(matches!(
             decode(&entry(), &p[..p.len() / 2], &Limits::default()),
-            Preview::Meta(_)
+            Content::Meta(_)
         ));
     }
 }

@@ -10,7 +10,7 @@ use crate::glob::Glob;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub enum PreviewType {
+pub enum ContentType {
     Logs,
     Images,
     Video,
@@ -28,7 +28,7 @@ pub enum PreviewType {
     Text,
 }
 
-impl PreviewType {
+impl ContentType {
     /// Also the matching priority shown in Preferences.
     pub const ALL: [Self; 15] = [
         Self::Logs,
@@ -129,21 +129,21 @@ impl PreviewType {
 #[serde(deny_unknown_fields)]
 pub struct FilterGroup {
     #[serde(rename = "type")]
-    pub kind: PreviewType,
+    pub kind: ContentType,
     pub patterns: Vec<String>,
 }
 
 /// Ordered groups: earlier groups win when a filename matches several types.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(transparent)]
-pub struct PreviewFilters(pub Vec<FilterGroup>);
+pub struct ContentFilters(pub Vec<FilterGroup>);
 
 /// Saved either as the current ordered list or as the older one-string-per-type table.
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum Saved {
     Groups(Vec<MaybeGroup>),
-    Legacy(BTreeMap<PreviewType, String>),
+    Legacy(BTreeMap<ContentType, String>),
     /// Hand-edited junk: use defaults rather than discarding every other preference.
     Other(serde::de::IgnoredAny),
 }
@@ -155,7 +155,7 @@ enum MaybeGroup {
     Other(serde::de::IgnoredAny),
 }
 
-impl<'de> Deserialize<'de> for PreviewFilters {
+impl<'de> Deserialize<'de> for ContentFilters {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let groups = match Saved::deserialize(deserializer)? {
             Saved::Groups(groups) => groups
@@ -166,7 +166,7 @@ impl<'de> Deserialize<'de> for PreviewFilters {
                 })
                 .collect(),
             Saved::Other(_) => Vec::new(),
-            Saved::Legacy(map) => PreviewType::ALL
+            Saved::Legacy(map) => ContentType::ALL
                 .into_iter()
                 .filter_map(|kind| {
                     map.get(&kind).map(|text| FilterGroup {
@@ -185,13 +185,13 @@ impl<'de> Deserialize<'de> for PreviewFilters {
     }
 }
 
-impl Default for PreviewFilters {
+impl Default for ContentFilters {
     fn default() -> Self {
         Self::from_groups(Vec::new())
     }
 }
 
-impl PreviewFilters {
+impl ContentFilters {
     /// Keep the first group of each type and append defaults for any missing type.
     ///
     /// Settings from before the SVG type existed listed `*.svg` under XML: SVG is inserted
@@ -204,8 +204,8 @@ impl PreviewFilters {
                 out.push(group);
             }
         }
-        if !out.iter().any(|g| g.kind == PreviewType::Svg)
-            && let Some(xml) = out.iter().position(|g| g.kind == PreviewType::Xml)
+        if !out.iter().any(|g| g.kind == ContentType::Svg)
+            && let Some(xml) = out.iter().position(|g| g.kind == ContentType::Xml)
         {
             if let Some(group) = out.get_mut(xml) {
                 group.patterns.retain(|p| !p.eq_ignore_ascii_case("*.svg"));
@@ -213,23 +213,23 @@ impl PreviewFilters {
             out.insert(
                 xml,
                 FilterGroup {
-                    kind: PreviewType::Svg,
-                    patterns: PreviewType::Svg.default_patterns(),
+                    kind: ContentType::Svg,
+                    patterns: ContentType::Svg.default_patterns(),
                 },
             );
         }
-        if !out.iter().any(|g| g.kind == PreviewType::Rtf)
-            && let Some(markdown) = out.iter().position(|g| g.kind == PreviewType::Markdown)
+        if !out.iter().any(|g| g.kind == ContentType::Rtf)
+            && let Some(markdown) = out.iter().position(|g| g.kind == ContentType::Markdown)
         {
             out.insert(
                 markdown + 1,
                 FilterGroup {
-                    kind: PreviewType::Rtf,
-                    patterns: PreviewType::Rtf.default_patterns(),
+                    kind: ContentType::Rtf,
+                    patterns: ContentType::Rtf.default_patterns(),
                 },
             );
         }
-        for kind in PreviewType::ALL {
+        for kind in ContentType::ALL {
             if !out.iter().any(|g| g.kind == kind) {
                 out.push(FilterGroup {
                     kind,
@@ -240,7 +240,7 @@ impl PreviewFilters {
         Self(out)
     }
 
-    pub fn patterns(&self, kind: PreviewType) -> &[String] {
+    pub fn patterns(&self, kind: ContentType) -> &[String] {
         self.0
             .iter()
             .find(|g| g.kind == kind)
@@ -248,7 +248,7 @@ impl PreviewFilters {
             .unwrap_or_default()
     }
 
-    pub fn compile(&self) -> Result<PreviewRules, FmError> {
+    pub fn compile(&self) -> Result<ContentRules, FmError> {
         let mut rules = Vec::new();
         let mut seen = Vec::new();
         for group in &self.0 {
@@ -287,11 +287,11 @@ impl PreviewFilters {
                 ));
             }
         }
-        Ok(PreviewRules(rules))
+        Ok(ContentRules(rules))
     }
 }
 
-fn validate_pattern(kind: PreviewType, pattern: &str) -> Result<(), FmError> {
+fn validate_pattern(kind: ContentType, pattern: &str) -> Result<(), FmError> {
     let label = kind.label();
     if pattern.trim().is_empty() {
         return Err(FmError::InvalidParams(format!(
@@ -315,9 +315,9 @@ fn validate_pattern(kind: PreviewType, pattern: &str) -> Result<(), FmError> {
 }
 
 #[derive(Clone, Debug)]
-pub struct PreviewRules(Vec<(PreviewType, Glob)>);
+pub struct ContentRules(Vec<(ContentType, Glob)>);
 
-impl PreviewRules {
+impl ContentRules {
     pub fn kind(&self, name: &str) -> Option<Kind> {
         self.0
             .iter()
@@ -331,8 +331,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn rtf_names_preview_as_rtf_and_old_settings_gain_the_group_below_markdown() {
-        let rules = PreviewFilters::default()
+    fn rtf_names_content_as_rtf_and_old_settings_gain_the_group_below_markdown() {
+        let rules = ContentFilters::default()
             .compile()
             .expect("defaults compile");
         assert_eq!(rules.kind("Letter.RTF"), Some(Kind::Rtf));
@@ -341,23 +341,23 @@ mod tests {
         // Settings saved before RTF existed: Markdown moved to the top by the user.
         let saved =
             r#"[{"type":"markdown","patterns":["*.md"]},{"type":"logs","patterns":["*.log"]}]"#;
-        let filters: PreviewFilters = serde_json::from_str(saved).expect("loads");
-        let order: Vec<PreviewType> = filters.0.iter().map(|g| g.kind).collect();
+        let filters: ContentFilters = serde_json::from_str(saved).expect("loads");
+        let order: Vec<ContentType> = filters.0.iter().map(|g| g.kind).collect();
         assert_eq!(
             &order[..3],
-            [PreviewType::Markdown, PreviewType::Rtf, PreviewType::Logs]
+            [ContentType::Markdown, ContentType::Rtf, ContentType::Logs]
         );
-        assert_eq!(filters.patterns(PreviewType::Rtf), ["*.rtf"]);
+        assert_eq!(filters.patterns(ContentType::Rtf), ["*.rtf"]);
         assert_eq!(
-            filters.patterns(PreviewType::Markdown),
+            filters.patterns(ContentType::Markdown),
             ["*.md"],
             "other groups stay as saved"
         );
 
         // A user who emptied the RTF group keeps it empty.
         let saved = r#"[{"type":"rtf","patterns":[]},{"type":"markdown","patterns":["*.md"]}]"#;
-        let filters: PreviewFilters = serde_json::from_str(saved).expect("loads");
-        assert!(filters.patterns(PreviewType::Rtf).is_empty());
+        let filters: ContentFilters = serde_json::from_str(saved).expect("loads");
+        assert!(filters.patterns(ContentType::Rtf).is_empty());
         assert_eq!(filters.compile().expect("compiles").kind("a.rtf"), None);
     }
 }

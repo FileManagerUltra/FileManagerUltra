@@ -9,7 +9,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
-use fm_content::Preview;
+use fm_content::Content;
 use fm_layout::PaneId;
 use fm_pdf::forms::{Field, FieldInput, FieldValue, FormDoc};
 use fm_pdf::visual::{Placement, Visual};
@@ -17,11 +17,11 @@ use fm_pdf::{Document, PdfError, Secret};
 use fm_vfs::{Entry, EntryKind, FmError, VfsUri};
 use serde_json::Value;
 
+use crate::content_cmds::Body;
 use crate::fileops::{OpRequest, SharedBytes, WriteMode};
 use crate::jobs::JobId;
 use crate::pdf_view::{PdfMsg, Shown, push};
 use crate::pdf_view_cmds::{pdf_focused, pdf_pane};
-use crate::preview_cmds::Body;
 use crate::registry::{CommandSpec, Params};
 use crate::session::Session;
 
@@ -227,7 +227,7 @@ fn edit(s: &mut Session, params: &Params) -> Result<(), FmError> {
         .cloned()
         .ok_or_else(|| FmError::InvalidParams("unlock the PDF first".into()))?;
     let uri = s
-        .preview_slot(pane)
+        .content_slot(pane)
         .and_then(|slot| slot.subject.as_ref())
         .map(|e| e.uri.clone())
         .ok_or_else(|| FmError::InvalidParams("the PDF has no file".into()))?;
@@ -735,7 +735,7 @@ impl Session {
         state: &crate::fileops::OpState,
         created: &[VfsUri],
     ) {
-        let pane = self.previews.slots.iter().find_map(|(p, slot)| {
+        let pane = self.contents.slots.iter().find_map(|(p, slot)| {
             slot.pdf
                 .as_ref()
                 .and_then(|v| v.fill.as_ref())
@@ -762,8 +762,8 @@ impl Session {
                 let mut entry = Entry::new(saved.clone(), EntryKind::File);
                 entry.size = Some(bytes.len() as u64);
                 let rows = fm_content::base_meta(&entry);
-                let preview = fm_content::pdf_prev::open_bytes(rows, bytes);
-                self.preview_show_saved(pane, entry, preview);
+                let content = fm_content::pdf_prev::open_bytes(rows, bytes);
+                self.content_show_saved(pane, entry, content);
                 let name = saved.file_name().unwrap_or("the file").to_string();
                 let mut info = format!("Saved {name}.");
                 if xfa {
@@ -796,16 +796,16 @@ impl Session {
     }
 
     /// Show the saved file in `pane` until its source cursor moves on.
-    fn preview_show_saved(&mut self, pane: PaneId, entry: Entry, preview: Preview) {
-        if let Some(slot) = self.previews.slots.get_mut(&pane) {
-            slot.show_saved(entry, Body::Static(Arc::new(preview)));
+    fn content_show_saved(&mut self, pane: PaneId, entry: Entry, content: Content) {
+        if let Some(slot) = self.contents.slots.get_mut(&pane) {
+            slot.show_saved(entry, Body::Static(Arc::new(content)));
         }
         self.sync_pdf_views();
     }
 
     /// Panes holding unsaved PDF changes, with their file names.
     pub fn pdf_unsaved_panes(&self) -> Vec<(PaneId, String)> {
-        self.previews
+        self.contents
             .slots
             .iter()
             .filter_map(|(p, slot)| {
@@ -940,7 +940,7 @@ pub(crate) mod tests {
         std::fs::write(&path, &bytes).expect("write");
         let (mut s, pane) = pdf_session(bytes);
         let uri = VfsUri::parse(&path.to_string_lossy()).expect("uri");
-        if let Some(slot) = s.previews.slots.get_mut(&pane) {
+        if let Some(slot) = s.contents.slots.get_mut(&pane) {
             slot.subject = Some(Entry::new(uri, EntryKind::File));
         }
         s.dispatch("pdf.form.edit", &json!({"pane": pane}))
@@ -1015,7 +1015,7 @@ pub(crate) mod tests {
         assert!(t.text.contains("Jane Doe"));
         // The pane now shows the saved file.
         assert_eq!(
-            s.preview_slot(pane)
+            s.content_slot(pane)
                 .and_then(|sl| sl.subject.as_ref())
                 .and_then(|e| e.uri.file_name().map(str::to_string)),
             Some("form (filled).pdf".to_string())

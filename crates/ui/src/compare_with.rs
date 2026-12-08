@@ -175,6 +175,6 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
         );
     }
     if run {
-        s.dispatch_or_notice("preview.diff.compare", &serde_json::Value::Null);
+        s.dispatch_or_notice("content.diff.compare", &serde_json::Value::Null);
     }
 }

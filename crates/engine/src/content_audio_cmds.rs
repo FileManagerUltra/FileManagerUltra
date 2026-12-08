@@ -1,13 +1,13 @@
 //! Single-file audio in Preview. Files and devices are opened only by fm-media's worker.
 
 use crate::audio_owner::AudioOwner;
-use fm_content::{Preview, audio::AudioDoc};
+use fm_content::{Content, audio::AudioDoc};
 use fm_media::{AudioPlayer, Gain, PlaybackState};
 use fm_vfs::FmError;
 
 use crate::Session;
+use crate::content_cmds::Body;
 use crate::file_cmds::object;
-use crate::preview_cmds::Body;
 use crate::registry::{CommandSpec, Params};
 
 #[derive(Debug)]
@@ -66,7 +66,7 @@ impl AudioState {
 }
 
 impl Session {
-    pub(crate) fn audio_preview_tick(&mut self) -> bool {
+    pub(crate) fn audio_content_tick(&mut self) -> bool {
         let mut changed = false;
         let mut autoplay = None;
         let mut notice = None;
@@ -74,16 +74,16 @@ impl Session {
         let held = self
             .opened_elsewhere
             .as_ref()
-            .filter(|(uri, _)| !self.preview_may_autoplay(Some(uri)))
+            .filter(|(uri, _)| !self.content_may_autoplay(Some(uri)))
             .map(|(uri, _)| uri.clone());
         let held = held.as_ref();
-        for (pane, slot) in &mut self.previews.slots {
+        for (pane, slot) in &mut self.contents.slots {
             let doc = match &slot.body {
                 Body::Static(model)
                     if self.layout.states.contains_key(pane) && slot.playback_ready() =>
                 {
                     match &**model {
-                        Preview::Meta(meta) => meta.audio.as_ref(),
+                        Content::Meta(meta) => meta.audio.as_ref(),
                         _ => None,
                     }
                 }
@@ -96,7 +96,7 @@ impl Session {
             if slot.audio.as_ref().is_none_or(|audio| audio.doc != *doc) {
                 slot.audio = Some(AudioState::new(doc.clone()));
                 let opened = held.is_some() && slot.subject.as_ref().map(|e| &e.uri) == held;
-                if self.prefs.preview_audio_autoplay && !opened {
+                if self.prefs.content_audio_autoplay && !opened {
                     autoplay = Some(*pane);
                 }
                 changed = true;
@@ -135,7 +135,7 @@ impl Session {
         }
         if let Some(pane) = autoplay {
             self.dispatch_or_notice(
-                "preview.audio.play",
+                "content.audio.play",
                 &serde_json::json!({"pane": pane, "on": true}),
             );
         }
@@ -147,8 +147,8 @@ impl Session {
 }
 
 fn state<'a>(s: &'a mut Session, params: &Params) -> Result<&'a mut AudioState, FmError> {
-    let pane = s.preview_pane(params)?;
-    s.previews
+    let pane = s.content_pane(params)?;
+    s.contents
         .slots
         .get_mut(&pane)
         .and_then(|slot| slot.audio.as_mut())
@@ -158,12 +158,12 @@ fn state<'a>(s: &'a mut Session, params: &Params) -> Result<&'a mut AudioState, 
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec {
-            id: "preview.audio.play",
+            id: "content.audio.play",
             label: "Play / Pause Audio",
             menu: &["View", "Preview", "Play / pause audio"],
             shortcut: None,
             params: "{on?: bool, pane?: number}: toggle or set playback",
-            enabled: |s| s.previews.slots.values().any(|slot| slot.audio.is_some()),
+            enabled: |s| s.contents.slots.values().any(|slot| slot.audio.is_some()),
             run: |s, params| {
                 let on = object(params)?
                     .and_then(|map| map.get("on"))
@@ -172,25 +172,25 @@ pub fn specs() -> Vec<CommandSpec> {
                             .ok_or_else(|| FmError::InvalidParams("on: bool".into()))
                     })
                     .transpose()?;
-                let pane = s.preview_pane(params)?;
+                let pane = s.content_pane(params)?;
                 let on = on.unwrap_or(!state(s, params)?.playing);
                 if on {
-                    s.claim_audio(AudioOwner::PreviewAudio(pane));
+                    s.claim_audio(AudioOwner::ContentAudio(pane));
                 }
                 let result = state(s, params)?.play(on);
                 if !on || result.is_err() {
-                    s.release_audio(AudioOwner::PreviewAudio(pane));
+                    s.release_audio(AudioOwner::ContentAudio(pane));
                 }
                 result
             },
         },
         CommandSpec {
-            id: "preview.audio.seek",
+            id: "content.audio.seek",
             label: "Seek Audio",
             menu: &["View", "Preview", "Seek audio"],
             shortcut: None,
             params: "{to: number, pane?: number}: absolute position in seconds",
-            enabled: |s| s.previews.slots.values().any(|slot| slot.audio.is_some()),
+            enabled: |s| s.contents.slots.values().any(|slot| slot.audio.is_some()),
             run: |s, params| {
                 let to = object(params)?
                     .and_then(|map| map.get("to"))
@@ -212,12 +212,12 @@ pub fn specs() -> Vec<CommandSpec> {
             },
         },
         CommandSpec {
-            id: "preview.audio.volume",
+            id: "content.audio.volume",
             label: "Audio Volume",
             menu: &["View", "Preview", "Audio volume"],
             shortcut: None,
             params: "{value: number, pane?: number}: volume from 0 to 100",
-            enabled: |s| s.previews.slots.values().any(|slot| slot.audio.is_some()),
+            enabled: |s| s.contents.slots.values().any(|slot| slot.audio.is_some()),
             run: |s, params| {
                 let value = object(params)?
                     .and_then(|map| map.get("value"))
@@ -231,12 +231,12 @@ pub fn specs() -> Vec<CommandSpec> {
             },
         },
         CommandSpec {
-            id: "preview.audio.mute",
+            id: "content.audio.mute",
             label: "Mute Audio",
             menu: &["View", "Preview", "Mute audio"],
             shortcut: None,
             params: "{on?: bool, pane?: number}: toggle or set mute",
-            enabled: |s| s.previews.slots.values().any(|slot| slot.audio.is_some()),
+            enabled: |s| s.contents.slots.values().any(|slot| slot.audio.is_some()),
             run: |s, params| {
                 let on = object(params)?
                     .and_then(|map| map.get("on"))
@@ -265,10 +265,10 @@ mod tests {
     fn setup() -> (Session, PaneId) {
         let mut s = Session::new().expect("session");
         s.dispatch("pane.kind.set", &json!({"kind": "content"}))
-            .expect("preview");
+            .expect("content");
         let pane = s.layout.focused();
-        let mut slot = crate::preview_cmds::PreviewSlot::new();
-        slot.body = Body::Static(Arc::new(Preview::Meta(fm_content::MetaDoc {
+        let mut slot = crate::content_cmds::ContentSlot::new();
+        slot.body = Body::Static(Arc::new(Content::Meta(fm_content::MetaDoc {
             rows: vec![],
             hint: None,
             poster: None,
@@ -278,42 +278,42 @@ mod tests {
                 duration: Some(60.0),
             }),
         })));
-        s.previews.slots.insert(pane, slot);
-        s.audio_preview_tick();
+        s.contents.slots.insert(pane, slot);
+        s.audio_content_tick();
         (s, pane)
     }
 
     #[test]
     fn audio_starts_quiet_and_controls_validate_before_changing_state() {
         let (mut s, pane) = setup();
-        assert!(!s.prefs.preview_audio_autoplay);
+        assert!(!s.prefs.content_audio_autoplay);
         assert!(
-            !s.previews.slots[&pane]
+            !s.contents.slots[&pane]
                 .audio
                 .as_ref()
                 .expect("audio")
                 .playing
         );
         for (command, params) in [
-            ("preview.audio.play", json!({"on": "yes"})),
-            ("preview.audio.seek", json!({"to": -1})),
-            ("preview.audio.seek", json!({"to": "1"})),
-            ("preview.audio.volume", json!({"value": 101})),
-            ("preview.audio.mute", json!({"on": 1})),
+            ("content.audio.play", json!({"on": "yes"})),
+            ("content.audio.seek", json!({"to": -1})),
+            ("content.audio.seek", json!({"to": "1"})),
+            ("content.audio.volume", json!({"value": 101})),
+            ("content.audio.mute", json!({"on": 1})),
             (
                 "prefs.set",
-                json!({"key": "preview_audio_autoplay", "value": "yes"}),
+                json!({"key": "content_audio_autoplay", "value": "yes"}),
             ),
         ] {
             assert!(s.dispatch(command, &params).is_err(), "{command}");
         }
-        s.dispatch("preview.audio.volume", &json!({"value": 37}))
+        s.dispatch("content.audio.volume", &json!({"value": 37}))
             .expect("volume");
-        s.dispatch("preview.audio.mute", &json!({"on": true}))
+        s.dispatch("content.audio.mute", &json!({"on": true}))
             .expect("mute");
-        s.dispatch("preview.audio.seek", &json!({"to": 12}))
+        s.dispatch("content.audio.seek", &json!({"to": 12}))
             .expect("seek");
-        let audio = s.previews.slots[&pane].audio.as_ref().expect("audio");
+        let audio = s.contents.slots[&pane].audio.as_ref().expect("audio");
         assert_eq!(audio.volume, 37.0);
         assert!(audio.muted);
         assert_eq!(audio.position, 12.0);
@@ -324,11 +324,11 @@ mod tests {
     }
 
     #[test]
-    fn changing_preview_content_removes_the_audio_player() {
+    fn changing_the_shown_file_removes_the_audio_player() {
         let (mut s, pane) = setup();
-        s.previews.slots.get_mut(&pane).expect("slot").body = Body::Empty;
-        s.audio_preview_tick();
-        assert!(s.previews.slots[&pane].audio.is_none());
+        s.contents.slots.get_mut(&pane).expect("slot").body = Body::Empty;
+        s.audio_content_tick();
+        assert!(s.contents.slots[&pane].audio.is_none());
     }
 
     #[test]
@@ -338,8 +338,8 @@ mod tests {
             .layout
             .split(audio_pane, fm_layout::Axis::Horizontal, 0.5)
             .expect("split");
-        let mut slot = crate::preview_cmds::PreviewSlot::new();
-        slot.body = Body::Static(Arc::new(Preview::Meta(fm_content::MetaDoc {
+        let mut slot = crate::content_cmds::ContentSlot::new();
+        slot.body = Body::Static(Arc::new(Content::Meta(fm_content::MetaDoc {
             rows: vec![],
             hint: None,
             poster: None,
@@ -356,8 +356,8 @@ mod tests {
                 tracks: Default::default(),
             }),
         })));
-        s.previews.slots.insert(pane, slot);
-        s.previews
+        s.contents.slots.insert(pane, slot);
+        s.contents
             .slots
             .get_mut(&audio_pane)
             .expect("slot")
@@ -367,54 +367,54 @@ mod tests {
             .playing = true;
         s.video_tick();
         assert!(
-            !s.previews.slots[&audio_pane]
+            !s.contents.slots[&audio_pane]
                 .audio
                 .as_ref()
                 .expect("audio")
                 .playing
         );
         assert!(
-            s.previews.slots[&pane]
+            s.contents.slots[&pane]
                 .video
                 .as_ref()
                 .expect("video")
                 .playing
         );
-        assert_eq!(s.audio_owner, AudioOwner::PreviewVideo(pane));
+        assert_eq!(s.audio_owner, AudioOwner::ContentVideo(pane));
         s.dispatch(
-            "preview.audio.play",
+            "content.audio.play",
             &json!({"pane": audio_pane, "on": true}),
         )
         .expect("play");
         assert!(
-            !s.previews.slots[&pane]
+            !s.contents.slots[&pane]
                 .video
                 .as_ref()
                 .expect("video")
                 .playing
         );
         assert!(
-            s.previews.slots[&audio_pane]
+            s.contents.slots[&audio_pane]
                 .audio
                 .as_ref()
                 .expect("audio")
                 .playing
         );
-        assert_eq!(s.audio_owner, AudioOwner::PreviewAudio(audio_pane));
+        assert_eq!(s.audio_owner, AudioOwner::ContentAudio(audio_pane));
     }
 
     #[test]
     fn closed_pane_drops_audio_state() {
         let (mut s, pane) = setup();
-        s.claim_audio(AudioOwner::PreviewAudio(pane));
+        s.claim_audio(AudioOwner::ContentAudio(pane));
         s.layout
             .split(pane, fm_layout::Axis::Horizontal, 0.5)
             .expect("split");
         s.dispatch("pane.close", &json!({"pane": pane}))
             .expect("close");
-        s.audio_preview_tick();
+        s.audio_content_tick();
         s.reconcile_audio_owner();
-        assert!(s.previews.slots[&pane].audio.is_none());
+        assert!(s.contents.slots[&pane].audio.is_none());
         assert_eq!(s.audio_owner, AudioOwner::None);
     }
 
@@ -422,10 +422,10 @@ mod tests {
     fn audio_commands_without_audio_fail_gracefully() {
         let mut s = Session::new().expect("session");
         for (id, params) in [
-            ("preview.audio.play", json!({})),
-            ("preview.audio.seek", json!({"to": 1})),
-            ("preview.audio.volume", json!({"value": 50})),
-            ("preview.audio.mute", json!({})),
+            ("content.audio.play", json!({})),
+            ("content.audio.seek", json!({"to": 1})),
+            ("content.audio.volume", json!({"value": 50})),
+            ("content.audio.mute", json!({})),
         ] {
             assert!(s.dispatch(id, &params).is_err(), "{id}");
         }

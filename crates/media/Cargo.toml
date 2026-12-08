@@ -1,6 +1,6 @@
 [package]
 name = "fm-media"
-description = "Bounded audio decoding and native output shared by Preview and Media panes"
+description = "Bounded audio decoding and native output shared by Content and Media panes"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

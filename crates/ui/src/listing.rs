@@ -726,7 +726,7 @@ fn ready_rows(
         && !tree_active
         && !crate::dialogs::keyboard_taken(ui.ctx(), s)
         && !ui.ctx().text_edit_focused()
-        && !crate::preview::grid_has_keyboard(ui.ctx())
+        && !crate::content::grid_has_keyboard(ui.ctx())
     {
         esc_clears_filter(ui, s, pane);
         type_to_filter(ui, s, pane);

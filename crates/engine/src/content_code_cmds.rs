@@ -1,10 +1,10 @@
 //! Copy a code block from an already-loaded Markdown preview.
 
-use fm_content::{Preview, markdown::MdBlock};
+use fm_content::{Content, markdown::MdBlock};
 use fm_layout::PaneKind;
 use fm_vfs::FmError;
 
-use crate::{CommandSpec, Params, preview_cmds::Body};
+use crate::{CommandSpec, Params, content_cmds::Body};
 
 fn code_at<'a>(blocks: &'a [MdBlock], index: &mut usize) -> Option<&'a str> {
     for block in blocks {
@@ -36,7 +36,7 @@ fn code_at<'a>(blocks: &'a [MdBlock], index: &mut usize) -> Option<&'a str> {
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![CommandSpec {
-        id: "preview.code.copy",
+        id: "content.code.copy",
         label: "Copy Code Block",
         menu: &["Preview", "Copy Code Block"],
         shortcut: None,
@@ -70,10 +70,10 @@ pub fn specs() -> Vec<CommandSpec> {
                 return Err(FmError::Unsupported("not a preview pane"));
             }
             let slot = s
-                .preview_slot(pane)
+                .content_slot(pane)
                 .ok_or(FmError::Unsupported("no Markdown preview"))?;
-            let preview = match (&slot.body, item) {
-                (Body::Static(preview), None) => preview,
+            let content = match (&slot.body, item) {
+                (Body::Static(content), None) => content,
                 (Body::Grid(items), Some(item)) => {
                     &items
                         .get(item)
@@ -82,7 +82,7 @@ pub fn specs() -> Vec<CommandSpec> {
                 }
                 _ => return Err(FmError::Unsupported("no matching Markdown preview")),
             };
-            let Preview::Markdown(doc) = &**preview else {
+            let Content::Markdown(doc) = &**content else {
                 return Err(FmError::Unsupported("not a Markdown preview"));
             };
             let code = code_at(&doc.blocks, &mut block)
@@ -96,7 +96,7 @@ pub fn specs() -> Vec<CommandSpec> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Session, preview_cmds::PreviewSlot};
+    use crate::{Session, content_cmds::ContentSlot};
     use fm_content::markdown::{MdDoc, parse};
     use serde_json::json;
     use std::sync::Arc;
@@ -106,7 +106,7 @@ mod tests {
         let mut s = Session::new().expect("session");
         let pane = s.layout.focused();
         s.layout.state_mut(pane).expect("pane").kind = PaneKind::Content;
-        let doc = Arc::new(Preview::Markdown(MdDoc {
+        let doc = Arc::new(Content::Markdown(MdDoc {
             blocks: parse(
                 "# Title\n\n```rust\nfirst();\n```\n\n> ```\n> quoted();\n> ```\n\n- item\n\n  ```text\n  nested\n  ```",
             ),
@@ -114,20 +114,20 @@ mod tests {
             truncated: false,
             total_bytes: 0,
         }));
-        let mut slot = PreviewSlot::new();
+        let mut slot = ContentSlot::new();
         slot.body = Body::Static(doc.clone());
-        s.previews.slots.insert(pane, slot);
+        s.contents.slots.insert(pane, slot);
         for (block, expected) in [(0, "first();"), (1, "quoted();"), (2, "nested")] {
-            s.dispatch("preview.code.copy", &json!({"block": block}))
+            s.dispatch("content.code.copy", &json!({"block": block}))
                 .expect("copy");
             assert_eq!(s.clipboard_out.take().as_deref(), Some(expected));
         }
-        s.dispatch("preview.text.select_all", &Params::Null)
+        s.dispatch("content.text.select_all", &Params::Null)
             .expect("select all");
-        s.dispatch("preview.code.copy", &json!({"block": 0}))
+        s.dispatch("content.code.copy", &json!({"block": 0}))
             .expect("copy code");
-        assert!(crate::preview_text_cmds::selected(&s, pane));
-        s.dispatch("preview.text.copy", &Params::Null)
+        assert!(crate::content_text_cmds::selected(&s, pane));
+        s.dispatch("content.text.copy", &Params::Null)
             .expect("copy document");
         let all = s.clipboard_out.take().expect("document");
         assert!(all.contains("Title") && all.contains("nested"));
@@ -136,9 +136,9 @@ mod tests {
             fm_vfs::VfsUri::parse("/code.md").expect("uri"),
             fm_vfs::EntryKind::File,
         );
-        s.previews.slots.get_mut(&pane).expect("slot").body = Body::Grid(vec![(entry, doc)]);
+        s.contents.slots.get_mut(&pane).expect("slot").body = Body::Grid(vec![(entry, doc)]);
         s.dispatch(
-            "preview.code.copy",
+            "content.code.copy",
             &json!({"pane": pane, "item": 0, "block": 2}),
         )
         .expect("grid copy");
@@ -154,7 +154,7 @@ mod tests {
             json!({"pane": 999999, "block": 0}),
             json!({"block": 0}),
         ] {
-            assert!(s.dispatch("preview.code.copy", &bad).is_err(), "{bad}");
+            assert!(s.dispatch("content.code.copy", &bad).is_err(), "{bad}");
             assert!(s.clipboard_out.is_none());
         }
     }

@@ -8,7 +8,7 @@ use fm_layout::PaneId;
 use fm_vfs::FmError;
 use serde_json::Map;
 
-use crate::preview_table::{Sel, TableView};
+use crate::content_table::{Sel, TableView};
 use crate::table_copy::{Format, MAX_COPY_CELLS, MAX_COPY_ROWS, PendingCopy};
 use crate::{CommandSpec, Params, Session};
 
@@ -72,15 +72,15 @@ fn no_table() -> FmError {
 }
 
 fn table_pane(s: &Session, params: &Params) -> Result<PaneId, FmError> {
-    let pane = s.preview_pane(params)?;
-    s.preview_slot(pane)
+    let pane = s.content_pane(params)?;
+    s.content_slot(pane)
         .and_then(|slot| slot.table())
         .map(|_| pane)
         .ok_or_else(no_table)
 }
 
 fn view_mut(s: &mut Session, pane: PaneId) -> Result<&mut TableView, FmError> {
-    s.previews
+    s.contents
         .slots
         .get_mut(&pane)
         .and_then(|slot| slot.table_mut())
@@ -96,7 +96,7 @@ fn column(view: &TableView, map: &Map<String, Params>, key: &str) -> Result<usiz
 }
 
 fn has_table(s: &Session) -> bool {
-    s.previews.slots.values().any(|slot| slot.table().is_some())
+    s.contents.slots.values().any(|slot| slot.table().is_some())
 }
 
 fn sort(s: &mut Session, params: &Params) -> Result<(), FmError> {
@@ -220,7 +220,7 @@ fn dialect(s: &mut Session, params: &Params) -> Result<(), FmError> {
     let map = object(params, &["delimiter", "header"])?;
     let pane = table_pane(s, params)?;
     let current = s
-        .preview_slot(pane)
+        .content_slot(pane)
         .and_then(|slot| slot.table())
         .map(|t| t.doc.options)
         .unwrap_or_default();
@@ -428,7 +428,7 @@ fn record(s: &mut Session, params: &Params) -> Result<(), FmError> {
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec {
-            id: "preview.table.sort",
+            id: "content.table.sort",
             label: "Table: Sort by Column",
             menu: &["View", "Table", "Sort by Column"],
             shortcut: None,
@@ -437,7 +437,7 @@ pub fn specs() -> Vec<CommandSpec> {
             run: sort,
         },
         CommandSpec {
-            id: "preview.table.filter",
+            id: "content.table.filter",
             label: "Table: Quick Filter",
             menu: &["View", "Table", "Quick Filter"],
             shortcut: None,
@@ -446,7 +446,7 @@ pub fn specs() -> Vec<CommandSpec> {
             run: filter,
         },
         CommandSpec {
-            id: "preview.table.condition.add",
+            id: "content.table.condition.add",
             label: "Table: Add Filter Condition",
             menu: &["View", "Table", "Add Filter Condition"],
             shortcut: None,
@@ -455,7 +455,7 @@ pub fn specs() -> Vec<CommandSpec> {
             run: condition_add,
         },
         CommandSpec {
-            id: "preview.table.condition.remove",
+            id: "content.table.condition.remove",
             label: "Table: Remove Filter Condition",
             menu: &["View", "Table", "Remove Filter Condition"],
             shortcut: None,
@@ -464,7 +464,7 @@ pub fn specs() -> Vec<CommandSpec> {
             run: condition_remove,
         },
         CommandSpec {
-            id: "preview.table.filter.clear",
+            id: "content.table.filter.clear",
             label: "Table: Clear Filters",
             menu: &["View", "Table", "Clear Filters"],
             shortcut: None,
@@ -473,7 +473,7 @@ pub fn specs() -> Vec<CommandSpec> {
             run: filter_clear,
         },
         CommandSpec {
-            id: "preview.table.dialect",
+            id: "content.table.dialect",
             label: "Table: Delimiter and Header",
             menu: &["View", "Table", "Delimiter and Header"],
             shortcut: None,
@@ -482,7 +482,7 @@ pub fn specs() -> Vec<CommandSpec> {
             run: dialect,
         },
         CommandSpec {
-            id: "preview.table.select",
+            id: "content.table.select",
             label: "Table: Select",
             menu: &["View", "Table", "Select"],
             shortcut: None,
@@ -491,7 +491,7 @@ pub fn specs() -> Vec<CommandSpec> {
             run: select,
         },
         CommandSpec {
-            id: "preview.table.copy",
+            id: "content.table.copy",
             label: "Table: Copy",
             menu: &["View", "Table", "Copy"],
             shortcut: None,
@@ -500,7 +500,7 @@ pub fn specs() -> Vec<CommandSpec> {
             run: copy,
         },
         CommandSpec {
-            id: "preview.table.goto",
+            id: "content.table.goto",
             label: "Table: Go to Row",
             menu: &["View", "Table", "Go to Row"],
             shortcut: None,
@@ -509,7 +509,7 @@ pub fn specs() -> Vec<CommandSpec> {
             run: goto,
         },
         CommandSpec {
-            id: "preview.table.column.hide",
+            id: "content.table.column.hide",
             label: "Table: Hide Column",
             menu: &["View", "Table", "Hide Column"],
             shortcut: None,
@@ -518,7 +518,7 @@ pub fn specs() -> Vec<CommandSpec> {
             run: column_hide,
         },
         CommandSpec {
-            id: "preview.table.columns.show_all",
+            id: "content.table.columns.show_all",
             label: "Table: Show All Columns",
             menu: &["View", "Table", "Show All Columns"],
             shortcut: None,
@@ -527,7 +527,7 @@ pub fn specs() -> Vec<CommandSpec> {
             run: show_all,
         },
         CommandSpec {
-            id: "preview.table.record",
+            id: "content.table.record",
             label: "Table: Record Panel",
             menu: &["View", "Table", "Record Panel"],
             shortcut: None,

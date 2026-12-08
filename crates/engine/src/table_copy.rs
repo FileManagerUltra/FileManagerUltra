@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use fm_content::table::Row;
 
 use crate::Session;
-use crate::preview_table::TableView;
+use crate::content_table::TableView;
 
 /// Most rows one copy takes.
 pub const MAX_COPY_ROWS: u64 = 100_000;
@@ -170,7 +170,7 @@ impl Session {
     /// Advance the copies waiting for rows; the finished text goes to the clipboard.
     pub(crate) fn pump_table_copies(&mut self) -> bool {
         let mut done = Vec::new();
-        for slot in self.previews.slots.values_mut() {
+        for slot in self.contents.slots.values_mut() {
             let Some(view) = slot.table_mut() else {
                 continue;
             };

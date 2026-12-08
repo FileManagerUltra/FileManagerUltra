@@ -7,29 +7,29 @@ use egui::text::LayoutJob;
 use egui::{FontId, Id, RichText, ScrollArea, Sense, TextFormat, Ui, vec2};
 use fm_content::arrange::ThumbSort;
 use fm_content::log::{Level, LogDoc, LogRecord};
-use fm_content::{DirDoc, HexDoc, ImageDoc, MetaDoc, Preview, Span, StructDoc, SvgDoc, TextDoc};
+use fm_content::{Content, DirDoc, HexDoc, ImageDoc, MetaDoc, Span, StructDoc, SvgDoc, TextDoc};
 use fm_engine::Session;
+use fm_engine::content_cmds::{Body, LogView, Zoom};
 use fm_engine::prefs::SvgBackground;
-use fm_engine::preview_cmds::{Body, LogView, Zoom};
 use fm_layout::{ContentSource, PaneId};
 use serde_json::{Value, json};
 
 use crate::kit::{self, Glyph};
 use crate::theme::Tokens;
 
-#[path = "preview_find.rs"]
+#[path = "content_find.rs"]
 mod find;
-#[path = "preview_keep.rs"]
+#[path = "content_keep.rs"]
 mod keep;
-#[path = "preview_markdown.rs"]
+#[path = "content_markdown.rs"]
 mod markdown;
-#[path = "preview_mermaid.rs"]
+#[path = "content_mermaid.rs"]
 pub mod mermaid_ui;
 mod pdf;
 mod pdf_sign;
-#[path = "preview_table.rs"]
+#[path = "content_table.rs"]
 mod table;
-#[path = "preview_time.rs"]
+#[path = "content_time.rs"]
 mod time;
 
 type Action = (&'static str, Value);
@@ -79,39 +79,39 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
     }
     boost_wheel(ui, s.prefs.scroll_speed());
     ui.style_mut().spacing.scroll = crate::theme::scroll_style();
-    fm_engine::preview_find_cmds::prepare(s, pane);
+    fm_engine::content_find_cmds::prepare(s, pane);
     let find_keyboard = s.layout.focused() == pane
         && !crate::dialogs::keyboard_taken(ui.ctx(), s)
         && ui.is_enabled()
         && ui.ctx().memory(|m| m.is_above_modal_layer(ui.layer_id()))
         && !ui.any_popup_open();
     if find_keyboard {
-        if s.preview_slot(pane)
+        if s.content_slot(pane)
             .is_some_and(|slot| slot.table().is_some() && !slot.source)
             && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::F))
         {
             table::focus_filter(ui, pane);
         }
         for (modifiers, key, id) in [
-            (egui::Modifiers::COMMAND, egui::Key::F, "preview.find.open"),
+            (egui::Modifiers::COMMAND, egui::Key::F, "content.find.open"),
             (
                 egui::Modifiers::SHIFT,
                 egui::Key::F3,
-                "preview.find.previous",
+                "content.find.previous",
             ),
-            (egui::Modifiers::NONE, egui::Key::F3, "preview.find.next"),
+            (egui::Modifiers::NONE, egui::Key::F3, "content.find.next"),
         ] {
             if s.command_enabled(id) && ui.input_mut(|i| i.consume_key(modifiers, key)) {
                 s.dispatch_or_notice(id, &json!({"pane": pane}));
             }
         }
-        if (s.preview_slot(pane).is_some_and(|slot| slot.find.open)
+        if (s.content_slot(pane).is_some_and(|slot| slot.find.open)
             || s.diffs_find(pane)
                 .is_some_and(|f| f.open && s.pane_diff(pane).is_some_and(|d| d.active)))
             && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
         {
-            s.dispatch_or_notice("preview.find.close", &json!({"pane": pane}));
-            if s.preview_slot(pane)
+            s.dispatch_or_notice("content.find.close", &json!({"pane": pane}));
+            if s.content_slot(pane)
                 .is_some_and(|slot| matches!(slot.body, Body::Log(_)))
             {
                 ui.data_mut(|d| {
@@ -137,10 +137,10 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
         && !ui.any_popup_open();
     if keyboard {
         for (key, id) in [
-            (egui::Key::Plus, "preview.scale.in"),
-            (egui::Key::Equals, "preview.scale.in"),
-            (egui::Key::Minus, "preview.scale.out"),
-            (egui::Key::Num0, "preview.scale.reset"),
+            (egui::Key::Plus, "content.scale.in"),
+            (egui::Key::Equals, "content.scale.in"),
+            (egui::Key::Minus, "content.scale.out"),
+            (egui::Key::Num0, "content.scale.reset"),
         ] {
             if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, key)) {
                 s.dispatch_or_notice(id, &json!({ "pane": pane }));
@@ -157,19 +157,19 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
             .and_then(|p| ui.ctx().layer_id_at(p))
             .is_none_or(|layer| layer == ui.layer_id())
         {
-            s.preview_text_selection = None;
+            s.content_text_selection = None;
         }
-        if fm_engine::preview_text_cmds::selected(s, pane)
+        if fm_engine::content_text_cmds::selected(s, pane)
             && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
         {
-            s.preview_text_selection = None;
+            s.content_text_selection = None;
         }
-        if s.command_enabled("preview.text.select_all")
+        if s.command_enabled("content.text.select_all")
             && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::A))
         {
-            s.dispatch_or_notice("preview.text.select_all", &Value::Null);
+            s.dispatch_or_notice("content.text.select_all", &Value::Null);
         }
-        if fm_engine::preview_text_cmds::selected(s, pane) {
+        if fm_engine::content_text_cmds::selected(s, pane) {
             let copy = ui.input_mut(|i| {
                 let mut copy = false;
                 i.events.retain(|event| {
@@ -183,7 +183,7 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
                 i.consume_key(egui::Modifiers::COMMAND, egui::Key::C) || copy
             });
             if copy {
-                s.dispatch_or_notice("preview.text.copy", &Value::Null);
+                s.dispatch_or_notice("content.text.copy", &Value::Null);
                 ui.ctx().request_repaint();
             }
         }
@@ -191,7 +191,7 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
     ui.data_mut(|d| {
         d.insert_temp(
             Id::NULL.with("pv-all-selected"),
-            fm_engine::preview_text_cmds::selected(s, pane),
+            fm_engine::content_text_cmds::selected(s, pane),
         )
     });
     let mut actions: Vec<Action> = Vec::new();
@@ -216,7 +216,7 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
         d.insert_temp(Id::NULL.with("pv-can-page"), can_page);
         d.insert_temp(Id::NULL.with("pv-page-used"), false);
     });
-    let scale = s.preview_slot(pane).map_or(1.0, |slot| slot.scale);
+    let scale = s.content_slot(pane).map_or(1.0, |slot| slot.scale);
     let original_style = ui.style().clone();
     {
         let mut content_tokens = *tokens;
@@ -239,9 +239,9 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
         ui.data_mut(|d| d.insert_temp(Id::NULL.with("pv-content-scale"), scale));
         ui.data_mut(|d| d.insert_temp(svg_background_id(), s.prefs.svg_background));
         // A file inside an encrypted archive asks for its password right here.
-        let password_for = s.preview_slot(pane).and_then(|slot| match &slot.body {
+        let password_for = s.content_slot(pane).and_then(|slot| match &slot.body {
             Body::Static(p) => match (&**p, slot.subject.as_ref()) {
-                (Preview::Error(e), Some(subject))
+                (Content::Error(e), Some(subject))
                     if subject.uri.archive_handle().is_some()
                         && fm_engine::archive_cmds::is_password_message(e) =>
                 {
@@ -256,7 +256,7 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
         } else if let Some((uri, message)) = password_for {
             ui.add_space(4.0);
             crate::archive_password::prompt(ui, s, &uri, &message, tokens);
-        } else if let Some(slot) = s.preview_slot(pane) {
+        } else if let Some(slot) = s.content_slot(pane) {
             match &slot.body {
                 Body::Empty => centered(ui, tokens, "Select a file to preview it"),
                 Body::Loading => {
@@ -279,11 +279,11 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
                     ui.ctx()
                         .request_repaint_after(std::time::Duration::from_millis(100));
                 }
-                Body::Static(p) if matches!(&**p, Preview::Pdf(_)) => {
+                Body::Static(p) if matches!(&**p, Content::Pdf(_)) => {
                     pdf::body(ui, s, pane, tokens, &mut actions);
                 }
-                Body::Static(p) if matches!(&**p, Preview::Dir(_)) => {
-                    if let Preview::Dir(d) = &**p {
+                Body::Static(p) if matches!(&**p, Content::Dir(_)) => {
+                    if let Content::Dir(d) = &**p {
                         // Inside a listed device: that device. Otherwise only a folder that is
                         // itself a volume root (a drive, `/`, a mount point) gets the card.
                         let volume = slot.subject.as_ref().and_then(|entry| {
@@ -327,22 +327,22 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
                     }
                 }
                 Body::Static(p) if slot.audio.is_some() => {
-                    if let (Preview::Meta(meta), Some(audio)) = (&**p, &slot.audio) {
+                    if let (Content::Meta(meta), Some(audio)) = (&**p, &slot.audio) {
                         audio_body(ui, pane, tokens, p, meta, audio, &mut actions);
                     }
                 }
                 Body::Static(p)
                     if slot.video.is_none()
-                        && matches!(&**p, Preview::Meta(m) if m.video.is_some()) =>
+                        && matches!(&**p, Content::Meta(m) if m.video.is_some()) =>
                 {
-                    if let Preview::Meta(m) = &**p
+                    if let Content::Meta(m) = &**p
                         && let Some(info) = &m.video
                     {
                         pending_video_body(ui, pane, tokens, m, info);
                     }
                 }
                 Body::Static(p) if slot.video.is_some() => {
-                    if let (Preview::Meta(m), Some(v)) = (&**p, &slot.video) {
+                    if let (Content::Meta(m), Some(v)) = (&**p, &slot.video) {
                         video_body(ui, pane, tokens, p, m, v, &mut actions);
                     }
                 }
@@ -353,19 +353,19 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
                         pretty: slot.pretty,
                         subject: slot.subject.as_ref().map(|e| &e.uri),
                         source: slot.source,
-                        wrap: slot.wraps(s.prefs.preview_wrap),
+                        wrap: slot.wraps(s.prefs.content_wrap),
                         zoom: slot.zoom,
                         turns: slot.image_turns(),
                     };
                     let images = match (&*p, slot.source, slot.subject.as_ref()) {
-                        (Preview::Markdown(m), false, Some(document)) => Some(
+                        (Content::Markdown(m), false, Some(document)) => Some(
                             markdown::image_urls(m, tokens.dark)
                                 .into_iter()
                                 .map(|url| {
                                     let state = s.md_images.state(
                                         document,
                                         &url,
-                                        s.prefs.preview_remote_images,
+                                        s.prefs.content_remote_images,
                                     );
                                     (url, state)
                                 })
@@ -378,8 +378,8 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
                     let diagram_palette = tokens.mermaid_palette();
                     let diagram_scale =
                         (content_scale(ui) * ui.ctx().pixels_per_point()).clamp(0.25, 8.0);
-                    let diagrams = match (&*p, slot.source, s.prefs.preview_mermaid) {
-                        (Preview::Markdown(m), false, true) => Some(
+                    let diagrams = match (&*p, slot.source, s.prefs.content_mermaid) {
+                        (Content::Markdown(m), false, true) => Some(
                             fm_engine::md_diagrams::mermaid_blocks(&m.blocks)
                                 .into_iter()
                                 .take(fm_content::mermaid::MAX_PER_DOCUMENT)
@@ -404,26 +404,26 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
                     if let Some(block) =
                         static_body(ui, pane, tokens, &p, view, &mut link, inputs, &mut want)
                     {
-                        actions.push(("preview.code.copy", json!({ "block": block })));
+                        actions.push(("content.code.copy", json!({ "block": block })));
                     }
                     if !want.images.is_empty() {
                         actions.push((
-                            "preview.md_images.want",
+                            "content.md_images.want",
                             json!({ "urls": want.images, "pane": pane }),
                         ));
                     }
                     if let Some(edge) = want.full_image {
-                        actions.push(("preview.image.full", json!({ "pane": pane, "edge": edge })));
+                        actions.push(("content.image.full", json!({ "pane": pane, "edge": edge })));
                     }
                     if let Some(block) = want.toggle {
                         actions.push((
-                            "preview.md_diagrams.toggle_source",
+                            "content.md_diagrams.toggle_source",
                             json!({ "pane": pane, "block": block }),
                         ));
                     }
                     if let Some(block) = want.copy_image {
                         actions.push((
-                            "preview.md_diagrams.copy_image",
+                            "content.md_diagrams.copy_image",
                             json!({
                                 "pane": pane,
                                 "block": block,
@@ -434,7 +434,7 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
                     }
                     if !want.diagrams.is_empty() {
                         actions.push((
-                            "preview.md_diagrams.want",
+                            "content.md_diagrams.want",
                             json!({
                                 "pane": pane,
                                 "blocks": want.diagrams,
@@ -444,7 +444,7 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
                         ));
                     }
                     if let Some(url) = link {
-                        actions.push(("preview.open_link", json!({ "url": url, "pane": pane })));
+                        actions.push(("content.open_link", json!({ "url": url, "pane": pane })));
                     }
                 }
                 Body::Grid(items) => multi_grid(ui, pane, tokens, items, &mut actions),
@@ -453,7 +453,7 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
                     pane,
                     tokens,
                     &v.doc.raw,
-                    slot.wraps(s.prefs.preview_wrap),
+                    slot.wraps(s.prefs.content_wrap),
                 ),
                 Body::Table(v) => table::body(ui, pane, tokens, v, &mut actions),
                 Body::Log(v) => {
@@ -473,7 +473,7 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
     }
     ui.set_style(original_style);
     find::end(ui, s, pane);
-    if s.preview_slot(pane).is_some_and(|slot| slot.find.busy) {
+    if s.content_slot(pane).is_some_and(|slot| slot.find.busy) {
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_millis(30));
     }
@@ -626,7 +626,7 @@ pub(super) fn remember_scroll<R>(ui: &Ui, output: &egui::scroll_area::ScrollArea
 }
 
 /// The preview shows one text-like file that Edit mode can open (the toolbar's Edit button).
-fn editable_body(slot: &fm_engine::preview_cmds::PreviewSlot) -> bool {
+fn editable_body(slot: &fm_engine::content_cmds::ContentSlot) -> bool {
     let single = slot.subjects.len() <= 1
         && slot
             .subject
@@ -636,7 +636,7 @@ fn editable_body(slot: &fm_engine::preview_cmds::PreviewSlot) -> bool {
         && match &slot.body {
             Body::Static(p) => matches!(
                 &**p,
-                Preview::Text(_) | Preview::Structured(_) | Preview::Markdown(_) | Preview::Svg(_)
+                Content::Text(_) | Content::Structured(_) | Content::Markdown(_) | Content::Svg(_)
             ),
             // Rendered first, but text underneath: Edit sits in the same spot as everywhere.
             Body::Log(_) | Body::Table(_) => true,
@@ -647,18 +647,18 @@ fn editable_body(slot: &fm_engine::preview_cmds::PreviewSlot) -> bool {
 fn toolbar(ui: &mut Ui, s: &Session, pane: PaneId, tokens: &Tokens, actions: &mut Vec<Action>) {
     use crate::pane_bar::{self, Common, tool};
     use crate::tool_icons::Icon;
-    let Some(slot) = s.preview_slot(pane) else {
+    let Some(slot) = s.content_slot(pane) else {
         return;
     };
     let diff = s.pane_diff(pane);
     let diff_active = diff.is_some_and(|d| d.active);
-    let static_preview = match &slot.body {
+    let static_content = match &slot.body {
         Body::Static(p) => Some(&**p),
         _ => None,
     };
     let log = matches!(slot.body, Body::Log(_));
     let table = matches!(slot.body, Body::Table(_));
-    let pdf = matches!(static_preview, Some(Preview::Pdf(_)));
+    let pdf = matches!(static_content, Some(Content::Pdf(_)));
     // Log filters (and their search) open from Find too.
     let log_id = Id::NULL.with(("pv-logui", pane));
     let mut log_ui: LogUi = ui.data_mut(|d| d.get_temp(log_id)).unwrap_or_default();
@@ -674,12 +674,12 @@ fn toolbar(ui: &mut Ui, s: &Session, pane: PaneId, tokens: &Tokens, actions: &mu
     // Also while the Diff view is on (a changed file in a repository opens with it): F4
     // edits the file either way, and the button must agree.
     let editable = editable_body(slot);
-    let searchable = static_preview.is_some_and(fm_engine::preview_find_cmds::searchable);
+    let searchable = static_content.is_some_and(fm_engine::content_find_cmds::searchable);
     let find_enabled = diff_active || log || table || searchable;
     let wraps = !diff_active
-        && match static_preview {
-            Some(Preview::Text(_) | Preview::Structured(_) | Preview::Markdown(_)) => true,
-            Some(Preview::Svg(_)) => slot.source,
+        && match static_content {
+            Some(Content::Text(_) | Content::Structured(_) | Content::Markdown(_)) => true,
+            Some(Content::Svg(_)) => slot.source,
             _ => table && slot.source,
         };
     let common = Common {
@@ -702,7 +702,7 @@ fn toolbar(ui: &mut Ui, s: &Session, pane: PaneId, tokens: &Tokens, actions: &mu
             "Find is available for text, structured, Markdown, PDF, table and log previews"
         },
         wrap_enabled: wraps,
-        wrap_active: slot.wraps(s.prefs.preview_wrap),
+        wrap_active: slot.wraps(s.prefs.content_wrap),
         wrap_tip: if wraps {
             "Wrap long lines"
         } else {
@@ -715,24 +715,24 @@ fn toolbar(ui: &mut Ui, s: &Session, pane: PaneId, tokens: &Tokens, actions: &mu
         }
         // The view's own controls; the diff has its own in its second bar.
         if !diff_active {
-            match static_preview {
-                Some(Preview::Image(_)) => {
+            match static_content {
+                Some(Content::Image(_)) => {
                     zoom_buttons(ui, actions);
                     rotate_buttons(ui, tokens, actions);
                 }
-                Some(Preview::Svg(d)) if !slot.source && d.image.is_ok() => {
+                Some(Content::Svg(d)) if !slot.source && d.image.is_ok() => {
                     zoom_buttons(ui, actions);
                     svg_background_picker(ui, pane, s.prefs.svg_background, actions);
                 }
-                Some(Preview::Pdf(_)) => pdf::toolbar_options(ui, s, pane, tokens, actions),
-                Some(Preview::Dir(_)) => thumb_toolbar(
+                Some(Content::Pdf(_)) => pdf::toolbar_options(ui, s, pane, tokens, actions),
+                Some(Content::Dir(_)) => thumb_toolbar(
                     ui,
                     pane,
                     slot.thumbs,
                     slot.thumb_size,
                     slot.thumb_sort,
                     slot.thumb_group,
-                    s.prefs.recursive_preview,
+                    s.prefs.recursive_content,
                     actions,
                 ),
                 _ => {}
@@ -753,20 +753,20 @@ fn toolbar(ui: &mut Ui, s: &Session, pane: PaneId, tokens: &Tokens, actions: &mu
                 )
                 .clicked()
             {
-                actions.push(("preview.reload", json!({})));
+                actions.push(("content.reload", json!({})));
             }
-            match static_preview {
-                Some(Preview::Structured(d)) => {
+            match static_content {
+                Some(Content::Structured(d)) => {
                     pretty_button(ui, tokens, d, slot.pretty, menu, actions);
                 }
-                Some(Preview::Svg(d)) if slot.source => {
+                Some(Content::Svg(d)) if slot.source => {
                     pretty_button(ui, tokens, &d.source, slot.pretty, menu, actions);
                 }
                 _ => {}
             }
-            let source_tip = match static_preview {
-                Some(Preview::Svg(_)) => Some(svg_toggle_hint(slot.source)),
-                Some(Preview::Markdown(_)) => Some(markdown_toggle_hint(slot.source)),
+            let source_tip = match static_content {
+                Some(Content::Svg(_)) => Some(svg_toggle_hint(slot.source)),
+                Some(Content::Markdown(_)) => Some(markdown_toggle_hint(slot.source)),
                 _ if table && slot.source => {
                     Some("Showing the file's text. Click to show the table.")
                 }
@@ -786,7 +786,7 @@ fn toolbar(ui: &mut Ui, s: &Session, pane: PaneId, tokens: &Tokens, actions: &mu
                 )
                 .clicked()
             {
-                actions.push(("preview.toggle_source", json!({})));
+                actions.push(("content.toggle_source", json!({})));
             }
         }
         // A text diff of a PDF says nothing, so PDFs hide Diff (unless it is already showing).
@@ -799,7 +799,7 @@ fn toolbar(ui: &mut Ui, s: &Session, pane: PaneId, tokens: &Tokens, actions: &mu
                 "Show the changes against the last commit"
             };
             if tool(ui, tokens, Icon::Diff, "Diff", tip, true, d.active, menu).clicked() {
-                actions.push(("preview.diff.toggle", json!({ "show": !d.active })));
+                actions.push(("content.diff.toggle", json!({ "show": !d.active })));
             }
         }
     };
@@ -826,7 +826,7 @@ fn toolbar(ui: &mut Ui, s: &Session, pane: PaneId, tokens: &Tokens, actions: &mu
         actions.push(("editor.toggle", json!({ "pane": pane })));
     }
     if clicks.wrap {
-        actions.push(("preview.toggle_wrap", json!({})));
+        actions.push(("content.toggle_wrap", json!({})));
     }
     if clicks.find {
         if table {
@@ -837,7 +837,7 @@ fn toolbar(ui: &mut Ui, s: &Session, pane: PaneId, tokens: &Tokens, actions: &mu
                 ui.data_mut(|d| d.insert_temp(Id::NULL.with(("pv-log-request-focus", pane)), true));
             }
         } else {
-            actions.push(("preview.find.open", json!({})));
+            actions.push(("content.find.open", json!({})));
         }
     }
     ui.data_mut(|d| d.insert_temp(log_id, log_ui));
@@ -882,7 +882,7 @@ fn subject_label(entry: &fm_vfs::Entry) -> (String, String) {
 /// The previewed file's name in the pane header, where a Files pane shows its path; the
 /// full path is in the tooltip. The pane-kind menu beside it already says "Preview".
 pub fn header_title(ui: &mut Ui, s: &Session, pane: PaneId, tokens: &Tokens, focused: bool) {
-    let label = s.preview_slot(pane).and_then(|slot| {
+    let label = s.content_slot(pane).and_then(|slot| {
         if slot.subjects.len() > 1 {
             let n = slot.subjects.len();
             let mut tip: Vec<String> = slot
@@ -971,7 +971,7 @@ fn source_picker(ui: &mut Ui, s: &Session, pane: PaneId, actions: &mut Vec<Actio
                 .on_hover_text("Preview whichever file pane has focus")
                 .clicked()
             {
-                actions.push(("pane.preview.source", json!({ "source": "focus" })));
+                actions.push(("pane.content.source", json!({ "source": "focus" })));
             }
             for id in files.iter().copied() {
                 let on = state.content_source == ContentSource::Pane(id);
@@ -994,7 +994,7 @@ fn source_picker(ui: &mut Ui, s: &Session, pane: PaneId, actions: &mut Vec<Actio
                         .on_hover_text("Show this editor's unsaved text, updated as you type")
                         .clicked()
                     {
-                        actions.push(("pane.preview.source", json!({ "source": id })));
+                        actions.push(("pane.content.source", json!({ "source": id })));
                     }
                 }
             }
@@ -1032,7 +1032,7 @@ fn svg_background_picker(
             {
                 if background != current {
                     actions.push((
-                        "preview.svg.background",
+                        "content.svg.background",
                         json!({ "value": background.id() }),
                     ));
                 }
@@ -1061,7 +1061,7 @@ fn zoom_buttons(ui: &mut Ui, actions: &mut Vec<(&'static str, Value)>) {
         ("100%", "actual", "Show the picture at its own size"),
     ] {
         if kit::button(ui, Glyph::Search, label, hint).clicked() {
-            actions.push(("preview.zoom", json!({ "mode": mode })));
+            actions.push(("content.zoom", json!({ "mode": mode })));
         }
     }
 }
@@ -1076,7 +1076,7 @@ fn rotate_buttons(ui: &mut Ui, tokens: &Tokens, actions: &mut Vec<(&'static str,
         let response = crate::media_icons::button(ui, tokens, icon, name, true, false)
             .on_hover_text("Only the view turns; the file is not changed");
         if response.clicked() {
-            actions.push(("preview.image.rotate", json!({ "direction": direction })));
+            actions.push(("content.image.rotate", json!({ "direction": direction })));
         }
     }
 }
@@ -1104,7 +1104,7 @@ fn pretty_button(
         menu,
     );
     if r.clicked() {
-        actions.push(("preview.toggle_pretty", json!({})));
+        actions.push(("content.toggle_pretty", json!({})));
     }
 }
 
@@ -1134,7 +1134,7 @@ fn static_body(
     ui: &mut Ui,
     pane: PaneId,
     tokens: &Tokens,
-    p: &Arc<Preview>,
+    p: &Arc<Content>,
     View {
         pretty,
         subject,
@@ -1148,34 +1148,34 @@ fn static_body(
     want: &mut markdown::MdWants,
 ) -> Option<usize> {
     match &**p {
-        Preview::Text(d) => text_view(ui, pane, tokens, d, wrap),
+        Content::Text(d) => text_view(ui, pane, tokens, d, wrap),
         // Several files at once: a table shows as its text.
-        Preview::Table(t) => text_view(ui, pane, tokens, &t.raw, wrap),
-        Preview::Structured(d) => structured(ui, pane, tokens, d, pretty, wrap),
-        Preview::Markdown(m) if source => text_view(ui, pane, tokens, &m.source, wrap),
-        Preview::Markdown(m) => {
+        Content::Table(t) => text_view(ui, pane, tokens, &t.raw, wrap),
+        Content::Structured(d) => structured(ui, pane, tokens, d, pretty, wrap),
+        Content::Markdown(m) if source => text_view(ui, pane, tokens, &m.source, wrap),
+        Content::Markdown(m) => {
             return markdown::show(ui, pane, tokens, m, wrap, link, inputs, want);
         }
-        Preview::Image(i) => {
+        Content::Image(i) => {
             want.full_image = image(ui, pane, tokens, p, i, zoom, subject, turns);
         }
-        Preview::Svg(d) if source => structured(ui, pane, tokens, &d.source, pretty, wrap),
-        Preview::Svg(d) => svg(ui, pane, tokens, p, d, zoom, wrap),
-        Preview::Hex(h) => hex(ui, tokens, h),
-        Preview::Dir(d) => scrolled(ui, pane, "dir", |ui| dir_card(ui, tokens, d)),
-        Preview::Pdf(d) => scrolled(ui, pane, "pdf", |ui| card_rows(ui, tokens, "pdf", &d.rows)),
-        Preview::Meta(m) => scrolled(ui, pane, "meta", |ui| {
+        Content::Svg(d) if source => structured(ui, pane, tokens, &d.source, pretty, wrap),
+        Content::Svg(d) => svg(ui, pane, tokens, p, d, zoom, wrap),
+        Content::Hex(h) => hex(ui, tokens, h),
+        Content::Dir(d) => scrolled(ui, pane, "dir", |ui| dir_card(ui, tokens, d)),
+        Content::Pdf(d) => scrolled(ui, pane, "pdf", |ui| card_rows(ui, tokens, "pdf", &d.rows)),
+        Content::Meta(m) => scrolled(ui, pane, "meta", |ui| {
             meta_card(ui, tokens, m);
             if let Some(poster) = &m.poster {
                 image(ui, pane, tokens, p, poster, Zoom::Fit, None, 0);
             }
         }),
-        Preview::Error(e) => scrolled(ui, pane, "err", |ui| {
+        Content::Error(e) => scrolled(ui, pane, "err", |ui| {
             ui.add_space(12.0);
             ui.label(RichText::new("Cannot preview").color(tokens.error).strong());
             ui.label(e);
         }),
-        Preview::Log(doc) => {
+        Content::Log(doc) => {
             let row_h = line_height(tokens);
             tight_rows(ui);
             let output = paged_scroll(ui, ScrollArea::both(), ("pv-log-card", pane)).show_rows(
@@ -1208,7 +1208,7 @@ fn multi_grid(
     ui: &mut Ui,
     pane: PaneId,
     tokens: &Tokens,
-    items: &[(fm_vfs::Entry, Arc<Preview>)],
+    items: &[(fm_vfs::Entry, Arc<Content>)],
     actions: &mut Vec<Action>,
 ) {
     let scale = content_scale(ui);
@@ -1216,7 +1216,7 @@ fn multi_grid(
     let output = paged_scroll(ui, ScrollArea::vertical(), ("pv-multi-grid", pane)).show(ui, |ui| {
         for (row_index, row) in items.chunks(columns).enumerate() {
             ui.columns(columns, |uis| {
-                for (column_index, (column, (entry, preview))) in uis.iter_mut().zip(row).enumerate() {
+                for (column_index, (column, (entry, content))) in uis.iter_mut().zip(row).enumerate() {
                     column.push_id(&entry.uri, |ui| {
                         egui::Frame::group(ui.style()).show(ui, |ui| {
                             ui.add(
@@ -1231,16 +1231,16 @@ fn multi_grid(
                                     ui,
                                     pane,
                                     tokens,
-                                    preview,
+                                    content,
                                     View { pretty: false, subject: Some(&entry.uri), source: false, wrap: false, zoom: Zoom::Fit, turns: 0 },
                                     &mut link,
                                     markdown::MdInputs::default(),
                                     &mut markdown::MdWants::default(),
                                 ) {
-                                    actions.push(("preview.code.copy", json!({ "block": block, "item": row_index * columns + column_index })));
+                                    actions.push(("content.code.copy", json!({ "block": block, "item": row_index * columns + column_index })));
                                 }
                                 if let Some(url) = link {
-                                    actions.push(("preview.open_link", json!({ "url": url, "pane": pane })));
+                                    actions.push(("content.open_link", json!({ "url": url, "pane": pane })));
                                 }
                             });
                         });
@@ -1441,7 +1441,7 @@ fn image(
     ui: &mut Ui,
     pane: PaneId,
     tokens: &Tokens,
-    p: &Arc<Preview>,
+    p: &Arc<Content>,
     img: &ImageDoc,
     zoom: Zoom,
     subject: Option<&fm_vfs::VfsUri>,
@@ -1455,7 +1455,7 @@ fn image(
     let id = ui.make_persistent_id(("pv-tex", pane));
     // Keyed by the preview itself, kept alive here: a bare address could be reused by the
     // next file's preview, which would then show this image at the new image's size.
-    let cached: Option<(Arc<Preview>, Vec<egui::TextureHandle>)> = ctx.data_mut(|d| d.get_temp(id));
+    let cached: Option<(Arc<Content>, Vec<egui::TextureHandle>)> = ctx.data_mut(|d| d.get_temp(id));
     let textures = match cached {
         Some((k, t)) if Arc::ptr_eq(&k, p) => t,
         _ => {
@@ -1475,7 +1475,7 @@ fn image(
             t
         }
     };
-    crate::frame_cache::touch::<(Arc<Preview>, Vec<egui::TextureHandle>)>(&ctx, id);
+    crate::frame_cache::touch::<(Arc<Content>, Vec<egui::TextureHandle>)>(&ctx, id);
     let mut frame = 0;
     if textures.len() > 1 {
         let total: u32 = img.frames.iter().map(|f| f.1.max(20)).sum();
@@ -1521,7 +1521,7 @@ fn image(
     let downscaled = !vector && img.frames.len() == 1 && (img.width, img.height) != img.original;
     let longest = img.width.max(img.height);
     let gpu = u32::try_from(ui.ctx().input(|i| i.max_texture_side)).unwrap_or(u32::MAX);
-    let edge = gpu.min(fm_engine::preview_image_cmds::MAX_EDGE);
+    let edge = gpu.min(fm_engine::content_image_cmds::MAX_EDGE);
     // Only when a bigger copy is possible at all: the GPU may not hold more than this one.
     let sharper =
         (downscaled && edge > longest && drawn_px > longest as f32 * 1.02).then_some(edge);
@@ -1586,7 +1586,7 @@ fn svg(
     ui: &mut Ui,
     pane: PaneId,
     tokens: &Tokens,
-    p: &Arc<Preview>,
+    p: &Arc<Content>,
     d: &SvgDoc,
     zoom: Zoom,
     wrap: bool,
@@ -1774,9 +1774,9 @@ fn audio_body(
     ui: &mut Ui,
     pane: PaneId,
     tokens: &Tokens,
-    model: &Arc<Preview>,
+    model: &Arc<Content>,
     meta: &MetaDoc,
-    audio: &fm_engine::preview_audio_cmds::AudioState,
+    audio: &fm_engine::content_audio_cmds::AudioState,
     actions: &mut Vec<Action>,
 ) {
     let output = paged_scroll(ui, ScrollArea::vertical(), ("pv-audio", pane))
@@ -1792,10 +1792,10 @@ fn audio_body(
                     duration: audio.doc.duration.unwrap_or(0.0),
                     volume: audio.volume,
                     muted: audio.muted,
-                    play: "preview.audio.play",
-                    seek: "preview.audio.seek",
-                    volume_command: "preview.audio.volume",
-                    mute: "preview.audio.mute",
+                    play: "content.audio.play",
+                    seek: "content.audio.seek",
+                    volume_command: "content.audio.volume",
+                    mute: "content.audio.mute",
                 },
                 actions,
             );
@@ -1859,7 +1859,7 @@ fn video_body(
     ui: &mut Ui,
     pane: PaneId,
     tokens: &Tokens,
-    p: &Arc<Preview>,
+    p: &Arc<Content>,
     m: &MetaDoc,
     v: &fm_engine::video_cmds::VideoState,
     actions: &mut Vec<Action>,
@@ -1868,7 +1868,7 @@ fn video_body(
     let avail = ui.available_size();
     let bucket = fm_engine::video_cmds::width_bucket(avail.x * ppp);
     if v.width != Some(bucket) {
-        actions.push(("preview.video.fit", json!({ "width": avail.x * ppp })));
+        actions.push(("content.video.fit", json!({ "width": avail.x * ppp })));
     }
     let output = paged_scroll(ui, ScrollArea::both(), ("pv-video", pane))
         .auto_shrink(false)
@@ -1891,7 +1891,7 @@ fn video_body(
             };
             let resp = paint_video_box(ui, tokens, boxed, size, picture, Sense::click());
             if resp.clicked() {
-                actions.push(("preview.video.play", json!({})));
+                actions.push(("content.video.play", json!({})));
             }
             let controls_top = ui.cursor().top();
             video_controls(ui, pane, tokens, v, actions);
@@ -2013,17 +2013,17 @@ fn is_video_entry(entry: &fm_vfs::Entry) -> bool {
 fn poster_texture(
     ctx: &egui::Context,
     pane: PaneId,
-    p: &Arc<Preview>,
+    p: &Arc<Content>,
     poster: &ImageDoc,
 ) -> Option<egui::TextureHandle> {
     let (rgba, _) = poster.frames.first()?;
     let id = Id::NULL.with(("pv-video-poster", pane));
     // Keyed by the preview itself (see `image`): a bare address can be reused by the next one.
     if let Some((cached, texture)) =
-        ctx.data(|d| d.get_temp::<(Arc<Preview>, egui::TextureHandle)>(id))
+        ctx.data(|d| d.get_temp::<(Arc<Content>, egui::TextureHandle)>(id))
         && Arc::ptr_eq(&cached, p)
     {
-        crate::frame_cache::touch::<(Arc<Preview>, egui::TextureHandle)>(ctx, id);
+        crate::frame_cache::touch::<(Arc<Content>, egui::TextureHandle)>(ctx, id);
         return Some(texture);
     }
     let image = egui::ColorImage::from_rgba_unmultiplied(
@@ -2032,7 +2032,7 @@ fn poster_texture(
     );
     let texture = ctx.load_texture("video-poster", image, egui::TextureOptions::LINEAR);
     ctx.data_mut(|d| d.insert_temp(id, (p.clone(), texture.clone())));
-    crate::frame_cache::touch::<(Arc<Preview>, egui::TextureHandle)>(ctx, id);
+    crate::frame_cache::touch::<(Arc<Content>, egui::TextureHandle)>(ctx, id);
     Some(texture)
 }
 
@@ -2119,10 +2119,10 @@ fn video_controls(
             duration: v.info.duration.max(0.0),
             volume: v.volume,
             muted: v.muted,
-            play: "preview.video.play",
-            seek: "preview.video.seek",
-            volume_command: "preview.video.volume",
-            mute: "preview.video.mute",
+            play: "content.video.play",
+            seek: "content.video.seek",
+            volume_command: "content.video.volume",
+            mute: "content.video.mute",
         },
         actions,
     );
@@ -2143,11 +2143,11 @@ fn thumb_toolbar(
         .add(egui::Button::selectable(recursive, "Recursive"))
         .on_hover_text("Include subfolders (also in Preferences)");
     if r.clicked() {
-        actions.push(("prefs.preview.recursive", json!({ "value": !recursive })));
+        actions.push(("prefs.content.recursive", json!({ "value": !recursive })));
     }
     ui.separator();
     if ui.add(egui::Button::selectable(on, "Thumbnails")).clicked() {
-        actions.push(("preview.thumbs.toggle", json!({})));
+        actions.push(("content.thumbs.toggle", json!({})));
     }
     if on {
         for (ix, (label, name)) in [("S", "small"), ("M", "medium"), ("L", "large")]
@@ -2158,7 +2158,7 @@ fn thumb_toolbar(
                 .add(egui::Button::selectable(size == ix, label))
                 .on_hover_text(format!("{name} thumbnails"));
             if r.clicked() {
-                actions.push(("preview.thumbs.size", json!({ "size": name })));
+                actions.push(("content.thumbs.size", json!({ "size": name })));
             }
         }
         ui.separator();
@@ -2176,7 +2176,7 @@ fn thumb_toolbar(
                         .on_hover_text("Order the thumbnails by this property")
                         .clicked()
                     {
-                        actions.push(("preview.thumbs.sort", json!({ "by": name })));
+                        actions.push(("content.thumbs.sort", json!({ "by": name })));
                     }
                 }
             })
@@ -2187,7 +2187,7 @@ fn thumb_toolbar(
                 .add(egui::Button::selectable(group, "By folder"))
                 .on_hover_text("Group files under their subfolder (off: one list of all files)");
             if r.clicked() {
-                actions.push(("preview.thumbs.group", json!({ "on": !group })));
+                actions.push(("content.thumbs.group", json!({ "on": !group })));
             }
         }
     }
@@ -2839,7 +2839,7 @@ fn thumb_grid(
         && asked != Some(w)
     {
         actions.push((
-            "preview.thumbs.visible",
+            "content.thumbs.visible",
             json!({ "first": w.0, "count": w.1 }),
         ));
     }
@@ -3002,7 +3002,7 @@ fn log_toolbar(ui: &mut Ui, pane: PaneId, v: &LogView, actions: &mut Vec<Action>
                         .on_hover_text("Choose how the selected logs are combined")
                         .clicked()
                     {
-                        actions.push(("preview.log.order", json!({ "mode": mode })));
+                        actions.push(("content.log.order", json!({ "mode": mode })));
                     }
                 }
             })
@@ -3022,7 +3022,7 @@ fn log_toolbar(ui: &mut Ui, pane: PaneId, v: &LogView, actions: &mut Vec<Action>
                 .on_hover_text("Show records of every severity")
                 .clicked()
             {
-                actions.push(("preview.log.level", json!({ "level": null })));
+                actions.push(("content.log.level", json!({ "level": null })));
             }
             for l in Level::ALL {
                 if ui
@@ -3031,7 +3031,7 @@ fn log_toolbar(ui: &mut Ui, pane: PaneId, v: &LogView, actions: &mut Vec<Action>
                     .clicked()
                 {
                     actions.push((
-                        "preview.log.level",
+                        "content.log.level",
                         json!({ "level": l.label().to_lowercase() }),
                     ));
                 }
@@ -3082,7 +3082,7 @@ fn log_toolbar(ui: &mut Ui, pane: PaneId, v: &LogView, actions: &mut Vec<Action>
     });
     if st.query != before.query || st.regex != before.regex {
         actions.push((
-            "preview.log.search",
+            "content.log.search",
             json!({ "query": st.query, "regex": st.regex }),
         ));
     }
@@ -3115,7 +3115,7 @@ fn log_toolbar(ui: &mut Ui, pane: PaneId, v: &LogView, actions: &mut Vec<Action>
         )
         .clicked()
         {
-            actions.push(("preview.reload", json!({})));
+            actions.push(("content.reload", json!({})));
         }
     } else if ui
         .add_enabled(can_follow, egui::Button::selectable(v.follow, "Live tail"))
@@ -3134,7 +3134,7 @@ fn log_toolbar(ui: &mut Ui, pane: PaneId, v: &LogView, actions: &mut Vec<Action>
         .on_disabled_hover_text("This log cannot be followed")
         .clicked()
     {
-        actions.push(("preview.log.follow", json!({})));
+        actions.push(("content.log.follow", json!({})));
     }
     if access
         && ui
@@ -3142,7 +3142,7 @@ fn log_toolbar(ui: &mut Ui, pane: PaneId, v: &LogView, actions: &mut Vec<Action>
             .on_hover_text("Show access-log fields in columns instead of raw record text.")
             .clicked()
     {
-        actions.push(("preview.log.columns", json!({})));
+        actions.push(("content.log.columns", json!({})));
     }
     if ui
         .selectable_label(v.expand_all, "Expand")
@@ -3156,7 +3156,7 @@ fn log_toolbar(ui: &mut Ui, pane: PaneId, v: &LogView, actions: &mut Vec<Action>
         .clicked()
     {
         actions.push((
-            "preview.log.fold",
+            "content.log.fold",
             json!({ "mode": if v.expand_all { "collapse" } else { "expand" } }),
         ));
     }
@@ -3168,19 +3168,19 @@ fn log_toolbar(ui: &mut Ui, pane: PaneId, v: &LogView, actions: &mut Vec<Action>
     )
     .clicked()
     {
-        actions.push(("preview.log.mark", json!({})));
+        actions.push(("content.log.mark", json!({})));
     }
     if more
         && kit::button_enabled(
             ui,
-            v.sources.is_empty() || v.window_bytes < fm_engine::preview_multi::MAX_WINDOW,
+            v.sources.is_empty() || v.window_bytes < fm_engine::content_multi::MAX_WINDOW,
             Glyph::Up,
             "Load earlier",
             "Load an older bounded chunk of records from the selected files. Disabled once the maximum preview window is loaded.",
         )
         .clicked()
     {
-        actions.push(("preview.log.earlier", json!({})));
+        actions.push(("content.log.earlier", json!({})));
     }
     let clear_help = if v.filter.is_empty() {
         "No active filters to clear."
@@ -3192,7 +3192,7 @@ fn log_toolbar(ui: &mut Ui, pane: PaneId, v: &LogView, actions: &mut Vec<Action>
         st.query.clear();
         st.regex = false;
         st.time = None;
-        actions.push(("preview.log.clear_filters", json!({})));
+        actions.push(("content.log.clear_filters", json!({})));
     }
     ui.data_mut(|d| d.insert_temp(id, st));
 }
@@ -3341,7 +3341,7 @@ fn log_body(ui: &mut Ui, pane: PaneId, tokens: &Tokens, v: &LogView, actions: &m
                 .contains(ui.input(|i| i.pointer.hover_pos()).unwrap_or_default())
                 && ui.input(|i| i.smooth_scroll_delta.y > 0.0)))
     {
-        actions.push(("preview.log.follow", json!({ "on": false })));
+        actions.push(("content.log.follow", json!({ "on": false })));
     }
     if v.follow {
         ui.ctx()
@@ -3431,7 +3431,7 @@ fn log_row(
                 })
                 .clicked()
             {
-                actions.push(("preview.log.fold", json!({ "record": record_key })));
+                actions.push(("content.log.fold", json!({ "record": record_key })));
             }
         } else {
             ui.add_space(18.0);
@@ -3618,14 +3618,14 @@ mod tests {
             original: (w, h),
             format: "png",
         };
-        let preview = Arc::new(Preview::Image(doc.clone()));
+        let content = Arc::new(Content::Image(doc.clone()));
         let tokens = Tokens::dark();
         let scroll_id = std::cell::Cell::new(Id::NULL);
         let mut harness = egui_kittest::Harness::builder()
             .with_size(vec2(600.0, 400.0))
             .build_ui(|ui| {
                 scroll_id.set(ui.make_persistent_id(egui::IdSalt::new(("pv-img", 1u64))));
-                let _ = image(ui, 1, &tokens, &preview, &doc, Zoom::Actual, None, 0);
+                let _ = image(ui, 1, &tokens, &content, &doc, Zoom::Actual, None, 0);
             });
         harness.run_steps(2);
         let offset = |h: &egui_kittest::Harness<'_>| {
@@ -3676,12 +3676,12 @@ mod tests {
         };
         let tokens = Tokens::dark();
         let ask = |zoom: Zoom, d: ImageDoc| {
-            let preview = Arc::new(Preview::Image(d.clone()));
+            let content = Arc::new(Content::Image(d.clone()));
             let wanted = std::cell::Cell::new(None);
             let mut harness = egui_kittest::Harness::builder()
                 .with_size(vec2(800.0, 600.0))
                 .build_ui(|ui| {
-                    wanted.set(image(ui, 1, &tokens, &preview, &d, zoom, None, 0));
+                    wanted.set(image(ui, 1, &tokens, &content, &d, zoom, None, 0));
                 });
             harness.run_steps(2);
             let gpu = harness.ctx.input(|i| i.max_texture_side) as u32;
@@ -3693,7 +3693,7 @@ mod tests {
         let (wanted, gpu) = ask(Zoom::Actual, small.clone());
         assert_eq!(
             wanted,
-            Some(gpu.min(fm_engine::preview_image_cmds::MAX_EDGE)),
+            Some(gpu.min(fm_engine::content_image_cmds::MAX_EDGE)),
             "100% draws 2000 px from a 1024 px copy"
         );
         assert!(ask(Zoom::Scale(3.0), small.clone()).0.is_some());
@@ -3792,21 +3792,21 @@ mod tests {
     }
 
     #[test]
-    fn preview_add_button_targets_its_own_media_without_interrupting_it() {
+    fn content_add_button_targets_its_own_media_without_interrupting_it() {
         use egui_kittest::{Harness, kittest::Queryable};
         for video in [false, true] {
             let mut s = Session::new().expect("session");
             s.dispatch("pane.kind.set", &json!({"kind": "content"}))
-                .expect("preview");
+                .expect("content");
             let pane = s.layout.focused();
             s.poll();
-            s.previews.slots.get_mut(&pane).expect("slot").body =
-                Body::Static(Arc::new(Preview::Meta(MetaDoc {
+            s.contents.slots.get_mut(&pane).expect("slot").body =
+                Body::Static(Arc::new(Content::Meta(MetaDoc {
                     rows: Vec::new(),
                     hint: None,
                     poster: None,
                     video: video.then(|| fm_content::VideoInfo {
-                        path: "/music/preview.mkv".into(),
+                        path: "/music/content.mkv".into(),
                         range: None,
                         width: 320,
                         height: 180,
@@ -3817,12 +3817,12 @@ mod tests {
                         tracks: Default::default(),
                     }),
                     audio: (!video).then(|| fm_content::audio::AudioDoc {
-                        path: "/music/preview.mp3".into(),
+                        path: "/music/content.mp3".into(),
                         duration: Some(120.0),
                     }),
                 })));
             s.poll();
-            let slot = s.previews.slots.get_mut(&pane).expect("slot");
+            let slot = s.contents.slots.get_mut(&pane).expect("slot");
             if let Some(video) = &mut slot.video {
                 video.pos = 42.0;
                 video.playing = true;
@@ -3845,9 +3845,9 @@ mod tests {
             assert_eq!(harness.state().media.queue.items().len(), 1);
             assert_eq!(
                 harness.state().media.queue.items()[0].file_name(),
-                Some(if video { "preview.mkv" } else { "preview.mp3" })
+                Some(if video { "content.mkv" } else { "content.mp3" })
             );
-            let slot = &harness.state().previews.slots[&pane];
+            let slot = &harness.state().contents.slots[&pane];
             if let Some(video) = &slot.video {
                 assert!(video.playing);
                 assert_eq!(video.pos, 42.0);
@@ -3970,7 +3970,7 @@ mod tests {
             s.poll();
             std::thread::sleep(Duration::from_millis(5));
         }
-        s.dispatch("view.preview.toggle", &json!({})).expect("open");
+        s.dispatch("view.content.toggle", &json!({})).expect("open");
         let pane = s
             .layout
             .panes()
@@ -3995,7 +3995,7 @@ mod tests {
             let deadline = Instant::now() + Duration::from_secs(10);
             loop {
                 s.poll();
-                let slot = s.preview_slot(pane).expect("slot");
+                let slot = s.content_slot(pane).expect("slot");
                 let done = slot.subject.as_ref().is_some_and(|e| e.name == name)
                     && matches!(slot.body, Body::Static(_) | Body::Log(_));
                 if done {
@@ -4009,7 +4009,7 @@ mod tests {
                 if name == "f.log" {
                     use egui_kittest::{Harness, kittest::Queryable};
 
-                    let Body::Log(view) = &s.preview_slot(pane).expect("slot").body else {
+                    let Body::Log(view) = &s.content_slot(pane).expect("slot").body else {
                         panic!("expected log preview");
                     };
                     let mut harness =
@@ -4056,11 +4056,11 @@ mod tests {
                 }
             }
         }
-        s.dispatch("preview.toggle_pretty", &json!({})).ok();
-        s.dispatch("preview.log.fold", &json!({"mode": "expand"}))
+        s.dispatch("content.toggle_pretty", &json!({})).ok();
+        s.dispatch("content.log.fold", &json!({"mode": "expand"}))
             .ok();
         frame(&mut s, pane, &Tokens::dark());
-        if s.dispatch("preview.log.mark", &json!({})).is_ok() {
+        if s.dispatch("content.log.mark", &json!({})).is_ok() {
             for tokens in [Tokens::dark(), Tokens::light()] {
                 frame(&mut s, pane, &tokens);
             }
@@ -4090,7 +4090,7 @@ mod tests {
             s.poll();
             std::thread::sleep(Duration::from_millis(5));
         }
-        s.dispatch("view.preview.toggle", &json!({})).expect("open");
+        s.dispatch("view.content.toggle", &json!({})).expect("open");
         let pane = s
             .layout
             .panes()
@@ -4107,9 +4107,9 @@ mod tests {
         st.listing.focused_row = 0;
         let items = loop {
             s.poll();
-            let slot = s.preview_slot(pane).expect("slot");
+            let slot = s.content_slot(pane).expect("slot");
             if let Body::Static(p) = &slot.body
-                && let Preview::Dir(d) = &**p
+                && let Content::Dir(d) = &**p
             {
                 break d.items.clone();
             }
@@ -4117,7 +4117,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         };
         assert_eq!(items.len(), 4);
-        s.dispatch("preview.thumbs.toggle", &json!({})).expect("on");
+        s.dispatch("content.thumbs.toggle", &json!({})).expect("on");
         for tokens in [Tokens::dark(), Tokens::light()] {
             let a = items.iter().find(|e| e.name == "a.png").expect("a.png");
             while !matches!(s.thumbs.get(a, 160), ThumbState::Ready(_)) {
@@ -4128,11 +4128,11 @@ mod tests {
             }
             frame(&mut s, pane, &tokens);
         }
-        s.dispatch("preview.thumbs.size", &json!({"size": "large"}))
+        s.dispatch("content.thumbs.size", &json!({"size": "large"}))
             .expect("size");
         frame(&mut s, pane, &Tokens::dark());
         assert!(
-            s.preview_slot(pane)
+            s.content_slot(pane)
                 .is_some_and(|sl| sl.thumb_window.is_some())
         );
 
@@ -4219,7 +4219,7 @@ mod tests {
             s.poll();
             std::thread::sleep(Duration::from_millis(5));
         }
-        s.dispatch("view.preview.toggle", &json!({})).expect("open");
+        s.dispatch("view.content.toggle", &json!({})).expect("open");
         let pane = s
             .layout
             .panes()
@@ -4240,7 +4240,7 @@ mod tests {
             loop {
                 frame(&mut s, pane, &tokens);
                 s.poll();
-                if s.preview_slot(pane)
+                if s.content_slot(pane)
                     .and_then(|sl| sl.video.as_ref())
                     .is_some_and(|v| v.frame.is_some())
                 {
@@ -4251,7 +4251,7 @@ mod tests {
             }
             frame(&mut s, pane, &tokens);
         }
-        s.dispatch("preview.video.play", &json!({"on": false, "pane": pane}))
+        s.dispatch("content.video.play", &json!({"on": false, "pane": pane}))
             .expect("pause");
         frame(&mut s, pane, &Tokens::dark());
     }

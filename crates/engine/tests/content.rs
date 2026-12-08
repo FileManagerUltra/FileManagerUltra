@@ -5,21 +5,21 @@ use std::time::{Duration, Instant};
 
 use serde_json::json;
 
-use fm_content::Preview;
+use fm_content::Content;
 use fm_engine::Session;
-use fm_engine::preview_cmds::Body;
+use fm_engine::content_cmds::Body;
 use fm_layout::{ContentSource, PaneId, PaneKind};
 use fm_vfs::VfsUri;
 
 struct Rig {
     s: Session,
     files: PaneId,
-    preview: PaneId,
+    content: PaneId,
     _dir: tempfile::TempDir,
 }
 
 #[test]
-fn open_in_preview_creates_once_then_reuses_and_retargets_existing_preview() {
+fn open_in_content_creates_once_then_reuses_and_retargets_existing_content() {
     let mut r = rig(&[("a.txt", b"first"), ("b.txt", b"second")]);
     r.select(&["a.txt", "b.txt"]);
     let uri =
@@ -29,17 +29,17 @@ fn open_in_preview_creates_once_then_reuses_and_retargets_existing_preview() {
             .location
             .join("b.txt")
             .expect("uri");
-    r.s.layout.close(r.preview).expect("close initial preview");
+    r.s.layout.close(r.content).expect("close initial preview");
     r.s.layout.focus_pane(r.files).expect("focus");
-    r.s.dispatch("preview.open", &json!({"uri": uri.to_string()}))
+    r.s.dispatch("content.open", &json!({"uri": uri.to_string()}))
         .expect("open");
     assert_eq!(r.s.layout.panes().len(), 2);
-    let preview =
+    let content =
         r.s.layout
             .panes()
             .into_iter()
             .find(|id| r.s.pane_kind(*id) == Some(PaneKind::Content))
-            .expect("preview");
+            .expect("content");
     assert_eq!(r.s.layout.focused(), r.files);
     assert_eq!(
         r.s.layout
@@ -51,38 +51,38 @@ fn open_in_preview_creates_once_then_reuses_and_retargets_existing_preview() {
             .collect::<Vec<_>>(),
         vec!["b.txt"],
     );
-    assert!(pump(&mut r.s, |s| s.preview_slot(preview).is_some_and(
+    assert!(pump(&mut r.s, |s| s.content_slot(content).is_some_and(
         |slot| slot.subject.as_ref().is_some_and(|e| e.uri == uri)
             && matches!(slot.body, Body::Static(_))
     )));
     r.s.layout.zoomed = Some(r.files);
-    r.s.dispatch("preview.open", &json!({"uri": uri.to_string()}))
+    r.s.dispatch("content.open", &json!({"uri": uri.to_string()}))
         .expect("reuse");
     assert_eq!(r.s.layout.zoomed, None);
     assert_eq!(r.s.layout.panes().len(), 2);
-    assert_eq!(r.s.pane_kind(preview), Some(PaneKind::Content));
+    assert_eq!(r.s.pane_kind(content), Some(PaneKind::Content));
     let other =
         r.s.layout
             .split(r.files, fm_layout::Axis::Vertical, 0.5)
             .expect("split files");
     r.s.layout
-        .state_mut(preview)
-        .expect("preview")
+        .state_mut(content)
+        .expect("content")
         .content_source = ContentSource::Pane(other);
     r.s.layout.focus_pane(r.files).expect("focus");
     let first = uri.parent().expect("parent").join("a.txt").expect("uri");
-    r.s.dispatch("preview.open", &json!({"uri": first.to_string()}))
+    r.s.dispatch("content.open", &json!({"uri": first.to_string()}))
         .expect("retarget");
     assert_eq!(r.s.layout.panes().len(), 3);
-    assert_eq!(r.s.layout.content_target(preview), Some(r.files));
-    assert!(pump(&mut r.s, |s| s.preview_slot(preview).is_some_and(
+    assert_eq!(r.s.layout.content_target(content), Some(r.files));
+    assert!(pump(&mut r.s, |s| s.content_slot(content).is_some_and(
         |slot| slot.subject.as_ref().is_some_and(|e| e.uri == first)
             && matches!(slot.body, Body::Static(_))
     )));
 }
 
 #[test]
-fn open_in_preview_rejects_bad_or_missing_targets_without_layout_changes() {
+fn open_in_content_rejects_bad_or_missing_targets_without_layout_changes() {
     let mut r = rig(&[("a.txt", b"text")]);
     for bad in [
         json!(null),
@@ -94,14 +94,14 @@ fn open_in_preview_rejects_bad_or_missing_targets_without_layout_changes() {
     ] {
         let panes = r.s.layout.panes();
         let focused = r.s.layout.focused();
-        assert!(r.s.dispatch("preview.open", &bad).is_err(), "{bad}");
+        assert!(r.s.dispatch("content.open", &bad).is_err(), "{bad}");
         assert_eq!(r.s.layout.panes(), panes);
         assert_eq!(r.s.layout.focused(), focused);
     }
 }
 
 #[test]
-fn open_in_preview_from_thumbnails_selects_the_item_and_reuses_the_panel() {
+fn open_in_content_from_thumbnails_selects_the_item_and_reuses_the_panel() {
     let mut r = rig(&[("a.txt", b"first")]);
     std::fs::create_dir(r._dir.path().join("sub")).expect("subfolder");
     std::fs::write(r._dir.path().join("sub/nested.txt"), b"nested").expect("file");
@@ -110,7 +110,7 @@ fn open_in_preview_from_thumbnails_selects_the_item_and_reuses_the_panel() {
     assert!(pump(&mut r.s, |s| s.pane_view_ready(r.files)));
     r.cursor("sub");
     let doc = r.wait_static();
-    let Preview::Dir(dir) = &*doc else {
+    let Content::Dir(dir) = &*doc else {
         panic!("directory")
     };
     let entry = dir
@@ -121,21 +121,21 @@ fn open_in_preview_from_thumbnails_selects_the_item_and_reuses_the_panel() {
     let uri = entry.uri.clone();
     let sub = root.join("sub").expect("uri");
     r.s.grid_selection = Some(fm_engine::file_cmds::GridSelection {
-        pane: r.preview,
+        pane: r.content,
         dir: sub.clone(),
         items: vec![uri.clone()],
     });
-    r.s.layout.focus_pane(r.preview).expect("focus grid");
-    r.s.dispatch("preview.open", &json!({"uri": uri.to_string()}))
+    r.s.layout.focus_pane(r.content).expect("focus grid");
+    r.s.dispatch("content.open", &json!({"uri": uri.to_string()}))
         .expect("preview thumbnail");
     assert_eq!(r.s.layout.panes().len(), 2);
     assert_eq!(r.s.layout.state(r.files).expect("files").location, sub);
     assert_eq!(r.s.layout.focused(), r.files);
-    assert!(pump(&mut r.s, |s| s.preview_slot(r.preview).is_some_and(
+    assert!(pump(&mut r.s, |s| s.content_slot(r.content).is_some_and(
         |slot| slot.subject.as_ref().is_some_and(|e| e.uri == uri)
             && matches!(slot.body, Body::Static(_))
     )));
-    assert!(matches!(&*r.wait_static(), Preview::Text(_)));
+    assert!(matches!(&*r.wait_static(), Content::Text(_)));
 }
 
 fn pump(s: &mut Session, mut until: impl FnMut(&mut Session) -> bool) -> bool {
@@ -164,8 +164,8 @@ fn rig(files: &[(&str, &[u8])]) -> Rig {
         .navigate(uri.clone());
     s.ensure_read(uri).expect("read");
     assert!(pump(&mut s, |s| s.pane_view_ready(files_pane)));
-    s.dispatch("view.preview.toggle", &json!({})).expect("open");
-    let preview = s
+    s.dispatch("view.content.toggle", &json!({})).expect("open");
+    let content = s
         .layout
         .panes()
         .into_iter()
@@ -178,7 +178,7 @@ fn rig(files: &[(&str, &[u8])]) -> Rig {
     Rig {
         s,
         files: files_pane,
-        preview,
+        content,
         _dir: dir,
     }
 }
@@ -221,13 +221,13 @@ impl Rig {
     }
 
     fn body(&self) -> &Body {
-        &self.s.preview_slot(self.preview).expect("slot").body
+        &self.s.content_slot(self.content).expect("slot").body
     }
 
-    fn wait_static(&mut self) -> std::sync::Arc<Preview> {
-        let p = self.preview;
+    fn wait_static(&mut self) -> std::sync::Arc<Content> {
+        let p = self.content;
         assert!(pump(&mut self.s, |s| matches!(
-            s.preview_slot(p).map(|x| &x.body),
+            s.content_slot(p).map(|x| &x.body),
             Some(Body::Static(_))
         )));
         match self.body() {
@@ -238,46 +238,46 @@ impl Rig {
 }
 
 #[test]
-fn toggle_opens_a_following_preview_and_keeps_focus() {
+fn toggle_opens_a_following_content_and_keeps_focus() {
     let mut r = rig(&[("a.txt", b"hello")]);
     assert_eq!(r.s.layout.focused(), r.files);
     assert_eq!(
-        r.s.layout.state(r.preview).expect("st").content_source,
+        r.s.layout.state(r.content).expect("st").content_source,
         ContentSource::Follow
     );
-    r.s.dispatch("view.preview.toggle", &json!({}))
+    r.s.dispatch("view.content.toggle", &json!({}))
         .expect("close");
     assert_eq!(r.s.layout.panes().len(), 1);
 }
 
 #[test]
-fn filename_filters_reclassify_loaded_single_and_multi_previews() {
+fn filename_filters_reclassify_loaded_single_and_multi_contents() {
     let mut r = rig(&[("a.trace", b"alpha\n"), ("b.trace", b"beta\n")]);
     r.cursor("a.trace");
-    assert!(matches!(&*r.wait_static(), Preview::Text(_)));
+    assert!(matches!(&*r.wait_static(), Content::Text(_)));
     r.s.dispatch(
-        "prefs.preview.filters",
+        "prefs.content.filters",
         &json!({"groups": [{"type": "logs", "patterns": ["*.trace"]}]}),
     )
     .expect("associate");
-    let pane = r.preview;
+    let pane = r.content;
     assert!(pump(&mut r.s, |s| s
-        .preview_slot(pane)
+        .content_slot(pane)
         .and_then(|slot| slot.log())
         .is_some()));
     r.select(&["a.trace", "b.trace"]);
     wait_multi(&mut r, 2);
     r.s.dispatch(
-        "prefs.preview.filters",
+        "prefs.content.filters",
         &json!({"groups": [{"type": "logs", "patterns": []}, {"type": "images", "patterns": ["*.trace"]}]}),
     )
     .expect("change");
     assert!(pump(&mut r.s, |s| matches!(
-        s.preview_slot(pane).map(|slot| &slot.body),
+        s.content_slot(pane).map(|slot| &slot.body),
         Some(Body::Grid(_))
     )));
     r.s.dispatch(
-        "prefs.preview.filters",
+        "prefs.content.filters",
         &json!({"groups": [{"type": "markdown", "patterns": ["*.trace"]}, {"type": "images", "patterns": []}]}),
     )
     .expect("markdown");
@@ -285,15 +285,15 @@ fn filename_filters_reclassify_loaded_single_and_multi_previews() {
     r.cursor("a.trace");
     assert!(pump(
         &mut r.s,
-        |s| matches!(s.preview_slot(pane).map(|slot| &slot.body),
-        Some(Body::Static(preview)) if matches!(&**preview, Preview::Markdown(_)))
+        |s| matches!(s.content_slot(pane).map(|slot| &slot.body),
+        Some(Body::Static(content)) if matches!(&**content, Content::Markdown(_)))
     ));
-    r.s.dispatch("prefs.preview.filters", &json!({"reset": true}))
+    r.s.dispatch("prefs.content.filters", &json!({"reset": true}))
         .expect("reset");
     assert!(pump(
         &mut r.s,
-        |s| matches!(s.preview_slot(pane).map(|slot| &slot.body),
-        Some(Body::Static(preview)) if matches!(&**preview, Preview::Text(_)))
+        |s| matches!(s.content_slot(pane).map(|slot| &slot.body),
+        Some(Body::Static(content)) if matches!(&**content, Content::Text(_)))
     ));
 }
 
@@ -306,7 +306,7 @@ fn custom_structured_text_and_media_filters_reach_workers() {
         ("d.custom", b"%PDF-1.7\n"),
     ]);
     r.s.dispatch(
-        "prefs.preview.filters",
+        "prefs.content.filters",
         &json!({"groups": [
             {"type": "json", "patterns": ["a.custom"]},
             {"type": "html", "patterns": ["b.custom"]},
@@ -316,40 +316,40 @@ fn custom_structured_text_and_media_filters_reach_workers() {
     .expect("custom filters");
     r.cursor("a.custom");
     assert!(
-        matches!(&*r.wait_static(), Preview::Structured(doc) if doc.format == fm_content::Format::Json)
+        matches!(&*r.wait_static(), Content::Structured(doc) if doc.format == fm_content::Format::Json)
     );
     r.cursor("b.custom");
-    let pane = r.preview;
+    let pane = r.content;
     assert!(pump(
         &mut r.s,
-        |s| matches!(s.preview_slot(pane).map(|slot| &slot.body),
-        Some(Body::Static(preview)) if matches!(&**preview, Preview::Text(doc) if doc.lang == "html"))
+        |s| matches!(s.content_slot(pane).map(|slot| &slot.body),
+        Some(Body::Static(content)) if matches!(&**content, Content::Text(doc) if doc.lang == "html"))
     ));
     // CSV associations open the table view.
     r.cursor("c.custom");
     assert!(pump(&mut r.s, |s| s
-        .preview_slot(pane)
+        .content_slot(pane)
         .and_then(|slot| slot.table())
         .is_some_and(|t| t.doc.columns.len() == 2)));
     r.cursor("d.custom");
-    let pane = r.preview;
+    let pane = r.content;
     assert!(pump(
         &mut r.s,
-        |s| matches!(s.preview_slot(pane).map(|slot| &slot.body),
-        Some(Body::Static(preview)) if matches!(&**preview, Preview::Meta(doc) if doc.hint.as_deref().is_some_and(|hint| hint.contains("PDF"))))
+        |s| matches!(s.content_slot(pane).map(|slot| &slot.body),
+        Some(Body::Static(content)) if matches!(&**content, Content::Meta(doc) if doc.hint.as_deref().is_some_and(|hint| hint.contains("PDF"))))
     ));
 }
 
 fn wait_multi(rig: &mut Rig, sources: usize) {
-    let pane = rig.preview;
+    let pane = rig.content;
     assert!(pump(&mut rig.s, |s| s
-        .preview_slot(pane)
+        .content_slot(pane)
         .and_then(|s| s.log())
         .is_some_and(|v| v.sources.len() == sources)));
 }
 
 fn visible_text(s: &Session, pane: PaneId) -> Vec<String> {
-    let view = s.preview_slot(pane).expect("slot").log().expect("log");
+    let view = s.content_slot(pane).expect("slot").log().expect("log");
     let doc = view.doc.read().expect("doc");
     let indices: Vec<_> = view
         .filtered
@@ -377,14 +377,14 @@ fn selected_logs_share_filters_and_both_orders_without_losing_sources() {
     ]);
     r.select(&["b.log", "a.log"]);
     wait_multi(&mut r, 2);
-    let pane = r.preview;
+    let pane = r.content;
     let lines = visible_text(&r.s, pane);
     assert!(lines[0].contains("alpha"));
     assert!(
         lines[3].contains("beta"),
         "concatenate in display order, not click order"
     );
-    let view = r.s.preview_slot(pane).expect("slot").log().expect("log");
+    let view = r.s.content_slot(pane).expect("slot").log().expect("log");
     assert_eq!(
         view.sources
             .iter()
@@ -399,9 +399,9 @@ fn selected_logs_share_filters_and_both_orders_without_losing_sources() {
         json!({"mode": "bad"}),
         json!({"mode": 1}),
     ] {
-        assert!(r.s.dispatch("preview.log.order", &bad).is_err());
+        assert!(r.s.dispatch("content.log.order", &bad).is_err());
     }
-    r.s.dispatch("preview.log.order", &json!({}))
+    r.s.dispatch("content.log.order", &json!({}))
         .expect("order");
     assert!(pump(&mut r.s, |s| visible_text(s, pane)[0].contains("beta")));
     let ordered = visible_text(&r.s, pane);
@@ -409,41 +409,41 @@ fn selected_logs_share_filters_and_both_orders_without_losing_sources() {
     assert!(ordered[3].contains("same-b"), "equal timestamps are stable");
     assert_eq!(&ordered[4..], &["unknown alpha", "unknown beta"]);
     r.s.dispatch(
-        "preview.log.search",
+        "content.log.search",
         &json!({"query": "alpha|beta", "regex": true}),
     )
     .expect("regex");
-    r.s.dispatch("preview.log.level", &json!({"level": "error"}))
+    r.s.dispatch("content.log.level", &json!({"level": "error"}))
         .expect("severity");
     assert!(pump(&mut r.s, |s| visible_text(s, pane).len() == 2));
     r.s.dispatch(
-        "preview.log.time_range",
+        "content.log.time_range",
         &json!({"from": "2024-05-01 10:30:00"}),
     )
     .expect("time");
     assert!(pump(&mut r.s, |s| visible_text(s, pane).len() == 1));
     assert!(visible_text(&r.s, pane)[0].contains("alpha"));
-    r.s.dispatch("preview.log.order", &json!({"mode": "concatenate"}))
+    r.s.dispatch("content.log.order", &json!({"mode": "concatenate"}))
         .expect("concat");
     assert!(pump(&mut r.s, |s| s
-        .preview_slot(pane)
+        .content_slot(pane)
         .and_then(|s| s.log())
         .is_some_and(|v| !v.chronological)));
     assert_eq!(visible_text(&r.s, pane).len(), 1);
     assert!(
-        r.s.dispatch("preview.log.follow", &json!({"on": true}))
+        r.s.dispatch("content.log.follow", &json!({"on": true}))
             .is_err()
     );
     r.select(&["a.log", "c.log"]);
     assert!(pump(&mut r.s, |s| s
-        .preview_slot(pane)
+        .content_slot(pane)
         .and_then(|s| s.log())
         .is_some_and(|v| v
             .sources
             .get(1)
             .is_some_and(|s| s.entry.name == "c.log"))));
     assert_eq!(
-        r.s.preview_slot(pane)
+        r.s.content_slot(pane)
             .expect("slot")
             .log()
             .expect("log")
@@ -452,7 +452,7 @@ fn selected_logs_share_filters_and_both_orders_without_losing_sources() {
         "alpha|beta"
     );
     r.select(&["c.log"]);
-    assert!(pump(&mut r.s, |s| s.preview_slot(pane).is_some_and(
+    assert!(pump(&mut r.s, |s| s.content_slot(pane).is_some_and(
         |slot| slot.subjects.len() == 1 && slot.log().is_some_and(|v| v.sources.is_empty())
     )));
 }
@@ -465,17 +465,17 @@ fn clearing_filters_restores_records_and_preserves_order_and_display_settings() 
     ]);
     r.select(&["a.log", "b.log"]);
     wait_multi(&mut r, 2);
-    let pane = r.preview;
+    let pane = r.content;
     for (command, params) in [
-        ("preview.log.order", json!({"mode": "chronological"})),
-        ("preview.log.fold", json!({"mode": "expand"})),
+        ("content.log.order", json!({"mode": "chronological"})),
+        ("content.log.fold", json!({"mode": "expand"})),
         (
-            "preview.log.search",
+            "content.log.search",
             json!({"query": "alpha", "regex": true}),
         ),
-        ("preview.log.level", json!({"level": "error"})),
+        ("content.log.level", json!({"level": "error"})),
         (
-            "preview.log.time_range",
+            "content.log.time_range",
             json!({"from": "2024-05-01 10:30:00", "to": "2024-05-01 12:00:00"}),
         ),
     ] {
@@ -488,26 +488,26 @@ fn clearing_filters_restores_records_and_preserves_order_and_display_settings() 
         json!({"pane": -1}),
         json!({"pane": 9999}),
     ] {
-        assert!(r.s.dispatch("preview.log.clear_filters", &bad).is_err());
+        assert!(r.s.dispatch("content.log.clear_filters", &bad).is_err());
     }
-    r.s.dispatch("preview.log.clear_filters", &json!({"pane": pane}))
+    r.s.dispatch("content.log.clear_filters", &json!({"pane": pane}))
         .expect("clear");
     assert!(pump(&mut r.s, |s| visible_text(s, pane).len() == 2));
-    let view = r.s.preview_slot(pane).expect("slot").log().expect("log");
+    let view = r.s.content_slot(pane).expect("slot").log().expect("log");
     assert!(view.filter.is_empty());
     assert!(view.filter_error.is_none());
     assert!(view.chronological && view.expand_all && view.columns);
     assert!(visible_text(&r.s, pane)[0].contains("beta"));
-    r.s.dispatch("preview.log.search", &json!({"query": "[", "regex": true}))
+    r.s.dispatch("content.log.search", &json!({"query": "[", "regex": true}))
         .expect("bad regex");
     assert!(pump(&mut r.s, |s| s
-        .preview_slot(pane)
+        .content_slot(pane)
         .and_then(|s| s.log())
         .is_some_and(|v| v.filter_error.is_some())));
-    r.s.dispatch("preview.log.clear_filters", &json!({"pane": pane}))
+    r.s.dispatch("content.log.clear_filters", &json!({"pane": pane}))
         .expect("clear error");
     assert!(pump(&mut r.s, |s| s
-        .preview_slot(pane)
+        .content_slot(pane)
         .and_then(|s| s.log())
         .is_some_and(
             |v| v.filter.is_empty() && v.filter_error.is_none()
@@ -525,14 +525,14 @@ fn selected_files_stay_loaded_until_explicit_reload_after_changes() {
         .expect("sort by size");
     r.select(&["a.log", "b.log"]);
     wait_multi(&mut r, 2);
-    let pane = r.preview;
-    r.s.dispatch("preview.log.order", &json!({"mode": "chronological"}))
+    let pane = r.content;
+    r.s.dispatch("content.log.order", &json!({"mode": "chronological"}))
         .expect("order");
-    r.s.dispatch("preview.log.search", &json!({"query": "alpha"}))
+    r.s.dispatch("content.log.search", &json!({"query": "alpha"}))
         .expect("search");
     assert!(pump(&mut r.s, |s| visible_text(s, pane).len() == 1));
     let doc =
-        r.s.preview_slot(pane)
+        r.s.content_slot(pane)
             .expect("slot")
             .log()
             .expect("log")
@@ -546,9 +546,9 @@ fn selected_files_stay_loaded_until_explicit_reload_after_changes() {
     let location = r.s.layout.state(r.files).expect("pane").location.clone();
     r.s.refresh_read(location).expect("refresh listing");
     assert!(pump(&mut r.s, |s| s
-        .preview_slot(pane)
+        .content_slot(pane)
         .is_some_and(|slot| slot.updates_available)));
-    let view = r.s.preview_slot(pane).expect("slot").log().expect("log");
+    let view = r.s.content_slot(pane).expect("slot").log().expect("log");
     assert_eq!(
         view.sources[0].entry.name, "a.log",
         "metadata-driven sorting does not reload"
@@ -564,12 +564,12 @@ fn selected_files_stay_loaded_until_explicit_reload_after_changes() {
         json!({"pane": -1}),
         json!({"pane": 9999}),
     ] {
-        assert!(r.s.dispatch("preview.reload", &bad).is_err());
+        assert!(r.s.dispatch("content.reload", &bad).is_err());
     }
-    r.s.dispatch("preview.reload", &json!({"pane": pane}))
+    r.s.dispatch("content.reload", &json!({"pane": pane}))
         .expect("reload");
     assert!(pump(&mut r.s, |s| visible_text(s, pane).len() == 2));
-    let slot = r.s.preview_slot(pane).expect("slot");
+    let slot = r.s.content_slot(pane).expect("slot");
     assert!(!slot.updates_available);
     let view = slot.log().expect("log");
     assert_eq!(
@@ -581,10 +581,10 @@ fn selected_files_stay_loaded_until_explicit_reload_after_changes() {
     assert!(!std::sync::Arc::ptr_eq(&doc, &view.doc));
     r.select(&["b.log"]);
     assert!(pump(&mut r.s, |s| s
-        .preview_slot(pane)
+        .content_slot(pane)
         .is_some_and(|slot| slot.subjects.len() == 1)));
     assert!(
-        r.s.dispatch("preview.reload", &json!({"pane": pane}))
+        r.s.dispatch("content.reload", &json!({"pane": pane}))
             .is_err()
     );
 }
@@ -598,7 +598,7 @@ fn selection_changes_even_with_an_unchanged_cursor_and_sort_order() {
     ]);
     r.select(&["a.txt", "b.txt"]);
     wait_multi(&mut r, 2);
-    let pane = r.preview;
+    let pane = r.content;
     let cursor = r.s.layout.state(r.files).expect("pane").listing.focused_row;
     r.s.layout
         .state_mut(r.files)
@@ -618,13 +618,13 @@ fn selection_changes_even_with_an_unchanged_cursor_and_sort_order() {
         .dir = fm_layout::SortDir::Desc;
     r.s.invalidate_view(r.files);
     assert!(pump(&mut r.s, |s| s
-        .preview_slot(pane)
+        .content_slot(pane)
         .and_then(|s| s.log())
         .is_some_and(|v| v
             .sources
             .first()
             .is_some_and(|source| source.entry.name == "c.txt"))));
-    r.s.dispatch("preview.log.search", &json!({"query": "beta"}))
+    r.s.dispatch("content.log.search", &json!({"query": "beta"}))
         .expect("search");
     assert!(pump(&mut r.s, |s| visible_text(s, pane) == ["beta"]));
     r.s.layout
@@ -633,7 +633,7 @@ fn selection_changes_even_with_an_unchanged_cursor_and_sort_order() {
         .listing
         .clear_selection();
     r.cursor("a.txt");
-    assert!(pump(&mut r.s, |s| s.preview_slot(pane).is_some_and(
+    assert!(pump(&mut r.s, |s| s.content_slot(pane).is_some_and(
         |slot| slot.subjects.len() == 1 && matches!(slot.body, Body::Static(_))
     )));
 }
@@ -655,8 +655,8 @@ fn gzip_rotations_and_missing_sources_are_not_silently_dropped() {
     r.s.watch.disable();
     r.select(&["a.log", "b.log.1.gz", "gone.log"]);
     wait_multi(&mut r, 3);
-    let pane = r.preview;
-    let view = r.s.preview_slot(pane).expect("slot").log().expect("log");
+    let pane = r.content;
+    let view = r.s.content_slot(pane).expect("slot").log().expect("log");
     assert!(
         view.sources[2]
             .note
@@ -665,7 +665,7 @@ fn gzip_rotations_and_missing_sources_are_not_silently_dropped() {
             .contains("Cannot preview:")
     );
     assert_eq!(view.doc.read().expect("doc").records.len(), 2);
-    r.s.dispatch("preview.log.order", &json!({"mode": "chronological"}))
+    r.s.dispatch("content.log.order", &json!({"mode": "chronological"}))
         .expect("sort");
     assert!(pump(&mut r.s, |s| visible_text(s, pane)[0].contains("beta")));
 }
@@ -674,13 +674,13 @@ fn gzip_rotations_and_missing_sources_are_not_silently_dropped() {
 fn images_and_mixed_formats_use_cards_and_source_count_is_bounded() {
     let mut r = rig(&[("a.txt", b"text"), ("b.bin", &[0, 1, 2, 3])]);
     r.select(&["a.txt", "b.bin"]);
-    let pane = r.preview;
+    let pane = r.content;
     assert!(pump(
         &mut r.s,
-        |s| matches!(s.preview_slot(pane).map(|s| &s.body), Some(Body::Grid(items)) if items.len() == 2)
+        |s| matches!(s.content_slot(pane).map(|s| &s.body), Some(Body::Grid(items)) if items.len() == 2)
     ));
-    assert!(!r.s.command_enabled("preview.log.order"));
-    let files: Vec<_> = (0..=fm_engine::preview_multi::MAX_SOURCES)
+    assert!(!r.s.command_enabled("content.log.order"));
+    let files: Vec<_> = (0..=fm_engine::content_multi::MAX_SOURCES)
         .map(|i| (format!("{i:02}.txt"), vec![b'x']))
         .collect();
     let refs: Vec<_> = files
@@ -690,10 +690,10 @@ fn images_and_mixed_formats_use_cards_and_source_count_is_bounded() {
     let mut r = rig(&refs);
     let names: Vec<_> = refs.iter().map(|(n, _)| *n).collect();
     r.select(&names);
-    let pane = r.preview;
+    let pane = r.content;
     assert!(pump(
         &mut r.s,
-        |s| matches!(s.preview_slot(pane).map(|s| &s.body), Some(Body::Static(p)) if matches!(&**p, Preview::Error(e) if e.contains("at most 64")))
+        |s| matches!(s.content_slot(pane).map(|s| &s.body), Some(Body::Static(p)) if matches!(&**p, Content::Error(e) if e.contains("at most 64")))
     ));
 }
 
@@ -701,18 +701,18 @@ fn images_and_mixed_formats_use_cards_and_source_count_is_bounded() {
 fn text_selection_renders_and_follows_the_cursor() {
     let mut r = rig(&[("a.txt", b"hello\nworld\n"), ("b.rs", b"fn main() {}\n")]);
     r.cursor("a.txt");
-    let Preview::Text(t) = &*r.wait_static() else {
+    let Content::Text(t) = &*r.wait_static() else {
         panic!("text")
     };
     assert_eq!(t.lines.len(), 2);
     r.cursor("b.rs");
     assert!(pump(&mut r.s, |s| matches!(
-        s.preview_slot(r.preview)
+        s.content_slot(r.content)
             .and_then(|x| x.subject.as_ref())
             .map(|e| e.name.as_str()),
         Some("b.rs")
     )));
-    let Preview::Text(t) = &*r.wait_static() else {
+    let Content::Text(t) = &*r.wait_static() else {
         panic!("text")
     };
     assert_eq!(t.lang, "rs");
@@ -736,24 +736,24 @@ fn parent_row_and_directories() {
         .pane_view(r.files)
         .is_some_and(|(e, _)| e.len() == 2)));
     r.cursor("sub");
-    let Preview::Dir(d) = &*r.wait_static() else {
+    let Content::Dir(d) = &*r.wait_static() else {
         panic!("dir")
     };
     assert_eq!((d.files, d.bytes), (1, 4));
 }
 
 #[test]
-fn the_current_folder_row_previews_the_folder_itself() {
+fn the_current_folder_row_shows_the_folder_itself() {
     let mut r = rig(&[("a.txt", b"x")]);
     let st = r.s.layout.state(r.files).expect("pane");
     assert!(st.listing.on_current, "navigating starts on `.`");
-    let Preview::Dir(d) = &*r.wait_static() else {
+    let Content::Dir(d) = &*r.wait_static() else {
         panic!("dir")
     };
     assert_eq!((d.files, d.bytes), (1, 1));
     let location = r.s.layout.state(r.files).expect("pane").location.clone();
     let subject =
-        r.s.preview_slot(r.preview)
+        r.s.content_slot(r.content)
             .and_then(|x| x.subject.as_ref().map(|e| (e.name.clone(), e.uri.clone())));
     assert_eq!(subject, Some((".".to_string(), location)));
 }
@@ -766,37 +766,37 @@ fn pretty_is_opt_in_and_resets_on_file_change() {
         ("c.json", b"[1]"),
     ]);
     r.cursor("a.json");
-    let Preview::Structured(d) = &*r.wait_static() else {
+    let Content::Structured(d) = &*r.wait_static() else {
         panic!("structured")
     };
     assert_eq!(d.raw.lines.len(), 1, "raw by default");
-    assert!(!r.s.preview_slot(r.preview).expect("slot").pretty);
-    r.s.dispatch("preview.toggle_pretty", &json!({}))
+    assert!(!r.s.content_slot(r.content).expect("slot").pretty);
+    r.s.dispatch("content.toggle_pretty", &json!({}))
         .expect("pretty");
-    assert!(r.s.preview_slot(r.preview).expect("slot").pretty);
-    r.s.dispatch("preview.toggle_pretty", &json!({}))
+    assert!(r.s.content_slot(r.content).expect("slot").pretty);
+    r.s.dispatch("content.toggle_pretty", &json!({}))
         .expect("raw again");
-    r.s.dispatch("preview.toggle_pretty", &json!({}))
+    r.s.dispatch("content.toggle_pretty", &json!({}))
         .expect("pretty");
     r.cursor("c.json");
     assert!(pump(&mut r.s, |s| {
-        s.preview_slot(r.preview)
+        s.content_slot(r.content)
             .and_then(|x| x.subject.as_ref())
             .is_some_and(|e| e.name == "c.json")
     }));
     assert!(
-        !r.s.preview_slot(r.preview).expect("slot").pretty,
+        !r.s.content_slot(r.content).expect("slot").pretty,
         "reset to raw"
     );
     r.cursor("bad.json");
     assert!(pump(&mut r.s, |s| {
-        s.preview_slot(r.preview)
+        s.content_slot(r.content)
             .and_then(|x| x.subject.as_ref())
             .is_some_and(|e| e.name == "bad.json")
     }));
     r.wait_static();
     let err =
-        r.s.dispatch("preview.toggle_pretty", &json!({}))
+        r.s.dispatch("content.toggle_pretty", &json!({}))
             .expect_err("invalid");
     assert!(err.to_string().contains("not valid JSON"));
 }
@@ -811,32 +811,32 @@ fn svg_renders_and_toggles_to_its_source() {
         ("broken.svg", b"<svg><g>"),
     ]);
     r.cursor("logo.svg");
-    let Preview::Svg(d) = &*r.wait_static() else {
+    let Content::Svg(d) = &*r.wait_static() else {
         panic!("svg")
     };
     let image = d.image.as_ref().expect("drawn");
     assert_eq!(image.original, (40, 20));
     assert!(!d.source.raw.lines.is_empty());
     // Pretty belongs to the source view.
-    assert!(r.s.dispatch("preview.toggle_pretty", &json!({})).is_err());
-    r.s.dispatch("preview.toggle_source", &json!({}))
+    assert!(r.s.dispatch("content.toggle_pretty", &json!({})).is_err());
+    r.s.dispatch("content.toggle_source", &json!({}))
         .expect("source");
-    r.s.dispatch("preview.toggle_pretty", &json!({}))
+    r.s.dispatch("content.toggle_pretty", &json!({}))
         .expect("pretty source");
-    let slot = r.s.preview_slot(r.preview).expect("slot");
+    let slot = r.s.content_slot(r.content).expect("slot");
     assert!(slot.source && slot.pretty);
-    r.s.dispatch("preview.toggle_source", &json!({}))
+    r.s.dispatch("content.toggle_source", &json!({}))
         .expect("picture");
-    let slot = r.s.preview_slot(r.preview).expect("slot");
+    let slot = r.s.content_slot(r.content).expect("slot");
     assert!(!slot.source && !slot.pretty, "back to the picture");
 
     r.cursor("broken.svg");
     assert!(pump(&mut r.s, |s| {
-        s.preview_slot(r.preview)
+        s.content_slot(r.content)
             .and_then(|x| x.subject.as_ref())
             .is_some_and(|e| e.name == "broken.svg")
     }));
-    let Preview::Svg(d) = &*r.wait_static() else {
+    let Content::Svg(d) = &*r.wait_static() else {
         panic!("svg")
     };
     assert!(d.image.is_err(), "the reason is kept for the view");
@@ -850,27 +850,27 @@ fn markdown_source_view_toggles_and_resets() {
         ("b.txt", b"plain"),
     ]);
     r.cursor("a.md");
-    let Preview::Markdown(d) = &*r.wait_static() else {
+    let Content::Markdown(d) = &*r.wait_static() else {
         panic!("markdown")
     };
     assert_eq!(d.source.lines.len(), 3);
-    assert!(!r.s.preview_slot(r.preview).expect("slot").source);
-    r.s.dispatch("preview.toggle_source", &json!({}))
+    assert!(!r.s.content_slot(r.content).expect("slot").source);
+    r.s.dispatch("content.toggle_source", &json!({}))
         .expect("source");
-    assert!(r.s.preview_slot(r.preview).expect("slot").source);
-    r.s.dispatch("preview.toggle_source", &json!({}))
+    assert!(r.s.content_slot(r.content).expect("slot").source);
+    r.s.dispatch("content.toggle_source", &json!({}))
         .expect("rendered again");
-    r.s.dispatch("preview.toggle_source", &json!({}))
+    r.s.dispatch("content.toggle_source", &json!({}))
         .expect("source");
     r.cursor("b.txt");
     assert!(pump(&mut r.s, |s| {
-        s.preview_slot(r.preview)
+        s.content_slot(r.content)
             .and_then(|x| x.subject.as_ref())
             .is_some_and(|e| e.name == "b.txt")
     }));
-    assert!(!r.s.preview_slot(r.preview).expect("slot").source, "reset");
+    assert!(!r.s.content_slot(r.content).expect("slot").source, "reset");
     r.wait_static();
-    assert!(r.s.dispatch("preview.toggle_source", &json!({})).is_err());
+    assert!(r.s.dispatch("content.toggle_source", &json!({})).is_err());
 }
 
 #[test]
@@ -885,8 +885,8 @@ fn relative_markdown_links_reveal_the_target_in_the_files_pane() {
     r.cursor("README.md");
     r.wait_static();
     r.s.dispatch(
-        "preview.open_link",
-        &json!({"url": "other.txt#top", "pane": r.preview}),
+        "content.open_link",
+        &json!({"url": "other.txt#top", "pane": r.content}),
     )
     .expect("relative link");
     assert_eq!(r.s.layout.focused(), r.files);
@@ -906,7 +906,7 @@ fn relative_markdown_links_reveal_the_target_in_the_files_pane() {
         "../../../../../../../../x/\u{0}",
     ] {
         assert!(
-            r.s.dispatch("preview.open_link", &json!({"url": bad, "pane": r.preview}))
+            r.s.dispatch("content.open_link", &json!({"url": bad, "pane": r.content}))
                 .is_err(),
             "{bad}"
         );
@@ -923,7 +923,7 @@ fn open_link_refuses_unsafe_links() {
         json!({"url": "javascript:alert(1)"}),
         json!({"url": "https://a b"}),
     ] {
-        assert!(s.dispatch("preview.open_link", &bad).is_err(), "{bad}");
+        assert!(s.dispatch("content.open_link", &bad).is_err(), "{bad}");
     }
 }
 
@@ -944,39 +944,39 @@ fn monolog(n: usize) -> Vec<u8> {
 fn log_mode_filters_and_follows() {
     let mut r = rig(&[("app.log", &monolog(20))]);
     r.cursor("app.log");
-    let p = r.preview;
+    let p = r.content;
     assert!(pump(&mut r.s, |s| s
-        .preview_slot(p)
+        .content_slot(p)
         .is_some_and(|x| x.log().is_some())));
-    r.s.dispatch("preview.log.level", &json!({"level": "error"}))
+    r.s.dispatch("content.log.level", &json!({"level": "error"}))
         .expect("level");
     assert!(pump(&mut r.s, |s| {
-        s.preview_slot(p)
+        s.content_slot(p)
             .and_then(|x| x.log())
             .is_some_and(|l| l.filtered.as_ref().is_some_and(|f| f.len() == 4))
     }));
     assert!(
-        r.s.dispatch("preview.log.search", &json!({"query": "(", "regex": true}))
+        r.s.dispatch("content.log.search", &json!({"query": "(", "regex": true}))
             .is_ok()
     );
     assert!(pump(&mut r.s, |s| s
-        .preview_slot(p)
+        .content_slot(p)
         .and_then(|x| x.log())
         .is_some_and(|l| l.filter_error.is_some())));
-    r.s.dispatch("preview.log.search", &json!({"query": ""}))
+    r.s.dispatch("content.log.search", &json!({"query": ""}))
         .expect("clear");
     assert!(
-        r.s.dispatch("preview.log.time_range", &json!({"from": "nonsense"}))
+        r.s.dispatch("content.log.time_range", &json!({"from": "nonsense"}))
             .is_err()
     );
-    r.s.dispatch("preview.log.level", &json!({"level": null}))
+    r.s.dispatch("content.log.level", &json!({"level": null}))
         .expect("all");
     assert!(pump(&mut r.s, |s| s
-        .preview_slot(p)
+        .content_slot(p)
         .and_then(|x| x.log())
         .is_some_and(|l| l.filtered.is_none())));
 
-    r.s.dispatch("preview.log.follow", &json!({"on": true}))
+    r.s.dispatch("content.log.follow", &json!({"on": true}))
         .expect("follow");
     let mut f = std::fs::OpenOptions::new()
         .append(true)
@@ -985,11 +985,11 @@ fn log_mode_filters_and_follows() {
     std::io::Write::write_all(&mut f, b"[2024-05-01 11:00:00] main.CRITICAL: fresh\n")
         .expect("append");
     assert!(pump(&mut r.s, |s| {
-        s.preview_slot(p)
+        s.content_slot(p)
             .and_then(|x| x.log())
             .is_some_and(|l| l.doc.read().expect("lock").records.len() == 21)
     }));
-    r.s.dispatch("preview.log.follow", &json!({"on": false}))
+    r.s.dispatch("content.log.follow", &json!({"on": false}))
         .expect("off");
 }
 
@@ -1006,21 +1006,21 @@ fn configured_initial_tail_controls_single_and_combined_log_windows() {
     assert!(data.len() > 2 << 20);
     for (tail, multi) in [(1, false), (0, false), (1, true), (0, true)] {
         let mut r = rig(&[("a.log", data.as_bytes()), ("b.log", data.as_bytes())]);
-        r.s.dispatch("prefs.preview.log", &json!({"tail_mib": tail}))
+        r.s.dispatch("prefs.content.log", &json!({"tail_mib": tail}))
             .expect("setting");
         if multi {
             r.select(&["a.log", "b.log"]);
             wait_multi(&mut r, 2);
         } else {
             r.cursor("a.log");
-            let pane = r.preview;
+            let pane = r.content;
             assert!(pump(&mut r.s, |s| s
-                .preview_slot(pane)
+                .content_slot(pane)
                 .and_then(|slot| slot.log())
                 .is_some()));
         }
         let v =
-            r.s.preview_slot(r.preview)
+            r.s.content_slot(r.content)
                 .expect("slot")
                 .log()
                 .expect("log");
@@ -1055,25 +1055,25 @@ fn combined_load_earlier_expands_all_sources_and_preserves_filters() {
     let mut r = rig(&[("a.log", payload.as_bytes()), ("b.log", payload.as_bytes())]);
     r.select(&["a.log", "b.log"]);
     wait_multi(&mut r, 2);
-    let pane = r.preview;
-    let view = r.s.preview_slot(pane).expect("slot").log().expect("log");
+    let pane = r.content;
+    let view = r.s.content_slot(pane).expect("slot").log().expect("log");
     assert!(view.doc.read().expect("doc").more_before);
     assert!(view.doc.read().expect("doc").records.len() < 60_000);
-    r.s.dispatch("preview.log.search", &json!({"query": "record00000"}))
+    r.s.dispatch("content.log.search", &json!({"query": "record00000"}))
         .expect("search");
     assert!(pump(&mut r.s, |s| visible_text(s, pane).is_empty()));
-    r.s.dispatch("preview.log.order", &json!({"mode": "chronological"}))
+    r.s.dispatch("content.log.order", &json!({"mode": "chronological"}))
         .expect("order");
-    r.s.dispatch("preview.log.earlier", &json!({}))
+    r.s.dispatch("content.log.earlier", &json!({}))
         .expect("earlier");
     assert!(pump(&mut r.s, |s| {
-        s.preview_slot(pane).and_then(|s| s.log()).is_some_and(|v| {
+        s.content_slot(pane).and_then(|s| s.log()).is_some_and(|v| {
             v.window_bytes == 16 << 20
                 && !v.doc.read().expect("doc").more_before
                 && v.filtered.as_ref().is_some_and(|f| f.len() == 2)
         })
     }));
-    let view = r.s.preview_slot(pane).expect("slot").log().expect("log");
+    let view = r.s.content_slot(pane).expect("slot").log().expect("log");
     assert!(view.chronological);
     assert_eq!(view.filter.query, "record00000");
     let doc = view.doc.read().expect("doc");
@@ -1088,18 +1088,18 @@ fn combined_load_earlier_expands_all_sources_and_preserves_filters() {
 fn log_marker_command_sets_and_clears() {
     let mut r = rig(&[("app.log", &monolog(5))]);
     r.cursor("app.log");
-    let p = r.preview;
+    let p = r.content;
     assert!(pump(&mut r.s, |s| s
-        .preview_slot(p)
+        .content_slot(p)
         .is_some_and(|x| x.log().is_some())));
-    r.s.dispatch("preview.log.mark", &json!({})).expect("mark");
+    r.s.dispatch("content.log.mark", &json!({})).expect("mark");
     let marks = |s: &Session| {
-        s.preview_slot(p)
+        s.content_slot(p)
             .and_then(|x| x.log())
             .map(|l| l.doc.read().expect("lock").marks.clone())
     };
     assert_eq!(marks(&r.s), Some(vec![5]));
-    r.s.dispatch("preview.log.mark", &json!({"clear": true}))
+    r.s.dispatch("content.log.mark", &json!({"clear": true}))
         .expect("clear");
     assert_eq!(marks(&r.s), Some(vec![]));
 }
@@ -1112,33 +1112,33 @@ fn source_pinning_and_missing_files_pane() {
             .split(r.files, fm_layout::Axis::Vertical, 0.5)
             .expect("split");
     r.s.layout.focus_pane(r.files).expect("focus");
-    r.s.dispatch("pane.preview.source", &json!({"source": other}))
+    r.s.dispatch("pane.content.source", &json!({"source": other}))
         .expect("pin");
-    assert_eq!(r.s.layout.content_target(r.preview), Some(other));
+    assert_eq!(r.s.layout.content_target(r.content), Some(other));
     assert!(
-        r.s.dispatch("pane.preview.source", &json!({"source": r.preview}))
+        r.s.dispatch("pane.content.source", &json!({"source": r.content}))
             .is_err()
     );
-    r.s.dispatch("pane.preview.source", &json!({"source": "focus"}))
+    r.s.dispatch("pane.content.source", &json!({"source": "focus"}))
         .expect("follow");
     assert_eq!(
-        r.s.layout.state(r.preview).expect("st").content_source,
+        r.s.layout.state(r.content).expect("st").content_source,
         ContentSource::Follow
     );
 }
 
 #[test]
-fn preview_commands_without_a_preview_pane_fail_gracefully() {
+fn content_commands_without_a_content_pane_fail_gracefully() {
     let mut s = Session::new().expect("session");
     for id in [
-        "preview.zoom",
-        "preview.toggle_wrap",
-        "preview.toggle_pretty",
-        "preview.toggle_source",
-        "preview.log.follow",
-        "preview.log.mark",
-        "preview.log.earlier",
-        "preview.log.order",
+        "content.zoom",
+        "content.toggle_wrap",
+        "content.toggle_pretty",
+        "content.toggle_source",
+        "content.log.follow",
+        "content.log.mark",
+        "content.log.earlier",
+        "content.log.order",
     ] {
         assert!(!s.command_enabled(id), "{id}");
         assert!(s.dispatch(id, &json!({"mode": "in"})).is_err(), "{id}");
@@ -1157,7 +1157,7 @@ fn hostile_files_become_cards_not_crashes() {
     for name in ["deep.json", "junk.png", "blob.bin"] {
         r.cursor(name);
         assert!(pump(&mut r.s, |s| {
-            s.preview_slot(r.preview)
+            s.content_slot(r.content)
                 .and_then(|x| x.subject.as_ref())
                 .is_some_and(|e| e.name == name)
         }));
@@ -1190,14 +1190,14 @@ fn thumbnail_mode_requests_only_the_visible_window() {
         .pane_view(r.files)
         .is_some_and(|(e, _)| e.len() == 1)));
     r.cursor("photos");
-    let Preview::Dir(d) = &*r.wait_static() else {
+    let Content::Dir(d) = &*r.wait_static() else {
         panic!("dir")
     };
     assert_eq!(d.items.len(), 41);
 
-    r.s.dispatch("preview.thumbs.toggle", &json!({}))
+    r.s.dispatch("content.thumbs.toggle", &json!({}))
         .expect("on");
-    r.s.dispatch("preview.thumbs.visible", &json!({"first": 0, "count": 5}))
+    r.s.dispatch("content.thumbs.visible", &json!({"first": 0, "count": 5}))
         .expect("visible");
     let items = d.items.clone();
     assert!(pump(&mut r.s, |s| {
@@ -1208,39 +1208,39 @@ fn thumbnail_mode_requests_only_the_visible_window() {
     // Text files get a tile, never a request.
     assert!(matches!(r.s.thumbs.get(&items[40], 160), ThumbState::None));
 
-    r.s.dispatch("preview.thumbs.visible", &json!({"first": 30, "count": 5}))
+    r.s.dispatch("content.thumbs.visible", &json!({"first": 30, "count": 5}))
         .expect("scrolled");
     assert!(pump(&mut r.s, |s| {
         (30..35).all(|i| matches!(s.thumbs.get(&items[i], 160), ThumbState::Ready(_)))
     }));
 
-    r.s.dispatch("preview.thumbs.size", &json!({"size": "large"}))
+    r.s.dispatch("content.thumbs.size", &json!({"size": "large"}))
         .expect("size");
     assert!(pump(&mut r.s, |s| {
         (30..35).all(|i| matches!(s.thumbs.get(&items[i], 512), ThumbState::Ready(_)))
     }));
     assert!(
-        r.s.dispatch("preview.thumbs.size", &json!({"size": "huge"}))
+        r.s.dispatch("content.thumbs.size", &json!({"size": "huge"}))
             .is_err()
     );
-    r.s.dispatch("preview.thumbs.sort", &json!({"by": "modified"}))
+    r.s.dispatch("content.thumbs.sort", &json!({"by": "modified"}))
         .expect("sort");
-    r.s.dispatch("preview.thumbs.group", &json!({"on": false}))
+    r.s.dispatch("content.thumbs.group", &json!({"on": false}))
         .expect("group");
     for bad in [json!({"by": "size"}), json!({}), json!({"by": 3})] {
-        assert!(r.s.dispatch("preview.thumbs.sort", &bad).is_err(), "{bad}");
+        assert!(r.s.dispatch("content.thumbs.sort", &bad).is_err(), "{bad}");
     }
     assert!(
-        r.s.dispatch("preview.thumbs.group", &json!({"on": "yes"}))
+        r.s.dispatch("content.thumbs.group", &json!({"on": "yes"}))
             .is_err()
     );
     assert!(
-        r.s.dispatch("preview.thumbs.visible", &json!({"first": -1, "count": 5}))
+        r.s.dispatch("content.thumbs.visible", &json!({"first": -1, "count": 5}))
             .is_err()
     );
     assert!(
         r.s.dispatch(
-            "preview.thumbs.visible",
+            "content.thumbs.visible",
             &json!({"first": 0, "count": 999999})
         )
         .is_err()
@@ -1248,7 +1248,7 @@ fn thumbnail_mode_requests_only_the_visible_window() {
 }
 
 #[test]
-fn a_video_plays_pauses_and_seeks_in_the_preview_pane() {
+fn a_video_plays_pauses_and_seeks_in_the_content_pane() {
     let Some(ffmpeg) = fm_content::video::find_tool("ffmpeg") else {
         return;
     };
@@ -1266,46 +1266,46 @@ fn a_video_plays_pauses_and_seeks_in_the_preview_pane() {
     let bytes = std::fs::read(&clip).expect("clip");
     let mut r = rig(&[("clip.mp4", &bytes)]);
     r.cursor("clip.mp4");
-    let Preview::Meta(m) = &*r.wait_static() else {
+    let Content::Meta(m) = &*r.wait_static() else {
         panic!("video card")
     };
     assert!(m.video.is_some(), "ffprobe gave playback info");
 
     let state = |r: &Rig| {
-        r.s.preview_slot(r.preview)
+        r.s.content_slot(r.content)
             .and_then(|sl| sl.video.as_ref())
             .map(|v| (v.playing, v.pos, v.frame.is_some()))
     };
     // Nothing starts before the UI reports a width.
     assert!(pump(&mut r.s, |s| s
-        .preview_slot(r.preview)
+        .content_slot(r.content)
         .is_some_and(|sl| sl.video.is_some())));
     assert_eq!(state(&r).map(|t| t.2), Some(false));
     r.s.dispatch(
-        "preview.video.fit",
-        &json!({"width": 300, "pane": r.preview}),
+        "content.video.fit",
+        &json!({"width": 300, "pane": r.content}),
     )
     .expect("fit");
     assert!(pump(&mut r.s, |s| {
-        s.preview_slot(r.preview)
+        s.content_slot(r.content)
             .and_then(|sl| sl.video.as_ref())
             .is_some_and(|v| v.frame.is_some())
     }));
-    let width = r.s.preview_slot(r.preview).and_then(|sl| sl.video.as_ref());
+    let width = r.s.content_slot(r.content).and_then(|sl| sl.video.as_ref());
     assert_eq!(
         width.and_then(|v| v.frame.as_ref()).map(|f| f.width),
         Some(300_u32.div_ceil(64) * 64).map(|w| w.min(320))
     );
 
-    r.s.dispatch("preview.video.play", &json!({"on": false}))
+    r.s.dispatch("content.video.play", &json!({"on": false}))
         .expect("pause");
     let paused = state(&r).expect("state");
     assert!(!paused.0);
-    r.s.dispatch("preview.video.seek", &json!({"to": 2.0}))
+    r.s.dispatch("content.video.seek", &json!({"to": 2.0}))
         .expect("seek");
     // A paused seek decodes one frame at the new position and stays paused.
     assert!(pump(&mut r.s, |s| {
-        s.preview_slot(r.preview)
+        s.content_slot(r.content)
             .and_then(|sl| sl.video.as_ref())
             .is_some_and(|v| v.player_is_idle() && v.frame.is_some() && (v.pos - 2.0).abs() < 0.01)
     }));
@@ -1313,22 +1313,22 @@ fn a_video_plays_pauses_and_seeks_in_the_preview_pane() {
 
     // Bad params are rejected and change nothing.
     assert!(
-        r.s.dispatch("preview.video.seek", &json!({"to": "x"}))
+        r.s.dispatch("content.video.seek", &json!({"to": "x"}))
             .is_err()
     );
     assert!(
-        r.s.dispatch("preview.video.fit", &json!({"width": 0}))
+        r.s.dispatch("content.video.fit", &json!({"width": 0}))
             .is_err()
     );
 
     // Playing on to the end stops by itself.
-    r.s.dispatch("preview.video.play", &json!({"on": true}))
+    r.s.dispatch("content.video.play", &json!({"on": true}))
         .expect("play");
-    r.s.dispatch("preview.video.seek", &json!({"to": 3.9}))
+    r.s.dispatch("content.video.seek", &json!({"to": 3.9}))
         .expect("seek to the end");
     assert!(
         pump(&mut r.s, |s| {
-            s.preview_slot(r.preview)
+            s.content_slot(r.content)
                 .and_then(|sl| sl.video.as_ref())
                 .is_some_and(|v| !v.playing)
         }),
@@ -1337,7 +1337,7 @@ fn a_video_plays_pauses_and_seeks_in_the_preview_pane() {
 }
 
 #[test]
-fn a_folder_preview_refreshes_after_a_file_action_inside_it() {
+fn a_folder_content_refreshes_after_a_file_action_inside_it() {
     let mut r = rig(&[]);
     let sub = r._dir.path().join("sub");
     std::fs::create_dir(&sub).expect("sub");
@@ -1348,8 +1348,8 @@ fn a_folder_preview_refreshes_after_a_file_action_inside_it() {
     let files = r.files;
     assert!(pump(&mut r.s, |s| s.pane_view_ready(files)));
     r.cursor("sub");
-    let items = |p: &Preview| match p {
-        Preview::Dir(d) => d.items.len(),
+    let items = |p: &Content| match p {
+        Content::Dir(d) => d.items.len(),
         _ => 0,
     };
     assert_eq!(items(&r.wait_static()), 1);
@@ -1358,20 +1358,20 @@ fn a_folder_preview_refreshes_after_a_file_action_inside_it() {
         &json!({"parent": sub_uri.to_string(), "name": "z"}),
     )
     .expect("mkdir");
-    let p = r.preview;
+    let p = r.content;
     assert!(pump(&mut r.s, |s| matches!(
-        s.preview_slot(p).map(|x| &x.body),
+        s.content_slot(p).map(|x| &x.body),
         Some(Body::Static(a)) if items(a) == 2
     )));
 }
 
 #[test]
-fn opening_a_folder_from_a_focused_preview_navigates_the_files_pane() {
+fn opening_a_folder_from_a_focused_content_navigates_the_files_pane() {
     let mut r = rig(&[]);
     let sub = r._dir.path().join("sub");
     std::fs::create_dir(&sub).expect("sub");
     let sub_uri = VfsUri::parse(&sub.to_string_lossy()).expect("uri");
-    r.s.layout.focus_pane(r.preview).expect("focus");
+    r.s.layout.focus_pane(r.content).expect("focus");
     r.s.dispatch("nav.open", &json!(sub_uri.to_string()))
         .expect("open");
     assert_eq!(r.s.layout.state(r.files).expect("files").location, sub_uri);
@@ -1395,19 +1395,19 @@ fn new_images_in_a_shown_grid_get_thumbnails_without_a_window_change() {
     assert!(pump(&mut r.s, |s| s.pane_view_ready(files)));
     r.cursor("sub");
     r.wait_static();
-    r.s.dispatch("preview.thumbs.toggle", &json!({}))
+    r.s.dispatch("content.thumbs.toggle", &json!({}))
         .expect("on");
-    r.s.dispatch("preview.thumbs.visible", &json!({"first": 0, "count": 5}))
+    r.s.dispatch("content.thumbs.visible", &json!({"first": 0, "count": 5}))
         .expect("visible");
     png("b.png");
     let sub_uri = VfsUri::parse(&sub.to_string_lossy()).expect("uri");
     r.s.refresh_read(sub_uri).expect("refresh");
-    let p = r.preview;
+    let p = r.content;
     let found = pump(&mut r.s, |s| {
-        let Some(Body::Static(a)) = s.preview_slot(p).map(|x| &x.body) else {
+        let Some(Body::Static(a)) = s.content_slot(p).map(|x| &x.body) else {
             return false;
         };
-        let Preview::Dir(d) = &**a else { return false };
+        let Content::Dir(d) = &**a else { return false };
         d.items
             .iter()
             .find(|e| e.name == "b.png")
@@ -1444,7 +1444,7 @@ fn tiny_raw(width: u32, height: u32) -> Vec<u8> {
 }
 
 #[test]
-fn raw_photos_preview_and_thumbnail_without_a_configured_pattern() {
+fn raw_photos_show_and_thumbnail_without_a_configured_pattern() {
     use fm_engine::thumbs::ThumbState;
     let dir = tempfile::tempdir().expect("tmp");
     std::fs::create_dir(dir.path().join("photos")).expect("dir");
@@ -1460,21 +1460,21 @@ fn raw_photos_preview_and_thumbnail_without_a_configured_pattern() {
         .pane_view(r.files)
         .is_some_and(|(e, _)| e.len() == 1)));
     r.cursor("photos");
-    let Preview::Dir(d) = &*r.wait_static() else {
+    let Content::Dir(d) = &*r.wait_static() else {
         panic!("dir")
     };
     let items = d.items.clone();
     assert!(
         r.s.prefs
-            .preview_filters
+            .content_filters
             .compile()
             .expect("rules")
             .kind("IMG_1.CR2")
             .is_none()
     );
-    r.s.dispatch("preview.thumbs.toggle", &json!({}))
+    r.s.dispatch("content.thumbs.toggle", &json!({}))
         .expect("on");
-    r.s.dispatch("preview.thumbs.visible", &json!({"first": 0, "count": 5}))
+    r.s.dispatch("content.thumbs.visible", &json!({"first": 0, "count": 5}))
         .expect("visible");
     assert!(pump(&mut r.s, |s| matches!(
         s.thumbs.get(&items[0], 160),
@@ -1491,15 +1491,15 @@ fn raw_photos_preview_and_thumbnail_without_a_configured_pattern() {
         .pane_view(r.files)
         .is_some_and(|(e, _)| e.len() == 1)));
     r.cursor("IMG_1.CR2");
-    let preview = r.preview;
+    let content = r.content;
     let shown = pump(
         &mut r.s,
-        |s| matches!(s.preview_slot(preview).map(|x| &x.body), Some(Body::Static(p)) if matches!(&**p, Preview::Image(_))),
+        |s| matches!(s.content_slot(content).map(|x| &x.body), Some(Body::Static(p)) if matches!(&**p, Content::Image(_))),
     );
     let Body::Static(p) = r.body() else {
         panic!("not loaded")
     };
-    let Preview::Image(doc) = &**p else {
+    let Content::Image(doc) = &**p else {
         panic!("not a picture: {shown} {p:?}")
     };
     assert_eq!(
@@ -1529,13 +1529,13 @@ fn closing_the_last_thumbnail_workspace_gives_back_thumbnail_memory() {
         .pane_view(r.files)
         .is_some_and(|(e, _)| e.len() == 1)));
     r.cursor("photos");
-    let Preview::Dir(d) = &*r.wait_static() else {
+    let Content::Dir(d) = &*r.wait_static() else {
         panic!("dir")
     };
     let items = d.items.clone();
-    r.s.dispatch("preview.thumbs.toggle", &json!({}))
+    r.s.dispatch("content.thumbs.toggle", &json!({}))
         .expect("on");
-    r.s.dispatch("preview.thumbs.visible", &json!({"first": 0, "count": 4}))
+    r.s.dispatch("content.thumbs.visible", &json!({"first": 0, "count": 4}))
         .expect("visible");
     assert!(pump(&mut r.s, |s| items
         .iter()
@@ -1556,27 +1556,27 @@ fn csv_files_open_as_a_live_table_that_sorts() {
     }
     let mut r = rig(&[("export.csv", &csv), ("notes.txt", b"plain")]);
     r.cursor("export.csv");
-    let preview = r.preview;
+    let content = r.content;
     assert!(pump(&mut r.s, |s| s
-        .preview_slot(preview)
+        .content_slot(content)
         .and_then(|slot| slot.table())
         .is_some_and(|t| t.indexing().is_none())));
     let table =
-        r.s.preview_slot(preview)
+        r.s.content_slot(content)
             .and_then(|s| s.table())
             .expect("table");
     assert_eq!(table.doc.dialect.delimiter, b';');
     assert_eq!(table.total_rows(), 3000);
     assert_eq!(table.doc.column_name(2), "price");
     r.s.dispatch(
-        "preview.table.sort",
-        &json!({"column": 2, "order": "asc", "pane": preview}),
+        "content.table.sort",
+        &json!({"column": 2, "order": "asc", "pane": content}),
     )
     .expect("sort");
     let mut first = None;
     assert!(pump(&mut r.s, |s| {
         first = s
-            .preview_slot(preview)
+            .content_slot(content)
             .and_then(|slot| slot.table())
             .filter(|t| t.view_rows().is_some())
             .and_then(|t| t.row(0))
@@ -1588,7 +1588,7 @@ fn csv_files_open_as_a_live_table_that_sorts() {
     // Another file replaces the table.
     r.cursor("notes.txt");
     assert!(pump(&mut r.s, |s| s
-        .preview_slot(preview)
+        .content_slot(content)
         .is_some_and(|slot| matches!(slot.body, Body::Static(_)))));
 }
 
@@ -1602,9 +1602,9 @@ fn png(w: u32, h: u32) -> Vec<u8> {
 
 /// `(texture width, texture height, original)` of the picture the Preview shows.
 fn shown_picture(s: &Session, pane: PaneId) -> Option<(u32, u32, (u32, u32))> {
-    match &s.preview_slot(pane)?.body {
+    match &s.content_slot(pane)?.body {
         Body::Static(p) => match &**p {
-            Preview::Image(i) => Some((i.width, i.height, i.original)),
+            Content::Image(i) => Some((i.width, i.height, i.original)),
             _ => None,
         },
         _ => None,
@@ -1616,33 +1616,33 @@ fn a_downscaled_picture_is_decoded_again_at_the_size_asked_for() {
     let big = png(3000, 1500);
     let mut r = rig(&[("big.png", &big)]);
     r.cursor("big.png");
-    let preview = r.preview;
-    assert!(pump(&mut r.s, |s| shown_picture(s, preview).is_some()));
+    let content = r.content;
+    assert!(pump(&mut r.s, |s| shown_picture(s, content).is_some()));
     assert_eq!(
-        shown_picture(&r.s, preview),
+        shown_picture(&r.s, content),
         Some((2048, 1024, (3000, 1500))),
         "Fit gets the capped copy"
     );
     r.s.dispatch(
-        "preview.image.full",
-        &json!({"pane": preview, "edge": 4096}),
+        "content.image.full",
+        &json!({"pane": content, "edge": 4096}),
     )
     .expect("full");
-    assert!(pump(&mut r.s, |s| shown_picture(s, preview)
+    assert!(pump(&mut r.s, |s| shown_picture(s, content)
         .is_some_and(|i| i.0 == 3000)));
     assert_eq!(
-        shown_picture(&r.s, preview),
+        shown_picture(&r.s, content),
         Some((3000, 1500, (3000, 1500))),
         "never larger than the original"
     );
     // Asked once per picture: a second request starts nothing and changes nothing.
     r.s.dispatch(
-        "preview.image.full",
-        &json!({"pane": preview, "edge": 8192}),
+        "content.image.full",
+        &json!({"pane": content, "edge": 8192}),
     )
     .expect("again");
     assert_eq!(
-        shown_picture(&r.s, preview),
+        shown_picture(&r.s, content),
         Some((3000, 1500, (3000, 1500)))
     );
 }
@@ -1652,27 +1652,27 @@ fn a_picture_that_fits_is_not_decoded_again() {
     let small = png(800, 600);
     let mut r = rig(&[("small.png", &small)]);
     r.cursor("small.png");
-    let preview = r.preview;
-    assert!(pump(&mut r.s, |s| shown_picture(s, preview).is_some()));
-    let before = r.s.preview_slot(preview).map(|x| match &x.body {
+    let content = r.content;
+    assert!(pump(&mut r.s, |s| shown_picture(s, content).is_some()));
+    let before = r.s.content_slot(content).map(|x| match &x.body {
         Body::Static(p) => std::sync::Arc::as_ptr(p),
         _ => std::ptr::null(),
     });
     r.s.dispatch(
-        "preview.image.full",
-        &json!({"pane": preview, "edge": 4096}),
+        "content.image.full",
+        &json!({"pane": content, "edge": 4096}),
     )
     .expect("full");
     for _ in 0..20 {
         r.s.poll();
         std::thread::sleep(Duration::from_millis(10));
     }
-    let after = r.s.preview_slot(preview).map(|x| match &x.body {
+    let after = r.s.content_slot(content).map(|x| match &x.body {
         Body::Static(p) => std::sync::Arc::as_ptr(p),
         _ => std::ptr::null(),
     });
     assert_eq!(before, after, "the same picture stays");
-    assert_eq!(shown_picture(&r.s, preview), Some((800, 600, (800, 600))));
+    assert_eq!(shown_picture(&r.s, content), Some((800, 600, (800, 600))));
 }
 
 fn zip_with(files: &[(&str, &[u8])]) -> Vec<u8> {
@@ -1694,11 +1694,11 @@ fn row<'a>(doc: &'a fm_content::MetaDoc, key: &str) -> Option<&'a str> {
 }
 
 #[test]
-fn an_archive_previews_as_a_card_without_mounting_it() {
+fn an_archive_shows_as_a_card_without_mounting_it() {
     let zip = zip_with(&[("a.txt", b"hello"), ("sub/b.txt", b"world!!")]);
     let mut r = rig(&[("x.zip", &zip), ("broken.zip", b"not a zip at all")]);
     r.cursor("x.zip");
-    let Preview::Meta(doc) = &*r.wait_static() else {
+    let Content::Meta(doc) = &*r.wait_static() else {
         panic!("meta card")
     };
     assert_eq!(row(doc, "Format"), Some("zip"));
@@ -1715,12 +1715,12 @@ fn an_archive_previews_as_a_card_without_mounting_it() {
 
     r.cursor("broken.zip");
     assert!(pump(&mut r.s, |s| matches!(
-        s.preview_slot(r.preview)
+        s.content_slot(r.content)
             .and_then(|x| x.subject.as_ref())
             .map(|e| e.name.as_str()),
         Some("broken.zip")
     )));
-    let Preview::Meta(doc) = &*r.wait_static() else {
+    let Content::Meta(doc) = &*r.wait_static() else {
         panic!("meta card")
     };
     assert!(doc.hint.is_some());
@@ -1729,7 +1729,7 @@ fn an_archive_previews_as_a_card_without_mounting_it() {
 /// A rotated, gzipped log previews as a log (the viewer reads it compressed), not as an
 /// archive card; another single compressed file still shows the card.
 #[test]
-fn a_gzipped_log_previews_as_a_log_not_an_archive() {
+fn a_gzipped_log_shows_as_a_log_not_an_archive() {
     use std::io::Write;
     let mut enc = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
     enc.write_all(b"2026-11-26 10:00:00 INFO started\n2026-11-26 10:00:01 WARN slow disk\n")
@@ -1740,23 +1740,23 @@ fn a_gzipped_log_previews_as_a_log_not_an_archive() {
     let json = enc.finish().expect("gzip");
     let mut r = rig(&[("alternatives.log.2.gz", &log), ("data.json.gz", &json)]);
     r.cursor("alternatives.log.2.gz");
-    let p = r.preview;
+    let p = r.content;
     assert!(
         pump(&mut r.s, |s| matches!(
-            s.preview_slot(p).map(|x| &x.body),
+            s.content_slot(p).map(|x| &x.body),
             Some(Body::Log(_))
         )),
         "the log viewer shows it"
     );
     r.cursor("data.json.gz");
     assert!(pump(&mut r.s, |s| matches!(
-        s.preview_slot(p)
+        s.content_slot(p)
             .and_then(|x| x.subject.as_ref())
             .map(|e| e.name.as_str()),
         Some("data.json.gz")
     )));
     assert!(
-        matches!(&*r.wait_static(), Preview::Meta(_)),
+        matches!(&*r.wait_static(), Content::Meta(_)),
         "archive card"
     );
 }

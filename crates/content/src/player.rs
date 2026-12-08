@@ -365,7 +365,7 @@ impl Player {
         let sh = shared.clone();
         let work = spec.clone();
         std::thread::Builder::new()
-            .name("preview-video".into())
+            .name("content-video".into())
             .spawn(move || {
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     run(&work, gain, &sh, open)

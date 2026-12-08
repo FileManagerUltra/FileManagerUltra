@@ -193,7 +193,7 @@ mod tests {
     }
 
     #[test]
-    fn switching_a_preview_pane_with_a_stale_remote_location_to_files_stays_local() {
+    fn switching_a_content_pane_with_a_stale_remote_location_to_files_stays_local() {
         let mut session = crate::Session::new().expect("session");
         let first = session.layout.focused();
         let second = session

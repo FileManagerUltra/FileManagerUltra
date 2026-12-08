@@ -438,7 +438,7 @@ mod tests {
         assert_eq!((frame.width, frame.height), (160, 90));
         s.dispatch("media.toggle", &Params::Null).expect("resume");
         wait(&mut s, |s| s.media.position > 0.2);
-        s.claim_audio(AudioOwner::PreviewAudio(s.layout.focused()));
+        s.claim_audio(AudioOwner::ContentAudio(s.layout.focused()));
         assert!(!s.media.playing);
         assert!(s.media.video.as_ref().expect("video").player_is_idle());
         s.dispatch("media.toggle", &Params::Null).expect("resume");

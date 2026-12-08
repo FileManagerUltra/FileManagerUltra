@@ -378,7 +378,7 @@ fn compare_by(ui: &mut egui::Ui, tokens: &Tokens, state: &SyncState, commands: &
 }
 
 fn leave_out(ui: &mut egui::Ui, tokens: &Tokens, state: &SyncState, commands: &mut Vec<Command>) {
-    if let Some(list) = crate::preview_filters::pattern_list(
+    if let Some(list) = crate::content_filters::pattern_list(
         ui,
         tokens,
         "sync-exclude",

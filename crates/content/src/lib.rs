@@ -265,7 +265,7 @@ impl VideoInfo {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub enum Preview {
+pub enum Content {
     Text(TextDoc),
     Structured(StructDoc),
     Markdown(markdown::MdDoc),
@@ -301,12 +301,12 @@ pub struct RenderOpts {
 }
 
 /// Preview `entry`, never panicking: a parser panic becomes an error card.
-pub fn render(vfs: &dyn Vfs, entry: &Entry, limits: &Limits) -> Preview {
+pub fn render(vfs: &dyn Vfs, entry: &Entry, limits: &Limits) -> Content {
     render_with(vfs, entry, limits, RenderOpts::default())
 }
 
 /// [`render`] with per-request options.
-pub fn render_with(vfs: &dyn Vfs, entry: &Entry, limits: &Limits, opts: RenderOpts) -> Preview {
+pub fn render_with(vfs: &dyn Vfs, entry: &Entry, limits: &Limits, opts: RenderOpts) -> Content {
     render_with_log_limits(vfs, entry, limits, opts, &log::LogLimits::default())
 }
 
@@ -317,7 +317,7 @@ pub fn render_with_log_limits(
     limits: &Limits,
     opts: RenderOpts,
     logs: &log::LogLimits,
-) -> Preview {
+) -> Content {
     render_caught(vfs, entry, limits, opts, logs, Detection::Builtin)
 }
 
@@ -329,7 +329,7 @@ pub fn render_configured(
     opts: RenderOpts,
     logs: &log::LogLimits,
     association: Option<Kind>,
-) -> Preview {
+) -> Content {
     render_caught(
         vfs,
         entry,
@@ -352,13 +352,13 @@ fn render_caught(
     opts: RenderOpts,
     logs: &log::LogLimits,
     detection: Detection,
-) -> Preview {
+) -> Content {
     let run =
         std::panic::AssertUnwindSafe(|| render_inner(vfs, entry, limits, opts, logs, detection));
     match std::panic::catch_unwind(run) {
         Ok(Ok(p)) => p,
-        Ok(Err(e)) => Preview::Error(e.to_string()),
-        Err(_) => Preview::Error("the preview failed to render this file".into()),
+        Ok(Err(e)) => Content::Error(e.to_string()),
+        Err(_) => Content::Error("the preview failed to render this file".into()),
     }
 }
 
@@ -369,7 +369,7 @@ fn render_inner(
     opts: RenderOpts,
     logs: &log::LogLimits,
     detection: Detection,
-) -> Result<Preview, FmError> {
+) -> Result<Content, FmError> {
     if entry.is_dir_like() {
         return dir::summarize_cancellable(
             vfs,
@@ -380,10 +380,10 @@ fn render_inner(
             None,
             None,
         )
-        .map(Preview::Dir);
+        .map(Content::Dir);
     }
     if !entry.is_file() && !entry.is_symlink() {
-        return Ok(Preview::Meta(MetaDoc {
+        return Ok(Content::Meta(MetaDoc {
             rows: base_meta(entry),
             hint: Some("Special files are never opened.".into()),
             poster: None,
@@ -402,17 +402,17 @@ fn render_inner(
         // Camera RAW photos (TIFF structure) are read in pieces: only their embedded JPEG.
         Kind::Image(_) if raw_prev::is_tiff(&head) => raw_prev::render(vfs, entry, limits),
         Kind::Image(_) => image_prev::render(vfs, entry, limits),
-        Kind::Log => log::open_doc_with(vfs, entry, limits, logs).map(Preview::Log),
+        Kind::Log => log::open_doc_with(vfs, entry, limits, logs).map(Content::Log),
         Kind::Text(lang) => text::render_text(vfs, entry, limits, &lang),
         Kind::Table => table::render(vfs, entry, limits, table::TableOptions::default()),
         Kind::Structured(f) => structured::render(vfs, entry, limits, f),
         Kind::Markdown => markdown::render(vfs, entry, limits),
         Kind::Rtf => rtf::render(vfs, entry, limits),
-        Kind::Svg => svg::render(vfs, entry, limits).map(Preview::Svg),
+        Kind::Svg => svg::render(vfs, entry, limits).map(Content::Svg),
         Kind::Video => Ok(video::render(entry, limits)),
         Kind::Audio => audio::render(entry, limits),
         Kind::Pdf => pdf_prev::render(vfs, entry),
-        Kind::Binary => hex::render(vfs, entry, limits).map(Preview::Hex),
+        Kind::Binary => hex::render(vfs, entry, limits).map(Content::Hex),
     }
 }
 

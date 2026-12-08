@@ -200,7 +200,7 @@ mod tests {
     }
 
     #[test]
-    fn splitting_a_preview_opens_a_files_pane_without_asking_to_log_in() {
+    fn splitting_a_content_opens_a_files_pane_without_asking_to_log_in() {
         let mut s = Session::default();
         let pane = s.layout.focused();
         // A pane that once showed an SFTP server, now a Preview; nothing is connected.
@@ -221,7 +221,7 @@ mod tests {
         assert_eq!(state.location, crate::workspace::home_location());
         assert!(s.remote.sftp_prompt.is_none(), "no SFTP login dialog");
         assert_eq!(
-            s.layout.state(pane).expect("preview").kind,
+            s.layout.state(pane).expect("content").kind,
             fm_layout::PaneKind::Content,
             "the preview itself stays"
         );

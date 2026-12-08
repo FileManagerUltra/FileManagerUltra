@@ -3,6 +3,7 @@
 use crate::app_cmds;
 use crate::arrange_cmds;
 use crate::clipboard_cmds;
+use crate::content_cmds;
 use crate::dnd_cmds;
 use crate::file_cmds;
 use crate::goto_cmds;
@@ -13,7 +14,6 @@ use crate::pane_cmds;
 use crate::pane_kind_cmds;
 use crate::pane_open_cmds;
 use crate::prefs_cmds;
-use crate::preview_cmds;
 use crate::registry::CommandSpec;
 use crate::sort_cmds;
 use crate::term_cmds;
@@ -33,11 +33,11 @@ pub fn specs() -> Vec<CommandSpec> {
         prefs_cmds::retarget_links(),
         prefs_cmds::archives_browse(),
         prefs_cmds::archives_in_tree(),
-        prefs_cmds::recursive_preview(),
+        prefs_cmds::recursive_content(),
         prefs_cmds::compact_thumb_names(),
         prefs_cmds::remote_images(),
         prefs_cmds::mermaid(),
-        prefs_cmds::preview_wrap(),
+        prefs_cmds::content_wrap(),
         prefs_cmds::terminal_shell(),
         prefs_cmds::sftp_timing(),
         prefs_cmds::smb_encryption(),
@@ -60,26 +60,26 @@ pub fn specs() -> Vec<CommandSpec> {
     specs.extend(arrange_cmds::specs());
     specs.extend(pane_kind_cmds::specs());
     specs.extend(pane_open_cmds::specs());
-    specs.extend(preview_cmds::specs());
-    specs.extend(crate::preview_link_cmds::specs());
+    specs.extend(content_cmds::specs());
+    specs.extend(crate::content_link_cmds::specs());
     specs.extend(crate::md_images::specs());
     specs.extend(crate::md_diagrams::specs());
-    specs.extend(crate::preview_text_cmds::specs());
-    specs.extend(crate::preview_find_cmds::specs());
+    specs.extend(crate::content_text_cmds::specs());
+    specs.extend(crate::content_find_cmds::specs());
     specs.extend(crate::pdf_view_cmds::specs());
     specs.extend(crate::pdf_form_cmds::specs());
     specs.extend(crate::pdf_sign_cmds::specs());
-    specs.extend(crate::preview_code_cmds::specs());
-    specs.extend(crate::preview_open_cmds::specs());
-    specs.extend(crate::preview_image_cmds::specs());
-    specs.extend(crate::preview_scale_cmds::specs());
+    specs.extend(crate::content_code_cmds::specs());
+    specs.extend(crate::content_open_cmds::specs());
+    specs.extend(crate::content_image_cmds::specs());
+    specs.extend(crate::content_scale_cmds::specs());
     specs.extend(crate::term_zoom_cmds::specs());
     specs.extend(crate::pane_scale_cmds::specs());
-    specs.extend(crate::preview_rotate_cmds::specs());
-    specs.extend(crate::preview_table_cmds::specs());
-    specs.extend(crate::preview_filter_cmds::specs());
-    specs.extend(crate::preview_order_cmds::specs());
-    specs.extend(crate::preview_reload_cmds::specs());
+    specs.extend(crate::content_rotate_cmds::specs());
+    specs.extend(crate::content_table_cmds::specs());
+    specs.extend(crate::content_filter_cmds::specs());
+    specs.extend(crate::content_order_cmds::specs());
+    specs.extend(crate::content_reload_cmds::specs());
     specs.extend(term_cmds::specs());
     specs.extend(crate::term_mouse_cmds::specs());
     specs.extend(crate::term_link_cmds::specs());
@@ -88,7 +88,7 @@ pub fn specs() -> Vec<CommandSpec> {
     specs.extend(thumb_cmds::specs());
     specs.extend(video_cmds::specs());
     specs.extend(crate::tools_cmds::specs());
-    specs.extend(crate::preview_audio_cmds::specs());
+    specs.extend(crate::content_audio_cmds::specs());
     specs.extend(crate::media_cmds::specs());
     specs.extend(crate::media_audio_cmds::specs());
     specs.extend(crate::media_entry_cmds::specs());
@@ -110,7 +110,7 @@ pub fn specs() -> Vec<CommandSpec> {
     specs.extend(crate::column_cmds::specs());
     specs.extend(crate::log_prefs_cmds::specs());
     specs.extend(crate::display_prefs_cmds::specs());
-    specs.extend(crate::preview_prefs_cmds::specs());
+    specs.extend(crate::content_prefs_cmds::specs());
     specs.extend(view_cmds::specs());
     specs.extend(file_cmds::specs());
     specs.extend(clipboard_cmds::specs());

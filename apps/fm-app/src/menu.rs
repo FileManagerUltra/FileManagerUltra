@@ -46,47 +46,47 @@ pub const TERM_COPY: &str = "term.copy";
 pub const TERM_PASTE: &str = "term.paste";
 pub const TERM_CD_HERE: &str = "term.cd_here";
 pub const TERM_CLEAR: &str = "term.clear_scrollback";
-pub const VIEW_PREVIEW: &str = "view.preview.toggle";
-pub const PREVIEW_PRETTY: &str = "preview.toggle_pretty";
-pub const PREVIEW_SOURCE: &str = "preview.toggle_source";
-pub const PREVIEW_WRAP: &str = "preview.toggle_wrap";
-pub const PREVIEW_SELECT_ALL: &str = "preview.text.select_all";
-pub const PREVIEW_COPY_TEXT: &str = "preview.text.copy";
-pub const PREVIEW_FIND: &str = "preview.find.open";
+pub const VIEW_CONTENT: &str = "view.content.toggle";
+pub const CONTENT_PRETTY: &str = "content.toggle_pretty";
+pub const CONTENT_SOURCE: &str = "content.toggle_source";
+pub const CONTENT_WRAP: &str = "content.toggle_wrap";
+pub const CONTENT_SELECT_ALL: &str = "content.text.select_all";
+pub const CONTENT_COPY_TEXT: &str = "content.text.copy";
+pub const CONTENT_FIND: &str = "content.find.open";
 pub const EDITOR_TOGGLE: &str = "editor.toggle";
 pub const EDITOR_SAVE: &str = "editor.save";
 pub const EDITOR_GOTO: &str = "editor.goto_prompt";
 pub const EDITOR_FIND: &str = "editor.find";
 pub const EDITOR_EXTERNAL: &str = "editor.open_external";
 pub const EDITOR_BLUR: &str = "editor.window_blur";
-pub const PREVIEW_SCALE_IN: &str = "preview.scale.in";
-pub const PREVIEW_SCALE_OUT: &str = "preview.scale.out";
-pub const PREVIEW_SCALE_RESET: &str = "preview.scale.reset";
-pub const PDF_FIRST: &str = "preview.pdf.first";
-pub const PDF_PREV: &str = "preview.pdf.prev";
-pub const PDF_NEXT: &str = "preview.pdf.next";
-pub const PDF_LAST: &str = "preview.pdf.last";
-pub const PDF_FIT: &str = "preview.pdf.fit";
-pub const PDF_COLORS: &str = "preview.pdf.colors";
-pub const PDF_OUTLINE: &str = "preview.pdf.outline.toggle";
-pub const PDF_SIGNATURES: &str = "preview.pdf.signatures.toggle";
+pub const CONTENT_SCALE_IN: &str = "content.scale.in";
+pub const CONTENT_SCALE_OUT: &str = "content.scale.out";
+pub const CONTENT_SCALE_RESET: &str = "content.scale.reset";
+pub const PDF_FIRST: &str = "content.pdf.first";
+pub const PDF_PREV: &str = "content.pdf.prev";
+pub const PDF_NEXT: &str = "content.pdf.next";
+pub const PDF_LAST: &str = "content.pdf.last";
+pub const PDF_FIT: &str = "content.pdf.fit";
+pub const PDF_COLORS: &str = "content.pdf.colors";
+pub const PDF_OUTLINE: &str = "content.pdf.outline.toggle";
+pub const PDF_SIGNATURES: &str = "content.pdf.signatures.toggle";
 pub const PDF_FILL: &str = "pdf.form.edit";
 pub const PDF_SAVE: &str = "pdf.save";
 pub const PDF_DISCARD: &str = "pdf.discard";
-pub const DIFF_NEXT: &str = "preview.diff.next";
-pub const DIFF_PREV: &str = "preview.diff.prev";
-pub const LOG_FOLLOW: &str = "preview.log.follow";
-pub const LOG_COLUMNS: &str = "preview.log.columns";
-pub const LOG_MARK: &str = "preview.log.mark";
-pub const THUMBS_TOGGLE: &str = "preview.thumbs.toggle";
-pub const THUMBS_SIZE: &str = "preview.thumbs.size";
-pub const THUMBS_CLEAR: &str = "preview.thumbs.clear_cache";
-pub const DIAGRAMS_CLEAR: &str = "preview.md_diagrams.clear_cache";
-pub const VIDEO_PLAY: &str = "preview.video.play";
-pub const VIDEO_MUTE: &str = "preview.video.mute";
-pub const AUDIO_PLAY: &str = "preview.audio.play";
-pub const AUDIO_MUTE: &str = "preview.audio.mute";
-pub const LOG_EARLIER: &str = "preview.log.earlier";
+pub const DIFF_NEXT: &str = "content.diff.next";
+pub const DIFF_PREV: &str = "content.diff.prev";
+pub const LOG_FOLLOW: &str = "content.log.follow";
+pub const LOG_COLUMNS: &str = "content.log.columns";
+pub const LOG_MARK: &str = "content.log.mark";
+pub const THUMBS_TOGGLE: &str = "content.thumbs.toggle";
+pub const THUMBS_SIZE: &str = "content.thumbs.size";
+pub const THUMBS_CLEAR: &str = "content.thumbs.clear_cache";
+pub const DIAGRAMS_CLEAR: &str = "content.md_diagrams.clear_cache";
+pub const VIDEO_PLAY: &str = "content.video.play";
+pub const VIDEO_MUTE: &str = "content.video.mute";
+pub const AUDIO_PLAY: &str = "content.audio.play";
+pub const AUDIO_MUTE: &str = "content.audio.mute";
+pub const LOG_EARLIER: &str = "content.log.earlier";
 pub const TERM_RESTART: &str = "term.restart";
 pub const PANE_FOCUS_NEXT: &str = "pane.focus.next";
 pub const NAV_UP: &str = "nav.up";
@@ -189,15 +189,15 @@ pub fn all_ids() -> &'static [&'static str] {
         TERM_CD_HERE,
         TERM_CLEAR,
         TERM_RESTART,
-        VIEW_PREVIEW,
-        PREVIEW_PRETTY,
-        PREVIEW_SOURCE,
-        PREVIEW_WRAP,
-        PREVIEW_SELECT_ALL,
-        PREVIEW_COPY_TEXT,
-        PREVIEW_SCALE_IN,
-        PREVIEW_SCALE_OUT,
-        PREVIEW_SCALE_RESET,
+        VIEW_CONTENT,
+        CONTENT_PRETTY,
+        CONTENT_SOURCE,
+        CONTENT_WRAP,
+        CONTENT_SELECT_ALL,
+        CONTENT_COPY_TEXT,
+        CONTENT_SCALE_IN,
+        CONTENT_SCALE_OUT,
+        CONTENT_SCALE_RESET,
         PDF_FIRST,
         PDF_PREV,
         PDF_NEXT,
@@ -343,7 +343,7 @@ pub fn shortcuts() -> Vec<(&'static str, egui::KeyboardShortcut)> {
             egui::KeyboardShortcut::new(Modifiers::COMMAND | Modifiers::SHIFT, Key::B),
         ),
         (
-            VIEW_PREVIEW,
+            VIEW_CONTENT,
             egui::KeyboardShortcut::new(Modifiers::COMMAND | Modifiers::SHIFT, Key::P),
         ),
         (
@@ -637,7 +637,7 @@ pub(crate) fn dispatch_folder(
         "file.clip_paste" => serde_json::json!({ "dest": folder }),
         "nav.refresh"
         | "bookmark.add"
-        | "preview.open"
+        | "content.open"
         | "image.copy"
         | "media.play_folder"
         | "archive.enter"
@@ -1127,32 +1127,32 @@ pub fn menu_bar(ui: &mut egui::Ui, session: &mut Session, dialogs: &mut Dialogs)
                 item(ui, session, dialogs, ZOOM_OUT);
                 item(ui, session, dialogs, ZOOM_RESET);
                 ui.separator();
-                item(ui, session, dialogs, VIEW_PREVIEW);
+                item(ui, session, dialogs, VIEW_CONTENT);
                 submenu(ui, "Diff", "Compare files and Git changes", |ui| {
                     for id in [
-                        "preview.diff.toggle",
+                        "content.diff.toggle",
                         DIFF_NEXT,
                         DIFF_PREV,
-                        "preview.diff.mode",
-                        "preview.diff.image",
-                        "preview.diff.source",
-                        "preview.diff.eol",
-                        "preview.diff.reload",
+                        "content.diff.mode",
+                        "content.diff.image",
+                        "content.diff.source",
+                        "content.diff.eol",
+                        "content.diff.reload",
                     ] {
                         item(ui, session, dialogs, id);
                     }
                     item(ui, session, dialogs, "git.refresh");
                 });
                 submenu(ui, "Preview", "Controls for the preview pane", |ui| {
-                    item(ui, session, dialogs, PREVIEW_SELECT_ALL);
-                    item(ui, session, dialogs, PREVIEW_COPY_TEXT);
-                    item(ui, session, dialogs, PREVIEW_SCALE_IN);
-                    item(ui, session, dialogs, PREVIEW_SCALE_OUT);
-                    item(ui, session, dialogs, PREVIEW_SCALE_RESET);
-                    item(ui, session, dialogs, PREVIEW_PRETTY);
-                    item(ui, session, dialogs, PREVIEW_SOURCE);
-                    item(ui, session, dialogs, PREVIEW_WRAP);
-                    item(ui, session, dialogs, PREVIEW_FIND);
+                    item(ui, session, dialogs, CONTENT_SELECT_ALL);
+                    item(ui, session, dialogs, CONTENT_COPY_TEXT);
+                    item(ui, session, dialogs, CONTENT_SCALE_IN);
+                    item(ui, session, dialogs, CONTENT_SCALE_OUT);
+                    item(ui, session, dialogs, CONTENT_SCALE_RESET);
+                    item(ui, session, dialogs, CONTENT_PRETTY);
+                    item(ui, session, dialogs, CONTENT_SOURCE);
+                    item(ui, session, dialogs, CONTENT_WRAP);
+                    item(ui, session, dialogs, CONTENT_FIND);
                     submenu(
                         ui,
                         "PDF",
@@ -1380,7 +1380,7 @@ fn consume_shortcuts_inner(
                 if session.editor(session.layout.focused()).is_some() {
                     EDITOR_FIND
                 } else {
-                    PREVIEW_FIND
+                    CONTENT_FIND
                 }
             } else {
                 id
@@ -1434,8 +1434,8 @@ fn consume_shortcuts_inner(
     if !terminal && !typing && !dialogs.is_open() {
         for (ix, key) in take_digit_chords(ctx) {
             if key == egui::Key::Num0 && session.focused_kind() == Some(PaneKind::Content) {
-                dispatch(session, dialogs, PREVIEW_SCALE_RESET);
-                fired.push(PREVIEW_SCALE_RESET);
+                dispatch(session, dialogs, CONTENT_SCALE_RESET);
+                fired.push(CONTENT_SCALE_RESET);
             } else {
                 session.dispatch_or_notice("workspace.switch", &serde_json::json!({ "n": ix + 1 }));
                 fired.push("workspace.switch");
@@ -1496,11 +1496,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn preview_context_action_dispatches_the_uri_and_does_not_open_a_dialog() {
+    fn content_context_action_dispatches_the_uri_and_does_not_open_a_dialog() {
         use std::sync::Arc;
         let mut s = Session::new().expect("session");
         let mem = fm_testkit::MemFs::new();
-        mem.put_str("/d/test.txt", b"preview").expect("file");
+        mem.put_str("/d/test.txt", b"content").expect("file");
         let file = fm_vfs::VfsUri::parse("/d/test.txt").expect("uri");
         let dir = file.parent().expect("parent");
         s.backends.register(Arc::new(mem));
@@ -1517,7 +1517,7 @@ mod tests {
             &mut s,
             &mut dialogs,
             fm_ui::context_menu::FolderAction {
-                id: "preview.open",
+                id: "content.open",
                 folder: file,
             },
         );
@@ -1815,10 +1815,10 @@ mod tests {
     }
 
     #[test]
-    fn preview_find_chord_is_routed_away_from_files_even_while_typing() {
+    fn content_find_chord_is_routed_away_from_files_even_while_typing() {
         let mut s = Session::new().expect("session");
-        s.dispatch("view.preview.toggle", &serde_json::Value::Null)
-            .expect("preview");
+        s.dispatch("view.content.toggle", &serde_json::Value::Null)
+            .expect("content");
         let pane = s
             .layout
             .panes()
@@ -1830,7 +1830,7 @@ mod tests {
         // Loading/empty previews reject find gracefully, but must never trigger the Files filter.
         assert_eq!(
             chord(&ctx, &mut s, egui::Key::F, egui::Modifiers::COMMAND),
-            [PREVIEW_FIND]
+            [CONTENT_FIND]
         );
         let mut value = String::new();
         let mut output = ctx.run_ui(Default::default(), |ui| {
@@ -1840,7 +1840,7 @@ mod tests {
         output.textures_delta.clear();
         assert_eq!(
             chord(&ctx, &mut s, egui::Key::F, egui::Modifiers::COMMAND),
-            [PREVIEW_FIND]
+            [CONTENT_FIND]
         );
         assert!(s.layout.state(1).expect("files").listing.filter.is_none());
         s.preferences_open = true;
@@ -1898,7 +1898,7 @@ mod tests {
             assert_eq!(state.term_scale(), 1.0, "{kind:?}: terminal zoom untouched");
             if kind == PaneKind::Content {
                 // No slot means the Preview was never zoomed (100%).
-                let scale = s.preview_slot(pane).map_or(1.0, |p| p.scale);
+                let scale = s.content_slot(pane).map_or(1.0, |p| p.scale);
                 assert_eq!(scale, 1.0, "the Preview's own zoom is untouched");
             }
         }
@@ -1944,7 +1944,7 @@ mod tests {
     }
 
     #[test]
-    fn ctrl_zero_resets_preview_instead_of_switching_to_workspace_ten() {
+    fn ctrl_zero_resets_content_instead_of_switching_to_workspace_ten() {
         let mut s = Session::new().expect("session");
         for _ in 1..10 {
             s.dispatch("workspace.new", &Params::Null).expect("new tab");
@@ -1953,15 +1953,15 @@ mod tests {
             .expect("first tab");
         let pane = s.layout.focused();
         s.layout.state_mut(pane).expect("pane").kind = PaneKind::Content;
-        s.dispatch(PREVIEW_SCALE_IN, &Params::Null).expect("zoom");
+        s.dispatch(CONTENT_SCALE_IN, &Params::Null).expect("zoom");
         let global = s.prefs.zoom;
         let ctx = egui::Context::default();
         assert_eq!(
             chord(&ctx, &mut s, egui::Key::Num0, egui::Modifiers::COMMAND),
-            [PREVIEW_SCALE_RESET]
+            [CONTENT_SCALE_RESET]
         );
         assert_eq!(s.workspaces.active, 0);
-        assert_eq!(s.preview_slot(pane).expect("preview").scale, 1.0);
+        assert_eq!(s.content_slot(pane).expect("content").scale, 1.0);
         assert_eq!(s.prefs.zoom, global);
         assert!(s.notice.is_none());
         assert_eq!(
@@ -1983,12 +1983,12 @@ mod tests {
     }
 
     #[test]
-    fn ctrl_zero_stays_with_preview_text_fields_dialogs_and_terminal_input() {
+    fn ctrl_zero_stays_with_content_text_fields_dialogs_and_terminal_input() {
         let mut s = Session::new().expect("session");
         let pane = s.layout.focused();
         s.layout.state_mut(pane).expect("pane").kind = PaneKind::Content;
-        s.dispatch(PREVIEW_SCALE_IN, &Params::Null).expect("zoom");
-        let scale = s.preview_slot(pane).expect("preview").scale;
+        s.dispatch(CONTENT_SCALE_IN, &Params::Null).expect("zoom");
+        let scale = s.content_slot(pane).expect("content").scale;
         s.preferences_open = true;
         let ctx = egui::Context::default();
         assert!(chord(&ctx, &mut s, egui::Key::Num0, egui::Modifiers::COMMAND).is_empty());
@@ -2000,7 +2000,7 @@ mod tests {
         });
         out.textures_delta.clear();
         assert!(chord(&ctx, &mut s, egui::Key::Num0, egui::Modifiers::COMMAND).is_empty());
-        assert_eq!(s.preview_slot(pane).expect("preview").scale, scale);
+        assert_eq!(s.content_slot(pane).expect("content").scale, scale);
         s.layout.state_mut(pane).expect("pane").kind = PaneKind::Terminal;
         let ctx = egui::Context::default();
         assert!(chord(&ctx, &mut s, egui::Key::Num0, egui::Modifiers::COMMAND).is_empty());

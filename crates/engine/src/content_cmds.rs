@@ -11,7 +11,7 @@ use std::time::{Duration, Instant, SystemTime};
 use fm_content::log::{
     self, FollowUpdate, Level, LogDoc, LogFilter, LogLimits, apply_filter, parse_bound,
 };
-use fm_content::{Limits, Preview};
+use fm_content::{Content, Limits};
 use fm_layout::{Axis, ContentSource, PaneId, PaneKind};
 use fm_vfs::{Entry, EntryKind, FmError, Vfs, VfsUri};
 
@@ -58,7 +58,7 @@ pub struct LogView {
     /// Bumped whenever the document changed (append, earlier chunk, reload).
     pub rev: u64,
     /// Multi-file source ranges in the concatenated document.
-    pub sources: Vec<crate::preview_multi::SourceRange>,
+    pub sources: Vec<crate::content_multi::SourceRange>,
     pub chronological: bool,
     pub window_bytes: u64,
     busy: bool,
@@ -67,7 +67,7 @@ pub struct LogView {
 }
 
 impl LogView {
-    pub fn record_source(&self, index: usize) -> Option<&crate::preview_multi::SourceRange> {
+    pub fn record_source(&self, index: usize) -> Option<&crate::content_multi::SourceRange> {
         let source = self.sources.get(
             self.sources
                 .partition_point(|source| source.records.end <= index),
@@ -119,11 +119,11 @@ impl LogView {
 pub enum Body {
     Empty,
     Loading,
-    Static(Arc<Preview>),
+    Static(Arc<Content>),
     Log(Box<LogView>),
-    Grid(Vec<(Entry, Arc<Preview>)>),
+    Grid(Vec<(Entry, Arc<Content>)>),
     /// Delimited text as a live table (rows read in the background).
-    Table(Box<crate::preview_table::TableView>),
+    Table(Box<crate::content_table::TableView>),
 }
 
 type Key = (VfsUri, Option<SystemTime>, Option<u64>, bool, bool);
@@ -133,7 +133,7 @@ fn key_of(e: &Entry, recursive: bool, show_hidden: bool) -> Key {
 }
 
 #[derive(Debug)]
-pub struct PreviewSlot {
+pub struct ContentSlot {
     /// What the body is about.
     pub subject: Option<Entry>,
     pub subjects: Vec<Entry>,
@@ -151,7 +151,7 @@ pub struct PreviewSlot {
     /// Mermaid blocks (code-block indices) the user switched to their source, with the file
     /// they are for.
     pub(crate) diagram_source: Option<(VfsUri, Vec<usize>)>,
-    pub find: crate::preview_find_cmds::Find,
+    pub find: crate::content_find_cmds::Find,
     /// Directory thumbnail grid instead of the summary card.
     pub thumbs: bool,
     /// Index into [`fm_content::thumbs::EDGES`].
@@ -164,7 +164,7 @@ pub struct PreviewSlot {
     pub thumb_window: Option<(usize, usize)>,
     /// Playback of a video shown by this pane.
     pub video: Option<crate::video_cmds::VideoState>,
-    pub audio: Option<crate::preview_audio_cmds::AudioState>,
+    pub audio: Option<crate::content_audio_cmds::AudioState>,
     /// View state of a shown PDF (pages, fit, colours, Fill & Sign).
     pub pdf: Option<crate::pdf_view::PdfView>,
     /// The Files pane being previewed (for the header).
@@ -188,7 +188,7 @@ pub struct PreviewSlot {
     pub(crate) live: Option<crate::editor_live::LiveState>,
 }
 
-impl PreviewSlot {
+impl ContentSlot {
     /// Whether long lines wrap: this pane's own choice, else the preference `default`.
     pub fn wraps(&self, default: bool) -> bool {
         self.wrap.unwrap_or(default)
@@ -266,14 +266,14 @@ impl PreviewSlot {
         }
     }
 
-    pub fn table(&self) -> Option<&crate::preview_table::TableView> {
+    pub fn table(&self) -> Option<&crate::content_table::TableView> {
         match &self.body {
             Body::Table(t) => Some(t),
             _ => None,
         }
     }
 
-    pub(crate) fn table_mut(&mut self) -> Option<&mut crate::preview_table::TableView> {
+    pub(crate) fn table_mut(&mut self) -> Option<&mut crate::content_table::TableView> {
         match &mut self.body {
             Body::Table(t) => Some(t),
             _ => None,
@@ -310,7 +310,7 @@ pub(crate) enum Msg {
         pane: PaneId,
         token: u64,
         /// Boxed: a preview is much larger than the other messages.
-        preview: Box<Preview>,
+        content: Box<Content>,
     },
     LogDone {
         pane: PaneId,
@@ -326,19 +326,19 @@ pub(crate) enum Msg {
 }
 
 #[derive(Debug, Default)]
-pub struct PreviewHub {
-    pub slots: HashMap<PaneId, PreviewSlot>,
+pub struct ContentHub {
+    pub slots: HashMap<PaneId, ContentSlot>,
     pub(crate) inbox: Arc<Mutex<Vec<Msg>>>,
     next_token: u64,
 }
 
-impl PreviewHub {
-    pub fn slot(&self, pane: PaneId) -> Option<&PreviewSlot> {
+impl ContentHub {
+    pub fn slot(&self, pane: PaneId) -> Option<&ContentSlot> {
         self.slots.get(&pane)
     }
 
     pub fn is_busy(&self) -> bool {
-        self.slots.values().any(PreviewSlot::busy)
+        self.slots.values().any(ContentSlot::busy)
     }
 
     pub(crate) fn token(&mut self) -> u64 {
@@ -370,7 +370,7 @@ pub fn run_budgeted<T: Send + 'static>(
 }
 
 impl Session {
-    fn preview_entries(&mut self, pane: PaneId) -> Vec<Entry> {
+    fn content_entries(&mut self, pane: PaneId) -> Vec<Entry> {
         let Some(state) = self.layout.state(pane) else {
             return Vec::new();
         };
@@ -383,7 +383,7 @@ impl Session {
                 .iter()
                 .filter_map(|i| entries.get(*i as usize))
                 .filter(|e| state.listing.is_selected(&e.name))
-                .take(crate::preview_multi::MAX_SOURCES + 1)
+                .take(crate::content_multi::MAX_SOURCES + 1)
                 .cloned()
                 .collect();
         }
@@ -417,9 +417,9 @@ impl Session {
 
     /// Follow selections, drop slots of vanished panes, and start due jobs. Called from
     /// `poll`; returns whether anything observable changed.
-    pub(crate) fn refresh_previews(&mut self) -> bool {
+    pub(crate) fn refresh_contents(&mut self) -> bool {
         self.layout.touch_files_focus();
-        let previews: Vec<PaneId> = self
+        let contents: Vec<PaneId> = self
             .layout
             .states
             .iter()
@@ -427,14 +427,14 @@ impl Session {
             .map(|(id, _)| *id)
             .collect();
         let mut changed = false;
-        let before = self.previews.slots.len();
+        let before = self.contents.slots.len();
         let parked = crate::workspace::background_panes(&self.workspaces);
-        self.previews
+        self.contents
             .slots
-            .retain(|id, _| previews.contains(id) || parked.contains(id));
-        changed |= before != self.previews.slots.len();
+            .retain(|id, _| contents.contains(id) || parked.contains(id));
+        changed |= before != self.contents.slots.len();
         let now = Instant::now();
-        for pane in previews {
+        for pane in contents {
             if let Some(ContentSource::Editor(src)) =
                 self.layout.state(pane).map(|st| st.content_source)
             {
@@ -448,10 +448,10 @@ impl Session {
                     .into_iter()
                     .collect();
                 let slot = self
-                    .previews
+                    .contents
                     .slots
                     .entry(pane)
-                    .or_insert_with(PreviewSlot::new);
+                    .or_insert_with(ContentSlot::new);
                 slot.target = Some(git);
                 changed |= self.advance_slot(pane, desired, now);
                 continue;
@@ -459,26 +459,26 @@ impl Session {
             let target = self.layout.content_target(pane);
             if target.is_some_and(|target| !self.pane_view_ready(target))
                 && self
-                    .previews
+                    .contents
                     .slots
                     .get(&pane)
                     .is_some_and(|slot| slot.subjects.len() > 1 && slot.target == target)
             {
                 continue;
             }
-            let desired = target.map(|t| self.preview_entries(t)).unwrap_or_default();
+            let desired = target.map(|t| self.content_entries(t)).unwrap_or_default();
             let slot = self
-                .previews
+                .contents
                 .slots
                 .entry(pane)
-                .or_insert_with(PreviewSlot::new);
+                .or_insert_with(ContentSlot::new);
             slot.target = target;
             changed |= self.advance_slot(pane, desired, now);
         }
-        changed |= self.drain_previews();
+        changed |= self.drain_contents();
         changed |= self.thumbs.take_changed();
         changed |= self.video_tick();
-        changed |= self.audio_preview_tick();
+        changed |= self.audio_content_tick();
         self.reconcile_audio_owner();
         changed
     }
@@ -487,7 +487,7 @@ impl Session {
     /// recursive) re-render in place without flashing a spinner.
     pub(crate) fn dir_changed(&mut self, dir: &VfsUri) {
         self.editor_dir_changed(dir);
-        for slot in self.previews.slots.values_mut() {
+        for slot in self.contents.slots.values_mut() {
             let Some(subject) = slot.subject.as_ref().filter(|e| e.is_dir_like()) else {
                 continue;
             };
@@ -503,8 +503,8 @@ impl Session {
     }
 
     /// The editor saved `uri`: Preview panes showing it render it again in place.
-    pub(crate) fn invalidate_preview_of(&mut self, uri: &VfsUri) {
-        for slot in self.previews.slots.values_mut() {
+    pub(crate) fn invalidate_content_of(&mut self, uri: &VfsUri) {
+        for slot in self.contents.slots.values_mut() {
             if slot.subjects.iter().any(|e| e.uri == *uri) {
                 slot.stale = true;
                 slot.key = None;
@@ -515,15 +515,15 @@ impl Session {
     pub(crate) fn advance_slot(&mut self, pane: PaneId, desired: Vec<Entry>, now: Instant) -> bool {
         if self.editor_holds(pane, &desired) {
             // Unsaved edits keep the pane on its file (capability `text-editor`).
-            if let Some(slot) = self.previews.slots.get_mut(&pane) {
+            if let Some(slot) = self.contents.slots.get_mut(&pane) {
                 slot.pending = None;
             }
             return false;
         }
         let mut changed = false;
-        let recursive = self.prefs.recursive_preview;
+        let recursive = self.prefs.recursive_content;
         let show_hidden = self.show_hidden;
-        let Some(slot) = self.previews.slots.get_mut(&pane) else {
+        let Some(slot) = self.contents.slots.get_mut(&pane) else {
             return false;
         };
         if slot
@@ -611,7 +611,7 @@ impl Session {
             }
         }
         let due = self
-            .previews
+            .contents
             .slots
             .get(&pane)
             .and_then(|s| s.pending.as_ref())
@@ -624,12 +624,12 @@ impl Session {
     }
 
     fn start_render(&mut self, pane: PaneId) -> bool {
-        let token = self.previews.token();
-        let recursive = self.prefs.recursive_preview;
+        let token = self.contents.token();
+        let recursive = self.prefs.recursive_content;
         let show_hidden = self.show_hidden;
         let log_limits = self.prefs.log_limits();
-        let filters = self.prefs.preview_filters.clone();
-        let Some(slot) = self.previews.slots.get_mut(&pane) else {
+        let filters = self.prefs.content_filters.clone();
+        let Some(slot) = self.contents.slots.get_mut(&pane) else {
             return false;
         };
         let Some((entries, _)) = slot.pending.take() else {
@@ -638,7 +638,7 @@ impl Session {
         let Some(entry) = entries.first().cloned() else {
             return false;
         };
-        crate::diag::count(crate::diag::Counter::PreviewRenders);
+        crate::diag::count(crate::diag::Counter::ContentRenders);
         let refresh = slot.stale
             && slot.subjects.len() == entries.len()
             && slot
@@ -675,7 +675,7 @@ impl Session {
         {
             slot.multi_window = log_limits
                 .initial_tail
-                .min(crate::preview_multi::MAX_WINDOW);
+                .min(crate::content_multi::MAX_WINDOW);
         }
         slot.key = Some(
             entries
@@ -692,7 +692,7 @@ impl Session {
             source.uri.scheme() != entry.uri.scheme()
                 || source.uri.authority() != entry.uri.authority()
         }) {
-            slot.body = Body::Static(Arc::new(Preview::Error(
+            slot.body = Body::Static(Arc::new(Content::Error(
                 "Select files from a single filesystem or server for a combined preview.".into(),
             )));
             return true;
@@ -700,18 +700,18 @@ impl Session {
         let vfs = match self.backends.require(&entry.uri) {
             Ok(v) => v,
             Err(e) => {
-                slot.body = Body::Static(Arc::new(Preview::Error(e.to_string())));
+                slot.body = Body::Static(Arc::new(Content::Error(e.to_string())));
                 return true;
             }
         };
-        let inbox = self.previews.inbox.clone();
-        let budget = self.prefs.preview_budget();
+        let inbox = self.contents.inbox.clone();
+        let budget = self.prefs.content_budget();
         if entries.len() > 1 {
             let window = slot.multi_window;
-            if entries.len() > crate::preview_multi::MAX_SOURCES {
-                slot.body = Body::Static(Arc::new(Preview::Error(format!(
+            if entries.len() > crate::content_multi::MAX_SOURCES {
+                slot.body = Body::Static(Arc::new(Content::Error(format!(
                     "Select at most {} files for a combined preview.",
-                    crate::preview_multi::MAX_SOURCES
+                    crate::content_multi::MAX_SOURCES
                 ))));
                 return true;
             }
@@ -719,7 +719,7 @@ impl Session {
             let flag = cancel.0.clone();
             slot.scan = Some(cancel);
             self.jobs.submit(lane_for(entry.uri.scheme()), move |_ctx| {
-                let body = crate::preview_multi::render(
+                let body = crate::content_multi::render(
                     vfs,
                     entries,
                     window,
@@ -728,7 +728,7 @@ impl Session {
                     budget,
                 );
                 if !flag.load(std::sync::atomic::Ordering::Relaxed) {
-                    PreviewHub::push(&inbox, Msg::BatchRendered { pane, token, body });
+                    ContentHub::push(&inbox, Msg::BatchRendered { pane, token, body });
                 }
                 Ok(())
             });
@@ -745,12 +745,12 @@ impl Session {
                     let (progress_inbox, progress_flag) = (inbox.clone(), flag.clone());
                     let progress = move |doc: fm_content::DirDoc| {
                         if !progress_flag.load(std::sync::atomic::Ordering::Relaxed) {
-                            PreviewHub::push(
+                            ContentHub::push(
                                 &progress_inbox,
                                 Msg::Rendered {
                                     pane,
                                     token,
-                                    preview: Box::new(Preview::Dir(doc)),
+                                    content: Box::new(Content::Dir(doc)),
                                 },
                             );
                         }
@@ -766,32 +766,32 @@ impl Session {
                             Some(&progress),
                         )
                     });
-                    let preview = match std::panic::catch_unwind(run) {
-                        Ok(Ok(doc)) => Preview::Dir(doc),
-                        Ok(Err(e)) => Preview::Error(e.to_string()),
-                        Err(_) => Preview::Error("the folder scan failed".into()),
+                    let content = match std::panic::catch_unwind(run) {
+                        Ok(Ok(doc)) => Content::Dir(doc),
+                        Ok(Err(e)) => Content::Error(e.to_string()),
+                        Err(_) => Content::Error("the folder scan failed".into()),
                     };
                     if !flag.load(std::sync::atomic::Ordering::Relaxed) {
-                        PreviewHub::push(
+                        ContentHub::push(
                             &inbox,
                             Msg::Rendered {
                                 pane,
                                 token,
-                                preview: Box::new(preview),
+                                content: Box::new(content),
                             },
                         );
                     }
                 });
             if spawned.is_err() {
                 slot.scan = None;
-                slot.body = Body::Static(Arc::new(Preview::Error(
+                slot.body = Body::Static(Arc::new(Content::Error(
                     "could not start the folder scan".into(),
                 )));
             }
             return true;
         }
         self.jobs.submit(lane_for(entry.uri.scheme()), move |_ctx| {
-            let preview = render_budgeted(
+            let content = render_budgeted(
                 vfs,
                 entry,
                 Limits::default(),
@@ -801,12 +801,12 @@ impl Session {
                 filters,
                 budget,
             );
-            PreviewHub::push(
+            ContentHub::push(
                 &inbox,
                 Msg::Rendered {
                     pane,
                     token,
-                    preview: Box::new(preview),
+                    content: Box::new(content),
                 },
             );
             Ok(())
@@ -816,7 +816,7 @@ impl Session {
 
     /// Start a follow poll when due.
     fn tick_log(&mut self, pane: PaneId, now: Instant) -> bool {
-        let Some(slot) = self.previews.slots.get_mut(&pane) else {
+        let Some(slot) = self.contents.slots.get_mut(&pane) else {
             return false;
         };
         if slot.pending.is_some() {
@@ -837,7 +837,7 @@ impl Session {
         view.busy = true;
         view.next_follow = now + self.prefs.log_poll();
         let doc = view.doc.clone();
-        let inbox = self.previews.inbox.clone();
+        let inbox = self.contents.inbox.clone();
         let lim = self.prefs.log_limits();
         self.jobs.submit(lane_for(entry.uri.scheme()), move |_ctx| {
             let limits = Limits::default();
@@ -856,7 +856,7 @@ impl Session {
                 Ok(FollowUpdate::Reloaded(fresh)) => doc.write().map(|mut d| *d = *fresh).is_ok(),
                 Ok(FollowUpdate::Unchanged) | Err(_) => false,
             };
-            PreviewHub::push(
+            ContentHub::push(
                 &inbox,
                 Msg::LogDone {
                     pane,
@@ -871,13 +871,13 @@ impl Session {
 
     /// Ask for the chunk before the loaded window.
     fn start_earlier(&mut self, pane: PaneId) -> Result<(), FmError> {
-        let slot = self.previews.slots.get_mut(&pane).ok_or_else(no_preview)?;
+        let slot = self.contents.slots.get_mut(&pane).ok_or_else(no_content)?;
         if slot.subjects.len() > 1 {
-            if slot.multi_window >= crate::preview_multi::MAX_WINDOW {
+            if slot.multi_window >= crate::content_multi::MAX_WINDOW {
                 return Err(FmError::InvalidParams("The combined preview window is full; select fewer files to search a larger window per file.".into()));
             }
             slot.multi_window = (slot.multi_window + LogLimits::default().chunk)
-                .min(crate::preview_multi::MAX_WINDOW);
+                .min(crate::content_multi::MAX_WINDOW);
             slot.pending = Some((slot.subjects.clone(), Instant::now()));
             slot.stale = true;
             return Ok(());
@@ -899,14 +899,14 @@ impl Session {
         let vfs = self.backends.require(&entry.uri)?;
         view.busy = true;
         let doc = view.doc.clone();
-        let inbox = self.previews.inbox.clone();
+        let inbox = self.contents.inbox.clone();
         self.jobs.submit(lane_for(entry.uri.scheme()), move |_ctx| {
             let lim = LogLimits::default();
             let changed = match log::read_earlier(&*vfs, &entry, format, start, held, &lim) {
                 Ok(chunk) => doc.write().map(|mut d| d.apply_earlier(chunk)).is_ok(),
                 Err(_) => false,
             };
-            PreviewHub::push(
+            ContentHub::push(
                 &inbox,
                 Msg::LogDone {
                     pane,
@@ -921,8 +921,8 @@ impl Session {
 
     /// Recompute the filtered index off-thread.
     fn start_filter(&mut self, pane: PaneId) {
-        let token = self.previews.token();
-        let Some(slot) = self.previews.slots.get_mut(&pane) else {
+        let token = self.contents.token();
+        let Some(slot) = self.contents.slots.get_mut(&pane) else {
             return;
         };
         let slot_token = slot.token;
@@ -941,7 +941,7 @@ impl Session {
             token,
             view.chronological,
         );
-        let inbox = self.previews.inbox.clone();
+        let inbox = self.contents.inbox.clone();
         self.jobs.submit(crate::jobs::JobLane::Local, move |_ctx| {
             let result = match doc.read() {
                 Ok(d) => apply_filter(&d, &filter).map(|mut indices| {
@@ -954,7 +954,7 @@ impl Session {
                 }),
                 Err(_) => Err("log is unavailable".to_string()),
             };
-            PreviewHub::push(
+            ContentHub::push(
                 &inbox,
                 Msg::Filtered {
                     pane,
@@ -967,8 +967,8 @@ impl Session {
         });
     }
 
-    fn drain_previews(&mut self) -> bool {
-        let msgs: Vec<Msg> = match self.previews.inbox.lock() {
+    fn drain_contents(&mut self) -> bool {
+        let msgs: Vec<Msg> = match self.contents.inbox.lock() {
             Ok(mut g) => std::mem::take(&mut *g),
             Err(_) => return false,
         };
@@ -982,7 +982,7 @@ impl Session {
                     token,
                     mut body,
                 } => {
-                    let Some(slot) = self.previews.slots.get_mut(&pane) else {
+                    let Some(slot) = self.contents.slots.get_mut(&pane) else {
                         continue;
                     };
                     if slot.token != token {
@@ -1014,12 +1014,12 @@ impl Session {
                 Msg::Rendered {
                     pane,
                     token,
-                    preview,
+                    content,
                 } => {
                     // A table opens the whole file in the background: it needs the
                     // file's backend, looked up before the slot is borrowed.
-                    let table_vfs = match (&*preview, self.previews.slots.get(&pane)) {
-                        (Preview::Table(_), Some(slot)) => {
+                    let table_vfs = match (&*content, self.contents.slots.get(&pane)) {
+                        (Content::Table(_), Some(slot)) => {
                             let live = slot.live.as_ref().and_then(|l| l.snapshot());
                             live.or_else(|| {
                                 slot.subject.as_ref().and_then(|e| {
@@ -1030,22 +1030,22 @@ impl Session {
                         _ => None,
                     };
                     let waker = self.tables.waker();
-                    let Some(slot) = self.previews.slots.get_mut(&pane) else {
+                    let Some(slot) = self.contents.slots.get_mut(&pane) else {
                         continue;
                     };
                     if slot.token != token {
                         continue;
                     }
-                    slot.body = match *preview {
-                        Preview::Table(doc) => match table_vfs {
+                    slot.body = match *content {
+                        Content::Table(doc) => match table_vfs {
                             Some((vfs, entry)) => Body::Table(Box::new(
-                                crate::preview_table::TableView::open(vfs, entry, *doc, waker),
+                                crate::content_table::TableView::open(vfs, entry, *doc, waker),
                             )),
-                            None => Body::Static(Arc::new(Preview::Error(
+                            None => Body::Static(Arc::new(Content::Error(
                                 "the file's location is no longer available".into(),
                             ))),
                         },
-                        Preview::Log(doc) => {
+                        Content::Log(doc) => {
                             let mut view = LogView::new(doc);
                             if let Some((filter, _, expand, columns)) = &slot.saved_log {
                                 view.filter = filter.clone();
@@ -1068,7 +1068,7 @@ impl Session {
                     token,
                     changed: c,
                 } => {
-                    let Some(slot) = self.previews.slots.get_mut(&pane) else {
+                    let Some(slot) = self.contents.slots.get_mut(&pane) else {
                         continue;
                     };
                     if slot.token != token {
@@ -1091,7 +1091,7 @@ impl Session {
                     rev,
                     result,
                 } => {
-                    let Some(slot) = self.previews.slots.get_mut(&pane) else {
+                    let Some(slot) = self.contents.slots.get_mut(&pane) else {
                         continue;
                     };
                     if slot.token != token {
@@ -1122,20 +1122,20 @@ impl Session {
         changed
     }
 
-    pub fn preview_slot(&self, pane: PaneId) -> Option<&PreviewSlot> {
-        self.previews.slot(pane)
+    pub fn content_slot(&self, pane: PaneId) -> Option<&ContentSlot> {
+        self.contents.slot(pane)
     }
 
     /// Decode the shown picture again with its longest side up to `edge` pixels, because it
     /// was downscaled for Fit and is now shown larger (100% or zoomed in). The result
     /// replaces the picture in place; the request is made once per picture and only for a
     /// downscaled still image. Returns whether a decode was started.
-    pub(crate) fn preview_full_image(&mut self, pane: PaneId, edge: u32) -> Result<bool, FmError> {
-        let slot = self.previews.slots.get_mut(&pane).ok_or_else(no_preview)?;
+    pub(crate) fn content_full_image(&mut self, pane: PaneId, edge: u32) -> Result<bool, FmError> {
+        let slot = self.contents.slots.get_mut(&pane).ok_or_else(no_content)?;
         let Body::Static(p) = &slot.body else {
             return Ok(false);
         };
-        let Preview::Image(img) = &**p else {
+        let Content::Image(img) = &**p else {
             return Ok(false);
         };
         let longest = img.width.max(img.height);
@@ -1146,7 +1146,7 @@ impl Session {
         if slot.full_image == Some(slot.token) || slot.pending.is_some() {
             return Ok(false);
         }
-        let entry = slot.subject.clone().ok_or_else(no_preview)?;
+        let entry = slot.subject.clone().ok_or_else(no_content)?;
         let vfs = self.backends.require(&entry.uri)?;
         slot.full_image = Some(slot.token);
         let token = slot.token;
@@ -1154,14 +1154,14 @@ impl Session {
             image_edge: edge.min(original),
             ..Limits::default()
         };
-        let recursive = self.prefs.recursive_preview;
+        let recursive = self.prefs.recursive_content;
         let show_hidden = self.show_hidden;
         let log_limits = self.prefs.log_limits();
-        let filters = self.prefs.preview_filters.clone();
-        let budget = self.prefs.preview_budget();
-        let inbox = self.previews.inbox.clone();
+        let filters = self.prefs.content_filters.clone();
+        let budget = self.prefs.content_budget();
+        let inbox = self.contents.inbox.clone();
         self.jobs.submit(lane_for(entry.uri.scheme()), move |_ctx| {
-            let preview = render_budgeted(
+            let content = render_budgeted(
                 vfs,
                 entry,
                 limits,
@@ -1172,13 +1172,13 @@ impl Session {
                 budget,
             );
             // Only a sharper picture replaces the shown one; a failure keeps what is shown.
-            if matches!(preview, Preview::Image(_)) {
-                PreviewHub::push(
+            if matches!(content, Content::Image(_)) {
+                ContentHub::push(
                     &inbox,
                     Msg::Rendered {
                         pane,
                         token,
-                        preview: Box::new(preview),
+                        content: Box::new(content),
                     },
                 );
             }
@@ -1193,29 +1193,29 @@ impl Session {
         pane: PaneId,
         options: fm_content::table::TableOptions,
     ) -> Result<(), FmError> {
-        let slot = self.previews.slots.get_mut(&pane).ok_or_else(no_preview)?;
+        let slot = self.contents.slots.get_mut(&pane).ok_or_else(no_content)?;
         if slot.table().is_none() {
             return Err(FmError::InvalidParams(
                 "the preview is not showing a table".into(),
             ));
         }
-        let entry = slot.subject.clone().ok_or_else(no_preview)?;
+        let entry = slot.subject.clone().ok_or_else(no_content)?;
         let vfs = self.backends.require(&entry.uri)?;
         let token = slot.token;
         slot.body = Body::Loading;
-        let inbox = self.previews.inbox.clone();
+        let inbox = self.contents.inbox.clone();
         self.jobs.submit(lane_for(entry.uri.scheme()), move |_ctx| {
-            let preview =
+            let content =
                 match fm_content::table::render(&*vfs, &entry, &Limits::default(), options) {
                     Ok(p) => p,
-                    Err(e) => Preview::Error(e.to_string()),
+                    Err(e) => Content::Error(e.to_string()),
                 };
-            PreviewHub::push(
+            ContentHub::push(
                 &inbox,
                 Msg::Rendered {
                     pane,
                     token,
-                    preview: Box::new(preview),
+                    content: Box::new(content),
                 },
             );
             Ok(())
@@ -1223,17 +1223,17 @@ impl Session {
         Ok(())
     }
 
-    pub(crate) fn reload_preview(&mut self, params: &Params) -> Result<(), FmError> {
-        let pane = self.preview_pane(params)?;
-        let slot = self.previews.slots.get(&pane).ok_or_else(no_preview)?;
+    pub(crate) fn reload_content(&mut self, params: &Params) -> Result<(), FmError> {
+        let pane = self.content_pane(params)?;
+        let slot = self.contents.slots.get(&pane).ok_or_else(no_content)?;
         if slot.subjects.len() < 2 || !matches!(slot.body, Body::Log(_) | Body::Grid(_)) {
             return Err(FmError::InvalidParams(
                 "A loaded multi-file preview is required.".into(),
             ));
         }
-        let target = slot.target.ok_or_else(no_preview)?;
+        let target = slot.target.ok_or_else(no_content)?;
         let subjects: Vec<_> = slot.subjects.iter().map(|e| e.uri.clone()).collect();
-        let entries = self.preview_entries(target);
+        let entries = self.content_entries(target);
         if subjects.len() != entries.len()
             || subjects
                 .iter()
@@ -1243,7 +1243,7 @@ impl Session {
                 "The selected files changed; wait for their preview to load.".into(),
             ));
         }
-        let slot = self.previews.slots.get_mut(&pane).ok_or_else(no_preview)?;
+        let slot = self.contents.slots.get_mut(&pane).ok_or_else(no_content)?;
         slot.pending = Some((entries, Instant::now()));
         slot.stale = true;
         self.start_render(pane);
@@ -1251,8 +1251,8 @@ impl Session {
     }
 
     /// The Preview pane a `preview.*` command acts on.
-    pub(crate) fn preview_pane(&self, params: &Params) -> Result<PaneId, FmError> {
-        let is_preview = |id: PaneId| {
+    pub(crate) fn content_pane(&self, params: &Params) -> Result<PaneId, FmError> {
+        let is_content = |id: PaneId| {
             self.layout
                 .state(id)
                 .is_some_and(|s| s.kind == PaneKind::Content)
@@ -1261,21 +1261,21 @@ impl Session {
             .and_then(|m| m.get("pane"))
             .and_then(Params::as_u64)
         {
-            return is_preview(p).then_some(p).ok_or_else(no_preview);
+            return is_content(p).then_some(p).ok_or_else(no_content);
         }
         let focused = self.layout.focused();
-        if is_preview(focused) {
+        if is_content(focused) {
             return Ok(focused);
         }
         self.layout
             .panes()
             .into_iter()
-            .find(|p| is_preview(*p))
-            .ok_or_else(no_preview)
+            .find(|p| is_content(*p))
+            .ok_or_else(no_content)
     }
 }
 
-pub(crate) fn no_preview() -> FmError {
+pub(crate) fn no_content() -> FmError {
     FmError::NotFound("no preview pane".to_string())
 }
 
@@ -1291,20 +1291,20 @@ pub(crate) fn render_budgeted(
     recursive: bool,
     show_hidden: bool,
     logs: LogLimits,
-    filters: crate::preview_types::PreviewFilters,
+    filters: crate::content_types::ContentFilters,
     budget: Duration,
-) -> Preview {
+) -> Content {
     run_budgeted(budget, move || {
         let rules = match filters.compile() {
             Ok(rules) => rules,
-            Err(error) => return Preview::Error(error.to_string()),
+            Err(error) => return Content::Error(error.to_string()),
         };
         // A gzipped log is a document: the log viewer reads it compressed. Enter still
         // browses inside it like any single compressed file.
         let kind = rules.kind(&entry.name);
         let document = kind == Some(fm_content::Kind::Log)
             || fm_content::sniff::is_compressed_log(&entry.name);
-        if !document && let Some(card) = crate::archive_preview::card(&vfs, &entry) {
+        if !document && let Some(card) = crate::archive_content::card(&vfs, &entry) {
             return card;
         }
         fm_content::render_configured(
@@ -1319,10 +1319,10 @@ pub(crate) fn render_budgeted(
             kind,
         )
     })
-    .unwrap_or_else(|| Preview::Error("the preview took too long and was abandoned".into()))
+    .unwrap_or_else(|| Content::Error("the preview took too long and was abandoned".into()))
 }
 
-pub(crate) fn has_preview(s: &Session) -> bool {
+pub(crate) fn has_content(s: &Session) -> bool {
     s.layout
         .states
         .values()
@@ -1330,34 +1330,34 @@ pub(crate) fn has_preview(s: &Session) -> bool {
 }
 
 fn has_structured(s: &Session) -> bool {
-    s.previews.slots.values().any(|sl| {
+    s.contents.slots.values().any(|sl| {
         matches!(&sl.body, Body::Static(p) if structured_doc(p, sl.source).is_some_and(|d| d.pretty.is_ok()))
     })
 }
 
 /// The document Pretty applies to: a structured file, or an SVG while its source is shown.
-fn structured_doc(p: &Preview, source: bool) -> Option<&fm_content::StructDoc> {
+fn structured_doc(p: &Content, source: bool) -> Option<&fm_content::StructDoc> {
     match p {
-        Preview::Structured(doc) => Some(doc),
-        Preview::Svg(doc) if source => Some(&doc.source),
+        Content::Structured(doc) => Some(doc),
+        Content::Svg(doc) if source => Some(&doc.source),
         _ => None,
     }
 }
 
 /// Markdown and SVG previews can switch between the rendered view and the source.
-fn has_source_view(p: &Preview) -> bool {
-    matches!(p, Preview::Markdown(_) | Preview::Svg(_))
+fn has_source_view(p: &Content) -> bool {
+    matches!(p, Content::Markdown(_) | Content::Svg(_))
 }
 
 fn has_markdown(s: &Session) -> bool {
-    s.previews.slots.values().any(|sl| {
+    s.contents.slots.values().any(|sl| {
         matches!(&sl.body, Body::Static(p) if has_source_view(p))
             || matches!(sl.body, Body::Table(_))
     })
 }
 
 fn has_log(s: &Session) -> bool {
-    s.previews.slots.values().any(|sl| sl.log().is_some())
+    s.contents.slots.values().any(|sl| sl.log().is_some())
 }
 
 fn str_param<'a>(params: &'a Params, key: &str) -> Option<&'a str> {
@@ -1379,7 +1379,7 @@ fn bool_param(params: &Params, key: &str) -> Option<bool> {
 /// `view.preview.toggle` — open a Preview pane to the right of the focused pane, or close it.
 pub fn toggle() -> CommandSpec {
     CommandSpec {
-        id: "view.preview.toggle",
+        id: "view.content.toggle",
         label: "Preview",
         menu: &["View", "Preview"],
         shortcut: Some("Ctrl+Shift+P"),
@@ -1414,14 +1414,14 @@ pub fn toggle() -> CommandSpec {
 /// `pane.preview.source {pane: number|"focus", target?}`
 pub fn source() -> CommandSpec {
     CommandSpec {
-        id: "pane.preview.source",
+        id: "pane.content.source",
         label: "Preview Source",
         menu: &["Panes", "Preview Source"],
         shortcut: None,
         params: "{source: number|\"focus\", pane?: number}",
-        enabled: has_preview,
+        enabled: has_content,
         run: |s, p: &Params| {
-            let preview = s.preview_pane(p)?;
+            let content = s.content_pane(p)?;
             let value = object(p)?.and_then(|m| m.get("source")).ok_or_else(|| {
                 FmError::InvalidParams("source: number or \"focus\" required".into())
             })?;
@@ -1431,8 +1431,8 @@ pub fn source() -> CommandSpec {
                     let kind = s.layout.state(id).map(|st| st.kind);
                     if kind == Some(PaneKind::Content) && s.editors.docs.contains_key(&id) {
                         // A Preview pane in Edit mode: show its unsaved text live.
-                        if id == preview
-                            || s.editors.docs.contains_key(&preview)
+                        if id == content
+                            || s.editors.docs.contains_key(&content)
                             || s.layout.state(id).is_some_and(|st| {
                                 matches!(st.content_source, ContentSource::Editor(_))
                             })
@@ -1456,10 +1456,10 @@ pub fn source() -> CommandSpec {
                     ));
                 }
             };
-            if let Some(st) = s.layout.state_mut(preview) {
+            if let Some(st) = s.layout.state_mut(content) {
                 st.content_source = src;
             }
-            if let Some(slot) = s.previews.slots.get_mut(&preview) {
+            if let Some(slot) = s.contents.slots.get_mut(&content) {
                 slot.key = None;
                 slot.live = None;
             }
@@ -1471,21 +1471,21 @@ pub fn source() -> CommandSpec {
 /// `preview.zoom {mode: "fit"|"actual"|"in"|"out"}`
 pub fn zoom() -> CommandSpec {
     CommandSpec {
-        id: "preview.zoom",
+        id: "content.zoom",
         label: "Preview Zoom",
         menu: &["View", "Preview Zoom"],
         shortcut: None,
         params: "{mode: \"fit\"|\"actual\"|\"in\"|\"out\", pane?: number}",
-        enabled: has_preview,
+        enabled: has_content,
         run: |s, p: &Params| {
-            let pane = s.preview_pane(p)?;
+            let pane = s.content_pane(p)?;
             let mode = str_param(p, "mode")
                 .ok_or_else(|| FmError::InvalidParams("mode: string required".into()))?;
             let slot = s
-                .previews
+                .contents
                 .slots
                 .entry(pane)
-                .or_insert_with(PreviewSlot::new);
+                .or_insert_with(ContentSlot::new);
             let cur = match slot.zoom {
                 Zoom::Scale(v) => v,
                 _ => 1.0,
@@ -1512,20 +1512,20 @@ pub fn zoom() -> CommandSpec {
 /// `preview.toggle_wrap`
 pub fn toggle_wrap() -> CommandSpec {
     CommandSpec {
-        id: "preview.toggle_wrap",
+        id: "content.toggle_wrap",
         label: "Preview Word Wrap",
         menu: &["View", "Preview Word Wrap"],
         shortcut: None,
         params: "{pane?: number}",
-        enabled: has_preview,
+        enabled: has_content,
         run: |s, p: &Params| {
-            let pane = s.preview_pane(p)?;
-            let default = s.prefs.preview_wrap;
+            let pane = s.content_pane(p)?;
+            let default = s.prefs.content_wrap;
             let slot = s
-                .previews
+                .contents
                 .slots
                 .entry(pane)
-                .or_insert_with(PreviewSlot::new);
+                .or_insert_with(ContentSlot::new);
             slot.wrap = Some(!slot.wraps(default));
             Ok(())
         },
@@ -1535,19 +1535,19 @@ pub fn toggle_wrap() -> CommandSpec {
 /// `preview.toggle_pretty` — JSON/YAML/TOML/XML re-indented; refused with the reason when invalid.
 pub fn toggle_pretty() -> CommandSpec {
     CommandSpec {
-        id: "preview.toggle_pretty",
+        id: "content.toggle_pretty",
         label: "Preview Pretty Print",
         menu: &["View", "Preview Pretty Print"],
         shortcut: None,
         params: "{pane?: number}",
         enabled: has_structured,
         run: |s, p: &Params| {
-            let pane = s.preview_pane(p)?;
+            let pane = s.content_pane(p)?;
             let slot = s
-                .previews
+                .contents
                 .slots
                 .entry(pane)
-                .or_insert_with(PreviewSlot::new);
+                .or_insert_with(ContentSlot::new);
             let Body::Static(prev) = &slot.body else {
                 return Err(FmError::InvalidParams("nothing to pretty-print".into()));
             };
@@ -1568,19 +1568,19 @@ pub fn toggle_pretty() -> CommandSpec {
 /// `preview.toggle_source` — show a Markdown or SVG file's text instead of the rendered view.
 pub fn toggle_source() -> CommandSpec {
     CommandSpec {
-        id: "preview.toggle_source",
+        id: "content.toggle_source",
         label: "Preview Source",
         menu: &["View", "Preview Source"],
         shortcut: None,
         params: "{pane?: number}",
         enabled: has_markdown,
         run: |s, p: &Params| {
-            let pane = s.preview_pane(p)?;
+            let pane = s.content_pane(p)?;
             let slot = s
-                .previews
+                .contents
                 .slots
                 .entry(pane)
-                .or_insert_with(PreviewSlot::new);
+                .or_insert_with(ContentSlot::new);
             if matches!(slot.body, Body::Table(_)) {
                 slot.source = !slot.source;
                 return Ok(());
@@ -1596,7 +1596,7 @@ pub fn toggle_source() -> CommandSpec {
                 ));
             }
             slot.source = !slot.source;
-            if matches!(&**prev, Preview::Svg(_)) && !slot.source {
+            if matches!(&**prev, Content::Svg(_)) && !slot.source {
                 // Pretty belongs to the source view; the picture has no such mode.
                 slot.pretty = false;
             }
@@ -1610,8 +1610,8 @@ pub(crate) fn log_cmd(
     s: &mut Session,
     f: impl FnOnce(&mut LogView) -> Result<bool, FmError>,
 ) -> Result<(), FmError> {
-    let pane = s.preview_pane(pane_params)?;
-    let slot = s.previews.slots.get_mut(&pane).ok_or_else(no_preview)?;
+    let pane = s.content_pane(pane_params)?;
+    let slot = s.contents.slots.get_mut(&pane).ok_or_else(no_content)?;
     let view = slot.log_mut().ok_or_else(no_log)?;
     if f(view)? {
         s.start_filter(pane);
@@ -1622,7 +1622,7 @@ pub(crate) fn log_cmd(
 /// `preview.log.level {level: "debug"|…|"critical"|null}`
 pub fn log_level() -> CommandSpec {
     CommandSpec {
-        id: "preview.log.level",
+        id: "content.log.level",
         label: "Log: Minimum Level",
         menu: &["View", "Log Level"],
         shortcut: None,
@@ -1650,7 +1650,7 @@ const MAX_QUERY: usize = 512;
 /// `preview.log.search {query, regex?}`
 pub fn log_search() -> CommandSpec {
     CommandSpec {
-        id: "preview.log.search",
+        id: "content.log.search",
         label: "Log: Search",
         menu: &["View", "Log Search"],
         shortcut: None,
@@ -1678,7 +1678,7 @@ pub fn log_search() -> CommandSpec {
 /// `preview.log.time_range {from?: "YYYY-MM-DD[ HH:MM[:SS]]", to?: …}` (empty clears)
 pub fn log_time_range() -> CommandSpec {
     CommandSpec {
-        id: "preview.log.time_range",
+        id: "content.log.time_range",
         label: "Log: Time Range",
         menu: &["View", "Log Time Range"],
         shortcut: None,
@@ -1711,7 +1711,7 @@ pub fn log_time_range() -> CommandSpec {
 /// `preview.log.follow {on?: bool}` — toggles when `on` is absent.
 pub fn log_follow() -> CommandSpec {
     CommandSpec {
-        id: "preview.log.follow",
+        id: "content.log.follow",
         label: "Log: Follow",
         menu: &["View", "Log Follow"],
         shortcut: None,
@@ -1738,7 +1738,7 @@ pub fn log_follow() -> CommandSpec {
 /// `preview.log.columns {on?: bool}` — table view for access logs.
 pub fn log_columns() -> CommandSpec {
     CommandSpec {
-        id: "preview.log.columns",
+        id: "content.log.columns",
         label: "Log: Columns",
         menu: &["View", "Log Columns"],
         shortcut: None,
@@ -1757,7 +1757,7 @@ pub fn log_columns() -> CommandSpec {
 /// `preview.log.fold {mode: "expand"|"collapse"}` or `{record: key}` to flip one record.
 pub fn log_fold() -> CommandSpec {
     CommandSpec {
-        id: "preview.log.fold",
+        id: "content.log.fold",
         label: "Log: Fold Stack Traces",
         menu: &["View", "Log Fold"],
         shortcut: None,
@@ -1792,7 +1792,7 @@ pub fn log_fold() -> CommandSpec {
 /// remove every marker with `clear`.
 pub fn log_mark() -> CommandSpec {
     CommandSpec {
-        id: "preview.log.mark",
+        id: "content.log.mark",
         label: "Log: Set Marker",
         menu: &["View", "Log Marker"],
         shortcut: Some("Ctrl+Shift+M"),
@@ -1817,14 +1817,14 @@ pub fn log_mark() -> CommandSpec {
 /// `preview.log.earlier` — load the chunk before the window.
 pub fn log_earlier() -> CommandSpec {
     CommandSpec {
-        id: "preview.log.earlier",
+        id: "content.log.earlier",
         label: "Log: Load Earlier",
         menu: &["View", "Log Load Earlier"],
         shortcut: None,
         params: "{pane?: number}",
         enabled: has_log,
         run: |s, p: &Params| {
-            let pane = s.preview_pane(p)?;
+            let pane = s.content_pane(p)?;
             s.start_earlier(pane)
         },
     }
@@ -1860,9 +1860,9 @@ mod tests {
         if let Some(st) = s.layout.state_mut(pane) {
             st.kind = PaneKind::Content;
         }
-        s.previews.slots.insert(pane, PreviewSlot::new());
-        s.prefs.preview_wrap = true;
-        let wraps = |s: &Session| s.previews.slot(pane).map(|v| v.wraps(s.prefs.preview_wrap));
+        s.contents.slots.insert(pane, ContentSlot::new());
+        s.prefs.content_wrap = true;
+        let wraps = |s: &Session| s.contents.slot(pane).map(|v| v.wraps(s.prefs.content_wrap));
         assert_eq!(
             wraps(&s),
             Some(true),
@@ -1875,7 +1875,7 @@ mod tests {
             Some(false),
             "toggling flips what the pane showed"
         );
-        s.prefs.preview_wrap = false;
+        s.prefs.content_wrap = false;
         assert_eq!(
             wraps(&s),
             Some(false),
@@ -1892,11 +1892,11 @@ mod tests {
             let a = Entry::new(VfsUri::parse("/a.mp3").expect("uri"), EntryKind::File);
             let b = Entry::new(VfsUri::parse("/b.mp3").expect("uri"), EntryKind::File);
             let mut s = Session::default();
-            let mut slot = PreviewSlot::new();
+            let mut slot = ContentSlot::new();
             slot.subject = Some(a.clone());
             slot.subjects = vec![a.clone()];
             slot.key = Some(vec![key_of(&a, false, false)]);
-            slot.body = Body::Static(Arc::new(Preview::Meta(fm_content::MetaDoc {
+            slot.body = Body::Static(Arc::new(Content::Meta(fm_content::MetaDoc {
                 rows: vec![],
                 hint: None,
                 poster: None,
@@ -1916,19 +1916,19 @@ mod tests {
                     duration: Some(60.0),
                 }),
             })));
-            s.previews.slots.insert(1, slot);
-            s.audio_preview_tick();
+            s.contents.slots.insert(1, slot);
+            s.audio_content_tick();
             s.video_tick();
-            let slot = s.previews.slot(1).expect("slot");
+            let slot = s.contents.slot(1).expect("slot");
             assert_eq!(slot.audio.is_some(), !video);
             assert_eq!(slot.video.is_some(), video);
 
             s.advance_slot(1, vec![b], Instant::now());
-            assert!(s.previews.slot(1).expect("slot").audio.is_none());
-            s.prefs.preview_audio_autoplay = true;
-            s.audio_preview_tick();
+            assert!(s.contents.slot(1).expect("slot").audio.is_none());
+            s.prefs.content_audio_autoplay = true;
+            s.audio_content_tick();
             s.video_tick();
-            let slot = s.previews.slot(1).expect("slot");
+            let slot = s.contents.slot(1).expect("slot");
             assert!(slot.pending.is_some());
             assert!(
                 slot.audio.is_none(),
@@ -1943,47 +1943,47 @@ mod tests {
 
     #[test]
     #[allow(clippy::expect_used)]
-    fn stale_renders_cannot_replace_cleared_or_reselected_previews() {
+    fn stale_renders_cannot_replace_cleared_or_reselected_contents() {
         let a = Entry::new(VfsUri::parse("/a.log").expect("uri"), EntryKind::File);
         let b = Entry::new(VfsUri::parse("/b.log").expect("uri"), EntryKind::File);
         let mut s = Session::default();
-        let mut slot = PreviewSlot::new();
+        let mut slot = ContentSlot::new();
         slot.token = 7;
         slot.subject = Some(a.clone());
         slot.subjects = vec![a.clone()];
         slot.key = Some(vec![key_of(&a, false, false)]);
         slot.body = Body::Loading;
-        s.previews.slots.insert(1, slot);
+        s.contents.slots.insert(1, slot);
         let now = Instant::now();
         s.advance_slot(1, vec![b], now);
         s.advance_slot(1, vec![a.clone()], now + Duration::from_millis(1));
-        let slot = s.previews.slot(1).expect("slot");
+        let slot = s.contents.slot(1).expect("slot");
         assert_eq!(slot.pending.as_ref().expect("pending").0[0].uri, a.uri);
-        PreviewHub::push(
-            &s.previews.inbox,
+        ContentHub::push(
+            &s.contents.inbox,
             Msg::Rendered {
                 pane: 1,
                 token: 7,
-                preview: Box::new(Preview::Error("stale".into())),
+                content: Box::new(Content::Error("stale".into())),
             },
         );
-        s.drain_previews();
+        s.drain_contents();
         assert!(matches!(
-            s.previews.slot(1).expect("slot").body,
+            s.contents.slot(1).expect("slot").body,
             Body::Loading
         ));
         s.advance_slot(1, Vec::new(), now);
-        PreviewHub::push(
-            &s.previews.inbox,
+        ContentHub::push(
+            &s.contents.inbox,
             Msg::BatchRendered {
                 pane: 1,
                 token: 7,
                 body: Body::Grid(Vec::new()),
             },
         );
-        s.drain_previews();
+        s.drain_contents();
         assert!(matches!(
-            s.previews.slot(1).expect("slot").body,
+            s.contents.slot(1).expect("slot").body,
             Body::Empty
         ));
     }
@@ -1992,7 +1992,7 @@ mod tests {
     #[allow(clippy::expect_used)]
     fn mixed_servers_do_not_use_the_first_servers_backend() {
         let mut s = Session::default();
-        let mut slot = PreviewSlot::new();
+        let mut slot = ContentSlot::new();
         slot.pending = Some((
             vec![
                 Entry::new(
@@ -2006,10 +2006,10 @@ mod tests {
             ],
             Instant::now(),
         ));
-        s.previews.slots.insert(1, slot);
+        s.contents.slots.insert(1, slot);
         s.start_render(1);
-        assert!(matches!(&s.previews.slot(1).expect("slot").body,
-            Body::Static(p) if matches!(&**p, Preview::Error(e) if e.contains("single filesystem"))
+        assert!(matches!(&s.contents.slot(1).expect("slot").body,
+            Body::Static(p) if matches!(&**p, Content::Error(e) if e.contains("single filesystem"))
         ));
     }
 
@@ -2034,17 +2034,17 @@ mod tests {
         let doc = log::open_doc(&fs, &entry, &Limits::default()).expect("doc");
         let mut s = Session::new().expect("session");
         s.backends.register(Arc::new(fs));
-        let mut slot = PreviewSlot::new();
+        let mut slot = ContentSlot::new();
         slot.subject = Some(entry);
         slot.body = Body::Log(Box::new(LogView::new(doc)));
         slot.log_mut().expect("log").follow = true;
-        s.previews.slots.insert(1, slot);
-        s.dispatch("prefs.preview.log", &serde_json::json!({"poll_ms": 2500}))
+        s.contents.slots.insert(1, slot);
+        s.dispatch("prefs.content.log", &serde_json::json!({"poll_ms": 2500}))
             .expect("setting");
         let now = Instant::now();
         s.tick_log(1, now);
         let view = s
-            .previews
+            .contents
             .slots
             .get_mut(&1)
             .expect("slot")
@@ -2054,18 +2054,18 @@ mod tests {
         view.busy = false;
         s.tick_log(1, now + Duration::from_millis(2499));
         assert!(
-            !s.previews
+            !s.contents
                 .slot(1)
                 .expect("slot")
                 .log()
                 .expect("log")
                 .is_busy()
         );
-        s.dispatch("prefs.preview.log", &serde_json::json!({"poll_ms": 100}))
+        s.dispatch("prefs.content.log", &serde_json::json!({"poll_ms": 100}))
             .expect("setting");
         s.tick_log(1, Instant::now());
         assert!(
-            s.previews
+            s.contents
                 .slot(1)
                 .expect("slot")
                 .log()

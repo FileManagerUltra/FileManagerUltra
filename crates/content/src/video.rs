@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use fm_vfs::Entry;
 
 use crate::platform::{Os, tool_candidates};
-use crate::{ImageDoc, Limits, MetaDoc, Preview, base_meta, image_prev};
+use crate::{Content, ImageDoc, Limits, MetaDoc, base_meta, image_prev};
 
 const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 const POSTER_TIMEOUT: Duration = Duration::from_secs(8);
@@ -529,7 +529,7 @@ fn poster(
     .args(["-f", "image2pipe", "-c:v", "png", "-"]);
     let png = run(c, POSTER_TIMEOUT, POSTER_BYTES, None)?;
     match image_prev::decode(entry, &png, limits) {
-        Preview::Image(doc) => Some(doc),
+        Content::Image(doc) => Some(doc),
         _ => None,
     }
 }
@@ -555,11 +555,11 @@ pub fn thumbnail(entry: &Entry, edge: u32) -> Option<ImageDoc> {
     poster(&ffmpeg, path, at, edge, entry, &limits)
 }
 
-pub fn render(entry: &Entry, limits: &Limits) -> Preview {
+pub fn render(entry: &Entry, limits: &Limits) -> Content {
     let mut rows = base_meta(entry);
     let native = entry.uri.local_path_string();
     let Some(path) = native.as_deref() else {
-        return Preview::Meta(MetaDoc {
+        return Content::Meta(MetaDoc {
             rows,
             hint: Some("Video previews need a local file; copy it locally to preview.".into()),
             poster: None,
@@ -568,7 +568,7 @@ pub fn render(entry: &Entry, limits: &Limits) -> Preview {
         });
     };
     let (Some(ffprobe), Some(ffmpeg)) = (find_tool("ffprobe"), find_tool("ffmpeg")) else {
-        return Preview::Meta(MetaDoc {
+        return Content::Meta(MetaDoc {
             rows,
             hint: Some(missing_hint().into()),
             poster: None,
@@ -577,7 +577,7 @@ pub fn render(entry: &Entry, limits: &Limits) -> Preview {
         });
     };
     if !safe_path(path) {
-        return Preview::Meta(MetaDoc {
+        return Content::Meta(MetaDoc {
             rows,
             hint: Some("This path cannot be passed safely to ffmpeg.".into()),
             poster: None,
@@ -598,7 +598,7 @@ pub fn render(entry: &Entry, limits: &Limits) -> Preview {
         None => Some("ffprobe could not read this file.".to_string()),
     };
     let video = info.as_ref().and_then(|p| p.playback_info(path, None));
-    Preview::Meta(MetaDoc {
+    Content::Meta(MetaDoc {
         rows,
         hint,
         poster: poster(&ffmpeg, path, at, 1280, entry, limits).map(Box::new),
@@ -937,7 +937,7 @@ mod tests {
         }
         let uri = fm_vfs::VfsUri::parse(&file.to_string_lossy()).expect("uri");
         let entry = Entry::new(uri, fm_vfs::EntryKind::File);
-        let Preview::Meta(m) = render(&entry, &Limits::default()) else {
+        let Content::Meta(m) = render(&entry, &Limits::default()) else {
             panic!("expected a meta card");
         };
         assert!(

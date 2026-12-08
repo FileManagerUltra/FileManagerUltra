@@ -133,7 +133,7 @@ fn close() -> CommandSpec {
 
 fn compare() -> CommandSpec {
     CommandSpec {
-        id: "preview.diff.compare",
+        id: "content.diff.compare",
         label: "Compare Files",
         menu: &["View", "Preview Diff", "Compare Files"],
         shortcut: None,
@@ -156,7 +156,7 @@ fn compare() -> CommandSpec {
                 ));
             }
             s.backends.require(&b)?;
-            s.dispatch("preview.open", &json!({ "uri": a.to_string() }))?;
+            s.dispatch("content.open", &json!({ "uri": a.to_string() }))?;
             let origin = s.layout.focused();
             let pane = s
                 .layout
@@ -195,8 +195,8 @@ mod tests {
             ("file.compare_with.navigate", json!({})),
             ("file.compare_with.select", json!({"uri": 1})),
             ("file.compare_with.close", json!([1])),
-            ("preview.diff.compare", json!({"a": "x"})),
-            ("preview.diff.compare", json!({"a": 1, "b": 2})),
+            ("content.diff.compare", json!({"a": "x"})),
+            ("content.diff.compare", json!({"a": 1, "b": 2})),
         ] {
             assert!(s.dispatch(id, &params).is_err(), "{id} {params}");
         }
@@ -212,7 +212,7 @@ mod tests {
         let mut s = session();
         let err = s
             .dispatch(
-                "preview.diff.compare",
+                "content.diff.compare",
                 &json!({"a": uri.to_string(), "b": uri.to_string()}),
             )
             .expect_err("same file");

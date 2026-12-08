@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use fm_media::AudioDecoder;
 use fm_vfs::{Entry, FmError};
 
-use crate::{Limits, MetaDoc, Preview, base_meta, image_prev};
+use crate::{Content, Limits, MetaDoc, base_meta, image_prev};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct AudioDoc {
@@ -13,7 +13,7 @@ pub struct AudioDoc {
     pub duration: Option<f64>,
 }
 
-pub fn render(entry: &Entry, limits: &Limits) -> Result<Preview, FmError> {
+pub fn render(entry: &Entry, limits: &Limits) -> Result<Content, FmError> {
     let mut meta = MetaDoc {
         rows: base_meta(entry),
         hint: None,
@@ -23,7 +23,7 @@ pub fn render(entry: &Entry, limits: &Limits) -> Result<Preview, FmError> {
     };
     let Some(path) = entry.uri.local_path() else {
         meta.hint = Some("Audio playback needs a local file; copy it locally to play.".into());
-        return Ok(Preview::Meta(meta));
+        return Ok(Content::Meta(meta));
     };
     fm_media::set_tool_locator(crate::video::find_tool);
     let decoder = AudioDecoder::open(&path)?;
@@ -48,7 +48,7 @@ pub fn render(entry: &Entry, limits: &Limits) -> Result<Preview, FmError> {
     ));
     if let Some(cover) = &info.tags.cover {
         match image_prev::decode_still(entry, &cover.bytes, limits) {
-            Preview::Image(image) => meta.poster = Some(Box::new(image)),
+            Content::Image(image) => meta.poster = Some(Box::new(image)),
             _ => meta.hint = Some("Embedded cover art could not be decoded safely.".into()),
         }
     }
@@ -56,5 +56,5 @@ pub fn render(entry: &Entry, limits: &Limits) -> Result<Preview, FmError> {
         path,
         duration: info.duration,
     });
-    Ok(Preview::Meta(meta))
+    Ok(Content::Meta(meta))
 }

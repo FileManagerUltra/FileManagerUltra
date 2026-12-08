@@ -11,7 +11,7 @@ use std::io::Read;
 
 use fm_vfs::{Entry, FmError, Vfs};
 
-use crate::{Limits, Preview, TextDoc, text};
+use crate::{Content, Limits, TextDoc, text};
 use scan::{Fields, scan_record};
 
 /// Files up to this size are held in memory; larger ones are read in blocks.
@@ -535,7 +535,7 @@ pub fn render(
     entry: &Entry,
     limits: &Limits,
     options: TableOptions,
-) -> Result<Preview, FmError> {
+) -> Result<Content, FmError> {
     let (data, bom, eof, encoding) = read_sample(vfs, entry)?;
     let a = analyze(&data, bom, eof, &entry.name, options);
     let raw_bytes = data.get(..data.len().min(limits.text_bytes)).unwrap_or(&[]);
@@ -548,7 +548,7 @@ pub fn render(
         !eof || data.len() > limits.text_bytes,
         size,
     );
-    Ok(Preview::Table(Box::new(TableDoc {
+    Ok(Content::Table(Box::new(TableDoc {
         dialect: a.dialect,
         detected: a.detected,
         header: a.header,

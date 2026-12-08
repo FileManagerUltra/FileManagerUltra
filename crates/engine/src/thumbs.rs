@@ -287,7 +287,7 @@ impl ThumbService {
         vfs: &Arc<dyn Vfs>,
         entries: &[Entry],
         edge: u32,
-        rules: &crate::preview_types::PreviewRules,
+        rules: &crate::content_types::ContentRules,
     ) {
         self.want_with(pane, vfs, entries, edge, |entry| {
             match rules.kind(&entry.name) {
@@ -478,7 +478,7 @@ mod tests {
 
     #[test]
     fn configured_image_filters_apply_to_thumbnails_and_can_be_removed() {
-        use crate::preview_types::{PreviewFilters, PreviewType};
+        use crate::content_types::{ContentFilters, ContentType};
         let dir = tempfile::tempdir().expect("tmp");
         let original = png(dir.path(), "photo.png", 40, 20);
         let renamed = dir.path().join("photo.custom");
@@ -486,13 +486,13 @@ mod tests {
         let mut entry = original;
         entry.uri = VfsUri::parse(&renamed.to_string_lossy()).expect("uri");
         entry.name = "photo.custom".into();
-        fn set_patterns(filters: &mut PreviewFilters, kind: PreviewType, patterns: &[&str]) {
+        fn set_patterns(filters: &mut ContentFilters, kind: ContentType, patterns: &[&str]) {
             if let Some(group) = filters.0.iter_mut().find(|g| g.kind == kind) {
                 group.patterns = patterns.iter().map(|p| p.to_string()).collect();
             }
         }
-        let mut filters = PreviewFilters::default();
-        set_patterns(&mut filters, PreviewType::Images, &["*.custom"]);
+        let mut filters = ContentFilters::default();
+        set_patterns(&mut filters, ContentType::Images, &["*.custom"]);
         let svc = ThumbService::default();
         svc.want_configured(
             1,
@@ -504,7 +504,7 @@ mod tests {
         wait_idle(&svc);
         assert!(matches!(svc.get(&entry, 160), ThumbState::Ready(_)));
         svc.invalidate_associations();
-        set_patterns(&mut filters, PreviewType::Images, &[]);
+        set_patterns(&mut filters, ContentType::Images, &[]);
         svc.want_configured(
             1,
             &vfs(),
@@ -518,7 +518,7 @@ mod tests {
 
     #[test]
     fn svg_files_get_thumbnails_through_the_svg_type() {
-        use crate::preview_types::{PreviewFilters, PreviewType};
+        use crate::content_types::{ContentFilters, ContentType};
         let dir = tempfile::tempdir().expect("tmp");
         let path = dir.path().join("logo.svg");
         std::fs::write(
@@ -531,7 +531,7 @@ mod tests {
             EntryKind::File,
         );
         entry.size = std::fs::metadata(&path).ok().map(|m| m.len());
-        let mut filters = PreviewFilters::default();
+        let mut filters = ContentFilters::default();
         let svc = ThumbService::default();
         svc.want_configured(
             1,
@@ -546,7 +546,7 @@ mod tests {
             other => panic!("expected an SVG thumbnail, got {other:?}"),
         }
         svc.invalidate_associations();
-        if let Some(group) = filters.0.iter_mut().find(|g| g.kind == PreviewType::Svg) {
+        if let Some(group) = filters.0.iter_mut().find(|g| g.kind == ContentType::Svg) {
             group.patterns.clear();
         }
         svc.want_configured(

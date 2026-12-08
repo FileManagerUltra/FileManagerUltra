@@ -6,7 +6,7 @@ use serde_json::Value;
 
 use crate::file_cmds::object;
 use crate::prefs::{
-    DateFormat, Density, FONT_SIZE_RANGE, PREVIEW_TIME_RANGE, Prefs, SizeUnits, THUMB_DISK_RANGE,
+    CONTENT_TIME_RANGE, DateFormat, Density, FONT_SIZE_RANGE, Prefs, SizeUnits, THUMB_DISK_RANGE,
     THUMB_MEMORY_RANGE, parse_hex_color,
 };
 use crate::registry::CommandSpec;
@@ -100,8 +100,8 @@ pub fn set(s: &mut Session, key: &str, value: &Value) -> Result<(), FmError> {
         "single_click_open" => s.prefs.single_click_open = boolean(key, value)?,
         "confirm_delete" => s.prefs.confirm_delete = boolean(key, value)?,
         "confirm_run" => s.prefs.confirm_run = boolean(key, value)?,
-        "preview_audio_autoplay" => s.prefs.preview_audio_autoplay = boolean(key, value)?,
-        "preview_video_autoplay" => s.prefs.preview_video_autoplay = boolean(key, value)?,
+        "content_audio_autoplay" => s.prefs.content_audio_autoplay = boolean(key, value)?,
+        "content_video_autoplay" => s.prefs.content_video_autoplay = boolean(key, value)?,
         "media_gapless" => s.prefs.media_gapless = boolean(key, value)?,
         "media_hardware_decoding" => {
             let on = boolean(key, value)?;
@@ -204,8 +204,8 @@ pub fn set(s: &mut Session, key: &str, value: &Value) -> Result<(), FmError> {
         "archives_spool_gib" => {
             s.prefs.archives_spool_gib = ranged(key, value, &fm_archive::limits::SPOOL_CAP_GIB)?;
         }
-        "preview_time_secs" => {
-            s.prefs.preview_time_secs = ranged(key, value, &PREVIEW_TIME_RANGE)?;
+        "content_time_secs" => {
+            s.prefs.content_time_secs = ranged(key, value, &CONTENT_TIME_RANGE)?;
         }
         _ => {
             return Err(FmError::InvalidParams(format!(
@@ -322,8 +322,8 @@ mod tests {
         set_via(&mut s, "single_click_open", json!(true)).expect("click");
         set_via(&mut s, "confirm_delete", json!(false)).expect("confirm");
         set_via(&mut s, "thumb_memory_mib", json!(64)).expect("memory");
-        set_via(&mut s, "preview_time_secs", json!(30)).expect("time");
-        assert_eq!(s.prefs.preview_budget().as_secs(), 30);
+        set_via(&mut s, "content_time_secs", json!(30)).expect("time");
+        assert_eq!(s.prefs.content_budget().as_secs(), 30);
         assert!(
             s.prefs.media_hardware_decoding,
             "hardware decoding is on by default"
@@ -466,7 +466,7 @@ mod tests {
             ("media_hardware_decoding", json!(null)),
             ("thumb_memory_mib", json!(1)),
             ("thumb_disk_mib", json!(-1)),
-            ("preview_time_secs", json!(1000)),
+            ("content_time_secs", json!(1000)),
             ("scroll_speed_pct", json!(10)),
             ("scroll_speed_pct", json!(1000)),
             ("scroll_speed_pct", json!("fast")),
@@ -487,13 +487,13 @@ mod tests {
         let prefs = Prefs {
             font_size: f32::NAN,
             terminal_font_size: 500.0,
-            preview_time_secs: 0,
+            content_time_secs: 0,
             accent: Some("garbage".into()),
             ..Prefs::default()
         };
         assert_eq!(prefs.ui_font_size(), 14.0);
         assert_eq!(prefs.term_font_size(), 24.0);
-        assert_eq!(prefs.preview_budget().as_secs(), 2);
+        assert_eq!(prefs.content_budget().as_secs(), 2);
         assert!(prefs.accent_rgb().is_none());
     }
 }

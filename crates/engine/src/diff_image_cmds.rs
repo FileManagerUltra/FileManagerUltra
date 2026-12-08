@@ -211,13 +211,13 @@ pub fn pair(left: &Content, right: &Content) -> Option<ImagePair> {
 }
 
 fn showing_pictures(s: &crate::session::Session) -> bool {
-    s.preview_pane(&Params::Null)
+    s.content_pane(&Params::Null)
         .is_ok_and(|pane| s.diff_images(pane).is_some())
 }
 
 fn image_mode() -> CommandSpec {
     CommandSpec {
-        id: "preview.diff.image",
+        id: "content.diff.image",
         label: "Picture Compare Mode",
         menu: &["View", "Preview Diff", "Picture Compare Mode"],
         shortcut: None,
@@ -250,13 +250,13 @@ fn image_mode() -> CommandSpec {
 
 fn source() -> CommandSpec {
     CommandSpec {
-        id: "preview.diff.source",
+        id: "content.diff.source",
         label: "Diff SVG Source",
         menu: &["View", "Preview Diff", "SVG Source or Picture"],
         shortcut: None,
         params: "{pane?: number, on?: boolean} (default: toggle)",
         enabled: |s| {
-            s.preview_pane(&Params::Null)
+            s.content_pane(&Params::Null)
                 .is_ok_and(|pane| s.diff_images(pane).is_some_and(|i| i.svg))
         },
         run: |s, p: &Params| {

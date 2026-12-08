@@ -9,7 +9,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use fm_vfs::{Entry, Scheme, Vfs};
 
-use crate::{Limits, Preview, image_prev, text, video};
+use crate::{Content, Limits, image_prev, text, video};
 
 /// Longest edges of the Small / Medium / Large presets (px).
 pub const EDGES: [u32; 3] = [160, 256, 512];
@@ -88,7 +88,7 @@ pub fn make_as(vfs: &dyn Vfs, entry: &Entry, edge: u32, kind: ThumbKind) -> Opti
         ThumbKind::Image if crate::raw_prev::is_raw_name(&entry.name) => {
             // Only the directories and the embedded JPEG are read, not the whole RAW file.
             match crate::raw_prev::render(vfs, entry, &limits).ok()? {
-                Preview::Image(doc) => doc,
+                Content::Image(doc) => doc,
                 _ => return None,
             }
         }
@@ -101,7 +101,7 @@ pub fn make_as(vfs: &dyn Vfs, entry: &Entry, edge: u32, kind: ThumbKind) -> Opti
                 return None;
             }
             match image_prev::decode_still(entry, &bytes, &limits) {
-                Preview::Image(doc) => doc,
+                Content::Image(doc) => doc,
                 _ => return None,
             }
         }

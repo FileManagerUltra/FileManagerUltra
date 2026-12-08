@@ -17,11 +17,11 @@ use std::time::{Duration, SystemTime};
 
 use crossbeam_channel::{Receiver, Sender};
 use fm_content::thumbs::Thumb;
-use fm_content::{Limits, Preview, image_prev};
+use fm_content::{Content, Limits, image_prev};
 use fm_vfs::{Entry, EntryKind, FmError, Vfs, VfsUri};
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 
-use crate::preview_link_cmds::{Link, classify, resolve};
+use crate::content_link_cmds::{Link, classify, resolve};
 use crate::registry::{CommandSpec, Params};
 
 /// Source bytes of one image.
@@ -394,7 +394,7 @@ fn decode(bytes: &[u8]) -> Result<Thumb, String> {
         VfsUri::parse("/image").map_err(|e| e.to_string())?,
         EntryKind::File,
     );
-    let Preview::Image(doc) = image_prev::decode_still(&entry, bytes, &limits()) else {
+    let Content::Image(doc) = image_prev::decode_still(&entry, bytes, &limits()) else {
         return Err("Not a supported image (png, jpeg, gif, webp, bmp, ico or svg)".into());
     };
     let (rgba, _) = doc
@@ -613,7 +613,7 @@ fn urls_param(params: &Params) -> Result<Vec<String>, FmError> {
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![CommandSpec {
-        id: "preview.md_images.want",
+        id: "content.md_images.want",
         label: "Load Markdown Images",
         menu: &["Preview", "Load Markdown Images"],
         shortcut: None,
@@ -621,9 +621,9 @@ pub fn specs() -> Vec<CommandSpec> {
         enabled: |_| true,
         run: |s, params| {
             let urls = urls_param(params)?;
-            let pane = s.preview_pane(params)?;
+            let pane = s.content_pane(params)?;
             let document = s
-                .preview_slot(pane)
+                .content_slot(pane)
                 .and_then(|slot| slot.subject.clone())
                 .ok_or_else(|| FmError::InvalidParams("Nothing is previewed".into()))?;
             let vfs = s.backends.require(&document.uri)?;
@@ -631,7 +631,7 @@ pub fn specs() -> Vec<CommandSpec> {
                 &document,
                 &vfs,
                 &urls,
-                s.prefs.preview_remote_images,
+                s.prefs.content_remote_images,
                 &s.backends,
             );
             Ok(())

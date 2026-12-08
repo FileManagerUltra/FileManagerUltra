@@ -69,7 +69,7 @@ pub fn attach(response: &Response, s: &Session, uri: &VfsUri, open: &mut Option<
             *open = Some(uri.clone());
             ui.close();
         }
-        if let Some(spec) = s.registry.get("preview.open")
+        if let Some(spec) = s.registry.get("content.open")
             && ui
                 .add_enabled((spec.enabled)(s), egui::Button::new(spec.label))
                 .on_hover_text(spec_tip(spec))
@@ -694,7 +694,7 @@ mod tests {
     }
 
     #[test]
-    fn file_context_preview_action_targets_the_right_clicked_file_in_an_unfocused_pane() {
+    fn file_context_content_action_targets_the_right_clicked_file_in_an_unfocused_pane() {
         for tokens in [crate::theme::Tokens::dark(), crate::theme::Tokens::light()] {
             let mut s = folder_session(false);
             let other = s
@@ -731,19 +731,19 @@ mod tests {
             harness.get_by_label("Open in Preview Panel").click();
             harness.run();
             let action = harness.state().1.as_ref().expect("preview action");
-            assert_eq!(action.id, "preview.open");
+            assert_eq!(action.id, "content.open");
             assert_eq!(action.folder, VfsUri::parse("/d/file.txt").expect("uri"));
             let params = serde_json::json!({"uri": action.folder.to_string()});
             harness
                 .state_mut()
                 .0
-                .dispatch("preview.open", &params)
+                .dispatch("content.open", &params)
                 .expect("open preview");
             assert_eq!(harness.state().0.layout.panes().len(), 3);
             harness
                 .state_mut()
                 .0
-                .dispatch("preview.open", &params)
+                .dispatch("content.open", &params)
                 .expect("reuse preview");
             assert_eq!(harness.state().0.layout.panes().len(), 3);
         }
@@ -805,7 +805,7 @@ mod tests {
         for id in ENTRIES.iter().chain(FOLDER_ENTRIES).flatten() {
             assert!(s.registry.contains(id), "dead context-menu id: {id}");
         }
-        assert!(s.registry.contains("preview.open"));
+        assert!(s.registry.contains("content.open"));
     }
 
     #[test]

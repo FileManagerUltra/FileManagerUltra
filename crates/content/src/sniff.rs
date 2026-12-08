@@ -476,7 +476,7 @@ mod tests {
     }
 
     #[test]
-    fn backup_copies_preview_like_their_original() {
+    fn backup_copies_show_like_their_original() {
         assert_eq!(
             sniff("/d/betterstack-disk-panel.md.bak-20261123b", b"# Title\n"),
             sniff("/d/betterstack-disk-panel.md", b"# Title\n")

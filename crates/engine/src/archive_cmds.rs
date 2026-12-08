@@ -82,7 +82,7 @@ fn handles_in_use(s: &Session) -> std::collections::HashSet<String> {
         .map(|st| st.location.clone())
         .collect();
     uris.extend(
-        s.previews
+        s.contents
             .slots
             .values()
             .flat_map(|slot| slot.subjects.iter().map(|e| e.uri.clone())),
@@ -1078,7 +1078,7 @@ fn reload(s: &mut Session, mount: &LazyArchive) {
         let _ = s.refresh_read(uri);
     }
     // Previews of files inside it render again (in place, no spinner).
-    for slot in s.previews.slots.values_mut() {
+    for slot in s.contents.slots.values_mut() {
         let inside = slot
             .subjects
             .iter()

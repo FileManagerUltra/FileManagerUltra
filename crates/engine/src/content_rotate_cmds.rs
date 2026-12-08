@@ -1,23 +1,23 @@
 //! Turning the shown picture by quarter turns. Only the view turns: the file is never
 //! changed, and the next file starts upright (after its own EXIF orientation).
 
-use fm_content::Preview;
+use fm_content::Content;
 use fm_vfs::FmError;
 
-use crate::preview_cmds::{Body, PreviewSlot};
+use crate::content_cmds::{Body, ContentSlot};
 use crate::{CommandSpec, Params, Session};
 
 fn bad(message: &str) -> FmError {
     FmError::InvalidParams(message.into())
 }
 
-fn shows_picture(slot: &PreviewSlot) -> bool {
+fn shows_picture(slot: &ContentSlot) -> bool {
     slot.subject.is_some()
-        && matches!(&slot.body, Body::Static(p) if matches!(&**p, Preview::Image(_)))
+        && matches!(&slot.body, Body::Static(p) if matches!(&**p, Content::Image(_)))
 }
 
 fn any_picture(s: &Session) -> bool {
-    s.previews.slots.values().any(shows_picture)
+    s.contents.slots.values().any(shows_picture)
 }
 
 fn rotate(s: &mut Session, params: &Params) -> Result<(), FmError> {
@@ -35,9 +35,9 @@ fn rotate(s: &mut Session, params: &Params) -> Result<(), FmError> {
         Some("left") => 3,
         _ => return Err(bad("direction must be left or right")),
     };
-    let pane = s.preview_pane(params)?;
+    let pane = s.content_pane(params)?;
     let slot = s
-        .previews
+        .contents
         .slots
         .get_mut(&pane)
         .filter(|slot| shows_picture(slot))
@@ -54,7 +54,7 @@ fn rotate(s: &mut Session, params: &Params) -> Result<(), FmError> {
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![CommandSpec {
-        id: "preview.image.rotate",
+        id: "content.image.rotate",
         label: "Rotate Preview Picture",
         menu: &["View", "Preview", "Rotate Picture"],
         shortcut: None,
@@ -77,15 +77,15 @@ mod tests {
 
     fn picture(s: &mut Session, pane: fm_layout::PaneId, path: &str) {
         let slot = s
-            .previews
+            .contents
             .slots
             .entry(pane)
-            .or_insert_with(PreviewSlot::new);
+            .or_insert_with(ContentSlot::new);
         slot.subject = Some(Entry::new(
             VfsUri::parse(path).expect("uri"),
             EntryKind::File,
         ));
-        slot.body = Body::Static(Arc::new(Preview::Image(ImageDoc {
+        slot.body = Body::Static(Arc::new(Content::Image(ImageDoc {
             width: 2,
             height: 1,
             frames: vec![(vec![0; 8], 0)],
@@ -102,23 +102,23 @@ mod tests {
     }
 
     fn turns(s: &Session, pane: fm_layout::PaneId) -> u8 {
-        s.preview_slot(pane).map_or(0, PreviewSlot::image_turns)
+        s.content_slot(pane).map_or(0, ContentSlot::image_turns)
     }
 
     #[test]
     fn turns_go_round_both_ways_and_reset_for_the_next_file() {
         let (mut s, pane) = session();
         picture(&mut s, pane, "/photos/a.jpg");
-        assert!(s.command_enabled("preview.image.rotate"));
+        assert!(s.command_enabled("content.image.rotate"));
         let right = json!({"direction": "right"});
         let left = json!({"direction": "left"});
-        s.dispatch("preview.image.rotate", &right).expect("right");
+        s.dispatch("content.image.rotate", &right).expect("right");
         assert_eq!(turns(&s, pane), 1);
         for _ in 0..3 {
-            s.dispatch("preview.image.rotate", &right).expect("right");
+            s.dispatch("content.image.rotate", &right).expect("right");
         }
         assert_eq!(turns(&s, pane), 0, "four quarter turns are a full turn");
-        s.dispatch("preview.image.rotate", &left).expect("left");
+        s.dispatch("content.image.rotate", &left).expect("left");
         assert_eq!(turns(&s, pane), 3);
         picture(&mut s, pane, "/photos/b.jpg");
         assert_eq!(turns(&s, pane), 0, "the next file starts upright");
@@ -129,9 +129,9 @@ mod tests {
     #[test]
     fn bad_params_and_non_pictures_are_errors() {
         let (mut s, pane) = session();
-        assert!(!s.command_enabled("preview.image.rotate"));
+        assert!(!s.command_enabled("content.image.rotate"));
         assert!(
-            s.dispatch("preview.image.rotate", &json!({"direction": "right"}))
+            s.dispatch("content.image.rotate", &json!({"direction": "right"}))
                 .is_err(),
             "nothing shown"
         );
@@ -146,7 +146,7 @@ mod tests {
             json!({"direction": "right", "pane": 999_999}),
             json!({"direction": "right", "angle": 90}),
         ] {
-            assert!(s.dispatch("preview.image.rotate", &bad).is_err(), "{bad}");
+            assert!(s.dispatch("content.image.rotate", &bad).is_err(), "{bad}");
         }
         assert_eq!(turns(&s, pane), 0);
     }

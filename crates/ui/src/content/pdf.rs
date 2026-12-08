@@ -101,7 +101,7 @@ pub(super) fn toolbar_options(
     let n = shown.doc.page_count();
     let page = view.page.min(n.saturating_sub(1));
     if kit::icon_only(ui, page > 0, kit::Glyph::Back, "Previous page").clicked() {
-        actions.push(("preview.pdf.prev", json!({})));
+        actions.push(("content.pdf.prev", json!({})));
     }
     let key = id(pane, "page-field");
     let mut field: PageField = temp(ui, key);
@@ -126,7 +126,7 @@ pub(super) fn toolbar_options(
                 .ok()
                 .filter(|_| info.find_page(&text).is_none())
                 .map_or(json!(text), |n| json!(n));
-            actions.push(("preview.pdf.page", json!({ "page": target })));
+            actions.push(("content.pdf.page", json!({ "page": target })));
         }
         field.editing = false;
     }
@@ -138,7 +138,7 @@ pub(super) fn toolbar_options(
     };
     ui.label(RichText::new(total).color(tokens.text_muted));
     if kit::icon_only(ui, page + 1 < n, kit::Glyph::Forward, "Next page").clicked() {
-        actions.push(("preview.pdf.next", json!({})));
+        actions.push(("content.pdf.next", json!({})));
     }
     egui::ComboBox::from_id_salt(id(pane, "fit"))
         .selected_text(view.fit.label())
@@ -150,7 +150,7 @@ pub(super) fn toolbar_options(
                     .on_hover_text("Size pages this way")
                     .clicked()
                 {
-                    actions.push(("preview.pdf.fit", json!({ "mode": f.id() })));
+                    actions.push(("content.pdf.fit", json!({ "mode": f.id() })));
                 }
             }
         })
@@ -166,7 +166,7 @@ pub(super) fn toolbar_options(
                     .on_hover_text("Show pages in these colours")
                     .clicked()
                 {
-                    actions.push(("preview.pdf.colors", json!({ "mode": c.id() })));
+                    actions.push(("content.pdf.colors", json!({ "mode": c.id() })));
                 }
             }
         })
@@ -177,7 +177,7 @@ pub(super) fn toolbar_options(
             .add(egui::Button::selectable(view.outline_open, "Bookmarks"))
             .clicked()
     {
-        actions.push(("preview.pdf.outline.toggle", json!({})));
+        actions.push(("content.pdf.outline.toggle", json!({})));
     }
     if info.forms.signature_fields > 0 {
         let source_id = s.pdf_doc(pane).map_or(shown.id, |d| d.id);
@@ -190,7 +190,7 @@ pub(super) fn toolbar_options(
             .on_hover_text("Show the document's signatures and whether they are intact")
             .clicked()
         {
-            actions.push(("preview.pdf.signatures.toggle", json!({})));
+            actions.push(("content.pdf.signatures.toggle", json!({})));
         }
     }
     // Fill & Sign is on the pages (forms) or in the always-visible part of the bar.
@@ -340,16 +340,16 @@ fn keys(ui: &mut Ui, s: &Session, pane: PaneId, view: &PdfView, actions: &mut Ve
     }
     ui.input_mut(|i| {
         if i.consume_key(egui::Modifiers::NONE, egui::Key::Home) {
-            actions.push(("preview.pdf.first", json!({})));
+            actions.push(("content.pdf.first", json!({})));
         }
         if i.consume_key(egui::Modifiers::NONE, egui::Key::End) {
-            actions.push(("preview.pdf.last", json!({})));
+            actions.push(("content.pdf.last", json!({})));
         }
         if i.consume_key(egui::Modifiers::COMMAND, egui::Key::PageDown) {
-            actions.push(("preview.pdf.next", json!({})));
+            actions.push(("content.pdf.next", json!({})));
         }
         if i.consume_key(egui::Modifiers::COMMAND, egui::Key::PageUp) {
-            actions.push(("preview.pdf.prev", json!({})));
+            actions.push(("content.pdf.prev", json!({})));
         }
     });
     if view.selection.is_some() {
@@ -366,10 +366,10 @@ fn keys(ui: &mut Ui, s: &Session, pane: PaneId, view: &PdfView, actions: &mut Ve
             i.consume_key(egui::Modifiers::COMMAND, egui::Key::C) || copy
         });
         if copy {
-            actions.push(("preview.text.copy", Value::Null));
+            actions.push(("content.text.copy", Value::Null));
         }
         if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
-            actions.push(("preview.pdf.select", json!({})));
+            actions.push(("content.pdf.select", json!({})));
         }
     }
 }
@@ -419,7 +419,7 @@ fn password_card(
             ui.label(RichText::new(err).color(tokens.error));
         }
         if submit {
-            actions.push(("preview.pdf.password", json!({ "password": text })));
+            actions.push(("content.pdf.password", json!({ "password": text })));
             text.clear();
         }
     });
@@ -453,7 +453,7 @@ fn outline(ui: &mut Ui, pane: PaneId, tokens: &Tokens, shown: &Shown, actions: &
                     let resp =
                         resp.on_disabled_hover_text("This bookmark does not point to a page");
                     if resp.clicked() {
-                        actions.push(("preview.pdf.outline.go", json!({ "index": i })));
+                        actions.push(("content.pdf.outline.go", json!({ "index": i })));
                     }
                 });
             }
@@ -476,7 +476,7 @@ fn signatures(
                 .strong(),
         );
         if kit::icon_only(ui, true, kit::Glyph::Cross, "Close the signatures panel").clicked() {
-            actions.push(("preview.pdf.signatures.toggle", json!({})));
+            actions.push(("content.pdf.signatures.toggle", json!({})));
         }
     });
     ScrollArea::vertical()
@@ -664,7 +664,7 @@ fn pages(
         ui.label("This PDF has no pages.");
         return;
     }
-    let zoom = s.preview_slot(pane).map_or(1.0, |sl| sl.scale);
+    let zoom = s.content_slot(pane).map_or(1.0, |sl| sl.scale);
     let scale = fit_scale(view.fit, ui.available_size(), &sizes) * zoom;
     let ppp = ui.ctx().pixels_per_point();
     let step = RenderKey::step_for(scale * ppp);
@@ -698,7 +698,7 @@ fn pages(
         let off = top_of(page) - GAP + goto.top.unwrap_or(0.0).max(0.0) * scale;
         area = area.vertical_scroll_offset(off.max(0.0));
     }
-    let find = s.preview_slot(pane).map(|sl| &sl.find);
+    let find = s.content_slot(pane).map(|sl| &sl.find);
     let reveal_key = id(pane, "reveal");
     let source_text = s.pdf_doc(pane).map(|d| d.text.clone());
     if let Some(f) = find
@@ -957,7 +957,7 @@ fn pages(
     let fingerprint = format!("{}:{report}", shown.id);
     if temp::<String>(ui, last_key) != fingerprint {
         set_temp(ui, last_key, fingerprint);
-        actions.push(("preview.pdf.visible", report));
+        actions.push(("content.pdf.visible", report));
     }
     if pending {
         ui.ctx()
@@ -1050,7 +1050,7 @@ fn page_interaction(
                 )
                 .show(|ui| ui.label(tip));
                 if resp.clicked() {
-                    actions.push(("preview.pdf.link", json!({ "page": page, "index": k })));
+                    actions.push(("content.pdf.link", json!({ "page": page, "index": k })));
                 }
                 break;
             }
@@ -1090,17 +1090,17 @@ fn page_interaction(
         && page_rect.contains(ui.ctx().pointer_latest_pos().unwrap_or(Pos2::ZERO))
     {
         if a == b {
-            actions.push(("preview.pdf.select", json!({})));
+            actions.push(("content.pdf.select", json!({})));
         } else {
             actions.push((
-                "preview.pdf.select",
+                "content.pdf.select",
                 json!({ "start": {"page": a.0, "offset": a.1}, "end": {"page": b.0, "offset": b.1} }),
             ));
         }
         *drag = Drag::default();
     }
     if resp.clicked() && view.selection.is_some() {
-        actions.push(("preview.pdf.select", json!({})));
+        actions.push(("content.pdf.select", json!({})));
     }
     let _ = s;
 }
@@ -1181,7 +1181,7 @@ fn fields(
                     ..
                 } if resp.clicked() => {
                     if *password {
-                        actions.push(("preview.pdf.select", json!({})));
+                        actions.push(("content.pdf.select", json!({})));
                     }
                     editing = Some(FieldEdit {
                         field: field.name.clone(),
@@ -1308,7 +1308,7 @@ fn fields(
         if let Some(w) = next.and_then(|x| x.widgets.first())
             && w.page != page
         {
-            actions.push(("preview.pdf.page", json!({ "page": w.page + 1 })));
+            actions.push(("content.pdf.page", json!({ "page": w.page + 1 })));
         }
     }
     // A "Type a value…" menu choice may have stored an editor this frame: keep it.
@@ -2165,7 +2165,7 @@ fn signature_alert(
         ink,
     );
     if resp.on_hover_text(notice.tip).clicked() {
-        actions.push(("preview.pdf.signatures.toggle", json!({})));
+        actions.push(("content.pdf.signatures.toggle", json!({})));
     }
 }
 

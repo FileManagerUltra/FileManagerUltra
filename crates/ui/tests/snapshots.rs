@@ -77,8 +77,8 @@ fn with_fixed_places(mut s: Session) -> Session {
 }
 
 #[test]
-fn audio_preview_controls() {
-    media_preview_controls(false, false, false);
+fn audio_content_controls() {
+    media_content_controls(false, false, false);
 }
 
 #[test]
@@ -223,18 +223,18 @@ fn media_status_bar_time_dark_light() {
 }
 
 #[test]
-fn video_preview_controls() {
-    media_preview_controls(true, false, false);
+fn video_content_controls() {
+    media_content_controls(true, false, false);
 }
 
 #[test]
 fn media_video_fullscreen() {
-    media_preview_controls(true, true, true);
+    media_content_controls(true, true, true);
 }
 
 #[test]
 fn media_video_controls() {
-    media_preview_controls(true, true, false);
+    media_content_controls(true, true, false);
 }
 
 #[test]
@@ -274,7 +274,7 @@ fn media_equalizer_window() {
     }
 }
 
-fn media_preview_controls(video: bool, in_media: bool, fullscreen: bool) {
+fn media_content_controls(video: bool, in_media: bool, fullscreen: bool) {
     let _gpu = lock_gpu();
     let mut results = SnapshotResults::new();
     for (name, tokens) in [("dark", Tokens::dark()), ("light", Tokens::light())] {
@@ -284,11 +284,11 @@ fn media_preview_controls(video: bool, in_media: bool, fullscreen: bool) {
         let mut session = Session::new().expect("session");
         session
             .dispatch("pane.kind.set", &serde_json::json!({"kind": "content"}))
-            .expect("preview");
+            .expect("content");
         let mut pane = session.layout.focused();
         session.poll();
-        session.previews.slots.get_mut(&pane).expect("slot").body =
-            fm_engine::preview_cmds::Body::Static(Arc::new(fm_content::Preview::Meta(
+        session.contents.slots.get_mut(&pane).expect("slot").body =
+            fm_engine::content_cmds::Body::Static(Arc::new(fm_content::Content::Meta(
                 fm_content::MetaDoc {
                     rows: vec![
                         ("Title".into(), "Sample track".into()),
@@ -316,10 +316,10 @@ fn media_preview_controls(video: bool, in_media: bool, fullscreen: bool) {
         session.poll();
         if video {
             session
-                .dispatch("preview.video.play", &serde_json::json!({"on": false}))
+                .dispatch("content.video.play", &serde_json::json!({"on": false}))
                 .expect("pause");
             let state = session
-                .previews
+                .contents
                 .slots
                 .get_mut(&pane)
                 .expect("slot")
@@ -336,7 +336,7 @@ fn media_preview_controls(video: bool, in_media: bool, fullscreen: bool) {
         }
         if in_media {
             let mut state = session
-                .previews
+                .contents
                 .slots
                 .get_mut(&pane)
                 .expect("slot")
@@ -401,7 +401,7 @@ fn media_preview_controls(video: bool, in_media: bool, fullscreen: bool) {
                     if in_media {
                         fm_ui::media::show(ui, &mut session, pane, &tokens);
                     } else {
-                        fm_ui::preview::show(ui, &mut session, pane, &tokens);
+                        fm_ui::content::show(ui, &mut session, pane, &tokens);
                     }
                 });
             });
@@ -410,7 +410,7 @@ fn media_preview_controls(video: bool, in_media: bool, fullscreen: bool) {
         let view = match (in_media, fullscreen) {
             (true, true) => "media_fullscreen",
             (true, false) => "media",
-            _ => "preview",
+            _ => "content",
         };
         harness.snapshot(format!("{view}_{kind}_{name}"));
         results.extend_harness(&mut harness);
@@ -420,7 +420,7 @@ fn media_preview_controls(video: bool, in_media: bool, fullscreen: bool) {
 /// A paused video that has not decoded a frame yet (autoplay off, or the file was just opened
 /// in another player): the poster sits centred where the picture will be, controls below it.
 #[test]
-fn video_preview_poster_before_the_first_frame() {
+fn video_content_poster_before_the_first_frame() {
     let _gpu = lock_gpu();
     let mut results = SnapshotResults::new();
     for (name, tokens) in [("dark", Tokens::dark()), ("light", Tokens::light())] {
@@ -428,10 +428,10 @@ fn video_preview_poster_before_the_first_frame() {
             return;
         };
         let mut session = Session::new().expect("session");
-        session.prefs.preview_video_autoplay = false;
+        session.prefs.content_video_autoplay = false;
         session
             .dispatch("pane.kind.set", &serde_json::json!({"kind": "content"}))
-            .expect("preview");
+            .expect("content");
         let pane = session.layout.focused();
         session.poll();
         // A 16:9 poster with a lighter band, so its placement shows in the picture.
@@ -443,8 +443,8 @@ fn video_preview_poster_before_the_first_frame() {
                 [v, v, v, 255]
             })
             .collect();
-        session.previews.slots.get_mut(&pane).expect("slot").body =
-            fm_engine::preview_cmds::Body::Static(Arc::new(fm_content::Preview::Meta(
+        session.contents.slots.get_mut(&pane).expect("slot").body =
+            fm_engine::content_cmds::Body::Static(Arc::new(fm_content::Content::Meta(
                 fm_content::MetaDoc {
                     rows: vec![("Duration".into(), "3:35".into())],
                     hint: None,
@@ -481,11 +481,11 @@ fn video_preview_poster_before_the_first_frame() {
                     egui::Theme::Light
                 });
                 egui::CentralPanel::default().show(ui, |ui| {
-                    fm_ui::preview::show(ui, &mut session, pane, &tokens);
+                    fm_ui::content::show(ui, &mut session, pane, &tokens);
                 });
             });
         harness.run();
-        harness.snapshot(format!("preview_video_poster_{name}"));
+        harness.snapshot(format!("content_video_poster_{name}"));
         results.extend_harness(&mut harness);
     }
 }
@@ -1166,11 +1166,11 @@ const TINY_PNG: &[u8] = &[
 ///
 /// With `vanish`, the file is removed after the directory read: the preview job then
 /// fails and the pane renders its error card — a deterministic fixture for that state.
-fn preview_fixture(name: &str, bytes: &[u8], vanish: bool) -> (Session, u64) {
-    preview_fixture_with(name, bytes, vanish, &[])
+fn content_fixture(name: &str, bytes: &[u8], vanish: bool) -> (Session, u64) {
+    content_fixture_with(name, bytes, vanish, &[])
 }
 
-fn preview_fixture_with(
+fn content_fixture_with(
     name: &str,
     bytes: &[u8],
     vanish: bool,
@@ -1195,7 +1195,7 @@ fn preview_fixture_with(
     }
     s.submit_read(dir.clone()).expect("submit");
     wait_ready(&mut s, &dir);
-    s.dispatch("view.preview.toggle", &serde_json::json!({}))
+    s.dispatch("view.content.toggle", &serde_json::json!({}))
         .expect("toggle");
     let pane = *s.layout.panes().last().expect("panes");
     if vanish {
@@ -1205,12 +1205,12 @@ fn preview_fixture_with(
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         s.poll();
-        let settled = s.preview_slot(pane).is_some_and(|slot| {
+        let settled = s.content_slot(pane).is_some_and(|slot| {
             matches!(
                 slot.body,
-                fm_engine::preview_cmds::Body::Static(_)
-                    | fm_engine::preview_cmds::Body::Log(_)
-                    | fm_engine::preview_cmds::Body::Table(_)
+                fm_engine::content_cmds::Body::Static(_)
+                    | fm_engine::content_cmds::Body::Log(_)
+                    | fm_engine::content_cmds::Body::Table(_)
             )
         });
         if settled {
@@ -1242,7 +1242,7 @@ fn text_and_markdown_select_all_copy_includes_offscreen_rows() {
             "Heading\nHello world.\nLast paragraph.".into(),
         ),
     ] {
-        let (mut s, pane) = preview_fixture(name, source.as_bytes(), false);
+        let (mut s, pane) = content_fixture(name, source.as_bytes(), false);
         s.layout.focus_pane(pane).expect("focus preview");
         let ctx = egui::Context::default();
         let tokens = Tokens::light();
@@ -1257,7 +1257,7 @@ fn text_and_markdown_select_all_copy_includes_offscreen_rows() {
                     ..Default::default()
                 },
                 |ui| {
-                    fm_ui::preview::show(ui, s, pane, &tokens);
+                    fm_ui::content::show(ui, s, pane, &tokens);
                 },
             );
             out.textures_delta.clear();
@@ -1273,7 +1273,7 @@ fn text_and_markdown_select_all_copy_includes_offscreen_rows() {
                 modifiers: egui::Modifiers::COMMAND,
             }],
         );
-        assert!(fm_engine::preview_text_cmds::selected(&s, pane));
+        assert!(fm_engine::content_text_cmds::selected(&s, pane));
         s.preferences_open = true;
         frame(&mut s, vec![egui::Event::Copy]);
         assert!(s.clipboard_out.is_none(), "Preferences owns copy");
@@ -1295,7 +1295,7 @@ fn text_and_markdown_select_all_copy_includes_offscreen_rows() {
 }
 
 #[test]
-fn preview_find_navigates_offscreen_text_and_keeps_keyboard_in_the_query() {
+fn content_find_navigates_offscreen_text_and_keeps_keyboard_in_the_query() {
     use egui_kittest::kittest::Queryable;
     for (tokens, wrap) in [(Tokens::dark(), false), (Tokens::light(), true)] {
         let body = (0..180)
@@ -1310,15 +1310,15 @@ fn preview_find_navigates_offscreen_text_and_keeps_keyboard_in_the_query() {
             })
             .collect::<Vec<_>>()
             .join("\n");
-        let (mut s, pane) = preview_fixture("find.txt", body.as_bytes(), false);
+        let (mut s, pane) = content_fixture("find.txt", body.as_bytes(), false);
         s.layout.focus_pane(pane).expect("focus preview");
-        s.previews.slots.get_mut(&pane).expect("slot").wrap = Some(wrap);
+        s.contents.slots.get_mut(&pane).expect("slot").wrap = Some(wrap);
         let mut harness = Harness::builder()
             .with_size(egui::vec2(850.0, 360.0))
             .build_ui_state(
                 move |ui, (s, offset, horizontal): &mut (Session, f32, f32)| {
                     theme::apply_to(ui.ctx(), &tokens);
-                    fm_ui::preview::show(ui, s, pane, &tokens);
+                    fm_ui::content::show(ui, s, pane, &tokens);
                     let id = ui.make_persistent_id(egui::IdSalt::new(("pv-text", pane)));
                     let scroll = egui::scroll_area::State::load(ui.ctx(), id)
                         .expect("scroll")
@@ -1337,7 +1337,7 @@ fn preview_find_navigates_offscreen_text_and_keeps_keyboard_in_the_query() {
             if harness
                 .state()
                 .0
-                .preview_slot(pane)
+                .content_slot(pane)
                 .expect("slot")
                 .find
                 .matches
@@ -1353,7 +1353,7 @@ fn preview_find_navigates_offscreen_text_and_keeps_keyboard_in_the_query() {
             harness
                 .state()
                 .0
-                .preview_slot(pane)
+                .content_slot(pane)
                 .expect("slot")
                 .find
                 .matches
@@ -1370,7 +1370,7 @@ fn preview_find_navigates_offscreen_text_and_keeps_keyboard_in_the_query() {
             harness
                 .state()
                 .0
-                .preview_slot(pane)
+                .content_slot(pane)
                 .expect("slot")
                 .find
                 .current,
@@ -1396,7 +1396,7 @@ fn preview_find_navigates_offscreen_text_and_keeps_keyboard_in_the_query() {
             harness
                 .state()
                 .0
-                .preview_slot(pane)
+                .content_slot(pane)
                 .expect("slot")
                 .find
                 .current,
@@ -1409,7 +1409,7 @@ fn preview_find_navigates_offscreen_text_and_keeps_keyboard_in_the_query() {
             !harness
                 .state()
                 .0
-                .preview_slot(pane)
+                .content_slot(pane)
                 .expect("slot")
                 .find
                 .open
@@ -1429,9 +1429,9 @@ fn preview_find_navigates_offscreen_text_and_keeps_keyboard_in_the_query() {
 }
 
 #[test]
-fn preview_find_logs_focuses_existing_filters_and_preserves_them_on_escape() {
+fn content_find_logs_focuses_existing_filters_and_preserves_them_on_escape() {
     use egui_kittest::kittest::Queryable;
-    let (mut s, pane) = preview_fixture(
+    let (mut s, pane) = content_fixture(
         "find.log",
         b"2026-10-30T12:00:00Z INFO ready\n2026-10-30T12:00:01Z ERROR broken\n",
         false,
@@ -1441,7 +1441,7 @@ fn preview_find_logs_focuses_existing_filters_and_preserves_them_on_escape() {
         .with_size(egui::vec2(1000.0, 450.0))
         .build_ui_state(
             move |ui, s: &mut Session| {
-                fm_ui::preview::show(ui, s, pane, &Tokens::dark());
+                fm_ui::content::show(ui, s, pane, &Tokens::dark());
             },
             s,
         );
@@ -1458,7 +1458,7 @@ fn preview_find_logs_focuses_existing_filters_and_preserves_them_on_escape() {
     assert_eq!(
         harness
             .state()
-            .preview_slot(pane)
+            .content_slot(pane)
             .expect("slot")
             .log()
             .expect("log")
@@ -1472,7 +1472,7 @@ fn preview_find_logs_focuses_existing_filters_and_preserves_them_on_escape() {
     assert_eq!(
         harness
             .state()
-            .preview_slot(pane)
+            .content_slot(pane)
             .expect("slot")
             .log()
             .expect("log")
@@ -1483,33 +1483,33 @@ fn preview_find_logs_focuses_existing_filters_and_preserves_them_on_escape() {
 }
 
 #[test]
-fn preview_find_markdown_dark_light() {
+fn content_find_markdown_dark_light() {
     let _gpu = lock_gpu();
     let mut results = SnapshotResults::new();
     for (tokens, palette) in [(Tokens::dark(), "dark"), (Tokens::light(), "light")] {
         let Some(renderer) = renderer_or_skip() else {
             return;
         };
-        let (mut s, pane) = preview_fixture("find.md", b"# Finding **needles**\n\nA needle spans **needle** formatting.\n\n> A quoted needle.\n\n```rust\nlet needle = \"needle\";\n```\n\n| Item | Result |\n| --- | --- |\n| needle | found |\n", false);
+        let (mut s, pane) = content_fixture("find.md", b"# Finding **needles**\n\nA needle spans **needle** formatting.\n\n> A quoted needle.\n\n```rust\nlet needle = \"needle\";\n```\n\n| Item | Result |\n| --- | --- |\n| needle | found |\n", false);
         s.layout.focus_pane(pane).expect("focus preview");
-        s.dispatch("preview.find.open", &serde_json::Value::Null)
+        s.dispatch("content.find.open", &serde_json::Value::Null)
             .expect("open");
         s.dispatch(
-            "preview.find.set",
+            "content.find.set",
             &serde_json::json!({"query": "needle", "whole_word": true}),
         )
         .expect("query");
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
-            fm_engine::preview_find_cmds::prepare(&mut s, pane);
-            if s.preview_slot(pane).expect("slot").find.matches.is_some() {
+            fm_engine::content_find_cmds::prepare(&mut s, pane);
+            if s.content_slot(pane).expect("slot").find.matches.is_some() {
                 break;
             }
             assert!(Instant::now() < deadline);
             std::thread::sleep(Duration::from_millis(5));
         }
         assert_eq!(
-            s.preview_slot(pane)
+            s.content_slot(pane)
                 .expect("slot")
                 .find
                 .matches
@@ -1530,16 +1530,16 @@ fn preview_find_markdown_dark_light() {
                     } else {
                         egui::Theme::Light
                     });
-                    fm_ui::preview::show(ui, s, pane, &tokens);
+                    fm_ui::content::show(ui, s, pane, &tokens);
                 },
                 s,
             );
         harness.run_steps(4);
-        harness.snapshot(format!("preview_find_markdown_{palette}"));
+        harness.snapshot(format!("content_find_markdown_{palette}"));
         for expected in [1, 2, 3, 4, 5, 0] {
             harness.key_press(egui::Key::F3);
             harness.run_steps(3);
-            let find = &harness.state().preview_slot(pane).expect("slot").find;
+            let find = &harness.state().content_slot(pane).expect("slot").find;
             assert_eq!(find.current, expected);
             let reveal = harness
                 .ctx
@@ -1555,17 +1555,17 @@ fn preview_find_markdown_dark_light() {
 }
 
 #[test]
-fn preview_find_options_recompute_and_report_invalid_regex() {
+fn content_find_options_recompute_and_report_invalid_regex() {
     use egui_kittest::kittest::Queryable;
-    let (mut s, pane) = preview_fixture("find-options.txt", b"Needle needle needles", false);
+    let (mut s, pane) = content_fixture("find-options.txt", b"Needle needle needles", false);
     s.layout.focus_pane(pane).expect("focus preview");
-    s.dispatch("preview.find.open", &serde_json::Value::Null)
+    s.dispatch("content.find.open", &serde_json::Value::Null)
         .expect("open");
     let mut harness = Harness::builder()
         .with_size(egui::vec2(850.0, 400.0))
         .build_ui_state(
             move |ui, s: &mut Session| {
-                fm_ui::preview::show(ui, s, pane, &Tokens::dark());
+                fm_ui::content::show(ui, s, pane, &Tokens::dark());
             },
             s,
         );
@@ -1578,7 +1578,7 @@ fn preview_find_options_recompute_and_report_invalid_regex() {
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
             harness.run_steps(2);
-            let find = &harness.state().preview_slot(pane).expect("slot").find;
+            let find = &harness.state().content_slot(pane).expect("slot").find;
             if !find.busy
                 && let Some(matches) = &find.matches
             {
@@ -1599,7 +1599,7 @@ fn preview_find_options_recompute_and_report_invalid_regex() {
         harness.run_steps(2);
         if harness
             .state()
-            .preview_slot(pane)
+            .content_slot(pane)
             .expect("slot")
             .find
             .error
@@ -1611,7 +1611,7 @@ fn preview_find_options_recompute_and_report_invalid_regex() {
         std::thread::sleep(Duration::from_millis(5));
     }
     assert!(
-        harness.state().preview_text_selection.is_none(),
+        harness.state().content_text_selection.is_none(),
         "query Ctrl+A must not select the document"
     );
 }
@@ -1632,11 +1632,11 @@ fn markdown_document_dark_light() {
                 return;
             };
             let (mut s, pane) =
-                preview_fixture("document.md", include_bytes!("fixtures/markdown.md"), false);
+                content_fixture("document.md", include_bytes!("fixtures/markdown.md"), false);
             s.layout.focus_pane(pane).expect("focus");
-            s.previews.slots.get_mut(&pane).expect("slot").scale = scale;
+            s.contents.slots.get_mut(&pane).expect("slot").scale = scale;
             if selected {
-                s.dispatch("preview.text.select_all", &serde_json::Value::Null)
+                s.dispatch("content.text.select_all", &serde_json::Value::Null)
                     .expect("select");
             }
             let mut harness = Harness::builder()
@@ -1650,7 +1650,7 @@ fn markdown_document_dark_light() {
                         } else {
                             egui::Theme::Light
                         });
-                        fm_ui::preview::show(ui, s, pane, &tokens);
+                        fm_ui::content::show(ui, s, pane, &tokens);
                     },
                     s,
                 );
@@ -1662,7 +1662,7 @@ fn markdown_document_dark_light() {
                 assert!(
                     harness
                         .state()
-                        .preview_slot(pane)
+                        .content_slot(pane)
                         .is_some_and(|slot| slot.source)
                 );
             }
@@ -1710,13 +1710,13 @@ fn rtf_documents_dark_light() {
             let Some(renderer) = renderer_or_skip() else {
                 return;
             };
-            let (mut s, pane) = preview_fixture(file, bytes, false);
+            let (mut s, pane) = content_fixture(file, bytes, false);
             s.layout.focus_pane(pane).expect("focus");
             assert!(
                 matches!(
-                    s.preview_slot(pane).map(|slot| &slot.body),
-                    Some(fm_engine::preview_cmds::Body::Static(p))
-                        if matches!(&**p, fm_content::Preview::Markdown(m) if m.source.lang == "rtf")
+                    s.content_slot(pane).map(|slot| &slot.body),
+                    Some(fm_engine::content_cmds::Body::Static(p))
+                        if matches!(&**p, fm_content::Content::Markdown(m) if m.source.lang == "rtf")
                 ),
                 "{case} previews as an RTF document"
             );
@@ -1731,7 +1731,7 @@ fn rtf_documents_dark_light() {
                         } else {
                             egui::Theme::Light
                         });
-                        fm_ui::preview::show(ui, s, pane, &tokens);
+                        fm_ui::content::show(ui, s, pane, &tokens);
                     },
                     s,
                 );
@@ -1769,12 +1769,12 @@ fn markdown_mermaid_dark_light() {
                 return;
             };
             let (mut s, pane) =
-                preview_fixture("diagrams.md", include_bytes!("fixtures/mermaid.md"), false);
+                content_fixture("diagrams.md", include_bytes!("fixtures/mermaid.md"), false);
             s.layout.focus_pane(pane).expect("focus");
-            s.prefs.preview_mermaid = case != "off";
+            s.prefs.content_mermaid = case != "off";
             if case == "source" {
                 s.dispatch(
-                    "preview.md_diagrams.toggle_source",
+                    "content.md_diagrams.toggle_source",
                     &serde_json::json!({"block": 0}),
                 )
                 .expect("show source");
@@ -1790,7 +1790,7 @@ fn markdown_mermaid_dark_light() {
                         } else {
                             egui::Theme::Light
                         });
-                        fm_ui::preview::show(ui, s, pane, &tokens);
+                        fm_ui::content::show(ui, s, pane, &tokens);
                     },
                     s,
                 );
@@ -1848,7 +1848,7 @@ fn markdown_mermaid_dark_light() {
 fn mermaid_copy_copies_the_source_and_document_copy_keeps_it() {
     use egui_kittest::kittest::Queryable;
     let (mut s, pane) =
-        preview_fixture("diagrams.md", include_bytes!("fixtures/mermaid.md"), false);
+        content_fixture("diagrams.md", include_bytes!("fixtures/mermaid.md"), false);
     s.layout.focus_pane(pane).expect("focus");
     let tokens = Tokens::dark();
     let mut harness = Harness::builder()
@@ -1856,7 +1856,7 @@ fn mermaid_copy_copies_the_source_and_document_copy_keeps_it() {
         .build_ui_state(
             move |ui, s: &mut Session| {
                 theme::apply_to(ui.ctx(), &tokens);
-                fm_ui::preview::show(ui, s, pane, &tokens);
+                fm_ui::content::show(ui, s, pane, &tokens);
             },
             s,
         );
@@ -1878,11 +1878,11 @@ fn mermaid_copy_copies_the_source_and_document_copy_keeps_it() {
     assert!(copied.contains("A[[[ --> }}}"));
     harness
         .state_mut()
-        .dispatch("preview.text.select_all", &serde_json::Value::Null)
+        .dispatch("content.text.select_all", &serde_json::Value::Null)
         .expect("select all");
     harness
         .state_mut()
-        .dispatch("preview.text.copy", &serde_json::Value::Null)
+        .dispatch("content.text.copy", &serde_json::Value::Null)
         .expect("copy document");
     let all = harness.state_mut().clipboard_out.take().expect("document");
     assert!(all.contains("flowchart TB") && all.contains("The end."));
@@ -1913,7 +1913,7 @@ fn mermaid_copy_copies_the_source_and_document_copy_keeps_it() {
     assert!(
         harness
             .state()
-            .preview_slot(pane)
+            .content_slot(pane)
             .expect("slot")
             .diagram_sources()
             .is_empty()
@@ -1926,15 +1926,15 @@ fn markdown_code_copy_button_and_document_copy_exclude_chrome() {
     for tokens in [Tokens::dark(), Tokens::light()] {
         for scale in [0.5, 1.0, 2.0] {
             let source = b"# Example\n\n```rust\nlet code = \"copy me\";\n```\n\nAfter.";
-            let (mut s, pane) = preview_fixture("copy.md", source, false);
+            let (mut s, pane) = content_fixture("copy.md", source, false);
             s.layout.focus_pane(pane).expect("focus preview");
-            s.previews.slots.get_mut(&pane).expect("slot").scale = scale;
+            s.contents.slots.get_mut(&pane).expect("slot").scale = scale;
             let mut harness = Harness::builder()
                 .with_size(egui::vec2(850.0, 700.0))
                 .build_ui_state(
                     move |ui, s: &mut Session| {
                         theme::apply_to(ui.ctx(), &tokens);
-                        fm_ui::preview::show(ui, s, pane, &tokens);
+                        fm_ui::content::show(ui, s, pane, &tokens);
                     },
                     s,
                 );
@@ -1993,11 +1993,11 @@ fn markdown_code_buttons_in_nested_blocks_and_multi_file_cards() {
     for grid in [false, true] {
         let tokens = Tokens::dark();
         let source = b"```\nfirst\n```\n\n> ```\n> second\n> ```";
-        let (mut s, pane) = preview_fixture("nested.md", source, false);
+        let (mut s, pane) = content_fixture("nested.md", source, false);
         s.layout.focus_pane(pane).expect("focus preview");
         if grid {
-            let slot = s.previews.slots.get_mut(&pane).expect("slot");
-            let doc = Arc::new(fm_content::Preview::Markdown(fm_content::markdown::MdDoc {
+            let slot = s.contents.slots.get_mut(&pane).expect("slot");
+            let doc = Arc::new(fm_content::Content::Markdown(fm_content::markdown::MdDoc {
                 blocks: fm_content::markdown::parse("```\ngrid code\n```"),
                 source: Default::default(),
                 truncated: false,
@@ -2007,10 +2007,10 @@ fn markdown_code_buttons_in_nested_blocks_and_multi_file_cards() {
                 VfsUri::parse("/grid.md").expect("uri"),
                 fm_vfs::EntryKind::File,
             );
-            let fm_engine::preview_cmds::Body::Static(first) = &slot.body else {
+            let fm_engine::content_cmds::Body::Static(first) = &slot.body else {
                 panic!("static")
             };
-            slot.body = fm_engine::preview_cmds::Body::Grid(vec![
+            slot.body = fm_engine::content_cmds::Body::Grid(vec![
                 (
                     fm_vfs::Entry::new(
                         VfsUri::parse("/first.md").expect("uri"),
@@ -2026,7 +2026,7 @@ fn markdown_code_buttons_in_nested_blocks_and_multi_file_cards() {
             .build_ui_state(
                 move |ui, s: &mut Session| {
                     theme::apply_to(ui.ctx(), &tokens);
-                    fm_ui::preview::show(ui, s, pane, &tokens);
+                    fm_ui::content::show(ui, s, pane, &tokens);
                 },
                 s,
             );
@@ -2055,7 +2055,7 @@ fn markdown_code_copy_dark_light() {
             return;
         };
         let source = b"```rust\nfn main() {\n    println!(\"Copy just this code\");\n}\n```";
-        let (s, pane) = preview_fixture("copy.md", source, false);
+        let (s, pane) = content_fixture("copy.md", source, false);
         let mut harness = Harness::builder()
             .with_size(egui::vec2(550.0, 300.0))
             .renderer(renderer)
@@ -2067,7 +2067,7 @@ fn markdown_code_copy_dark_light() {
                     } else {
                         egui::Theme::Light
                     });
-                    fm_ui::preview::show(ui, s, pane, &tokens);
+                    fm_ui::content::show(ui, s, pane, &tokens);
                 },
                 s,
             );
@@ -2098,12 +2098,12 @@ fn markdown_tables_have_aligned_rows_and_natural_text() {
             let Some(renderer) = renderer_or_skip() else {
                 return;
             };
-            let (mut s, pane) = preview_fixture(
+            let (mut s, pane) = content_fixture(
                 "table.md",
                 include_bytes!("fixtures/markdown-table.md"),
                 false,
             );
-            s.previews.slots.get_mut(&pane).expect("slot").scale = scale;
+            s.contents.slots.get_mut(&pane).expect("slot").scale = scale;
             let mut harness = Harness::builder()
                 .with_size(egui::vec2(width, 900.0))
                 .renderer(renderer)
@@ -2115,7 +2115,7 @@ fn markdown_tables_have_aligned_rows_and_natural_text() {
                         } else {
                             egui::Theme::Light
                         });
-                        fm_ui::preview::show(ui, s, pane, &tokens);
+                        fm_ui::content::show(ui, s, pane, &tokens);
                     },
                     s,
                 );
@@ -2158,7 +2158,7 @@ fn markdown_tables_have_aligned_rows_and_natural_text() {
 }
 
 #[test]
-fn preview_zoom_shortcuts_scale_each_renderer_without_changing_ui() {
+fn content_zoom_shortcuts_scale_each_renderer_without_changing_ui() {
     fn largest_font(shape: &egui::Shape) -> f32 {
         match shape {
             egui::Shape::Text(text) => text
@@ -2195,11 +2195,11 @@ fn preview_zoom_shortcuts_scale_each_renderer_without_changing_ui() {
             include_bytes!("../../brand/assets/icon-256.png").as_slice(),
         ),
     ] {
-        let (mut s, pane) = preview_fixture(name, bytes, false);
+        let (mut s, pane) = content_fixture(name, bytes, false);
         s.layout.focus_pane(pane).expect("focus");
         if matches!(name, "all.meta" | "all.video") {
             let video = (name == "all.video").then(|| fm_content::VideoInfo {
-                path: "/nonexistent-preview-test.mp4".into(),
+                path: "/nonexistent-content-test.mp4".into(),
                 range: None,
                 width: 640,
                 height: 360,
@@ -2209,8 +2209,8 @@ fn preview_zoom_shortcuts_scale_each_renderer_without_changing_ui() {
                 audio_delay: 0.0,
                 tracks: Default::default(),
             });
-            s.previews.slots.get_mut(&pane).expect("slot").body =
-                fm_engine::preview_cmds::Body::Static(Arc::new(fm_content::Preview::Meta(
+            s.contents.slots.get_mut(&pane).expect("slot").body =
+                fm_engine::content_cmds::Body::Static(Arc::new(fm_content::Content::Meta(
                     fm_content::MetaDoc {
                         rows: vec![("Name".into(), name.into())],
                         hint: None,
@@ -2223,7 +2223,7 @@ fn preview_zoom_shortcuts_scale_each_renderer_without_changing_ui() {
             s.poll();
             if name == "all.video" {
                 let video = s
-                    .previews
+                    .contents
                     .slots
                     .get_mut(&pane)
                     .expect("slot")
@@ -2262,7 +2262,7 @@ fn preview_zoom_shortcuts_scale_each_renderer_without_changing_ui() {
                 },
                 |ui| {
                     let before = ui.style().text_styles.clone();
-                    fm_ui::preview::show(ui, s, pane, &Tokens::light());
+                    fm_ui::content::show(ui, s, pane, &Tokens::light());
                     assert_eq!(
                         before,
                         ui.style().text_styles,
@@ -2298,27 +2298,27 @@ fn preview_zoom_shortcuts_scale_each_renderer_without_changing_ui() {
                 "{name}: actual image dimensions must grow ({before:?} -> {after:?})"
             );
         }
-        assert_eq!(s.preview_slot(pane).expect("slot").scale, 1.2, "{name}");
+        assert_eq!(s.content_slot(pane).expect("slot").scale, 1.2, "{name}");
         assert_eq!(s.prefs.zoom, global_zoom);
         assert_eq!(ctx.zoom_factor(), 1.0);
         s.preferences_open = true;
         frame(&mut s, Some(egui::Key::Equals));
         assert_eq!(
-            s.preview_slot(pane).expect("slot").scale,
+            s.content_slot(pane).expect("slot").scale,
             1.2,
             "Preferences owns keyboard"
         );
         s.preferences_open = false;
         frame(&mut s, Some(egui::Key::Minus));
-        assert!((s.preview_slot(pane).expect("slot").scale - 1.0).abs() < 0.001);
+        assert!((s.content_slot(pane).expect("slot").scale - 1.0).abs() < 0.001);
         frame(&mut s, Some(egui::Key::Equals));
         frame(&mut s, Some(egui::Key::Num0));
-        assert_eq!(s.preview_slot(pane).expect("slot").scale, 1.0);
+        assert_eq!(s.content_slot(pane).expect("slot").scale, 1.0);
         assert!(s.notice.is_none(), "{name}: {:?}", s.notice);
     }
 }
 
-fn multi_preview_fixture(files: &[(&str, &[u8])]) -> (Session, u64) {
+fn multi_content_fixture(files: &[(&str, &[u8])]) -> (Session, u64) {
     let fs = MemFs::new();
     fs.mkdirs_str("/logs").expect("mkdir");
     for (name, data) in files {
@@ -2337,16 +2337,16 @@ fn multi_preview_fixture(files: &[(&str, &[u8])]) -> (Session, u64) {
     session.submit_read(uri.clone()).expect("read");
     wait_ready(&mut session, &uri);
     session
-        .dispatch("view.preview.toggle", &serde_json::json!({}))
-        .expect("preview");
+        .dispatch("view.content.toggle", &serde_json::json!({}))
+        .expect("content");
     let pane = *session.layout.panes().last().expect("pane");
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         session.poll();
-        if session.preview_slot(pane).is_some_and(|s| {
+        if session.content_slot(pane).is_some_and(|s| {
             matches!(
                 s.body,
-                fm_engine::preview_cmds::Body::Log(_) | fm_engine::preview_cmds::Body::Grid(_)
+                fm_engine::content_cmds::Body::Log(_) | fm_engine::content_cmds::Body::Grid(_)
             )
         }) {
             return (session, pane);
@@ -2368,7 +2368,7 @@ fn selected_logs_dark_light_and_copy_excludes_filename_gutter() {
         let Some(renderer) = renderer_or_skip() else {
             return;
         };
-        let (session, pane) = multi_preview_fixture(&[
+        let (session, pane) = multi_content_fixture(&[
             ("a.log", format!("{first}\n#0 stack\n").as_bytes()),
             ("b.log", format!("{last}\n").as_bytes()),
         ]);
@@ -2385,7 +2385,7 @@ fn selected_logs_dark_light_and_copy_excludes_filename_gutter() {
                         egui::Theme::Light
                     });
                     session.poll();
-                    fm_ui::preview::show(ui, session, pane, &tokens);
+                    fm_ui::content::show(ui, session, pane, &tokens);
                 },
                 session,
             );
@@ -2419,7 +2419,7 @@ fn selected_logs_dark_light_and_copy_excludes_filename_gutter() {
         harness
             .state_mut()
             .dispatch(
-                "preview.log.order",
+                "content.log.order",
                 &serde_json::json!({
                     "mode": "chronological", "pane": pane
                 }),
@@ -2428,7 +2428,7 @@ fn selected_logs_dark_light_and_copy_excludes_filename_gutter() {
         let deadline = Instant::now() + Duration::from_secs(5);
         while harness
             .state()
-            .preview_slot(pane)
+            .content_slot(pane)
             .and_then(|s| s.log())
             .is_none_or(|v| v.filtered.is_none())
         {
@@ -2453,7 +2453,7 @@ fn selected_images_and_mixed_cards_dark_light() {
                 return;
             };
             let icon = include_bytes!("../../brand/assets/icon-256.png").as_slice();
-            let (mut session, pane) = multi_preview_fixture(&[
+            let (mut session, pane) = multi_content_fixture(&[
                 ("a.png", icon),
                 (
                     if mixed { "b.txt" } else { "b.png" },
@@ -2465,8 +2465,8 @@ fn selected_images_and_mixed_cards_dark_light() {
                 ),
             ]);
             assert!(matches!(
-                &session.preview_slot(pane).expect("slot").body,
-                fm_engine::preview_cmds::Body::Grid(items) if matches!(&*items[0].1, fm_content::Preview::Image(_))
+                &session.content_slot(pane).expect("slot").body,
+                fm_engine::content_cmds::Body::Grid(items) if matches!(&*items[0].1, fm_content::Content::Image(_))
             ));
             let mut harness = Harness::builder()
                 .renderer(renderer)
@@ -2479,7 +2479,7 @@ fn selected_images_and_mixed_cards_dark_light() {
                     } else {
                         egui::Theme::Light
                     });
-                    fm_ui::preview::show(ui, &mut session, pane, &tokens);
+                    fm_ui::content::show(ui, &mut session, pane, &tokens);
                 });
             harness.snapshot(format!(
                 "selected_{}_{theme}",
@@ -2492,7 +2492,7 @@ fn selected_images_and_mixed_cards_dark_light() {
 
 /// Text, image and error renderers in both palettes (capability `preview-pane`).
 #[test]
-fn preview_cards_dark_light() {
+fn content_cards_dark_light() {
     let _gpu = lock_gpu();
     let mut results = SnapshotResults::new();
     let cases: [(&str, &str, &[u8], bool); 3] = [
@@ -2510,7 +2510,7 @@ fn preview_cards_dark_light() {
             let Some(renderer) = renderer_or_skip() else {
                 return;
             };
-            let (mut session, pane) = preview_fixture(name, bytes, vanish);
+            let (mut session, pane) = content_fixture(name, bytes, vanish);
             // egui's ComboBox exposes its value but no accessible *name*, so the
             // generic accessibility check cannot pass for any preview toolbar.
             let mut harness = Harness::builder()
@@ -2518,11 +2518,11 @@ fn preview_cards_dark_light() {
                 .with_accessibility_check(false)
                 .build_ui(move |ui| {
                     theme::apply_to(ui.ctx(), &tokens);
-                    fm_ui::preview::show(ui, &mut session, pane, &tokens);
+                    fm_ui::content::show(ui, &mut session, pane, &tokens);
                 });
             harness.set_size(egui::vec2(560.0, 400.0));
             harness.run();
-            harness.snapshot(format!("preview_{case}_{theme}"));
+            harness.snapshot(format!("content_{case}_{theme}"));
             results.extend_harness(&mut harness);
         }
     }
@@ -2532,7 +2532,7 @@ fn preview_cards_dark_light() {
 /// Fill & Sign over a form. Page text uses the fonts bundled with the renderer, so the
 /// snapshots do not depend on the machine's fonts.
 #[test]
-fn pdf_preview_pages_password_and_fill_dark_light() {
+fn pdf_content_pages_password_and_fill_dark_light() {
     let _gpu = lock_gpu();
     let mut results = SnapshotResults::new();
     // (case, file, commands dispatched once the PDF is shown: id and fit/colour mode)
@@ -2543,8 +2543,8 @@ fn pdf_preview_pages_password_and_fill_dark_light() {
             "pdf_dark_outline",
             fm_pdf::fixtures::text_pages(3),
             &[
-                ("preview.pdf.colors", "dark"),
-                ("preview.pdf.outline.toggle", ""),
+                ("content.pdf.colors", "dark"),
+                ("content.pdf.outline.toggle", ""),
             ],
         ),
         ("pdf_locked", fm_pdf::fixtures::encrypted("pw"), &[]),
@@ -2559,7 +2559,7 @@ fn pdf_preview_pages_password_and_fill_dark_light() {
             let Some(renderer) = renderer_or_skip() else {
                 return;
             };
-            let (session, pane) = preview_fixture("doc.pdf", bytes, false);
+            let (session, pane) = content_fixture("doc.pdf", bytes, false);
             let mut h = Harness::builder()
                 .renderer(renderer)
                 .with_accessibility_check(false)
@@ -2572,7 +2572,7 @@ fn pdf_preview_pages_password_and_fill_dark_light() {
                         } else {
                             egui::Theme::Light
                         });
-                        fm_ui::preview::show(ui, session, pane, &tokens);
+                        fm_ui::content::show(ui, session, pane, &tokens);
                     },
                     session,
                 );
@@ -2604,7 +2604,7 @@ fn pdf_preview_pages_password_and_fill_dark_light() {
                 assert!(Instant::now() < deadline, "PDF preview never settled");
             }
             h.run_steps(3);
-            h.snapshot(format!("preview_{case}_{theme}"));
+            h.snapshot(format!("content_{case}_{theme}"));
             results.extend_harness(&mut h);
         }
     }
@@ -2618,7 +2618,7 @@ fn pdf_fill_and_sign_in_bar_on_plain_pdf() {
     let Some(renderer) = renderer_or_skip() else {
         return;
     };
-    let (session, pane) = preview_fixture("doc.pdf", &fm_pdf::fixtures::text_pages(2), false);
+    let (session, pane) = content_fixture("doc.pdf", &fm_pdf::fixtures::text_pages(2), false);
     let tokens = Tokens::light();
     let mut h = Harness::builder()
         .renderer(renderer)
@@ -2628,7 +2628,7 @@ fn pdf_fill_and_sign_in_bar_on_plain_pdf() {
             move |ui, session: &mut Session| {
                 theme::apply_to(ui.ctx(), &tokens);
                 ui.ctx().set_theme(egui::Theme::Light);
-                fm_ui::preview::show(ui, session, pane, &tokens);
+                fm_ui::content::show(ui, session, pane, &tokens);
             },
             session,
         );
@@ -2656,13 +2656,13 @@ fn pdf_fill_and_sign_in_bar_on_plain_pdf() {
 /// form; it opens the Signatures panel and then steps aside.
 #[test]
 fn pdf_broken_signature_shows_alert_square() {
-    signature_square("Signature broken", true, "preview_pdf_sig_broken_light");
+    signature_square("Signature broken", true, "content_pdf_sig_broken_light");
 }
 
 /// An intact signature shows the same kind of square, in the valid colour.
 #[test]
 fn pdf_intact_signature_shows_square() {
-    signature_square("Signature intact", false, "preview_pdf_sig_intact_light");
+    signature_square("Signature intact", false, "content_pdf_sig_intact_light");
 }
 
 fn signature_square(label: &str, tamper: bool, snapshot: &str) {
@@ -2687,7 +2687,7 @@ fn signature_square(label: &str, tamper: bool, snapshot: &str) {
         let at = fm_pdf::doc::find(&bytes, b"Application form").expect("text");
         *bytes.get_mut(at).expect("text byte") = b'X';
     }
-    let (session, pane) = preview_fixture("signed.pdf", &bytes, false);
+    let (session, pane) = content_fixture("signed.pdf", &bytes, false);
     let tokens = Tokens::light();
     let mut h = Harness::builder()
         .renderer(renderer)
@@ -2697,7 +2697,7 @@ fn signature_square(label: &str, tamper: bool, snapshot: &str) {
             move |ui, session: &mut Session| {
                 theme::apply_to(ui.ctx(), &tokens);
                 ui.ctx().set_theme(egui::Theme::Light);
-                fm_ui::preview::show(ui, session, pane, &tokens);
+                fm_ui::content::show(ui, session, pane, &tokens);
             },
             session,
         );
@@ -2759,7 +2759,7 @@ fn pdf_scripted_form_advises_a_full_pdf_application() {
     let Some(renderer) = renderer_or_skip() else {
         return;
     };
-    let (session, pane) = preview_fixture("form.pdf", &fm_pdf::fixtures::scripted_form(), false);
+    let (session, pane) = content_fixture("form.pdf", &fm_pdf::fixtures::scripted_form(), false);
     let tokens = Tokens::light();
     let mut h = Harness::builder()
         .renderer(renderer)
@@ -2769,7 +2769,7 @@ fn pdf_scripted_form_advises_a_full_pdf_application() {
             move |ui, session: &mut Session| {
                 theme::apply_to(ui.ctx(), &tokens);
                 ui.ctx().set_theme(egui::Theme::Light);
-                fm_ui::preview::show(ui, session, pane, &tokens);
+                fm_ui::content::show(ui, session, pane, &tokens);
             },
             session,
         );
@@ -2812,7 +2812,7 @@ fn pdf_fill_and_sign_button_starts_filling() {
         return;
     };
     let mut results = SnapshotResults::new();
-    let (session, pane) = preview_fixture("form.pdf", &fm_pdf::fixtures::form(), false);
+    let (session, pane) = content_fixture("form.pdf", &fm_pdf::fixtures::form(), false);
     let tokens = Tokens::light();
     let mut h = Harness::builder()
         .renderer(renderer)
@@ -2822,7 +2822,7 @@ fn pdf_fill_and_sign_button_starts_filling() {
             move |ui, session: &mut Session| {
                 theme::apply_to(ui.ctx(), &tokens);
                 ui.ctx().set_theme(egui::Theme::Light);
-                fm_ui::preview::show(ui, session, pane, &tokens);
+                fm_ui::content::show(ui, session, pane, &tokens);
             },
             session,
         );
@@ -2888,7 +2888,7 @@ fn pdf_fill_and_sign_button_starts_filling() {
     assert!(quiet >= 5, "the filled preview never settled");
     h.run_steps(3);
     // Changed: the save tiles light up in their colours.
-    h.snapshot("preview_pdf_fill_changed_light");
+    h.snapshot("content_pdf_fill_changed_light");
     h.get_by_label("Replace").click();
     h.run_steps(2);
     h.get_by_label_contains("Replace the original file");
@@ -2899,7 +2899,7 @@ fn pdf_fill_and_sign_button_starts_filling() {
 /// error line above the source for a broken file. No text in the drawing: snapshots must not
 /// depend on the fonts installed on the machine running them.
 #[test]
-fn svg_preview_picture_source_and_error_dark_light() {
+fn svg_content_picture_source_and_error_dark_light() {
     use egui_kittest::kittest::Queryable;
     const DRAWING: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="40" viewBox="0 0 64 40"><rect x="2" y="2" width="36" height="36" rx="6" fill="none" stroke="#000" stroke-width="3"/><circle cx="46" cy="20" r="14" fill="#2a7de1" fill-opacity="0.8"/></svg>"##;
     let _gpu = lock_gpu();
@@ -2909,7 +2909,7 @@ fn svg_preview_picture_source_and_error_dark_light() {
             let Some(renderer) = renderer_or_skip() else {
                 return;
             };
-            let (session, pane) = preview_fixture("drawing.svg", bytes, false);
+            let (session, pane) = content_fixture("drawing.svg", bytes, false);
             let mut harness = Harness::builder()
                 .renderer(renderer)
                 .with_accessibility_check(false)
@@ -2922,12 +2922,12 @@ fn svg_preview_picture_source_and_error_dark_light() {
                         } else {
                             egui::Theme::Light
                         });
-                        fm_ui::preview::show(ui, session, pane, &tokens);
+                        fm_ui::content::show(ui, session, pane, &tokens);
                     },
                     session,
                 );
             harness.run();
-            harness.snapshot(format!("preview_{case}_{theme}"));
+            harness.snapshot(format!("content_{case}_{theme}"));
             if case == "svg" {
                 harness.get_by_label("SVG background").click();
                 harness.run();
@@ -2937,7 +2937,7 @@ fn svg_preview_picture_source_and_error_dark_light() {
                     harness.state().prefs.svg_background,
                     fm_engine::prefs::SvgBackground::Grey
                 );
-                harness.snapshot(format!("preview_svg_grey_{theme}"));
+                harness.snapshot(format!("content_svg_grey_{theme}"));
                 harness.get_by_label("SVG background").click();
                 harness.run();
                 harness.get_by_label("Checkered").click();
@@ -2945,15 +2945,15 @@ fn svg_preview_picture_source_and_error_dark_light() {
                 harness.get_by_label("Fit");
                 harness.get_by_label("Source").click();
                 harness.run();
-                assert!(harness.state().preview_slot(pane).expect("slot").source);
+                assert!(harness.state().content_slot(pane).expect("slot").source);
                 assert!(harness.query_by_label("Fit").is_none(), "no zoom on source");
                 harness.get_by_label("Pretty").click();
                 harness.run();
-                assert!(harness.state().preview_slot(pane).expect("slot").pretty);
-                harness.snapshot(format!("preview_svg_source_{theme}"));
+                assert!(harness.state().content_slot(pane).expect("slot").pretty);
+                harness.snapshot(format!("content_svg_source_{theme}"));
                 harness.get_by_label("Source").click();
                 harness.run();
-                let slot = harness.state().preview_slot(pane).expect("slot");
+                let slot = harness.state().content_slot(pane).expect("slot");
                 assert!(!slot.source && !slot.pretty, "back to the drawing");
                 // Narrow: the picker lives in the View options menu and still works there.
                 harness.set_size(egui::vec2(320.0, 300.0));
@@ -3020,7 +3020,7 @@ fn svg_thumbnails_dark_light() {
         session.submit_read(dir.clone()).expect("submit");
         wait_ready(&mut session, &dir);
         session
-            .dispatch("view.preview.toggle", &serde_json::json!({}))
+            .dispatch("view.content.toggle", &serde_json::json!({}))
             .expect("toggle");
         let pane = *session.layout.panes().last().expect("panes");
         let mut h = Harness::builder()
@@ -3035,7 +3035,7 @@ fn svg_thumbnails_dark_light() {
                     } else {
                         egui::Theme::Light
                     });
-                    fm_ui::preview::show(ui, session, pane, &tokens);
+                    fm_ui::content::show(ui, session, pane, &tokens);
                     fm_ui::preferences::show(ui.ctx(), session, &tokens);
                 },
                 session,
@@ -3043,8 +3043,8 @@ fn svg_thumbnails_dark_light() {
         let deadline = Instant::now() + Duration::from_secs(10);
         while !h
             .state()
-            .preview_slot(pane)
-            .is_some_and(|slot| matches!(slot.body, fm_engine::preview_cmds::Body::Static(_)))
+            .content_slot(pane)
+            .is_some_and(|slot| matches!(slot.body, fm_engine::content_cmds::Body::Static(_)))
         {
             h.state_mut().poll();
             h.step();
@@ -3052,11 +3052,11 @@ fn svg_thumbnails_dark_light() {
             assert!(Instant::now() < deadline, "folder preview never settled");
         }
         h.state_mut()
-            .dispatch("preview.thumbs.toggle", &serde_json::json!({"pane": pane}))
+            .dispatch("content.thumbs.toggle", &serde_json::json!({"pane": pane}))
             .expect("thumbnails");
         let ready = |s: &Session| {
             let edge = s
-                .preview_slot(pane)
+                .content_slot(pane)
                 .map(|slot| {
                     fm_content::thumbs::EDGES
                         .get(slot.thumb_size)
@@ -3082,7 +3082,7 @@ fn svg_thumbnails_dark_light() {
         h.snapshot(format!("svg_thumbnails_{theme}"));
         h.state_mut()
             .dispatch(
-                "preview.svg.background",
+                "content.svg.background",
                 &serde_json::json!({"value": "white"}),
             )
             .expect("white");
@@ -3136,28 +3136,28 @@ fn svg_thumbnails_dark_light() {
 
 /// A file longer than the pane must fill it down to the bottom edge.
 #[test]
-fn preview_long_text_fills_the_pane() {
+fn content_long_text_fills_the_pane() {
     let _gpu = lock_gpu();
     let Some(renderer) = renderer_or_skip() else {
         return;
     };
     let tokens = Tokens::dark();
     let body: String = (1..=200).map(|i| format!("line {i}\n")).collect();
-    let (mut session, pane) = preview_fixture("long.txt", body.as_bytes(), false);
+    let (mut session, pane) = content_fixture("long.txt", body.as_bytes(), false);
     let mut harness = Harness::builder()
         .renderer(renderer)
         .with_accessibility_check(false)
         .build_ui(move |ui| {
             theme::apply_to(ui.ctx(), &tokens);
-            fm_ui::preview::show(ui, &mut session, pane, &tokens);
+            fm_ui::content::show(ui, &mut session, pane, &tokens);
         });
     harness.set_size(egui::vec2(400.0, 300.0));
     harness.run();
-    harness.snapshot("preview_text_long_dark");
+    harness.snapshot("content_text_long_dark");
 }
 
 #[test]
-fn preview_page_keys_scroll_only_the_focused_body() {
+fn content_page_keys_scroll_only_the_focused_body() {
     use egui_kittest::{Harness, kittest::Queryable};
 
     for (name, body, salt, at_tail) in [
@@ -3178,7 +3178,7 @@ fn preview_page_keys_scroll_only_the_focused_body() {
             true,
         ),
     ] {
-        let (mut session, pane) = preview_fixture(name, body.as_bytes(), false);
+        let (mut session, pane) = content_fixture(name, body.as_bytes(), false);
         session.layout.focus_pane(pane).expect("focus preview");
         let mut harness = Harness::builder()
             .with_size(egui::vec2(1000.0, 360.0))
@@ -3186,7 +3186,7 @@ fn preview_page_keys_scroll_only_the_focused_body() {
             .with_accessibility_check(false)
             .build_ui_state(
                 |ui, (session, offset, horizontal): &mut (Session, f32, f32)| {
-                    fm_ui::preview::show(ui, session, pane, &Tokens::dark());
+                    fm_ui::content::show(ui, session, pane, &Tokens::dark());
                     let id = ui.make_persistent_id(egui::IdSalt::new((salt, pane)));
                     let state = egui::scroll_area::State::load(ui.ctx(), id)
                         .expect("scroll state")
@@ -3321,7 +3321,7 @@ fn preview_page_keys_scroll_only_the_focused_body() {
                 .state_mut()
                 .0
                 .dispatch(
-                    "preview.log.follow",
+                    "content.log.follow",
                     &serde_json::json!({
                         "pane": pane, "on": true
                     }),
@@ -3337,7 +3337,7 @@ fn preview_page_keys_scroll_only_the_focused_body() {
                 !harness
                     .state()
                     .0
-                    .preview_slot(pane)
+                    .content_slot(pane)
                     .expect("slot")
                     .log()
                     .expect("log")
@@ -3395,7 +3395,7 @@ fn preview_page_keys_scroll_only_the_focused_body() {
 }
 
 #[test]
-fn selected_previews_offer_reload_only_after_source_changes() {
+fn selected_contents_offer_reload_only_after_source_changes() {
     use egui_kittest::kittest::Queryable;
 
     let _gpu = lock_gpu();
@@ -3410,11 +3410,11 @@ fn selected_previews_offer_reload_only_after_source_changes() {
             } else {
                 ("b.log", b"2024-05-01 10:00:00 INFO second\n".as_slice())
             };
-            let (mut session, pane) = multi_preview_fixture(&[
+            let (mut session, pane) = multi_content_fixture(&[
                 ("a.log", b"2024-05-01 11:00:00 ERROR original\n"),
                 second,
             ]);
-            assert!(!session.preview_slot(pane).expect("slot").updates_available);
+            assert!(!session.content_slot(pane).expect("slot").updates_available);
             let fs = MemFs::new();
             fs.mkdirs_str("/logs").expect("mkdir");
             fs.put_str(
@@ -3438,7 +3438,7 @@ fn selected_previews_offer_reload_only_after_source_changes() {
                             egui::Theme::Light
                         });
                         session.poll();
-                        fm_ui::preview::show(ui, session, pane, &tokens);
+                        fm_ui::content::show(ui, session, pane, &tokens);
                     },
                     session,
                 );
@@ -3454,7 +3454,7 @@ fn selected_previews_offer_reload_only_after_source_changes() {
             let deadline = Instant::now() + Duration::from_secs(5);
             while !harness
                 .state()
-                .preview_slot(pane)
+                .content_slot(pane)
                 .expect("slot")
                 .updates_available
             {
@@ -3464,7 +3464,7 @@ fn selected_previews_offer_reload_only_after_source_changes() {
             }
             harness.run();
             harness.get_by_label("2024-05-01 11:00:00 ERROR original");
-            harness.snapshot(format!("preview_reload_{grid}_{theme}"));
+            harness.snapshot(format!("content_reload_{grid}_{theme}"));
             harness
                 .get_by_label(if grid { "Reload" } else { "Refresh" })
                 .click();
@@ -3488,28 +3488,28 @@ fn selected_logs_refresh_without_notification_preserves_options() {
     use egui_kittest::kittest::Queryable;
     use serde_json::json;
 
-    let (mut session, pane) = multi_preview_fixture(&[
+    let (mut session, pane) = multi_content_fixture(&[
         ("a.log", b"2024-05-01 11:00:00 ERROR original a\n"),
         ("b.log", b"2024-05-01 10:00:00 ERROR original b\n"),
     ]);
     for (id, params) in [
         (
-            "preview.log.search",
+            "content.log.search",
             json!({"query": "ERROR", "regex": true}),
         ),
         (
-            "preview.log.time_range",
+            "content.log.time_range",
             json!({"from": "2024-05-01 09:00", "to": ""}),
         ),
-        ("preview.log.level", json!({"level": "error"})),
-        ("preview.log.order", json!({"mode": "chronological"})),
-        ("preview.log.fold", json!({"mode": "expand"})),
+        ("content.log.level", json!({"level": "error"})),
+        ("content.log.order", json!({"mode": "chronological"})),
+        ("content.log.fold", json!({"mode": "expand"})),
     ] {
         session.dispatch(id, &params).expect("option");
     }
     let deadline = Instant::now() + Duration::from_secs(5);
     while session
-        .preview_slot(pane)
+        .content_slot(pane)
         .and_then(|s| s.log())
         .is_none_or(|v| v.is_busy())
     {
@@ -3518,7 +3518,7 @@ fn selected_logs_refresh_without_notification_preserves_options() {
         std::thread::sleep(Duration::from_millis(5));
     }
     let filter = session
-        .preview_slot(pane)
+        .content_slot(pane)
         .expect("slot")
         .log()
         .expect("log")
@@ -3540,13 +3540,13 @@ fn selected_logs_refresh_without_notification_preserves_options() {
         .build_ui_state(
             move |ui, session: &mut Session| {
                 session.poll();
-                fm_ui::preview::show(ui, session, pane, &Tokens::dark());
+                fm_ui::content::show(ui, session, pane, &Tokens::dark());
             },
             session,
         );
     assert!(
         !h.state()
-            .preview_slot(pane)
+            .content_slot(pane)
             .expect("slot")
             .updates_available
     );
@@ -3556,7 +3556,7 @@ fn selected_logs_refresh_without_notification_preserves_options() {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         h.run();
-        let view = h.state().preview_slot(pane).expect("slot").log();
+        let view = h.state().content_slot(pane).expect("slot").log();
         if view.is_some_and(|v| {
             !v.is_busy()
                 && v.filtered.is_some()
@@ -3574,7 +3574,7 @@ fn selected_logs_refresh_without_notification_preserves_options() {
     }
     let v = h
         .state()
-        .preview_slot(pane)
+        .content_slot(pane)
         .expect("slot")
         .log()
         .expect("log");
@@ -3594,7 +3594,7 @@ fn selected_logs_refresh_without_notification_preserves_options() {
 }
 
 #[test]
-fn selected_previews_page_the_outer_document_or_grid() {
+fn selected_contents_page_the_outer_document_or_grid() {
     let log: String = (0..400)
         .map(|i| format!("2024-05-01 10:00:00 INFO line {i}\n"))
         .collect();
@@ -3612,7 +3612,7 @@ fn selected_previews_page_the_outer_document_or_grid() {
             .iter()
             .map(|(name, bytes)| (name.as_str(), *bytes))
             .collect();
-        let (mut session, pane) = multi_preview_fixture(&entries);
+        let (mut session, pane) = multi_content_fixture(&entries);
         session.layout.focus_pane(pane).expect("focus preview");
         let mut harness = Harness::builder()
             .with_size(egui::vec2(1000.0, 360.0))
@@ -3620,7 +3620,7 @@ fn selected_previews_page_the_outer_document_or_grid() {
             .with_accessibility_check(false)
             .build_ui_state(
                 |ui, (session, offset): &mut (Session, f32)| {
-                    fm_ui::preview::show(ui, session, pane, &Tokens::dark());
+                    fm_ui::content::show(ui, session, pane, &Tokens::dark());
                     let salt = if grid { "pv-multi-grid" } else { "pv-log" };
                     let id = ui.make_persistent_id(egui::IdSalt::new((salt, pane)));
                     *offset = egui::scroll_area::State::load(ui.ctx(), id)
@@ -3668,32 +3668,32 @@ fn selected_previews_page_the_outer_document_or_grid() {
 }
 
 #[test]
-fn preview_toolbar_keeps_controls_on_one_row_and_logs_search_through_find() {
+fn content_toolbar_keeps_controls_on_one_row_and_logs_search_through_find() {
     use egui_kittest::kittest::Queryable;
     for tokens in [Tokens::dark(), Tokens::light()] {
         for width in [1000.0, 360.0, 220.0] {
             for log in [false, true] {
                 let (mut s, pane) = if log {
-                    preview_fixture(
+                    content_fixture(
                         "long-log-filename.log",
                         b"2026-10-30T12:00:00Z INFO ready\n",
                         false,
                     )
                 } else {
-                    preview_fixture(
+                    content_fixture(
                         "very-long-markdown-preview-filename.md",
                         b"# Title\n\nText",
                         false,
                     )
                 };
-                s.previews.slots.get_mut(&pane).expect("slot").scale = 1.44;
+                s.contents.slots.get_mut(&pane).expect("slot").scale = 1.44;
                 let mut harness = Harness::builder()
                     .with_size(egui::vec2(width, 420.0))
                     .with_accessibility_check(false)
                     .build_ui_state(
                         move |ui, s: &mut Session| {
                             theme::apply_to(ui.ctx(), &tokens);
-                            fm_ui::preview::show(ui, s, pane, &tokens);
+                            fm_ui::content::show(ui, s, pane, &tokens);
                         },
                         s,
                     );
@@ -3755,20 +3755,20 @@ fn preview_toolbar_keeps_controls_on_one_row_and_logs_search_through_find() {
 
 /// The previewed file's name is in the pane header, where a Files pane shows its path.
 #[test]
-fn preview_header_shows_the_file_name_dark_light() {
+fn content_header_shows_the_file_name_dark_light() {
     let _gpu = lock_gpu();
     let mut results = SnapshotResults::new();
     for (tokens, theme) in [(Tokens::dark(), "dark"), (Tokens::light(), "light")] {
         let Some(renderer) = renderer_or_skip() else {
             return;
         };
-        let (mut session, pane) = preview_fixture(
+        let (mut session, pane) = content_fixture(
             "a-very-long-preview-filename-with-many-characters.md",
             b"# Preview\n\nThe toolbar identifies this file's folder.",
             false,
         );
         session
-            .previews
+            .contents
             .slots
             .get_mut(&pane)
             .expect("slot")
@@ -3794,21 +3794,21 @@ fn preview_header_shows_the_file_name_dark_light() {
         for width in [1400, 800, 360] {
             harness.set_size(egui::vec2(width as f32, 180.0));
             harness.run();
-            harness.snapshot(format!("preview_header_name_{width}_{theme}"));
+            harness.snapshot(format!("content_header_name_{width}_{theme}"));
         }
         results.extend_harness(&mut harness);
     }
 }
 
 #[test]
-fn preview_toolbar_collapses_into_a_menu_when_narrow() {
+fn content_toolbar_collapses_into_a_menu_when_narrow() {
     let _gpu = lock_gpu();
     let mut results = SnapshotResults::new();
     for (tokens, theme) in [(Tokens::dark(), "dark"), (Tokens::light(), "light")] {
         let Some(renderer) = renderer_or_skip() else {
             return;
         };
-        let (mut session, pane) = preview_fixture("main.rs", b"fn main() {}\n", false);
+        let (mut session, pane) = content_fixture("main.rs", b"fn main() {}\n", false);
         let mut harness = Harness::builder()
             .renderer(renderer)
             .with_accessibility_check(false)
@@ -3819,17 +3819,17 @@ fn preview_toolbar_collapses_into_a_menu_when_narrow() {
                     egui::Theme::Light
                 });
                 theme::apply_to(ui.ctx(), &tokens);
-                fm_ui::preview::show(ui, &mut session, pane, &tokens);
+                fm_ui::content::show(ui, &mut session, pane, &tokens);
             });
         harness.set_size(egui::vec2(220.0, 200.0));
         harness.run();
-        harness.snapshot(format!("preview_narrow_{theme}"));
+        harness.snapshot(format!("content_narrow_{theme}"));
         results.extend_harness(&mut harness);
     }
 }
 
 #[test]
-fn preview_filter_row_toggles_and_preserves_settings_dark_light() {
+fn content_filter_row_toggles_and_preserves_settings_dark_light() {
     use egui_kittest::kittest::{NodeT, Queryable};
 
     let _gpu = lock_gpu();
@@ -3839,7 +3839,7 @@ fn preview_filter_row_toggles_and_preserves_settings_dark_light() {
             let Some(renderer) = renderer_or_skip() else {
                 return;
             };
-            let (session, pane) = multi_preview_fixture(&[
+            let (session, pane) = multi_content_fixture(&[
                 ("a.log", b"2024-05-01 10:00:00 INFO started\n"),
                 ("b.log", b"2024-05-01 11:00:00 ERROR failed\n"),
             ]);
@@ -3855,7 +3855,7 @@ fn preview_filter_row_toggles_and_preserves_settings_dark_light() {
                         } else {
                             egui::Theme::Light
                         });
-                        fm_ui::preview::show(ui, session, pane, &tokens);
+                        fm_ui::content::show(ui, session, pane, &tokens);
                     },
                     session,
                 );
@@ -3867,7 +3867,7 @@ fn preview_filter_row_toggles_and_preserves_settings_dark_light() {
             harness.get_by_label("Find").click();
             harness.run();
             assert_eq!(harness.query_all_by_label(".*").count(), 0);
-            harness.snapshot(format!("preview_filters_closed_{width}_{theme}"));
+            harness.snapshot(format!("content_filters_closed_{width}_{theme}"));
             harness.get_by_label("Find").click();
             harness.run();
             let button = harness.get_by_label("Find").rect();
@@ -3911,21 +3911,21 @@ fn preview_filter_row_toggles_and_preserves_settings_dark_light() {
             assert!(
                 harness
                     .state()
-                    .preview_slot(pane)
+                    .content_slot(pane)
                     .expect("slot")
                     .log()
                     .expect("log")
                     .filter
                     .regex
             );
-            harness.snapshot(format!("preview_filters_open_{width}_{theme}"));
+            harness.snapshot(format!("content_filters_open_{width}_{theme}"));
             harness.get_by_label("Find").click();
             harness.run();
             assert_eq!(harness.query_all_by_label(".*").count(), 0);
             assert!(
                 harness
                     .state()
-                    .preview_slot(pane)
+                    .content_slot(pane)
                     .expect("slot")
                     .log()
                     .expect("log")
@@ -3944,11 +3944,11 @@ fn preview_filter_row_toggles_and_preserves_settings_dark_light() {
             harness.run();
             for (command, params) in [
                 (
-                    "preview.log.level",
+                    "content.log.level",
                     serde_json::json!({"pane": pane, "level": "error"}),
                 ),
                 (
-                    "preview.log.time_range",
+                    "content.log.time_range",
                     serde_json::json!({"pane": pane, "from": "2024-05-01 10:30:00", "to": "2024-05-01 12:00:00"}),
                 ),
             ] {
@@ -3963,7 +3963,7 @@ fn preview_filter_row_toggles_and_preserves_settings_dark_light() {
             assert!(
                 harness
                     .state()
-                    .preview_slot(pane)
+                    .content_slot(pane)
                     .expect("slot")
                     .log()
                     .expect("log")
@@ -3988,7 +3988,7 @@ fn preview_filter_row_toggles_and_preserves_settings_dark_light() {
             harness
                 .state_mut()
                 .dispatch(
-                    "preview.log.clear_filters",
+                    "content.log.clear_filters",
                     &serde_json::json!({"pane": pane}),
                 )
                 .expect("menu clear");
@@ -4012,7 +4012,7 @@ fn log_time_picker_dark_light() {
         let Some(renderer) = renderer_or_skip() else {
             return;
         };
-        let (session, pane) = preview_fixture(
+        let (session, pane) = content_fixture(
             "app.log",
             b"[2024-05-01 10:00:00] main.INFO: started\n[2024-05-02 11:30:45] main.ERROR: failed\n",
             false,
@@ -4030,7 +4030,7 @@ fn log_time_picker_dark_light() {
                         egui::Theme::Light
                     });
                     ui.set_max_width(300.0);
-                    fm_ui::preview::show(ui, session, pane, &tokens);
+                    fm_ui::content::show(ui, session, pane, &tokens);
                 },
                 session,
             );
@@ -4063,7 +4063,7 @@ fn log_time_picker_dark_light() {
         harness.run();
         let filter = &harness
             .state()
-            .preview_slot(pane)
+            .content_slot(pane)
             .expect("slot")
             .log()
             .expect("log")
@@ -4091,7 +4091,7 @@ fn log_time_picker_dark_light() {
         harness.run();
         let filter = &harness
             .state()
-            .preview_slot(pane)
+            .content_slot(pane)
             .expect("slot")
             .log()
             .expect("log")
@@ -4517,11 +4517,11 @@ fn filter_bar_and_places_dark_light() {
 }
 
 #[test]
-fn volume_preview_dark_light() {
+fn volume_content_dark_light() {
     use egui_kittest::kittest::Queryable;
-    use fm_content::Preview;
+    use fm_content::Content;
+    use fm_engine::content_cmds::Body;
     use fm_engine::devices::{Device, Removal};
-    use fm_engine::preview_cmds::Body;
 
     let _gpu = lock_gpu();
     let mut results = SnapshotResults::new();
@@ -4531,7 +4531,7 @@ fn volume_preview_dark_light() {
                 return;
             };
             let filename = "A descriptive filename that should wrap inside the preview.txt";
-            let (mut session, pane) = preview_fixture(filename, b"example", false);
+            let (mut session, pane) = content_fixture(filename, b"example", false);
             let fs = MemFs::new();
             fs.mkdirs_str("/home/alice").expect("root");
             fs.put_str(&format!("/home/alice/{filename}"), b"example")
@@ -4547,7 +4547,7 @@ fn volume_preview_dark_light() {
                     .expect("child");
             }
             session.backends.register(Arc::new(fs));
-            session.prefs.recursive_preview = true;
+            session.prefs.recursive_content = true;
             session
                 .layout
                 .state_mut(1)
@@ -4575,8 +4575,8 @@ fn volume_preview_dark_light() {
             let deadline = Instant::now() + Duration::from_secs(10);
             loop {
                 session.poll();
-                if session.preview_slot(pane).is_some_and(|slot| {
-                    matches!(&slot.body, Body::Static(p) if matches!(&**p, Preview::Dir(d) if !d.scanning))
+                if session.content_slot(pane).is_some_and(|slot| {
+                    matches!(&slot.body, Body::Static(p) if matches!(&**p, Content::Dir(d) if !d.scanning))
                 }) {
                     break;
                 }
@@ -4595,7 +4595,7 @@ fn volume_preview_dark_light() {
                         } else {
                             egui::Theme::Light
                         });
-                        fm_ui::preview::show(ui, session, pane, &tokens);
+                        fm_ui::content::show(ui, session, pane, &tokens);
                     },
                     session,
                 );
@@ -4626,14 +4626,14 @@ fn volume_preview_dark_light() {
                 assert!(label.rect().right() <= width as f32);
                 assert!(label.rect().bottom() <= h.get_by_label("Scope").rect().top());
             }
-            h.snapshot(format!("volume_preview_{width}_{theme}"));
+            h.snapshot(format!("volume_content_{width}_{theme}"));
             let mut unknown = volume;
             unknown.free = None;
             h.state_mut().volumes.replace(vec![unknown]);
             h.run();
             h.get_by_label("Unavailable");
             h.state_mut()
-                .dispatch("preview.thumbs.toggle", &serde_json::json!({"pane": pane}))
+                .dispatch("content.thumbs.toggle", &serde_json::json!({"pane": pane}))
                 .expect("thumbnails");
             h.run();
             h.get_by_label("Volume information").click();
@@ -4641,7 +4641,7 @@ fn volume_preview_dark_light() {
             h.get_by_label("USB backup");
             h.get_by_label("Unavailable");
             h.state_mut()
-                .dispatch("preview.thumbs.toggle", &serde_json::json!({"pane": pane}))
+                .dispatch("content.thumbs.toggle", &serde_json::json!({"pane": pane}))
                 .expect("summary");
             h.state_mut().volumes.replace(Vec::new());
             h.run();
@@ -4651,20 +4651,20 @@ fn volume_preview_dark_light() {
             let global = h.state().prefs.zoom;
             // The zoom control is in the pane header, not drawn by the preview itself.
             h.state_mut()
-                .dispatch("preview.scale.in", &serde_json::json!({"pane": pane}))
+                .dispatch("content.scale.in", &serde_json::json!({"pane": pane}))
                 .expect("zoom");
             h.run();
             assert!(h.get_by_label("Folder summary").rect().height() > before * 1.1);
             assert_eq!(h.state().prefs.zoom, global);
             h.state_mut()
-                .dispatch("preview.thumbs.toggle", &serde_json::json!({"pane": pane}))
+                .dispatch("content.thumbs.toggle", &serde_json::json!({"pane": pane}))
                 .expect("thumbnails");
             h.run();
             h.state_mut()
-                .dispatch("preview.scale.in", &serde_json::json!({"pane": pane}))
+                .dispatch("content.scale.in", &serde_json::json!({"pane": pane}))
                 .expect("zoom");
             h.run();
-            assert!(h.state().preview_slot(pane).expect("slot").scale > 1.4);
+            assert!(h.state().content_slot(pane).expect("slot").scale > 1.4);
             assert_eq!(h.state().prefs.zoom, global);
             results.extend_harness(&mut h);
         }
@@ -5195,7 +5195,7 @@ fn sync_open_saved_menu_lists_syncs_clearly_dark_light() {
 }
 
 #[test]
-fn preview_diff_split_and_unified_dark_light() {
+fn content_diff_split_and_unified_dark_light() {
     use fm_engine::diff_cmds::DiffStatus;
     let _gpu = lock_gpu();
     let mut results = SnapshotResults::new();
@@ -5243,7 +5243,7 @@ fn preview_diff_split_and_unified_dark_light() {
             wait_ready(&mut session, &dir_uri);
             session
                 .dispatch(
-                    "preview.open",
+                    "content.open",
                     &serde_json::json!({"uri": file_uri.to_string()}),
                 )
                 .expect("open");
@@ -5252,7 +5252,7 @@ fn preview_diff_split_and_unified_dark_light() {
                 .panes()
                 .into_iter()
                 .find(|p| session.pane_kind(*p) == Some(fm_layout::PaneKind::Content))
-                .expect("preview");
+                .expect("content");
             let deadline = Instant::now() + Duration::from_secs(10);
             while Instant::now() < deadline {
                 session.poll();
@@ -5267,11 +5267,11 @@ fn preview_diff_split_and_unified_dark_light() {
                 std::thread::sleep(Duration::from_millis(10));
             }
             session
-                .dispatch("preview.diff.mode", &serde_json::json!({"mode": mode}))
+                .dispatch("content.diff.mode", &serde_json::json!({"mode": mode}))
                 .expect("mode");
             // The toolbar must not snapshot the random temporary repository path.
             session
-                .previews
+                .contents
                 .slots
                 .get_mut(&pane)
                 .expect("slot")
@@ -5285,7 +5285,7 @@ fn preview_diff_split_and_unified_dark_light() {
                 .build_ui(move |ui| {
                     theme::apply_to(ui.ctx(), &tokens);
                     egui::Frame::NONE.fill(tokens.panel).show(ui, |ui| {
-                        fm_ui::preview::show(ui, &mut session, pane, &tokens);
+                        fm_ui::content::show(ui, &mut session, pane, &tokens);
                     });
                 });
             harness.set_size(egui::vec2(900.0, 260.0));
@@ -5297,7 +5297,7 @@ fn preview_diff_split_and_unified_dark_light() {
                     "a changed file can be edited from its diff"
                 );
             }
-            harness.snapshot(format!("preview_diff_{mode}_{theme}"));
+            harness.snapshot(format!("content_diff_{mode}_{theme}"));
             results.extend_harness(&mut harness);
         }
     }
@@ -5392,17 +5392,17 @@ fn git_markers_in_listing_dark_light() {
 }
 
 #[test]
-fn opening_the_preview_source_list_does_not_panic_and_lists_numbered_panes() {
+fn opening_the_content_source_list_does_not_panic_and_lists_numbered_panes() {
     use egui_kittest::kittest::Queryable;
     let tokens = Tokens::dark();
-    let (s, pane) = preview_fixture("a.md", b"# Title", false);
+    let (s, pane) = content_fixture("a.md", b"# Title", false);
     let mut harness = Harness::builder()
         .with_size(egui::vec2(600.0, 420.0))
         .with_accessibility_check(false)
         .build_ui_state(
             move |ui, s: &mut Session| {
                 theme::apply_to(ui.ctx(), &tokens);
-                fm_ui::preview::show(ui, s, pane, &tokens);
+                fm_ui::content::show(ui, s, pane, &tokens);
             },
             s,
         );
@@ -5416,7 +5416,7 @@ fn opening_the_preview_source_list_does_not_panic_and_lists_numbered_panes() {
 fn markdown_images_load_and_replace_their_placeholders() {
     use egui_kittest::kittest::Queryable;
     let doc = "![logo](l.svg)\n\n![hero](p.webp#gh-dark-mode-only)\n\n| a |\n|---|\n| ![cell](p.webp) |\n";
-    let (mut s, pane) = preview_fixture_with(
+    let (mut s, pane) = content_fixture_with(
         "doc.md",
         doc.as_bytes(),
         false,
@@ -5435,7 +5435,7 @@ fn markdown_images_load_and_replace_their_placeholders() {
         .build_ui_state(
             move |ui, s: &mut Session| {
                 theme::apply_to(ui.ctx(), &tokens);
-                fm_ui::preview::show(ui, s, pane, &tokens);
+                fm_ui::content::show(ui, s, pane, &tokens);
             },
             s,
         );
@@ -5461,7 +5461,7 @@ fn markdown_html_pictures_follow_the_theme() {
     use egui_kittest::kittest::Queryable;
     let doc = "<h1 align=\"center\">Centered Title</h1>\n\n<picture>\n  <source media=\"(prefers-color-scheme: dark)\" srcset=\"p.webp\">\n  <img src=\"missing-light.webp\" alt=\"hero\">\n</picture>\n\n<table>\n  <tr>\n    <td>\n      <picture>\n        <source media=\"(prefers-color-scheme: dark)\" srcset=\"p.webp\">\n        <img src=\"missing-light.webp\" alt=\"cell\" width=\"120\">\n      </picture>\n    </td>\n  </tr>\n</table>\n";
     let run = |tokens: Tokens, settle: bool| {
-        let (mut s, pane) = preview_fixture_with(
+        let (mut s, pane) = content_fixture_with(
             "doc.md",
             doc.as_bytes(),
             false,
@@ -5476,7 +5476,7 @@ fn markdown_html_pictures_follow_the_theme() {
             .build_ui_state(
                 move |ui, s: &mut Session| {
                     theme::apply_to(ui.ctx(), &tokens);
-                    fm_ui::preview::show(ui, s, pane, &tokens);
+                    fm_ui::content::show(ui, s, pane, &tokens);
                 },
                 s,
             );
@@ -5519,7 +5519,7 @@ fn markdown_html_readme_dark_light() {
         let Some(renderer) = renderer_or_skip() else {
             return;
         };
-        let (mut s, pane) = preview_fixture_with(
+        let (mut s, pane) = content_fixture_with(
             "a-readme.md",
             doc.as_bytes(),
             false,
@@ -5547,7 +5547,7 @@ fn markdown_html_readme_dark_light() {
                     } else {
                         egui::Theme::Light
                     });
-                    fm_ui::preview::show(ui, s, pane, &tokens);
+                    fm_ui::content::show(ui, s, pane, &tokens);
                 },
                 s,
             );
@@ -5695,7 +5695,7 @@ fn settle_table(h: &mut Harness<'_, Session>, pane: u64) {
         std::thread::sleep(Duration::from_millis(10));
         let busy = h
             .state()
-            .preview_slot(pane)
+            .content_slot(pane)
             .and_then(|slot| slot.table())
             .is_none_or(|t| t.is_busy());
         quiet = if busy { 0 } else { quiet + 1 };
@@ -5707,14 +5707,14 @@ fn settle_table(h: &mut Harness<'_, Session>, pane: u64) {
 /// CSV opens as a table: header, row numbers, right-aligned numbers, a multi-line cell
 /// marker and the filter bar, in both themes.
 #[test]
-fn table_preview_dark_light() {
+fn table_content_dark_light() {
     let _gpu = lock_gpu();
     let mut results = SnapshotResults::new();
     for (tokens, theme) in [(Tokens::dark(), "dark"), (Tokens::light(), "light")] {
         let Some(renderer) = renderer_or_skip() else {
             return;
         };
-        let (session, pane) = preview_fixture("rates.csv", TABLE_CSV, false);
+        let (session, pane) = content_fixture("rates.csv", TABLE_CSV, false);
         let mut h = Harness::builder()
             .renderer(renderer)
             .with_accessibility_check(false)
@@ -5727,19 +5727,19 @@ fn table_preview_dark_light() {
                     } else {
                         egui::Theme::Light
                     });
-                    fm_ui::preview::show(ui, session, pane, &tokens);
+                    fm_ui::content::show(ui, session, pane, &tokens);
                 },
                 session,
             );
         settle_table(&mut h, pane);
         h.state_mut()
             .dispatch(
-                "preview.table.select",
+                "content.table.select",
                 &serde_json::json!({ "pane": pane, "row": 1, "column": 3 }),
             )
             .expect("select");
         settle_table(&mut h, pane);
-        results.add(h.try_snapshot(format!("preview_table_{theme}")));
+        results.add(h.try_snapshot(format!("content_table_{theme}")));
     }
 }
 
@@ -5752,7 +5752,7 @@ fn table_header_sorts_and_record_shows_the_row() {
     let Some(renderer) = renderer_or_skip() else {
         return;
     };
-    let (session, pane) = preview_fixture("rates.csv", TABLE_CSV, false);
+    let (session, pane) = content_fixture("rates.csv", TABLE_CSV, false);
     let tokens = Tokens::light();
     let mut h = Harness::builder()
         .renderer(renderer)
@@ -5762,13 +5762,13 @@ fn table_header_sorts_and_record_shows_the_row() {
             move |ui, session: &mut Session| {
                 theme::apply_to(ui.ctx(), &tokens);
                 ui.ctx().set_theme(egui::Theme::Light);
-                fm_ui::preview::show(ui, session, pane, &tokens);
+                fm_ui::content::show(ui, session, pane, &tokens);
             },
             session,
         );
     settle_table(&mut h, pane);
     let table = |h: &Harness<'_, Session>| {
-        let slot = h.state().preview_slot(pane).expect("slot");
+        let slot = h.state().content_slot(pane).expect("slot");
         let t = slot.table().expect("table");
         (t.sort.clone(), t.row_count(), t.record, t.selected)
     };
@@ -5783,7 +5783,7 @@ fn table_header_sorts_and_record_shows_the_row() {
     assert!(table(&h).0[0].descending);
     let first = h
         .state()
-        .preview_slot(pane)
+        .content_slot(pane)
         .and_then(|s| s.table())
         .and_then(|t| t.row(0))
         .map(|(_, r)| r.cell(0).to_string());
@@ -5796,7 +5796,7 @@ fn table_header_sorts_and_record_shows_the_row() {
     assert!(table(&h).0.is_empty(), "third click returns to file order");
     h.state_mut()
         .dispatch(
-            "preview.table.condition.add",
+            "content.table.condition.add",
             &serde_json::json!({ "pane": pane, "column": 2, "op": "greater", "value": "20" }),
         )
         .expect("condition");
@@ -5838,7 +5838,7 @@ fn table_drag_selects_a_block_and_copies_it() {
         let Some(renderer) = renderer_or_skip() else {
             return;
         };
-        let (session, pane) = preview_fixture("rates.csv", TABLE_CSV, false);
+        let (session, pane) = content_fixture("rates.csv", TABLE_CSV, false);
         let mut h = Harness::builder()
             .renderer(renderer)
             .with_accessibility_check(false)
@@ -5851,14 +5851,14 @@ fn table_drag_selects_a_block_and_copies_it() {
                     } else {
                         egui::Theme::Light
                     });
-                    fm_ui::preview::show(ui, session, pane, &tokens);
+                    fm_ui::content::show(ui, session, pane, &tokens);
                 },
                 session,
             );
         settle_table(&mut h, pane);
         let sel = |h: &Harness<'_, Session>| {
             h.state()
-                .preview_slot(pane)
+                .content_slot(pane)
                 .and_then(|s| s.table())
                 .and_then(|t| t.sel)
         };
@@ -5875,7 +5875,7 @@ fn table_drag_selects_a_block_and_copies_it() {
         let block = sel(&h).expect("a block is selected");
         assert!(block.r1 > block.r0 && block.c1 > block.c0, "{block:?}");
         settle_table(&mut h, pane);
-        results.add(h.try_snapshot(format!("preview_table_block_{theme}")));
+        results.add(h.try_snapshot(format!("content_table_block_{theme}")));
 
         h.state_mut().layout.focus_pane(pane).expect("focus");
         h.run_steps(3);
@@ -5887,7 +5887,7 @@ fn table_drag_selects_a_block_and_copies_it() {
 
         h.state_mut()
             .dispatch(
-                "preview.table.select",
+                "content.table.select",
                 &serde_json::json!({ "whole": "all" }),
             )
             .expect("all");
@@ -5908,7 +5908,7 @@ fn filtered_table_row_numbers_keep_their_width() {
     for i in 1..=1200 {
         csv.push_str(&format!("{i},item {i}\n"));
     }
-    let (session, pane) = preview_fixture("many.csv", csv.as_bytes(), false);
+    let (session, pane) = content_fixture("many.csv", csv.as_bytes(), false);
     let tokens = Tokens::light();
     let mut h = Harness::builder()
         .renderer(renderer)
@@ -5918,7 +5918,7 @@ fn filtered_table_row_numbers_keep_their_width() {
             move |ui, session: &mut Session| {
                 theme::apply_to(ui.ctx(), &tokens);
                 ui.ctx().set_theme(egui::Theme::Light);
-                fm_ui::preview::show(ui, session, pane, &tokens);
+                fm_ui::content::show(ui, session, pane, &tokens);
             },
             session,
         );
@@ -5927,14 +5927,14 @@ fn filtered_table_row_numbers_keep_their_width() {
     let unfiltered = data_left(&h);
     h.state_mut()
         .dispatch(
-            "preview.table.condition.add",
+            "content.table.condition.add",
             &serde_json::json!({ "pane": pane, "column": 0, "op": "greater", "value": "1190" }),
         )
         .expect("condition");
     settle_table(&mut h, pane);
     let rows = h
         .state()
-        .preview_slot(pane)
+        .content_slot(pane)
         .and_then(|s| s.table())
         .map(|t| t.row_count());
     assert_eq!(rows, Some(10));
@@ -6091,12 +6091,12 @@ fn split_archive_parts_dark_light() {
 
 /// An encrypted zip selected in the Preview pane: the archive card (add-archive-vfs 7.5/7.7).
 #[test]
-fn archive_preview_card_dark_light() {
+fn archive_content_card_dark_light() {
     let _gpu = lock_gpu();
     let mut results = SnapshotResults::new();
     for (tokens, theme) in [(Tokens::dark(), "dark"), (Tokens::light(), "light")] {
         let (session, pane) =
-            preview_fixture("locked.zip", include_bytes!("fixtures/locked.zip"), false);
+            content_fixture("locked.zip", include_bytes!("fixtures/locked.zip"), false);
         let Some(renderer) = renderer_or_skip() else {
             return;
         };
@@ -6112,13 +6112,13 @@ fn archive_preview_card_dark_light() {
                     } else {
                         egui::Theme::Light
                     });
-                    fm_ui::preview::show(ui, session, pane, &tokens);
+                    fm_ui::content::show(ui, session, pane, &tokens);
                 },
                 session,
             );
         h.run();
         h.run_steps(3);
-        h.snapshot(format!("archive_preview_card_{theme}"));
+        h.snapshot(format!("archive_content_card_{theme}"));
         results.extend_harness(&mut h);
     }
 }
@@ -6217,7 +6217,7 @@ fn archive_password_dialog_dark_light() {
 }
 
 #[test]
-fn edit_is_enabled_for_rendered_text_previews_and_off_for_pictures() {
+fn edit_is_enabled_for_rendered_text_contents_and_off_for_pictures() {
     use egui_kittest::kittest::{NodeT, Queryable};
     for (name, bytes, editable) in [
         ("notes.md", &b"# Title\n\nText"[..], true),
@@ -6226,7 +6226,7 @@ fn edit_is_enabled_for_rendered_text_previews_and_off_for_pictures() {
         ("plain.txt", &b"words"[..], true),
         ("pixel.png", &b"\x89PNG\r\n\x1a\n"[..], false),
     ] {
-        let (s, pane) = preview_fixture(name, bytes, false);
+        let (s, pane) = content_fixture(name, bytes, false);
         let tokens = Tokens::dark();
         let mut harness = Harness::builder()
             .with_size(egui::vec2(1000.0, 420.0))
@@ -6234,7 +6234,7 @@ fn edit_is_enabled_for_rendered_text_previews_and_off_for_pictures() {
             .build_ui_state(
                 move |ui, s: &mut Session| {
                     theme::apply_to(ui.ctx(), &tokens);
-                    fm_ui::preview::show(ui, s, pane, &tokens);
+                    fm_ui::content::show(ui, s, pane, &tokens);
                 },
                 s,
             );
@@ -6390,7 +6390,7 @@ fn thumbnail_full_names_dark_light() {
         session.submit_read(dir.clone()).expect("submit");
         wait_ready(&mut session, &dir);
         session
-            .dispatch("view.preview.toggle", &serde_json::json!({}))
+            .dispatch("view.content.toggle", &serde_json::json!({}))
             .expect("toggle");
         let pane = *session.layout.panes().last().expect("panes");
         let mut h = Harness::builder()
@@ -6400,15 +6400,15 @@ fn thumbnail_full_names_dark_light() {
             .build_ui_state(
                 move |ui, session: &mut Session| {
                     theme::apply_to(ui.ctx(), &tokens);
-                    fm_ui::preview::show(ui, session, pane, &tokens);
+                    fm_ui::content::show(ui, session, pane, &tokens);
                 },
                 session,
             );
         let deadline = Instant::now() + Duration::from_secs(10);
         while !h
             .state()
-            .preview_slot(pane)
-            .is_some_and(|slot| matches!(slot.body, fm_engine::preview_cmds::Body::Static(_)))
+            .content_slot(pane)
+            .is_some_and(|slot| matches!(slot.body, fm_engine::content_cmds::Body::Static(_)))
         {
             h.state_mut().poll();
             h.step();
@@ -6416,7 +6416,7 @@ fn thumbnail_full_names_dark_light() {
             assert!(Instant::now() < deadline, "folder preview never settled");
         }
         h.state_mut()
-            .dispatch("preview.thumbs.toggle", &serde_json::json!({"pane": pane}))
+            .dispatch("content.thumbs.toggle", &serde_json::json!({"pane": pane}))
             .expect("thumbnails");
         h.run_steps(6);
         h.snapshot(format!("thumbnail_full_names_{theme}"));
@@ -7121,7 +7121,7 @@ fn pane_switcher_dark_light() {
                 .expect("new workspace");
         }
         s.dispatch("pane.open", &serde_json::json!({ "kind": "content" }))
-            .expect("preview");
+            .expect("content");
         s.dispatch("workspace.switch", &serde_json::json!({ "n": 1 }))
             .expect("back to the first");
         fixed(s)

@@ -193,8 +193,8 @@ impl Session {
     }
 
     /// The single file a Preview pane shows, if it shows exactly one.
-    pub(crate) fn preview_subject(&self, pane: PaneId) -> Option<Entry> {
-        let slot = self.previews.slot(pane)?;
+    pub(crate) fn content_subject(&self, pane: PaneId) -> Option<Entry> {
+        let slot = self.contents.slot(pane)?;
         match slot.subjects.as_slice() {
             [one] => Some(one.clone()),
             [] => slot.subject.clone(),
@@ -220,7 +220,7 @@ impl Session {
         doc.scroll_line = top;
         doc.reveal = true;
         doc.want_focus = true;
-        doc.followed = self.preview_subject(pane).map(|e| e.uri);
+        doc.followed = self.content_subject(pane).map(|e| e.uri);
         if is_archive_member(&uri) {
             doc.read_only = Some("archive".into());
         }
@@ -743,7 +743,7 @@ impl Session {
             if live {
                 continue;
             }
-            let subject = self.preview_subject(*pane);
+            let subject = self.content_subject(*pane);
             let uri = subject.as_ref().map(|e| e.uri.clone());
             if uri == doc.followed || uri.is_none() {
                 continue;
@@ -1114,7 +1114,7 @@ impl Session {
                 doc.autosave_failed = None;
                 doc.declined = None;
                 let uri = doc.uri.clone();
-                self.invalidate_preview_of(&uri);
+                self.invalidate_content_of(&uri);
                 if let Some(parent) = to.parent()
                     && self.dirs.entries(&parent).is_some()
                 {

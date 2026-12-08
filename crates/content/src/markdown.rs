@@ -9,7 +9,7 @@ use std::iter::Peekable;
 use fm_vfs::{Entry, FmError, Vfs};
 use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 
-use crate::{Limits, Preview, Span, TextDoc, highlight, text};
+use crate::{Content, Limits, Span, TextDoc, highlight, text};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Inline {
@@ -664,12 +664,12 @@ pub fn plain_text(blocks: &[MdBlock]) -> String {
     out.join("\n")
 }
 
-pub fn render(vfs: &dyn Vfs, entry: &Entry, limits: &Limits) -> Result<Preview, FmError> {
+pub fn render(vfs: &dyn Vfs, entry: &Entry, limits: &Limits) -> Result<Content, FmError> {
     let (bytes, more) = text::read_capped(vfs, entry, limits.text_bytes.min(MAX_BYTES))?;
     let total = entry.size.unwrap_or(bytes.len() as u64);
     let mut doc = parse_document(&text::decode(&bytes), limits.text_lines, total);
     doc.truncated |= more;
-    Ok(Preview::Markdown(doc))
+    Ok(Content::Markdown(doc))
 }
 
 #[cfg(test)]
@@ -875,7 +875,7 @@ mod tests {
                 ..Default::default()
             },
         ] {
-            let Preview::Markdown(doc) = render(&fs, &entry, &limits).expect("render") else {
+            let Content::Markdown(doc) = render(&fs, &entry, &limits).expect("render") else {
                 panic!("markdown")
             };
             assert!(doc.truncated);

@@ -5,14 +5,14 @@
 
 use std::sync::{Arc, Mutex};
 
-use fm_content::Preview;
+use fm_content::Content;
 use fm_content::pdf_prev::{PdfDoc, TextCache};
 use fm_layout::PaneId;
 use fm_pdf::{ColorMode, Document, Secret};
 use serde::{Deserialize, Serialize};
 
+use crate::content_cmds::Body;
 use crate::pdf_form_cmds::PdfSession;
-use crate::preview_cmds::Body;
 use crate::session::Session;
 
 /// How pages are sized before the pane's zoom multiplies them.
@@ -204,9 +204,9 @@ pub(crate) fn push(inbox: &PdfInbox, msg: PdfMsg) {
 impl Session {
     /// The `Preview::Pdf` a Preview pane shows, if any.
     pub fn pdf_doc(&self, pane: PaneId) -> Option<&PdfDoc> {
-        match &self.preview_slot(pane)?.body {
+        match &self.content_slot(pane)?.body {
             Body::Static(p) => match &**p {
-                Preview::Pdf(d) => Some(d),
+                Content::Pdf(d) => Some(d),
                 _ => None,
             },
             _ => None,
@@ -214,11 +214,11 @@ impl Session {
     }
 
     pub fn pdf_view(&self, pane: PaneId) -> Option<&PdfView> {
-        self.preview_slot(pane)?.pdf.as_ref()
+        self.content_slot(pane)?.pdf.as_ref()
     }
 
     pub(crate) fn pdf_view_mut(&mut self, pane: PaneId) -> Option<&mut PdfView> {
-        self.previews.slots.get_mut(&pane)?.pdf.as_mut()
+        self.contents.slots.get_mut(&pane)?.pdf.as_mut()
     }
 
     /// The document pane `pane` draws: the filled preview while filling, else the
@@ -244,10 +244,10 @@ impl Session {
         let colors = self.prefs.pdf_colors;
         let mut changed = false;
         let mut verify: Vec<(u64, Arc<Document>)> = Vec::new();
-        for slot in self.previews.slots.values_mut() {
+        for slot in self.contents.slots.values_mut() {
             let doc = match &slot.body {
                 Body::Static(p) => match &**p {
-                    Preview::Pdf(d) => Some(d),
+                    Content::Pdf(d) => Some(d),
                     _ => None,
                 },
                 _ => None,
@@ -337,7 +337,7 @@ impl Session {
 
     fn finish_pdf_copies(&mut self) -> bool {
         let panes: Vec<PaneId> = self
-            .previews
+            .contents
             .slots
             .iter()
             .filter(|(_, s)| s.pdf.as_ref().is_some_and(|v| v.copy_pending))

@@ -2,14 +2,14 @@
 
 use fm_layout::PaneId;
 
-use crate::{Session, preview_audio_cmds::AudioState};
+use crate::{Session, content_audio_cmds::AudioState};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum AudioOwner {
     #[default]
     None,
-    PreviewAudio(PaneId),
-    PreviewVideo(PaneId),
+    ContentAudio(PaneId),
+    ContentVideo(PaneId),
     Media,
 }
 
@@ -22,12 +22,12 @@ impl Session {
         if owner != AudioOwner::Media {
             self.media.pause();
         }
-        for (pane, slot) in &mut self.previews.slots {
-            let keep_audio = owner == AudioOwner::PreviewAudio(*pane);
+        for (pane, slot) in &mut self.contents.slots {
+            let keep_audio = owner == AudioOwner::ContentAudio(*pane);
             if !keep_audio && let Some(audio) = &mut slot.audio {
                 audio.pause();
             }
-            let keep_video = owner == AudioOwner::PreviewVideo(*pane);
+            let keep_video = owner == AudioOwner::ContentVideo(*pane);
             if !keep_video
                 && let Some(video) = &mut slot.video
                 && video.playing
@@ -50,14 +50,14 @@ impl Session {
         let owner_alive = match self.audio_owner {
             AudioOwner::None => true,
             AudioOwner::Media => self.media.playing,
-            AudioOwner::PreviewAudio(pane) => self
-                .previews
+            AudioOwner::ContentAudio(pane) => self
+                .contents
                 .slots
                 .get(&pane)
                 .and_then(|slot| slot.audio.as_ref())
                 .is_some_and(|audio: &AudioState| audio.playing),
-            AudioOwner::PreviewVideo(pane) => self
-                .previews
+            AudioOwner::ContentVideo(pane) => self
+                .contents
                 .slots
                 .get(&pane)
                 .and_then(|slot| slot.video.as_ref())

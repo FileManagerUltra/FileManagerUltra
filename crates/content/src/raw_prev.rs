@@ -10,7 +10,7 @@ use std::io::Read;
 
 use fm_vfs::{Entry, FmError, Vfs};
 
-use crate::{Limits, MetaDoc, Preview, base_meta};
+use crate::{Content, Limits, MetaDoc, base_meta};
 
 /// Directories visited per file, entries read per directory and SubIFD nesting.
 const MAX_IFDS: usize = 32;
@@ -330,13 +330,13 @@ fn label(name: &str) -> &'static str {
     }
 }
 
-fn no_preview(entry: &Entry) -> Preview {
+fn no_content(entry: &Entry) -> Content {
     let mut rows = base_meta(entry);
     rows.push((
         "Image".into(),
         "no embedded picture that can be shown".into(),
     ));
-    Preview::Meta(MetaDoc {
+    Content::Meta(MetaDoc {
         rows,
         hint: Some(
             "RAW photos and TIFF files are shown through the JPEG preview stored inside them; \
@@ -349,7 +349,7 @@ fn no_preview(entry: &Entry) -> Preview {
     })
 }
 
-fn show(entry: &Entry, found: Option<(Vec<u8>, u16)>, limits: &Limits) -> Preview {
+fn show(entry: &Entry, found: Option<(Vec<u8>, u16)>, limits: &Limits) -> Content {
     match found {
         Some((jpeg, orientation)) => crate::image_prev::decode_embedded(
             entry,
@@ -358,18 +358,18 @@ fn show(entry: &Entry, found: Option<(Vec<u8>, u16)>, limits: &Limits) -> Previe
             orientation,
             label(&entry.name),
         ),
-        None => no_preview(entry),
+        None => no_content(entry),
     }
 }
 
 /// Preview a RAW photo from the file, reading only its directories and the chosen JPEG.
-pub fn render(vfs: &dyn Vfs, entry: &Entry, limits: &Limits) -> Result<Preview, FmError> {
+pub fn render(vfs: &dyn Vfs, entry: &Entry, limits: &Limits) -> Result<Content, FmError> {
     let mut source = VfsSource { vfs, entry };
     Ok(show(entry, best_jpeg(&mut source, limits), limits))
 }
 
 /// Preview RAW bytes already in memory (thumbnails, Copy Image, Markdown images).
-pub fn decode(entry: &Entry, bytes: &[u8], limits: &Limits) -> Preview {
+pub fn decode(entry: &Entry, bytes: &[u8], limits: &Limits) -> Content {
     let mut source = bytes;
     show(entry, best_jpeg(&mut source, limits), limits)
 }
@@ -398,7 +398,7 @@ pub(crate) mod tests {
 
     /// Little-endian TIFF: IFD0 (orientation, optional strip JPEG, SubIFDs), each SubIFD
     /// one more strip JPEG, plus a lossless "sensor" strip that must never be picked.
-    pub(crate) fn raw_file(orientation: u16, previews: &[(u32, u32)]) -> Vec<u8> {
+    pub(crate) fn raw_file(orientation: u16, contents: &[(u32, u32)]) -> Vec<u8> {
         let mut data: Vec<u8> = b"II*\0\0\0\0\0".to_vec();
         let entry = |tag: u16, kind: u16, count: u32, value: u32| {
             let mut e = Vec::new();
@@ -424,7 +424,7 @@ pub(crate) mod tests {
         ];
         data.extend_from_slice(&sensor);
         let mut subs = Vec::new();
-        for &(w, h) in previews {
+        for &(w, h) in contents {
             let bytes = jpeg(w, h);
             let at = data.len() as u32;
             data.extend_from_slice(&bytes);
@@ -473,7 +473,7 @@ pub(crate) mod tests {
     #[test]
     fn the_largest_embedded_jpeg_is_shown_and_sensor_data_is_skipped() {
         let raw = raw_file(1, &[(32, 20), (96, 64), (48, 32)]);
-        let Preview::Image(doc) = decode(&entry("a.dng"), &raw, &Limits::default()) else {
+        let Content::Image(doc) = decode(&entry("a.dng"), &raw, &Limits::default()) else {
             panic!("no picture");
         };
         assert_eq!((doc.width, doc.height), (96, 64));
@@ -481,9 +481,9 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_cameras_orientation_turns_the_preview() {
+    fn the_cameras_orientation_turns_the_content() {
         let raw = raw_file(6, &[(96, 64)]);
-        let Preview::Image(doc) = decode(&entry("a.cr2"), &raw, &Limits::default()) else {
+        let Content::Image(doc) = decode(&entry("a.cr2"), &raw, &Limits::default()) else {
             panic!("no picture");
         };
         assert_eq!((doc.width, doc.height, doc.original), (64, 96, (64, 96)));
@@ -497,18 +497,18 @@ pub(crate) mod tests {
             .expect("write");
         let uri = fm_vfs::VfsUri::parse("/photos/b.nef").expect("uri");
         let entry = vfs.stat(&uri).expect("stat");
-        let Ok(Preview::Image(doc)) = render(&vfs, &entry, &Limits::default()) else {
+        let Ok(Content::Image(doc)) = render(&vfs, &entry, &Limits::default()) else {
             panic!("no picture");
         };
         assert_eq!((doc.width, doc.height), (80, 60));
     }
 
     #[test]
-    fn hostile_and_preview_less_files_never_panic() {
+    fn hostile_and_content_less_files_never_panic() {
         let limits = Limits::default();
         assert!(matches!(
             decode(&entry("x.dng"), &raw_file(1, &[]), &limits),
-            Preview::Meta(_)
+            Content::Meta(_)
         ));
         let good = raw_file(1, &[(32, 20)]);
         // Every truncation and a byte flipped at every position: no panic, no hang.
@@ -531,12 +531,12 @@ pub(crate) mod tests {
             b"II*\0\x08\0\0\0\x01\0\x4a\x01\x04\0\x01\0\0\0\x08\0\0\0\x08\0\0\0".to_vec();
         assert!(matches!(
             decode(&entry("x.dng"), &looped, &limits),
-            Preview::Meta(_)
+            Content::Meta(_)
         ));
         looped.splice(8..10, [0xFF, 0xFF]);
         assert!(matches!(
             decode(&entry("x.dng"), &looped, &limits),
-            Preview::Meta(_)
+            Content::Meta(_)
         ));
         assert!(!is_tiff(b"II") && is_tiff(b"MM\0*") && is_tiff(b"IIRO"));
         assert!(is_raw_name("IMG_1.CR2") && is_raw_name("a.dng") && !is_raw_name("a.tif"));

@@ -2,7 +2,7 @@
 
 use fm_vfs::{Entry, FmError, Vfs};
 
-use crate::{Limits, Preview, StructDoc, text};
+use crate::{Content, Limits, StructDoc, text};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Format {
@@ -125,10 +125,10 @@ pub fn render(
     entry: &Entry,
     limits: &Limits,
     format: Format,
-) -> Result<Preview, FmError> {
+) -> Result<Content, FmError> {
     let (bytes, more) = text::read_capped(vfs, entry, limits.text_bytes)?;
     let total = entry.size.unwrap_or(bytes.len() as u64);
-    Ok(Preview::Structured(doc(
+    Ok(Content::Structured(doc(
         &bytes, more, total, limits, format,
     )))
 }

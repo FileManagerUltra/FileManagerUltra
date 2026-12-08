@@ -89,7 +89,7 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) {
                         ));
                     crate::pane::paint_dropdown_triangle(ui, &button);
                     if button.clicked() {
-                        s.dispatch_or_notice("preview.diff.picker", &json!({"pane": pane}));
+                        s.dispatch_or_notice("content.diff.picker", &json!({"pane": pane}));
                     }
                     if let Some(bar) = &bar {
                         picked_mode = bar.mode_bar(ui);
@@ -114,7 +114,7 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) {
             fm_layout::ImageCompare::Swipe => "swipe",
             fm_layout::ImageCompare::Difference => "difference",
         };
-        s.dispatch_or_notice("preview.diff.image", &json!({"pane": pane, "mode": mode}));
+        s.dispatch_or_notice("content.diff.image", &json!({"pane": pane, "mode": mode}));
     }
     if let Some(pair) = pictures {
         if pair.svg {
@@ -125,7 +125,7 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) {
             };
             let tip = "Switch between the rendered SVGs and the text diff of their source";
             if kit::button(ui, Glyph::Swap, label, tip).clicked() {
-                s.dispatch_or_notice("preview.diff.source", &json!({"pane": pane}));
+                s.dispatch_or_notice("content.diff.source", &json!({"pane": pane}));
             }
         }
         if !(pair.svg && state.source) {
@@ -182,7 +182,7 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) {
                     start..start + len
                 });
                 if column_headers(ui, &diff, unified, tokens) {
-                    s.dispatch_or_notice("preview.diff.swap", &json!({"pane": pane}));
+                    s.dispatch_or_notice("content.diff.swap", &json!({"pane": pane}));
                 }
                 let find = s.diffs_find(pane).filter(|f| f.open && !f.hits.is_empty());
                 rows(
@@ -350,20 +350,20 @@ fn find_bar(ui: &mut Ui, s: &mut Session, pane: PaneId) {
         egui::Layout::right_to_left(egui::Align::Center),
         |ui| {
             if kit::cancel(ui, "Close", "Close find in the diff (Escape)").clicked() {
-                actions.push(("preview.find.close", json!({"pane": pane})));
+                actions.push(("content.find.close", json!({"pane": pane})));
             }
             // Laid out right to left: Previous ends up before Next, as in the Preview's Find
             // bar. Words, not arrows: the arrow glyphs are not in every UI font.
             for (label, id, glyph, tip) in [
                 (
                     "Next",
-                    "preview.find.next",
+                    "content.find.next",
                     Glyph::Down,
                     "Next match (Enter, F3)",
                 ),
                 (
                     "Previous",
-                    "preview.find.previous",
+                    "content.find.previous",
                     Glyph::Up,
                     "Previous match (Shift+Enter, Shift+F3)",
                 ),
@@ -395,8 +395,8 @@ fn find_bar(ui: &mut Ui, s: &mut Session, pane: PaneId) {
             let query_id = egui::Id::NULL.with(("diff-find-query", pane));
             if ui.memory(|m| m.has_focus(query_id)) {
                 for (modifiers, id) in [
-                    (egui::Modifiers::SHIFT, "preview.find.previous"),
-                    (egui::Modifiers::NONE, "preview.find.next"),
+                    (egui::Modifiers::SHIFT, "content.find.previous"),
+                    (egui::Modifiers::NONE, "content.find.next"),
                 ] {
                     if ui.input_mut(|i| i.consume_key(modifiers, egui::Key::Enter)) {
                         actions.push((id, json!({"pane": pane})));
@@ -408,7 +408,7 @@ fn find_bar(ui: &mut Ui, s: &mut Session, pane: PaneId) {
                     .id(query_id)
                     .hint_text("Find in diff")
                     .desired_width(ui.available_width().max(40.0))
-                    .char_limit(fm_engine::preview_find_cmds::MAX_QUERY),
+                    .char_limit(fm_engine::content_find_cmds::MAX_QUERY),
             );
             response.widget_info(|| {
                 egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Find in diff")
@@ -429,7 +429,7 @@ fn find_bar(ui: &mut Ui, s: &mut Session, pane: PaneId) {
         actions.insert(
             0,
             (
-                "preview.find.set",
+                "content.find.set",
                 json!({"pane": pane, "query": query, "case_sensitive": case}),
             ),
         );
@@ -480,7 +480,7 @@ fn inline_controls(
     )
     .clicked()
     {
-        s.dispatch_or_notice("preview.diff.reload", &json!({"pane": pane}));
+        s.dispatch_or_notice("content.diff.reload", &json!({"pane": pane}));
     }
     if can_patch && kit::icon_only(ui, true, Glyph::Save, PATCH_TIP).clicked() {
         ask_patch_name(ui, pane, diff);
@@ -494,7 +494,7 @@ fn inline_controls(
     )
     .clicked()
     {
-        s.dispatch_or_notice("preview.diff.eol", &json!({"pane": pane}));
+        s.dispatch_or_notice("content.diff.eol", &json!({"pane": pane}));
     }
     let unified = diff.state.mode == DiffMode::Unified;
     let (glyph, tip) = if unified {
@@ -503,15 +503,15 @@ fn inline_controls(
         (Glyph::Columns, "Side by side (click for one column)")
     };
     if kit::icon_toggle(ui, unified, glyph, tip).clicked() {
-        s.dispatch_or_notice("preview.diff.mode", &json!({"pane": pane}));
+        s.dispatch_or_notice("content.diff.mode", &json!({"pane": pane}));
     }
     if diff.is_pair() && kit::icon_only(ui, true, Glyph::Swap, SWAP_TIP).clicked() {
-        s.dispatch_or_notice("preview.diff.swap", &json!({"pane": pane}));
+        s.dispatch_or_notice("content.diff.swap", &json!({"pane": pane}));
     }
     ui.add_space(6.0);
     for (glyph, id, tip) in [
-        (Glyph::Down, "preview.diff.next", "Next change"),
-        (Glyph::Up, "preview.diff.prev", "Previous change"),
+        (Glyph::Down, "content.diff.next", "Next change"),
+        (Glyph::Up, "content.diff.prev", "Previous change"),
     ] {
         let hover = nav_tip(s, id, tip);
         if kit::icon_only(ui, true, glyph, &hover).clicked() {
@@ -538,12 +538,12 @@ fn controls(
                 button = button.shortcut_text(key);
             }
             let tip = match id {
-                "preview.diff.prev" => "Jump to the previous changed block",
-                "preview.diff.next" => "Jump to the next changed block",
-                "preview.diff.mode" => "Switch between one-column and side-by-side layout",
-                "preview.diff.eol" => "Treat CRLF and LF line endings as equal",
-                "preview.diff.reload" => "Recompute the diff from the files on disk",
-                "preview.diff.swap" => SWAP_TIP,
+                "content.diff.prev" => "Jump to the previous changed block",
+                "content.diff.next" => "Jump to the next changed block",
+                "content.diff.mode" => "Switch between one-column and side-by-side layout",
+                "content.diff.eol" => "Treat CRLF and LF line endings as equal",
+                "content.diff.reload" => "Recompute the diff from the files on disk",
+                "content.diff.swap" => SWAP_TIP,
                 _ => "Change how the diff is shown",
             };
             if ui.add(button).on_hover_text(tip).clicked() {
@@ -551,8 +551,8 @@ fn controls(
                 ui.close();
             }
         };
-        run(ui, "Previous change".into(), "preview.diff.prev");
-        run(ui, "Next change".into(), "preview.diff.next");
+        run(ui, "Previous change".into(), "content.diff.prev");
+        run(ui, "Next change".into(), "content.diff.next");
         ui.separator();
         let unified = diff.state.mode == DiffMode::Unified;
         run(
@@ -561,7 +561,7 @@ fn controls(
                 "{} Unified (one column)",
                 if unified { "[x]" } else { "[ ]" }
             ),
-            "preview.diff.mode",
+            "content.diff.mode",
         );
         run(
             ui,
@@ -569,10 +569,10 @@ fn controls(
                 "{} Ignore line endings",
                 if diff.state.ignore_eol { "[x]" } else { "[ ]" }
             ),
-            "preview.diff.eol",
+            "content.diff.eol",
         );
         if diff.is_pair() {
-            run(ui, "Swap sides".into(), "preview.diff.swap");
+            run(ui, "Swap sides".into(), "content.diff.swap");
         }
         ui.separator();
         if can_patch
@@ -584,7 +584,7 @@ fn controls(
             ask = true;
             ui.close();
         }
-        run(ui, "Reload".into(), "preview.diff.reload");
+        run(ui, "Reload".into(), "content.diff.reload");
     });
     if ask {
         ask_patch_name(ui, pane, diff);
@@ -616,7 +616,7 @@ fn patch_bar(ui: &mut Ui, s: &mut Session, pane: PaneId, diff: &fm_engine::diff_
             && let Some(target) = dir.as_ref().and_then(|d| d.join(name.trim()).ok())
         {
             s.dispatch_or_notice(
-                "preview.diff.save_patch",
+                "content.diff.save_patch",
                 &json!({"uri": target.to_string(), "pane": pane}),
             );
             close = true;
@@ -664,10 +664,10 @@ fn picker(
         None => None,
     };
     if let Some(rev) = rev {
-        s.dispatch_or_notice("preview.diff.rev", &json!({"pane": pane, "rev": rev}));
+        s.dispatch_or_notice("content.diff.rev", &json!({"pane": pane, "rev": rev}));
     }
     if shown.close && s.pane_diff(pane).is_some_and(|d| d.picker) {
-        s.dispatch_or_notice("preview.diff.picker", &json!({"pane": pane, "open": false}));
+        s.dispatch_or_notice("content.diff.picker", &json!({"pane": pane, "open": false}));
     }
 }
 
@@ -1560,14 +1560,14 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         let uri = fm_vfs::VfsUri::parse(&file.to_string_lossy()).expect("uri");
-        s.dispatch("preview.open", &serde_json::json!({"uri": uri.to_string()}))
+        s.dispatch("content.open", &serde_json::json!({"uri": uri.to_string()}))
             .expect("open");
         let pane = s
             .layout
             .panes()
             .into_iter()
             .find(|p| s.pane_kind(*p) == Some(fm_layout::PaneKind::Content))
-            .expect("preview");
+            .expect("content");
         // Pictures open as pictures; the diff is one toggle away.
         while s.pane_diff(pane).is_none() {
             assert!(Instant::now() < deadline, "no diff target");
@@ -1575,7 +1575,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         if !s.pane_diff(pane).is_some_and(|d| d.active) {
-            s.dispatch("preview.diff.toggle", &serde_json::json!({}))
+            s.dispatch("content.diff.toggle", &serde_json::json!({}))
                 .expect("toggle");
         }
         while !(s.pane_diff(pane).is_some_and(|d| d.active)
@@ -1641,7 +1641,7 @@ mod tests {
                 .to_string()
         };
         s.dispatch(
-            "preview.diff.compare",
+            "content.diff.compare",
             &serde_json::json!({"a": uri("a.txt"), "b": uri("b.txt")}),
         )
         .expect("compare");
@@ -1742,7 +1742,7 @@ mod tests {
         let mut harness = harness(s, pane);
         harness.run();
         // The first change (line 10) is current when the diff opens.
-        step(&mut harness, "preview.diff.next");
+        step(&mut harness, "content.diff.next");
         let (_, view): (egui::Vec2, egui::Rect) = harness
             .ctx
             .data(|d| d.get_temp(egui::Id::NULL.with("diff-scroll-test")))
@@ -1755,7 +1755,7 @@ mod tests {
             view.center().y
         );
         // Near the top the content does not allow centring: no scrolling above the start.
-        step(&mut harness, "preview.diff.prev");
+        step(&mut harness, "content.diff.prev");
         assert!(offset(&harness) >= 0.0);
         assert!(!positions(&harness, "CHANGED 10").is_empty());
     }
@@ -1764,10 +1764,10 @@ mod tests {
     #[test]
     fn the_current_find_match_is_outlined() {
         let (_dir, mut s, pane) = rig(&[150]);
-        s.dispatch("preview.find.open", &serde_json::json!({"pane": pane}))
+        s.dispatch("content.find.open", &serde_json::json!({"pane": pane}))
             .expect("open find");
         s.dispatch(
-            "preview.find.set",
+            "content.find.set",
             &serde_json::json!({"pane": pane, "query": "line 200"}),
         )
         .expect("query");
@@ -1798,13 +1798,13 @@ mod tests {
         let mut harness = harness(s, pane);
         harness.run();
         let start = offset(&harness);
-        step(&mut harness, "preview.diff.next");
+        step(&mut harness, "content.diff.next");
         let second = offset(&harness);
         assert!(second > start + 500.0, "Next: {start} -> {second}");
-        step(&mut harness, "preview.diff.next");
+        step(&mut harness, "content.diff.next");
         let third = offset(&harness);
         assert!(third > second + 500.0, "Next: {second} -> {third}");
-        step(&mut harness, "preview.diff.prev");
+        step(&mut harness, "content.diff.prev");
         assert!(offset(&harness) < third - 500.0, "Prev did not scroll back");
     }
 
@@ -1890,11 +1890,11 @@ mod tests {
             "resize retains the shared offset"
         );
         h.state_mut()
-            .dispatch("preview.diff.mode", &serde_json::json!({}))
+            .dispatch("content.diff.mode", &serde_json::json!({}))
             .expect("unified");
         h.run();
         assert_eq!(positions(&h, &text).len(), 1);
-        step(&mut h, "preview.diff.next");
+        step(&mut h, "content.diff.next");
         assert!(offset(&h) >= 0.0);
     }
 
@@ -1928,7 +1928,7 @@ mod tests {
             "the text diff replaces the pictures"
         );
         let bad = h.state_mut().dispatch(
-            "preview.diff.image",
+            "content.diff.image",
             &serde_json::json!({"mode": "sideways"}),
         );
         assert!(bad.is_err());
@@ -2001,7 +2001,7 @@ mod folder_tests {
         pump(&mut s, 300);
         let file = fm_vfs::VfsUri::parse(&d.join("f.txt").to_string_lossy()).expect("uri");
         s.dispatch(
-            "preview.open",
+            "content.open",
             &serde_json::json!({"uri": file.to_string()}),
         )
         .expect("open");
@@ -2010,7 +2010,7 @@ mod folder_tests {
             .panes()
             .into_iter()
             .find(|p| s.pane_kind(*p) == Some(fm_layout::PaneKind::Content))
-            .expect("preview");
+            .expect("content");
         pump(&mut s, 500);
         assert!(s.pane_diff(pane).is_some_and(|d| d.active));
         let tokens = Tokens::dark();
@@ -2019,7 +2019,7 @@ mod folder_tests {
             .build_ui_state(
                 move |ui, s: &mut Session| {
                     crate::theme::apply_to(ui.ctx(), &tokens);
-                    crate::preview::show(ui, s, pane, &tokens);
+                    crate::content::show(ui, s, pane, &tokens);
                 },
                 s,
             );
@@ -2027,7 +2027,7 @@ mod folder_tests {
         let sub = fm_vfs::VfsUri::parse(&d.join("sub").to_string_lossy()).expect("uri");
         harness
             .state_mut()
-            .dispatch("preview.open", &serde_json::json!({"uri": sub.to_string()}))
+            .dispatch("content.open", &serde_json::json!({"uri": sub.to_string()}))
             .expect("open folder");
         for _ in 0..30 {
             harness.state_mut().poll();
@@ -2037,8 +2037,8 @@ mod folder_tests {
         let s = harness.state();
         assert!(s.pane_diff(pane).is_none());
         assert!(
-            s.preview_slot(pane)
-                .is_some_and(|sl| matches!(sl.body, fm_engine::preview_cmds::Body::Static(_))),
+            s.content_slot(pane)
+                .is_some_and(|sl| matches!(sl.body, fm_engine::content_cmds::Body::Static(_))),
             "folder preview stuck"
         );
     }

@@ -20,7 +20,7 @@ use crate::markdown::{
     Alignment, Grid, GridCell, Inline, ListItem, MAX_BLOCKS, MAX_CELLS, MAX_COLUMNS, MAX_INLINES,
     MdBlock, MdDoc, MdImage, Table,
 };
-use crate::{Limits, Preview, text};
+use crate::{Content, Limits, text};
 
 /// Source read; pictures are hex inside the text, so far more than Markdown's 1 MiB.
 pub const MAX_SOURCE: usize = 64 << 20;
@@ -41,10 +41,10 @@ pub fn is_rtf(head: &[u8]) -> bool {
         .starts_with(b"{\\rtf")
 }
 
-pub fn render(vfs: &dyn Vfs, entry: &Entry, limits: &Limits) -> Result<Preview, FmError> {
+pub fn render(vfs: &dyn Vfs, entry: &Entry, limits: &Limits) -> Result<Content, FmError> {
     let (bytes, more) = text::read_capped(vfs, entry, MAX_SOURCE)?;
     let total = entry.size.unwrap_or(bytes.len() as u64);
-    Ok(Preview::Markdown(parse(&bytes, limits, total, more)))
+    Ok(Content::Markdown(parse(&bytes, limits, total, more)))
 }
 
 /// Read `src` (the first bytes of a file of `total` bytes; `more` when it was cut).

@@ -103,10 +103,10 @@ pub struct Session {
     /// Current terminal text selection; cleared on scroll/resize.
     pub terminal_selection: Option<crate::term_cmds::TermSelection>,
     /// Preview pane contents and their background jobs (capability `preview-pane`).
-    pub previews: crate::preview_cmds::PreviewHub,
+    pub contents: crate::content_cmds::ContentHub,
     /// Preview panes in Edit mode: their documents and jobs (capability `text-editor`).
     pub editors: crate::editor_hub::EditorHub,
-    pub preview_text_selection: Option<crate::preview_text_cmds::TextSelection>,
+    pub content_text_selection: Option<crate::content_text_cmds::TextSelection>,
     /// Thumbnails for directory previews (own worker pool, memory + disk cache).
     pub thumbs: crate::thumbs::ThumbService,
     /// Images of the Markdown preview (own worker pools, byte-capped memory cache).
@@ -115,7 +115,7 @@ pub struct Session {
     /// PDF pages, text and signature checks (own worker pool, byte-capped cache).
     pub pdf: crate::pdf_service::PdfService,
     /// Shared state of table previews (the UI waker).
-    pub tables: crate::preview_table::TableHub,
+    pub tables: crate::content_table::TableHub,
     pub(crate) pdf_inbox: crate::pdf_view::PdfInbox,
     /// Remembered visual signatures (loaded on request) and their folder.
     pub pdf_saved: Vec<crate::pdf_sign_cmds::SavedSignature>,
@@ -247,9 +247,9 @@ impl Default for Session {
             last_files_dir: None,
             terminals: HashMap::new(),
             terminal_selection: None,
-            previews: Default::default(),
+            contents: Default::default(),
             editors: Default::default(),
-            preview_text_selection: None,
+            content_text_selection: None,
             thumbs: Default::default(),
             md_images: Default::default(),
             md_diagrams: Default::default(),
@@ -463,7 +463,7 @@ impl Session {
             || self.git_panel_busy()
             || self.diff_busy()
             || self.remote.is_busy()
-            || self.previews.is_busy()
+            || self.contents.is_busy()
             || self.editors.is_busy()
             || self.media.is_busy()
             || self.media_store_busy()
@@ -498,7 +498,7 @@ impl Session {
         self.sync_servers();
         self.normalize_sftp_panes();
         self.remote_tick();
-        changed |= self.refresh_previews();
+        changed |= self.refresh_contents();
         changed |= self.pump_editors();
         changed |= self.pump_pdf();
         self.note_files_dir();

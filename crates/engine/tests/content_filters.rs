@@ -3,13 +3,13 @@
 use fm_content::{Format, Kind};
 use fm_engine::{
     Prefs, Session,
-    preview_types::{FilterGroup, PreviewFilters, PreviewType},
+    content_types::{ContentFilters, ContentType, FilterGroup},
 };
 use serde_json::json;
 
 #[test]
 fn defaults_cover_existing_types_logs_and_rotations() {
-    let filters = PreviewFilters::default();
+    let filters = ContentFilters::default();
     let rules = filters.compile().expect("bounded defaults");
     for name in [
         "a.log",
@@ -40,12 +40,12 @@ fn defaults_cover_existing_types_logs_and_rotations() {
     ] {
         assert_eq!(rules.kind(name), None, "{name}");
     }
-    for kind in PreviewType::ALL {
+    for kind in ContentType::ALL {
         assert!(!filters.patterns(kind).is_empty(), "{kind:?}");
     }
     assert_eq!(
         filters.0.iter().map(|g| g.kind).collect::<Vec<_>>(),
-        PreviewType::ALL
+        ContentType::ALL
     );
     assert_eq!(rules.kind("photo.JPG"), Some(Kind::Image("image")));
     assert_eq!(rules.kind("page.htm"), Some(Kind::Text("html".into())));
@@ -62,8 +62,8 @@ fn defaults_cover_existing_types_logs_and_rotations() {
     assert_eq!(rules.kind("drawing.SVG"), Some(Kind::Svg));
     assert_eq!(rules.kind("drawing.svgz"), Some(Kind::Svg));
     assert_eq!(rules.kind("data.xml"), Some(Kind::Structured(Format::Xml)));
-    let svg = filters.0.iter().position(|g| g.kind == PreviewType::Svg);
-    let xml = filters.0.iter().position(|g| g.kind == PreviewType::Xml);
+    let svg = filters.0.iter().position(|g| g.kind == ContentType::Svg);
+    let xml = filters.0.iter().position(|g| g.kind == ContentType::Xml);
     assert!(svg < xml, "SVG is checked before XML");
 }
 
@@ -75,23 +75,23 @@ fn settings_from_before_svg_gain_it_above_xml() {
         {"type": "logs", "patterns": ["*.trace"]},
         {"type": "text", "patterns": ["*.txt", "*.SVG2"]}
     ]);
-    let filters: PreviewFilters = serde_json::from_value(old).expect("old settings");
+    let filters: ContentFilters = serde_json::from_value(old).expect("old settings");
     let kinds: Vec<_> = filters.0.iter().map(|g| g.kind).collect();
     assert_eq!(
         kinds.get(..4),
         Some(
             &[
-                PreviewType::Svg,
-                PreviewType::Xml,
-                PreviewType::Logs,
-                PreviewType::Text
+                ContentType::Svg,
+                ContentType::Xml,
+                ContentType::Logs,
+                ContentType::Text
             ][..]
         )
     );
-    assert_eq!(filters.patterns(PreviewType::Svg), ["*.svg", "*.svgz"]);
-    assert_eq!(filters.patterns(PreviewType::Xml), ["*.xml", "*.mine"]);
-    assert_eq!(filters.patterns(PreviewType::Logs), ["*.trace"]);
-    assert_eq!(filters.patterns(PreviewType::Text), ["*.txt", "*.SVG2"]);
+    assert_eq!(filters.patterns(ContentType::Svg), ["*.svg", "*.svgz"]);
+    assert_eq!(filters.patterns(ContentType::Xml), ["*.xml", "*.mine"]);
+    assert_eq!(filters.patterns(ContentType::Logs), ["*.trace"]);
+    assert_eq!(filters.patterns(ContentType::Text), ["*.txt", "*.SVG2"]);
     let rules = filters.compile().expect("valid");
     assert_eq!(rules.kind("a.svg"), Some(Kind::Svg));
 
@@ -100,20 +100,20 @@ fn settings_from_before_svg_gain_it_above_xml() {
         {"type": "svg", "patterns": []},
         {"type": "xml", "patterns": ["*.xml", "*.svg"]}
     ]);
-    let filters: PreviewFilters = serde_json::from_value(kept).expect("settings");
-    assert_eq!(filters.patterns(PreviewType::Svg), &[] as &[String]);
-    assert_eq!(filters.patterns(PreviewType::Xml), ["*.xml", "*.svg"]);
+    let filters: ContentFilters = serde_json::from_value(kept).expect("settings");
+    assert_eq!(filters.patterns(ContentType::Svg), &[] as &[String]);
+    assert_eq!(filters.patterns(ContentType::Xml), ["*.xml", "*.svg"]);
 
     // Legacy one-string-per-type settings migrate the same way.
     let prefs: Prefs = toml::from_str("[preview_filters]\nxml = '*.xml; *.svg'").expect("legacy");
-    assert_eq!(prefs.preview_filters.patterns(PreviewType::Xml), ["*.xml"]);
+    assert_eq!(prefs.content_filters.patterns(ContentType::Xml), ["*.xml"]);
     assert_eq!(
-        prefs.preview_filters.patterns(PreviewType::Svg),
+        prefs.content_filters.patterns(ContentType::Svg),
         ["*.svg", "*.svgz"]
     );
 }
 
-fn set(filters: &mut PreviewFilters, kind: PreviewType, patterns: &[&str]) {
+fn set(filters: &mut ContentFilters, kind: ContentType, patterns: &[&str]) {
     let group = filters
         .0
         .iter_mut()
@@ -124,26 +124,26 @@ fn set(filters: &mut PreviewFilters, kind: PreviewType, patterns: &[&str]) {
 
 #[test]
 fn custom_patterns_priority_clear_and_validation() {
-    let mut filters = PreviewFilters::default();
+    let mut filters = ContentFilters::default();
     set(
         &mut filters,
-        PreviewType::Logs,
+        ContentType::Logs,
         &["*.trace", "special", "*.txt"],
     );
-    set(&mut filters, PreviewType::Csv, &["*.txt", "*.data"]);
+    set(&mut filters, ContentType::Csv, &["*.txt", "*.data"]);
     let rules = filters.compile().expect("custom");
     assert_eq!(rules.kind("SERVER.TRACE"), Some(Kind::Log));
     assert_eq!(rules.kind("special"), Some(Kind::Log));
     assert_eq!(rules.kind("a.txt"), Some(Kind::Log));
     assert_eq!(rules.kind("a.log"), None);
     assert_eq!(rules.kind("table.data"), Some(Kind::Table));
-    set(&mut filters, PreviewType::Logs, &[]);
+    set(&mut filters, ContentType::Logs, &[]);
     assert_eq!(
         filters.compile().expect("empty").kind("a.txt"),
         Some(Kind::Table)
     );
     // Reordering groups changes priority.
-    set(&mut filters, PreviewType::Logs, &["*.txt"]);
+    set(&mut filters, ContentType::Logs, &["*.txt"]);
     let logs = filters.0.remove(0);
     filters.0.push(logs);
     assert_eq!(
@@ -164,13 +164,13 @@ fn custom_patterns_priority_clear_and_validation() {
         vec!["x".to_string(); 65],
         vec!["x".repeat(200); 6],
     ] {
-        let mut bad_filters = PreviewFilters::default();
+        let mut bad_filters = ContentFilters::default();
         bad_filters.0[1].patterns = bad.clone();
         assert!(bad_filters.compile().is_err(), "{bad:?}");
     }
-    let mut duplicate = PreviewFilters::default();
+    let mut duplicate = ContentFilters::default();
     duplicate.0.push(FilterGroup {
-        kind: PreviewType::Logs,
+        kind: ContentType::Logs,
         patterns: vec!["*.dup".into()],
     });
     assert!(duplicate.compile().is_err());
@@ -198,11 +198,11 @@ fn command_validates_atomically_persists_and_resets() {
         json!({"groups": [{"type": "logs", "patterns": ["*.trace"]}], "reset": true}),
         json!({"filters": {"logs": "*.log"}}),
     ] {
-        assert!(s.dispatch("prefs.preview.filters", &bad).is_err(), "{bad}");
+        assert!(s.dispatch("prefs.content.filters", &bad).is_err(), "{bad}");
         assert_eq!(s.prefs, initial);
     }
     s.dispatch(
-        "prefs.preview.filters",
+        "prefs.content.filters",
         &json!({"groups": [
             {"type": "csv", "patterns": ["*.data"]},
             {"type": "logs", "patterns": ["*.trace", "syslog"]},
@@ -210,15 +210,15 @@ fn command_validates_atomically_persists_and_resets() {
         ]}),
     )
     .expect("set");
-    let filters = &s.prefs.preview_filters;
-    assert_eq!(filters.patterns(PreviewType::Logs), ["*.trace", "syslog"]);
-    assert_eq!(filters.patterns(PreviewType::Html), &[] as &[String]);
+    let filters = &s.prefs.content_filters;
+    assert_eq!(filters.patterns(ContentType::Logs), ["*.trace", "syslog"]);
+    assert_eq!(filters.patterns(ContentType::Html), &[] as &[String]);
     assert_eq!(
-        filters.patterns(PreviewType::Images),
-        PreviewType::Images.default_patterns()
+        filters.patterns(ContentType::Images),
+        ContentType::Images.default_patterns()
     );
-    assert_eq!(filters.0.len(), PreviewType::ALL.len());
-    assert_eq!(filters.0[0].kind, PreviewType::Csv, "order is the priority");
+    assert_eq!(filters.0.len(), ContentType::ALL.len());
+    assert_eq!(filters.0[0].kind, ContentType::Csv, "order is the priority");
     let dir = tempfile::tempdir().expect("prefs dir");
     fm_engine::prefs::save(dir.path(), &s.prefs).expect("save");
     assert_eq!(
@@ -228,10 +228,10 @@ fn command_validates_atomically_persists_and_resets() {
     assert_eq!(
         toml::from_str::<Prefs>("")
             .expect("old prefs")
-            .preview_filters,
-        PreviewFilters::default()
+            .content_filters,
+        ContentFilters::default()
     );
-    s.dispatch("prefs.preview.filters", &json!({"reset": true}))
+    s.dispatch("prefs.content.filters", &json!({"reset": true}))
         .expect("reset");
     assert_eq!(s.prefs, initial);
 }
@@ -243,15 +243,15 @@ fn legacy_string_filters_migrate_to_pattern_rows() {
     )
     .expect("legacy prefs");
     assert_eq!(
-        prefs.preview_filters.patterns(PreviewType::Logs),
+        prefs.content_filters.patterns(ContentType::Logs),
         ["*.trace", "special"]
     );
     assert_eq!(
-        prefs.preview_filters.patterns(PreviewType::Images),
+        prefs.content_filters.patterns(ContentType::Images),
         ["*.photo", "*.pic"]
     );
-    assert!(prefs.preview_filters.patterns(PreviewType::Csv).is_empty());
-    assert_eq!(prefs.preview_filters.patterns(PreviewType::Pdf), ["*.pdf"]);
+    assert!(prefs.content_filters.patterns(ContentType::Csv).is_empty());
+    assert_eq!(prefs.content_filters.patterns(ContentType::Pdf), ["*.pdf"]);
 }
 
 #[test]
@@ -265,7 +265,7 @@ fn invalid_hand_edited_filters_are_reported_and_defaulted() {
     .expect("prefs");
     let prefs = fm_engine::prefs::load(&path);
     assert_eq!(prefs.log_poll_ms, 1000);
-    assert_eq!(prefs.preview_filters, PreviewFilters::default());
+    assert_eq!(prefs.content_filters, ContentFilters::default());
 }
 
 #[test]
@@ -275,6 +275,6 @@ fn unknown_saved_groups_are_skipped_without_losing_other_prefs() {
     )
     .expect("tolerant prefs");
     assert_eq!(prefs.log_poll_ms, 1000);
-    assert_eq!(prefs.preview_filters.patterns(PreviewType::Pdf), ["*.doc"]);
-    assert_eq!(prefs.preview_filters.0[0].kind, PreviewType::Pdf);
+    assert_eq!(prefs.content_filters.patterns(ContentType::Pdf), ["*.doc"]);
+    assert_eq!(prefs.content_filters.0[0].kind, ContentType::Pdf);
 }

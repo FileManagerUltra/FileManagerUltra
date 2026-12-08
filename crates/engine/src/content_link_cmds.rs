@@ -96,7 +96,7 @@ pub(crate) fn resolve(document: &VfsUri, link: &str) -> Result<VfsUri, FmError> 
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![CommandSpec {
-        id: "preview.open_link",
+        id: "content.open_link",
         label: "Open Preview Link",
         menu: &["Preview", "Open Link"],
         shortcut: None,
@@ -119,15 +119,15 @@ pub fn specs() -> Vec<CommandSpec> {
                     ));
                     s.jobs.submit(crate::JobLane::Local, move |_| {
                         opener::open_browser(url).map_err(|e| {
-                            FmError::backend("preview", format!("Cannot open link: {e}"))
+                            FmError::backend("content", format!("Cannot open link: {e}"))
                         })
                     });
                     Ok(())
                 }
                 Link::Relative(link) => {
-                    let pane = s.preview_pane(params)?;
+                    let pane = s.content_pane(params)?;
                     let document = s
-                        .preview_slot(pane)
+                        .content_slot(pane)
                         .and_then(|slot| slot.subject.as_ref())
                         .map(|entry| entry.uri.clone())
                         .ok_or_else(|| FmError::InvalidParams("Nothing is previewed".into()))?;

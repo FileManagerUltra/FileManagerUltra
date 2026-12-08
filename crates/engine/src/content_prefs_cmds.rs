@@ -1,9 +1,9 @@
 use fm_vfs::FmError;
 
 use crate::{
+    content_types::{ContentFilters, FilterGroup},
     file_cmds::object,
     prefs::SvgBackground,
-    preview_types::{FilterGroup, PreviewFilters},
     registry::CommandSpec,
 };
 
@@ -15,7 +15,7 @@ pub fn specs() -> Vec<CommandSpec> {
 /// `white`, `black` or `grey` (50%). Without `value` it moves to the next one. Saved.
 fn svg_background() -> CommandSpec {
     CommandSpec {
-        id: "preview.svg.background",
+        id: "content.svg.background",
         label: "Next SVG Background",
         menu: &["View", "Next SVG Background"],
         shortcut: None,
@@ -43,7 +43,7 @@ fn svg_background() -> CommandSpec {
 
 fn filters() -> CommandSpec {
     CommandSpec {
-        id: "prefs.preview.filters",
+        id: "prefs.content.filters",
         label: "Preview Filename Filters",
         menu: &["File", "Preferences", "Preview filename filters"],
         shortcut: None,
@@ -54,7 +54,7 @@ fn filters() -> CommandSpec {
                 .ok_or_else(|| FmError::InvalidParams("preview filters object required".into()))?;
             let next = if map.len() == 1 && map.get("reset") == Some(&serde_json::Value::Bool(true))
             {
-                PreviewFilters::default()
+                ContentFilters::default()
             } else if let Some(value) = map.get("groups").filter(|_| map.len() == 1) {
                 let groups: Vec<FilterGroup> = serde_json::from_value(value.clone()).map_err(|_| {
                     FmError::InvalidParams(
@@ -66,17 +66,17 @@ fn filters() -> CommandSpec {
                         "at least one preview type is required".into(),
                     ));
                 }
-                let candidate = PreviewFilters(groups);
+                let candidate = ContentFilters(groups);
                 candidate.compile()?;
-                PreviewFilters::from_groups(candidate.0)
+                ContentFilters::from_groups(candidate.0)
             } else {
                 return Err(FmError::InvalidParams("use groups or reset: true".into()));
             };
             next.compile()?;
-            if s.prefs.preview_filters != next {
-                s.prefs.preview_filters = next;
+            if s.prefs.content_filters != next {
+                s.prefs.content_filters = next;
                 s.thumbs.invalidate_associations();
-                for slot in s.previews.slots.values_mut() {
+                for slot in s.contents.slots.values_mut() {
                     slot.stale = true;
                 }
             }
@@ -94,13 +94,13 @@ mod tests {
     fn svg_background_sets_cycles_and_rejects_bad_values() {
         let mut s = crate::Session::new().expect("session");
         assert_eq!(s.prefs.svg_background, SvgBackground::Checkered);
-        s.dispatch("preview.svg.background", &json!({"value": "grey"}))
+        s.dispatch("content.svg.background", &json!({"value": "grey"}))
             .expect("set");
         assert_eq!(s.prefs.svg_background, SvgBackground::Grey);
-        s.dispatch("preview.svg.background", &json!({}))
+        s.dispatch("content.svg.background", &json!({}))
             .expect("next");
         assert_eq!(s.prefs.svg_background, SvgBackground::Checkered, "wraps");
-        s.dispatch("preview.svg.background", &serde_json::Value::Null)
+        s.dispatch("content.svg.background", &serde_json::Value::Null)
             .expect("next");
         assert_eq!(s.prefs.svg_background, SvgBackground::White);
         for bad in [
@@ -110,7 +110,7 @@ mod tests {
             json!([1]),
             json!("white"),
         ] {
-            assert!(s.dispatch("preview.svg.background", &bad).is_err(), "{bad}");
+            assert!(s.dispatch("content.svg.background", &bad).is_err(), "{bad}");
             assert_eq!(s.prefs.svg_background, SvgBackground::White);
         }
         let saved = toml::to_string(&s.prefs).expect("save");

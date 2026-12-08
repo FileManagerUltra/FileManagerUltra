@@ -4,7 +4,7 @@ use std::io::Read;
 
 use fm_vfs::{Entry, FmError, Vfs};
 
-use crate::{Limits, Preview, TextDoc, highlight};
+use crate::{Content, Limits, TextDoc, highlight};
 
 /// Decode bytes as text: UTF-8 (BOM stripped), UTF-16 by BOM, otherwise Windows-1252
 /// (legacy 8-bit text: old HTML pages, PHP scripts, spreadsheet exports). A UTF-8 file
@@ -72,11 +72,11 @@ pub fn render_text(
     entry: &Entry,
     limits: &Limits,
     lang: &str,
-) -> Result<Preview, FmError> {
+) -> Result<Content, FmError> {
     let (bytes, more) = read_capped(vfs, entry, limits.text_bytes)?;
     let total = entry.size.unwrap_or(bytes.len() as u64);
     let text = decode(&bytes);
-    Ok(Preview::Text(make_doc(&text, lang, limits, more, total)))
+    Ok(Content::Text(make_doc(&text, lang, limits, more, total)))
 }
 
 #[cfg(test)]
