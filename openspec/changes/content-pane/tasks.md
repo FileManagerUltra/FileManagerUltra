@@ -25,6 +25,6 @@
 
 ## 5. Docs, specs and wrap-up
 
-- [ ] 5.1 README, `docs/` (architecture crate map), help texts
-- [ ] 5.2 CHANGELOG entry (Changed), clippy per crate, `cargo xtask layers`, `cargo xtask brand-check`, fmt, `cargo deny check`, devlog entry
-- [ ] 5.3 After archiving: `git mv` spec folders `preview-pane` → `content-pane`, `preview-thumbnails` → `content-thumbnails`, `table-preview` → `content-table`, and update their text
+- [x] 5.1 README, `docs/` (architecture crate map), help texts
+- [x] 5.2 CHANGELOG entry (Changed), clippy per crate, `cargo xtask layers`, `cargo xtask brand-check`, fmt, `cargo deny check`, devlog entry
+- [x] 5.3 Sync the deltas and `git mv` spec folders `preview-pane` → `content-pane`, `preview-thumbnails` → `content-thumbnails`, `table-preview` → `content-table`, and update their text

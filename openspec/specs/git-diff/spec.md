@@ -3,8 +3,8 @@
 ## Purpose
 TBD - created by archiving change git-status-and-diff. Update Purpose after archive.
 ## Requirements
-### Requirement: Preview pane shows a diff against a revision
-A Preview pane showing a single local file inside a git repository SHALL offer a **Diff** view
+### Requirement: Content pane shows a diff against a revision
+A Content pane showing a single local file inside a git repository SHALL offer a **Diff** view
 next to the normal preview. The diff compares the working copy (right) with the file at a
 revision (left, default `HEAD`) in aligned columns. Added, removed and changed lines are
 highlighted, and changed line pairs highlight the differing words. Folders, larger multi-selections,
@@ -18,7 +18,7 @@ local or on SFTP/SMB; each side is size-capped and loaded on its backend's job l
 
 Each column has a header exactly as wide as the column below it, naming its side (the file name,
 or `file @ revision` and "Working copy"): red over the old left side, green over the new right
-side. A two-file comparison offers **Swap** (`preview.diff.swap`) to exchange the sides, so the
+side. A two-file comparison offers **Swap** (`content.diff.swap`) to exchange the sides, so the
 newer file can sit on the right where additions are green; it is an error for a revision diff.
 Padding where the other side has no line is neutral, not red.
 
@@ -28,7 +28,7 @@ Padding where the other side has no line is neutral, not red.
 
 #### Scenario: Unmodified file opens in Preview
 - **WHEN** the previewed file is clean
-- **THEN** the pane shows the normal preview and `preview.diff.toggle {show:true}` switches to Diff
+- **THEN** the pane shows the normal preview and `content.diff.toggle {show:true}` switches to Diff
 
 #### Scenario: Identical inputs
 - **WHEN** the working copy matches the revision
@@ -43,9 +43,9 @@ repository), the layout mode and the ignore-line-endings option when the pane mo
 - **THEN** that file is also shown as a diff against `topic`, even if it is unmodified
 
 ### Requirement: Revision picker
-`preview.diff.picker` SHALL open a searchable, resizable list of HEAD, recent checkouts, local
+`content.diff.picker` SHALL open a searchable, resizable list of HEAD, recent checkouts, local
 branches, remote branches and tags (folders for `prefix/` names, current branch marked).
-`preview.diff.rev {rev}` sets the revision; empty, oversized, `-`-prefixed or NUL-containing
+`content.diff.rev {rev}` sets the revision; empty, oversized, `-`-prefixed or NUL-containing
 revisions are rejected, and an unknown revision shows an error in the view.
 
 #### Scenario: Choose a branch
@@ -53,7 +53,7 @@ revisions are rejected, and an unknown revision shows an error in the view.
 - **THEN** the picker closes and the diff reloads against that branch
 
 ### Requirement: Diff navigation and modes
-`preview.diff.next` (F7) and `preview.diff.prev` (Shift+F7) SHALL move to the next or previous
+`content.diff.next` (F7) and `content.diff.prev` (Shift+F7) SHALL move to the next or previous
 change and centre it in the view when the content allows it (a change taller than the view
 starts three lines from the top; the view never scrolls past either end). The current change is
 marked with an accent bar down its left edge and an outline around the block, and the bar shows
@@ -61,13 +61,13 @@ marked with an accent bar down its left edge and an outline around the block, an
 line with a solid accent outline and bar (only the side holding the match in split view), so
 the search position stays easy to follow; the Find row's Previous/Next buttons are labelled in
 words, like the Preview's Find bar. F7/Shift+F7 keep their file meanings when no diff is shown.
-`preview.diff.mode` switches side-by-side/unified (unified is the automatic fallback in narrow
-panes), `preview.diff.eol` toggles ignoring line endings and `preview.diff.reload` reloads.
+`content.diff.mode` switches side-by-side/unified (unified is the automatic fallback in narrow
+panes), `content.diff.eol` toggles ignoring line endings and `content.diff.reload` reloads.
 The options sit in the diff bar and fold into a menu when the pane is narrow. Bad parameters
 return `Err` and change nothing.
 
 #### Scenario: Next change
-- **WHEN** `preview.diff.next` runs, including when there is only one change
+- **WHEN** `content.diff.next` runs, including when there is only one change
 - **THEN** the view scrolls so the change sits in the middle of the view and the change is marked
 
 #### Scenario: Find in a diff
@@ -96,13 +96,13 @@ thread never diffs, and results are dropped when the pane goes away or the file 
 - **THEN** no text diff is attempted and the view reports binary files differ
 
 ### Requirement: Pictures are compared visually
-When both sides are pictures in a format the preview decodes (or one side is missing), or are
-SVG documents, the diff view SHALL show a picture comparison instead of "binary files differ".
+The diff view SHALL show a picture comparison instead of "binary files differ" when both sides
+are pictures in a format the preview decodes (or one side is missing), or are SVG documents.
 Decoding and the pixel difference run on the load worker; sides above 12 megapixels fall back to
-the binary notice. Three modes are offered through `preview.diff.image`: side by side, a swipe
+the binary notice. Three modes are offered through `content.diff.image`: side by side, a swipe
 divider revealing old or new, and a difference map with changed pixels highlighted (small
 channel noise is ignored). Differently sized pictures share one scale. SVGs are rendered, and
-`preview.diff.source` switches to the text diff of their source.
+`content.diff.source` switches to the text diff of their source.
 
 #### Scenario: Changed PNG
 - **WHEN** a committed PNG differs from its working copy
@@ -123,7 +123,7 @@ channel noise is ignored). Differently sized pictures share one scale. SVGs are 
 
 ### Requirement: Compare state follows the pane and can be exported
 The compare toggle and its sides SHALL persist while the pane's workspace is not showing. A text diff
-SHALL be exportable as a unified `.patch` file (`preview.diff.save_patch`), written through the file's
+SHALL be exportable as a unified `.patch` file (`content.diff.save_patch`), written through the file's
 filesystem on a job lane; an existing file is only replaced when asked.
 
 #### Scenario: Workspace round trip

@@ -94,7 +94,7 @@ An entry classified as a program SHALL NOT start unless the caller passes `mode:
 - **AND** malformed destination values fail before any work is submitted
 
 ### Requirement: Navigation from a preview targets its Files pane
-`nav.open` dispatched while a Preview pane is focused (e.g. double-clicking a folder thumbnail) SHALL navigate the Files pane the preview shows.
+`nav.open` dispatched while a Content pane is focused (e.g. double-clicking a folder thumbnail) SHALL navigate the Files pane the preview shows.
 
 #### Scenario: Folder thumbnail
 - **WHEN** a folder thumbnail is double-clicked in a focused grid

@@ -1,11 +1,11 @@
-# table-preview Specification
+# content-table Specification
 
 ## Purpose
-Show delimited text (CSV, TSV) in the Preview pane as a fast, sortable and filterable table that stays responsive on files far larger than memory, on every backend.
+Show delimited text (CSV, TSV) in the Content pane as a fast, sortable and filterable table that stays responsive on files far larger than memory, on every backend.
 ## Requirements
 ### Requirement: Delimited text is shown as a table
 Files associated with CSV (by default `*.csv`, `*.tsv` and `*.tab`) SHALL open in the
-Preview pane as a table with a sticky header row, a row-number column, columns sized
+Content pane as a table with a sticky header row, a row-number column, columns sized
 from their content and resizable by dragging the header edge, numeric columns
 right-aligned, empty cells muted, and the selected cell and its row highlighted. A cell
 whose value spans several lines SHALL show its first line followed by a line-break
@@ -151,16 +151,16 @@ capped (rows, cells and bytes) and SHALL report an error when the cap is exceede
 - **THEN** the HTML copy escapes it, the Markdown copy escapes the pipe and turns the break into `<br>`
 
 ### Requirement: Table commands
-The table actions SHALL be commands: `preview.table.sort`, `preview.table.filter`,
-`preview.table.condition.add`, `preview.table.condition.remove`,
-`preview.table.filter.clear`, `preview.table.dialect`, `preview.table.select`,
-`preview.table.copy`, `preview.table.goto`, `preview.table.column.hide`,
-`preview.table.columns.show_all` and `preview.table.record`, with ids, labels, menu paths and params
+The table actions SHALL be commands: `content.table.sort`, `content.table.filter`,
+`content.table.condition.add`, `content.table.condition.remove`,
+`content.table.filter.clear`, `content.table.dialect`, `content.table.select`,
+`content.table.copy`, `content.table.goto`, `content.table.column.hide`,
+`content.table.columns.show_all` and `content.table.record`, with ids, labels, menu paths and params
 docs, enabled only when the focused or given pane shows a table. Malformed parameters
 (unknown columns, rows beyond the table, unknown operators or delimiters, oversized
 text, more than 16 conditions) SHALL return an error without changing the view.
 
 #### Scenario: Unknown column
-- **WHEN** `preview.table.sort` is given a column index beyond the last column
+- **WHEN** `content.table.sort` is given a column index beyond the last column
 - **THEN** it returns an error and the sort is unchanged
 

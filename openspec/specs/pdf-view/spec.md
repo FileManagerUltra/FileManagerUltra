@@ -1,10 +1,10 @@
 # pdf-view Specification
 
 ## Purpose
-Show PDF documents in the Preview pane: render pages, navigate, zoom, find and copy text, open password-protected files, and stay bounded on hostile input.
+Show PDF documents in the Content pane: render pages, navigate, zoom, find and copy text, open password-protected files, and stay bounded on hostile input.
 ## Requirements
-### Requirement: PDFs render page by page in the Preview pane
-A Preview pane showing a PDF SHALL render its pages with a pure-Rust renderer, as a
+### Requirement: PDFs render page by page in the Content pane
+A Content pane showing a PDF SHALL render its pages with a pure-Rust renderer, as a
 continuously scrolling, virtualized column of pages separated by a themed gap. Page
 rotation (`/Rotate`) and crop boxes SHALL be honoured, and form fields, annotations
 and signature appearances SHALL be drawn. Only visible pages, plus one page before and
@@ -87,11 +87,11 @@ modes and in both themes.
 - **THEN** page backgrounds become dark, text becomes light, photos keep recognizable colours, and saving the document writes no colour change
 
 ### Requirement: Find and copy text in PDFs
-Pane-local Find (`preview.find.*`) SHALL work in PDFs over text extracted from the
+Pane-local Find (`content.find.*`) SHALL work in PDFs over text extracted from the
 pages, with the existing query, case, whole-word and regex options, the
 current/total counter and Previous/Next. The current match SHALL be scrolled into
 view and highlighted on the page. Text SHALL be selectable by dragging on a page and
-copyable, in reading order per page. Select all (`preview.text.select_all`) SHALL
+copyable, in reading order per page. Select all (`content.text.select_all`) SHALL
 select the document's extracted text within the existing copy limits. Extraction
 SHALL run off the UI thread with the existing Find bounds. Pages without extractable
 text (scans) SHALL be reported as "no searchable text" instead of matching nothing
@@ -139,14 +139,14 @@ within these bounds. No network access or external file SHALL be used to render.
 - **THEN** only visible tiles within the pixel cap are rendered
 
 ### Requirement: PDF view commands
-The PDF view actions SHALL be commands: `preview.pdf.page`, `preview.pdf.next`,
-`preview.pdf.prev`, `preview.pdf.first`, `preview.pdf.last`, `preview.pdf.fit`,
-`preview.pdf.colors`, `preview.pdf.outline.toggle`, `preview.pdf.outline.go`,
-`preview.pdf.link`, `preview.pdf.visible`, `preview.pdf.password` and
-`preview.pdf.signatures.toggle`, each with ids, labels, menu paths and params docs. They SHALL be disabled
+The PDF view actions SHALL be commands: `content.pdf.page`, `content.pdf.next`,
+`content.pdf.prev`, `content.pdf.first`, `content.pdf.last`, `content.pdf.fit`,
+`content.pdf.colors`, `content.pdf.outline.toggle`, `content.pdf.outline.go`,
+`content.pdf.link`, `content.pdf.visible`, `content.pdf.password` and
+`content.pdf.signatures.toggle`, each with ids, labels, menu paths and params docs. They SHALL be disabled
 unless the target Preview shows a PDF, and SHALL reject malformed or out-of-range
 parameters with an error and no state change.
 
 #### Scenario: Bad page parameter
-- **WHEN** `preview.pdf.page` is run with `{"page": -1}`, a string longer than the label limit, or no PDF shown
+- **WHEN** `content.pdf.page` is run with `{"page": -1}`, a string longer than the label limit, or no PDF shown
 - **THEN** it returns an error and the view is unchanged

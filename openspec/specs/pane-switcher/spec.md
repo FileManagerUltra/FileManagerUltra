@@ -24,11 +24,11 @@ The Switcher (Ctrl+Shift+Tab) opens a new pane of any kind with one letter, swit
 - **THEN** the selection moves to the active workspace in the right column; Left returns to the pane types
 
 ### Requirement: Pane type list
-The switcher SHALL list every pane kind offered by the pane kind selector, in this order and with these letters: Files `F`, Terminal `T`, Preview `P`, SFTP `S`, Network `N`, Trash `B`, Media `M`, Git `G`. Each row SHALL show its letter, the kind's icon and its label. A kind that already has a pane in the current workspace SHALL show a marker. Below the list, the folder of the focused pane SHALL be shown. Colours come from theme tokens, and the popup SHALL render correctly in dark and light and at every UI zoom.
+The switcher SHALL list every pane kind offered by the pane kind selector, in this order and with these letters: Files `F`, Terminal `T`, Content `C`, SFTP `S`, Network `N`, Trash `B`, Media `M`, Git `G`. Each row SHALL show its letter, the kind's icon and its label. A kind that already has a pane in the current workspace SHALL show a marker. Below the list, the folder of the focused pane SHALL be shown. Colours come from theme tokens, and the popup SHALL render correctly in dark and light and at every UI zoom.
 
 #### Scenario: Rows and markers
 - **WHEN** the workspace has a Files pane and a Terminal pane and the switcher opens
-- **THEN** it shows eight rows with letters F, T, P, S, N, B, M, G, and only Files and Terminal carry the marker
+- **THEN** it shows eight rows with letters F, T, C, S, N, B, M, G, and only Files and Terminal carry the marker
 
 ### Requirement: Choosing a type opens a new pane
 Pressing a row's letter (with or without Ctrl/Shift still held), pressing Enter on the selected row, or clicking a row SHALL close the switcher and dispatch `pane.open` for that kind. A new pane SHALL open even when a pane of that kind already exists; the only exception is Media, which follows the single-Media-pane rule. The UI SHALL pass the axis that splits the focused pane along its longer side (wider than tall → right, otherwise down).

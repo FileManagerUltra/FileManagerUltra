@@ -19,7 +19,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/hero-dark.webp">
-  <img src="docs/screenshots/hero-light.webp" alt="FileManagerUltra with several panes: file trees, listings, a terminal and a preview">
+  <img src="docs/screenshots/hero-light.webp" alt="FileManagerUltra with several panes: file trees, listings, a terminal and a Content pane">
 </picture>
 
 > **Status: beta.** Core features work, but expect rough edges and changes between releases. Installers are not signed yet, so your OS will warn on first start.
@@ -35,13 +35,13 @@
 - **Workspaces.** Keep different layouts in tabs, save them and reopen them later.
 - **Dark and light themes** with a custom accent colour. Local file times follow your operating system's timezone.
 
-## Previews
+## Content
 
-Open any file in a Preview pane next to the listing, from the context menu or the thumbnail grid. Press Ctrl+F to search inside a preview.
+Open any file in a Content pane next to the listing, from the context menu or the thumbnail grid. Press Ctrl+F to search inside a preview.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/diff-dark.webp">
-  <img src="docs/screenshots/diff-light.webp" alt="Side-by-side Git diff in the Preview pane">
+  <img src="docs/screenshots/diff-light.webp" alt="Side-by-side Git diff in the Content pane">
 </picture>
 
 - **Git status and diff.** Tinted names, status letters, folder dots and the branch in the status bar. Modified files open as a side-by-side diff against HEAD or any branch or tag, with word highlights and F7 / Shift+F7 to jump between changes. Read-only, pure-Rust `gix`; nothing runs from repository config.
@@ -84,7 +84,7 @@ Open any file in a Preview pane next to the listing, from the context menu or th
 
 A terminal sits beside your files and runs any command-line tool, including full-screen TUIs such as `mc` and `btop`, with application mouse support, resize reflow, multi-screen selection and 5,000–1,000,000 rows of scrollback. Hold Shift for local selection and scrolling when an application captures the mouse. Ctrl+click (Cmd+click on macOS) opens a web link.
 
-That makes it a good place for a terminal coding agent: run it in one pane, keep the project in a Files pane, and review every change in a Preview pane with Git status markers and a diff against HEAD.
+That makes it a good place for a terminal coding agent: run it in one pane, keep the project in a Files pane, and review every change in a Content pane with Git status markers and a diff against HEAD.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/ai-workflow-dark.webp">

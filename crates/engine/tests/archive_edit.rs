@@ -994,13 +994,13 @@ fn dropping_a_selection_on_an_archive_file_adds_it_in_one_job() {
         },
     ] {
         assert_eq!(
-            s.content_drop(&list, &dest, mods, DropOrigin::Internal),
+            s.preview_drop(&list, &dest, mods, DropOrigin::Internal),
             DropResolution::Do(DropAction::Add)
         );
     }
     // Not onto itself, and not both modifiers.
     assert!(matches!(
-        s.content_drop(
+        s.preview_drop(
             std::slice::from_ref(&dest),
             &dest,
             DropModifiers::default(),
@@ -1092,7 +1092,7 @@ fn a_read_only_archive_offers_copy_only() {
     assert!(err.to_string().contains("Copy"), "{err}");
     assert!(files_in(&p.join("out")).is_empty(), "nothing was copied");
 
-    let drop = s.content_drop(
+    let drop = s.preview_drop(
         std::slice::from_ref(&a),
         &VfsUri::parse(p.join("out").to_str().expect("utf8")).expect("out"),
         fm_engine::DropModifiers {

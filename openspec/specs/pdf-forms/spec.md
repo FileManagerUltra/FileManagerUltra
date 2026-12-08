@@ -1,7 +1,7 @@
 # pdf-forms Specification
 
 ## Purpose
-Fill in PDF forms in the Preview pane and save the result without ever changing the original silently.
+Fill in PDF forms in the Content pane and save the result without ever changing the original silently.
 ## Requirements
 ### Requirement: Fill & Sign mode
 A Preview showing a PDF with interactive form fields or signature fields SHALL offer

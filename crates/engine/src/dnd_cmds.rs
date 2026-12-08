@@ -181,7 +181,7 @@ impl Session {
     }
 
     /// What the badge shows while `sources` hover `dest`.
-    pub fn content_drop(
+    pub fn preview_drop(
         &mut self,
         sources: &[VfsUri],
         dest: &VfsUri,

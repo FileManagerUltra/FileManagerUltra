@@ -128,10 +128,10 @@ Windows. The other two are not started:
   new folder), images (read-only) and volumes as folders through the Engine API, plus
   `docker save`/OCI image tars as archives.
 
-### Near-future: more viewers in the Preview pane
+### Near-future: more viewers in the Content pane
 
 Planned next; each becomes its own OpenSpec proposal. All render off the UI thread, are
-bounded for hostile input like the existing previews, and follow the Preview pane's
+bounded for hostile input like the existing previews, and follow the Content pane's
 zoom, Find and theme conventions. Already shipped: the PDF view with form-fill and
 signing (0.3.1, `add-pdf-preview`; `docs/architecture.md` §12c) and the CSV / TSV table
 view (0.3.2, `add-table-preview`).
@@ -139,10 +139,10 @@ view (0.3.2, `add-table-preview`).
 - **draw.io diagram view**: render `.drawio` / `.dio` files (including compressed
   diagrams and multiple pages) as an SVG-style preview through the shared SVG service,
   with Copy as image like Mermaid.
-- **Dia diagram view**: render `.dia` files in the Preview pane. Open question for the
+- **Dia diagram view**: render `.dia` files in the Content pane. Open question for the
   proposal: view only, or basic editing (the request called it an "editor view").
 - **Ebook view**: read EPUB (zipped XHTML), MOBI/AZW (PalmDoc and HUFF/CDIC compressed
-  text) and CHM (compiled HTML Help, LZX) books in the Preview pane: the table of contents
+  text) and CHM (compiled HTML Help, LZX) books in the Content pane: the table of contents
   as a sidebar, chapters rendered through the same document view as Markdown and RTF
   (headings, lists, tables, links between chapters, pictures through the bounded image
   pool), Find across the book and the last read position remembered per file. Books also
@@ -181,7 +181,7 @@ switching, stash and stage-from-editor. The original scope follows:
 - **Branch switching**: show the current branch in the pane header or status bar, list
   local and remote branches, and switch (refusing or asking when the working tree has
   changes that would be overwritten).
-- The text editor is now its own change (`add-text-editor`, Edit mode of the Preview
+- The text editor is now its own change (`add-text-editor`, Edit mode of the Content
   pane); Git integration can build on it later (e.g. stage from the editor).
 - Open questions for the proposal: `fm-git` is read-only `gix` today, so writing
   (checkout, stage, commit?) needs a scope decision and its own safety rules; how far

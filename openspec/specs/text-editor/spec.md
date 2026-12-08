@@ -3,20 +3,24 @@
 ## Purpose
 TBD - created by archiving change add-text-editor. Update Purpose after archive.
 ## Requirements
-### Requirement: Editing is a mode of the Preview pane
-A Preview pane SHALL have an Edit mode in which the previewed text file is shown in an editable view. The pane kind SHALL remain `Preview`; no pane type is added. `editor.toggle` (F4, View menu, and a pencil button in the Preview toolbar) SHALL switch the focused Preview pane between the rendered preview and Edit mode for the same file, keeping the scroll position as close as possible. Leaving Edit mode SHALL first save a dirty buffer (autosave on) or show the unsaved-changes warning (autosave off), then show the preview of the saved file. Toolbar and header SHALL show the mode and an unsaved-changes marker while the buffer is dirty. Edit mode SHALL look unmistakably different from the read-only preview: while the editor takes typing, the pane SHALL be framed in a dedicated editing colour (distinct from the focus accent and from warnings, in dark, light and high-contrast schemes), the header SHALL show a filled *Editing* badge with a pencil in that colour, and the status bar SHALL carry an edge in it. A read-only or blocked editor SHALL show *Viewing* without the frame. Files that cannot be edited (images, media, PDFs, archives, directories) SHALL NOT offer Edit mode.
+### Requirement: Editing is a mode of the Content pane
+A Content pane SHALL have an Edit mode in which the previewed text file is shown in an editable view. The pane kind SHALL remain `Content`; no pane type is added. `editor.toggle` (F4, View menu, and a pencil button in the pane's toolbar) SHALL switch the focused pane between the rendered preview and Edit mode for the same file, keeping the scroll position as close as possible. Leaving Edit mode SHALL first save a dirty buffer (autosave on) or show the unsaved-changes warning (autosave off), then show the preview of the saved file. Toolbar and header SHALL show the mode and an unsaved-changes marker while the buffer is dirty. Edit mode SHALL look unmistakably different from the read-only preview: while the editor takes typing, the pane SHALL be framed in a dedicated editing colour (distinct from the focus accent and from warnings, in dark, light and high-contrast schemes), the header's mode label SHALL be a filled *Editing* chip with a pencil in that colour (requirement "Mode label in the header" of the Content pane capability), and the status bar SHALL carry an edge in it. A read-only or blocked editor SHALL show the mode label *Read-only* without the frame. Files that cannot be edited (images, media, PDFs, archives, directories) SHALL NOT offer Edit mode.
 
 #### Scenario: Toggle into edit
-- **WHEN** a Preview pane shows `notes.md` and the user presses F4
-- **THEN** the pane shows the editable Markdown text with the caret at the first visible line, framed in the editing colour, and the header shows the "Editing" badge
+- **WHEN** a Content pane shows `notes.md` and the user presses F4
+- **THEN** the pane shows the editable Markdown text with the caret at the first visible line, framed in the editing colour, and the header's mode label reads *Editing*
 
 #### Scenario: Back to preview saves first
 - **WHEN** the user edits in Edit mode with autosave on and toggles back to the rendered view
 - **THEN** the file is saved and the preview shows the saved text
 
 #### Scenario: Not editable
-- **WHEN** the Preview pane shows a PNG
+- **WHEN** the Content pane shows a PNG
 - **THEN** `editor.toggle` returns an error saying the file type cannot be edited and the pane is unchanged
+
+#### Scenario: Read-only file
+- **WHEN** a file the user may not write is opened in Edit mode
+- **THEN** the header's mode label reads *Read-only*, muted, and the pane has no editing frame
 
 ### Requirement: Editing basics
 Edit mode SHALL support typing, deletion, selection by keyboard and pointer, cut/copy/paste, select all, undo/redo with coalesced typing runs, auto-indent on newline, indent/outdent of the selection with Tab/Shift+Tab, duplicate line, delete line, move line up/down, toggle line comment where the language defines one, line numbers (toggleable), optional soft wrap, bracket matching (highlight of the partner of the bracket at the caret) and drag-and-drop-free text input through the platform IME. All positions SHALL be bounds-checked; an out-of-range edit SHALL return an error and leave the buffer unchanged.
@@ -176,7 +180,7 @@ By default the editor SHALL save a dirty buffer automatically when it loses focu
 - **THEN** the close guard shows the same warning before quitting
 
 ### Requirement: Editor commands
-`editor.toggle`, `editor.open`, `editor.save`, `editor.save_as`, `editor.revert`, `editor.goto_prompt`, `editor.goto_line`, `editor.find`, `editor.find_next`, `editor.find_previous`, `editor.find_close`, `editor.replace`, `editor.undo`, `editor.redo`, `editor.input`, `editor.set_encoding`, `editor.set_eol`, `editor.toggle_wrap`, `editor.toggle_line_numbers`, `editor.open_external`, `editor.window_blur` and `editor.resolve` SHALL be commands (the `editor.` prefix keeps them apart from the file commands `edit.undo` and `edit.select_all`) with ids, labels, menu paths, shortcuts, `enabled` and bad-parameter tests. They SHALL be no-ops (disabled) unless the focused pane is a Preview in Edit mode, except `editor.toggle`, `editor.open`, `editor.open_external`, `editor.window_blur` and `editor.resolve`. Malformed params SHALL return `Err(InvalidParams)` and never panic.
+`editor.toggle`, `editor.open`, `editor.save`, `editor.save_as`, `editor.revert`, `editor.goto_prompt`, `editor.goto_line`, `editor.find`, `editor.find_next`, `editor.find_previous`, `editor.find_close`, `editor.replace`, `editor.undo`, `editor.redo`, `editor.input`, `editor.set_encoding`, `editor.set_eol`, `editor.toggle_wrap`, `editor.toggle_line_numbers`, `editor.open_external`, `editor.window_blur` and `editor.resolve` SHALL be commands (the `editor.` prefix keeps them apart from the file commands `edit.undo` and `edit.select_all`) with ids, labels, menu paths, shortcuts, `enabled` and bad-parameter tests. They SHALL be no-ops (disabled) unless the focused pane is a Content pane in Edit mode, except `editor.toggle`, `editor.open`, `editor.open_external`, `editor.window_blur` and `editor.resolve`. Malformed params SHALL return `Err(InvalidParams)` and never panic.
 
 #### Scenario: Bad params
 - **WHEN** `editor.goto_line` receives a string, a missing line or a non-object
@@ -237,7 +241,7 @@ Edit mode SHALL colour matching bracket pairs `()`, `[]`, `{}` (and `<>` where t
 - **THEN** it returns `Err(InvalidParams)` and the preference is unchanged
 
 ### Requirement: Live preview source
-`editor.open_live_preview` (File › Editor menu and the editor toolbar's Live button) SHALL open or reuse a second Preview pane beside the editor whose source is the editor pane, and return focus to the editor. The same source SHALL be selectable from a Preview pane's source picker ("Live: <name>"). The follower SHALL render the editor's current buffer, including unsaved text, through the Preview pane's normal renderers: the first render of a file at once, later ones after a typing pause of 250 ms plus 100 ms per MiB, re-rendering only when the buffer version changed and never blocking typing. Relative links and images SHALL resolve against the edited file's folder. Buffers over 8 MiB SHALL show "Live preview is off for files over 8 MiB" instead. When the editor leaves Edit mode the follower SHALL show the file as the editor pane previews it.
+`editor.open_live_preview` (File › Editor menu and the editor toolbar's Live button) SHALL open or reuse a second Content pane beside the editor whose source is the editor pane, and return focus to the editor. The same source SHALL be selectable from a Content pane's source picker ("Live: <name>"). The follower SHALL render the editor's current buffer, including unsaved text, through the Content pane's normal renderers: the first render of a file at once, later ones after a typing pause of 250 ms plus 100 ms per MiB, re-rendering only when the buffer version changed and never blocking typing. Relative links and images SHALL resolve against the edited file's folder. Buffers over 8 MiB SHALL show "Live preview is off for files over 8 MiB" instead. When the editor leaves Edit mode the follower SHALL show the file as the editor pane previews it.
 
 #### Scenario: Live Markdown
 - **WHEN** the user opens a live preview of `README.md` and types a new heading
@@ -253,10 +257,10 @@ Edit mode SHALL colour matching bracket pairs `()`, `[]`, `{}` (and `<>` where t
 
 #### Scenario: No chains
 - **WHEN** a follower is asked to follow itself or another follower, or a pane in Edit mode is asked to follow an editor
-- **THEN** `pane.preview.source` returns `Err(InvalidParams)`
+- **THEN** `pane.content.source` returns `Err(InvalidParams)`
 
 #### Scenario: Reuse the follower
-- **WHEN** a Preview pane already follows this editor and the command runs again
+- **WHEN** a Content pane already follows this editor and the command runs again
 - **THEN** that pane is focused or refreshed and no new pane is created
 
 #### Scenario: Editor closes
@@ -268,11 +272,11 @@ Edit mode SHALL colour matching bracket pairs `()`, `[]`, `{}` (and `<>` where t
 - **THEN** it is disabled and nothing happens
 
 ### Requirement: Code colour schemes and line spacing
-Preferences › Editor SHALL offer code colour schemes (App colours, Warm, High contrast), each with a dark and a light version chosen by the app's theme, through `prefs.editor_scheme {scheme}`. The scheme SHALL colour code in the editor and in the Preview pane alike. Every colour of a scheme SHALL keep at least 4.5:1 contrast on its background and on the caret line's band, and at least 7:1 in the High contrast scheme, including its rainbow bracket colours. `prefs.editor_line_spacing {percent}` (100–200, default 145) SHALL set the editor's line height relative to the font; the caret stays as tall as the text. Comments SHALL be shown in italics. The editor's toolbar, find bar and go-to bar SHALL use painted icon buttons with tooltips and accessible names, growing with the pane's zoom.
+Preferences › Editor SHALL offer code colour schemes (App colours, Warm, High contrast), each with a dark and a light version chosen by the app's theme, through `prefs.editor_scheme {scheme}`. The scheme SHALL colour code in the editor and in the Content pane alike. Every colour of a scheme SHALL keep at least 4.5:1 contrast on its background and on the caret line's band, and at least 7:1 in the High contrast scheme, including its rainbow bracket colours. `prefs.editor_line_spacing {percent}` (100–200, default 145) SHALL set the editor's line height relative to the font; the caret stays as tall as the text. Comments SHALL be shown in italics. The editor's toolbar, find bar and go-to bar SHALL use painted icon buttons with tooltips and accessible names, growing with the pane's zoom.
 
 #### Scenario: High contrast
 - **WHEN** the user picks High contrast with the dark app theme
-- **THEN** code is drawn on black with every colour at 7:1 or more, in the editor and in the Preview pane
+- **THEN** code is drawn on black with every colour at 7:1 or more, in the editor and in the Content pane
 
 #### Scenario: Bad scheme
 - **WHEN** `prefs.editor_scheme` receives an unknown name, or `prefs.editor_line_spacing` a value outside 100–200

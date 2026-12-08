@@ -12,10 +12,10 @@
 ## Media playback
 
 Single-file audio previews offer Play/Pause, seek, volume and mute, with tags and
-cover art when present. Preferences > Preview > Audio can enable autoplay (off by
+cover art when present. Preferences > Content > Audio can enable autoplay (off by
 default). Playback stops when the preview selection changes or its pane closes.
 Video previews play with sound and offer volume/mute controls. Video autoplay is
-on by default and can be disabled in Preferences > Preview > Playback. Without an
+on by default and can be disabled in Preferences > Content > Playback. Without an
 audio device, video plays silently with a hint. Audio formats Symphonia cannot
 decode (WMA, Opus, APE, AC-3…) and all video need ffmpeg. Installers do not bundle ffmpeg or ffprobe; Windows builds download a pinned, hash-verified copy from Preferences > Media (see "Managed
 tools" in `docs/architecture.md`; to bump the pin edit `Pin::WINDOWS` in
@@ -25,7 +25,7 @@ build's author, then run the ignored `real_pin_archive_installs` test with
 
 Playback smoke checks (Linux, Windows and macOS): preview a video with speech,
 check picture/sound alignment, pause/resume, seek and adjust volume/mute. Browse
-to another file, close/switch the Preview pane, switch workspaces and quit while
+to another file, close/switch the Content pane, switch workspaces and quit while
 playing; sound must stop and no ffmpeg child should remain. Check an audio-only
 file with autoplay off/on, a silent video, a delayed soundtrack and a machine
 without an output device (silent video plus hint, actionable error for audio).
@@ -238,12 +238,12 @@ cargo run -p fm-app   # or the installed binary name from fm_brand::EXECUTABLE
 
 Manual checklist:
 
-Preferences: select General, Appearance, Files, Copy and move, Preview, Terminal, Connections,
+Preferences: select General, Appearance, Files, Copy and move, Content, Terminal, Connections,
 Workspaces, Keyboard shortcuts and Advanced in the left topic column; only that topic's controls appear on the right.
 Keyboard shortcuts is a grouped read-only reference, searchable by action, key or
 context; check pane-local keys, aliases and focus-dependent meanings without
 changing settings or bindings.
-With Preview focused, Ctrl+0 (Cmd+0 on macOS) resets its zoom rather than
+With a Content pane focused, Ctrl+0 (Cmd+0 on macOS) resets its zoom rather than
 switching to workspace 10; Ctrl+1..9 still switch tabs. In Files, Ctrl+0
 continues to select workspace 10. Ctrl+Shift+1..9 work the same as Ctrl+1..9
 (the digit key counts, not the character it types); Ctrl+Shift+0 is Zoom Reset.
@@ -280,7 +280,7 @@ Live tail) after appending to the files. It reloads all selected sources even be
 change notification; filters, ordering and expanded-record settings remain applied.
 Single-file logs still offer Live tail.
 
-Preferences > Preview also sets Live tail's polling interval (100..60000 ms, default
+Preferences > Content also sets Live tail's polling interval (100..60000 ms, default
 500) and initial log tail (1..64 MiB, default 8). Unlimited initial tail removes that
 window preference, not safety limits: at most 64 MiB for a single log or 32 MiB shared
 across selected files, with existing parser/time limits. Larger files still start at
@@ -338,16 +338,16 @@ Use a scratch directory with a few files, a subfolder and one name that exists i
 
 ### Pane types & arrangement (changes `pane-types`, `pane-arrange`)
 
-1. Pane header, right side: the type button (Files / Terminal / Preview; Sftp and Network show "(soon)"). Switching a pane with a running foreground job asks "End running process?".
+1. Pane header, right side: the type button (Files / Terminal / Content; Sftp and Network show "(soon)"). Switching a pane with a running foreground job asks "End running process?".
 2. Terminal: shell prompt in the pane's directory; `top`/`vim` redraw; Backspace, Ctrl+C/D/L work; Ctrl+Shift+C/V copy/paste; drag a file from a Files pane (or the OS) onto it to paste its quoted path, and the terminal regains focus. Select output, scroll with the wheel or Shift+PageUp/PageDown, then Shift-click to extend: selection stays anchored to the original text, and copy includes off-screen rows without moving the view. Drag near the top/bottom edge to extend selection with automatic scrolling. Resizing or clearing/evicting history may clear selection. Print long lines mixed with explicit newlines, colours and wide characters, then narrow/widen the pane: normal output and scrollback reflow, hard line breaks remain, and typing continues at the right position. Repeat while scrolled up; the same logical line should remain at the top unless history was evicted (10 000 visual-row cap). Resize `vim`/`top`: alternate-screen content is not reflowed and the app redraws; exit and check the reflowed shell output is restored. In mouse-enabled applications such as `mc` and `btop`, click menus, drag, and scroll the wheel; hold Shift to select text or scroll terminal history instead. After exiting the application, ordinary selection and scrollback work again.
 3. `Ctrl+Shift+E` split right, `Ctrl+Shift+O` split down (new pane next to the active one); `Ctrl+Shift+Arrows` resize the nearest divider, `Ctrl+Shift+B` equalize, `Ctrl+Shift+R` rotate, `Ctrl+Shift+X` zoom toggle. All also work with a terminal focused.
-5. Preview: `Ctrl+Shift+P` opens a preview to the right of the active pane and toggles it closed. Arrow through text, JSON (Pretty button), Markdown, an image, a binary (hex) and a folder; the preview follows the cursor, or pin it with the source picker. A `*.log` switches to Log mode: level/search/time filters, Live tail (menu or toolbar) while another process appends, Mark (`Ctrl+Shift+M`) to drop a divider rule at the current end, folded stack traces, access-log columns. Time offers quick ranges starting the selected interval before Apply time with To left open for new Live tail rows, or custom `YYYY-MM-DD` dates (also calendars) and `HH:MM[:SS]` times in UTC. Check open-ended bounds, invalid/reversed input, Cancel without changes, and Clear keeping other filters; only loaded records are filtered and From does not slide automatically. Video plays with sound when ffmpeg is installed, with metadata and a poster frame before playback.
+5. Content: `Ctrl+Shift+P` opens a Content pane to the right of the active pane and toggles it closed. Arrow through text, JSON (Pretty button), Markdown, an image, a binary (hex) and a folder; the preview follows the cursor, or pin it with the source picker. A `*.log` switches to Log mode: level/search/time filters, Live tail (menu or toolbar) while another process appends, Mark (`Ctrl+Shift+M`) to drop a divider rule at the current end, folded stack traces, access-log columns. Time offers quick ranges starting the selected interval before Apply time with To left open for new Live tail rows, or custom `YYYY-MM-DD` dates (also calendars) and `HH:MM[:SS]` times in UTC. Check open-ended bounds, invalid/reversed input, Cancel without changes, and Clear keeping other filters; only loaded records are filtered and From does not slide automatically. Video plays with sound when ffmpeg is installed, with metadata and a poster frame before playback.
 4. Drag a pane by its outer border (the edge highlights) onto another: the outer quarter of an edge inserts there, the middle swaps; Esc cancels. Terminals keep running through moves. Switch focus repeatedly between panes: only the accent outlines change, never header/body size or content positions, in either theme.
 5. Dividers highlight on hover; double-click resets to an equal split. In a Files pane drag the tree divider and the listing header borders (double-click resets).
 
 ### Thumbnails, opening files, paging (change `thumbnails-and-open`)
 
-1. Open a Preview pane (`Ctrl+Shift+P`), navigate its source Files pane into a folder of images: the header offers a thumbnails toggle (also View → Preview Thumbnails). Tiles appear; scroll a large folder and confirm the UI never stalls and off-screen tiles are not all decoded.
+1. Open a Content pane (`Ctrl+Shift+P`), navigate its source Files pane into a folder of images: the header offers a thumbnails toggle (also View → Content Thumbnails). Tiles appear; scroll a large folder and confirm the UI never stalls and off-screen tiles are not all decoded.
 2. View → Thumbnail Size cycles small → medium → large and the visible tiles re-render. Arrow keys / PageUp / PageDown / Home / End move the tile focus without the Files pane stealing the keys. View → Clear Thumbnail Cache empties it (tiles reload).
 3. A folder on a remote location keeps the summary card (no downloads). A file edited on disk shows a regenerated thumbnail.
 4. Double-click a document (e.g. a PDF or an image) in a Files pane: it opens in the system default application; the pane does not navigate.
@@ -365,11 +365,11 @@ Needs a real OpenSSH server (e.g. `sudo systemctl start sshd`, or `docker run -p
 5. Change the server host key: the connect refuses with the "identity changed" card (remove the entry from `known_hosts.json` by hand to trust the new key).
 6. Save a profile ("Save as"), restart the app: it appears in the Profile picker (no password stored). `known_hosts.json` and `prefs.toml` are `0600`.
 7. Disconnect (button left of the pane-type dropdown) returns the pane to the home folder. Preferences ▸ SFTP sets poll/timeout/keepalive; Preferences ▸ Trusted hosts forgets a host key (next connect asks again). Typing `sftp://user@host/path` in the location bar opens the connect form. A `.ppk` key shows an "Export OpenSSH key" hint.
-8. Also worth a look: View ▸ Zoom In/Out/Reset (Ctrl+Shift +/-/0, remembered), Left on a tree root collapses all, `exit`/Ctrl-D closes a terminal pane, narrow Preview toolbar folds into a hamburger, text preview copies without line numbers, Trash pane: expand/open trashed folders and restore inner items.
+8. Also worth a look: View ▸ Zoom In/Out/Reset (Ctrl+Shift +/-/0, remembered), Left on a tree root collapses all, `exit`/Ctrl-D closes a terminal pane, narrow Content toolbar folds into a hamburger, text preview copies without line numbers, Trash pane: expand/open trashed folders and restore inner items.
 
 ### Current folder row (change `current-folder-row`)
 
-1. Select folders in the tree: each time the listing opens, its cursor is on the `.` row (nothing selected) and a Preview pane following that Files pane shows the folder itself (summary card, or the thumbnail grid with thumbnails on).
+1. Select folders in the tree: each time the listing opens, its cursor is on the `.` row (nothing selected) and a Content pane following that Files pane shows the folder itself (summary card, or the thumbnail grid with thumbnails on).
 2. Arrow Up from the first entry walks `..` then `.`; Home lands on `.`; Enter/double-click on `.` does nothing. Dragging from `.` starts no drag and `.` is not a drop target.
 3. In an empty folder the cursor starts on `.`; Up reaches `..` and stays there across frames. `nav.refresh` leaves the cursor wherever it was.
 
@@ -413,7 +413,7 @@ Seems to work, but Ctrl-c ctlv-v, ctrl-x to copy, paste, move a file does not, t
 Double click a folder in the thumbnail view should open that folder (also affects the connected Files panel)
 Files panel: Single click on a selected file selects the file, another single click on that file should deselect that file and select the current directory (.)
 
-6. Right-click a row or thumbnail: the same item context menu in both views; entries are greyed when not applicable. **Open in Preview Panel** shows the pointed item in an existing Preview, or creates one to the right when none exists; repeated actions must never close it or add extra panes. Test another previously unfocused Files pane, multiple selected files, a Preview pinned to another Files pane, and a zoomed Files pane. A thumbnail action selects the item in its connected Files pane, navigating to its parent if needed. Ctrl+Shift+P remains a toggle. Right-click blank Files-listing space or `.` for current-folder actions (New Folder, New File, Paste, Refresh, Copy Path/Name, Add Bookmark, Properties). The same folder menu on a tree folder targets that folder without navigating into it; saved-server entries retain their Connect/Edit/Delete menu.
+6. Right-click a row or thumbnail: the same item context menu in both views; entries are greyed when not applicable. **Open in Content Pane** shows the pointed item in an existing Content pane, or creates one to the right when none exists; repeated actions must never close it or add extra panes. Test another previously unfocused Files pane, multiple selected files, a Content pane pinned to another Files pane, and a zoomed Files pane. A thumbnail action selects the item in its connected Files pane, navigating to its parent if needed. Ctrl+Shift+P remains a toggle. Right-click blank Files-listing space or `.` for current-folder actions (New Folder, New File, Paste, Refresh, Copy Path/Name, Add Bookmark, Properties). The same folder menu on a tree folder targets that folder without navigating into it; saved-server entries retain their Connect/Edit/Delete menu.
 Works as expected
 
 7. Every pane header has a `×` (hidden on the last pane).
@@ -422,11 +422,11 @@ Works as expected
 
 ### SVG preview checks
 
-Select an `.svg` with labels (for example a draw.io export using Helvetica): it shows as a picture over a checkerboard, text included, in both themes. The background dropdown next to 100% switches to White, Black or 50% grey, also from the ☰ menu in a narrow pane, and is remembered after a restart. A folder of `.svg` and `.svgz` files in thumbnail mode shows each drawing over that background; a gzip bomb renamed to `.svgz` is refused quickly without using much memory. In File types, click a pattern and use Up/Down to move the selection (one row per press), Tab/Shift+Tab or Left/Right to switch between the lists, then − removes the selected one. With a Files pane or a thumbnail grid behind Preferences, the arrow keys must not move their cursor. Fit enlarges small icons sharply; 100% shows the declared size. Turn off Preview: the XML source appears without a reload, Pretty and Wrap work, and selecting another file returns to the picture. A broken SVG shows "Cannot draw this SVG" above its source. An SVG with `<image href="/etc/hostname">` draws nothing for that element. Older settings: start with a prefs file from 0.2.1 and check Preferences > Preview > File types lists SVG above XML with `*.svg`, and XML no longer has it.
+Select an `.svg` with labels (for example a draw.io export using Helvetica): it shows as a picture over a checkerboard, text included, in both themes. The background dropdown next to 100% switches to White, Black or 50% grey, also from the ☰ menu in a narrow pane, and is remembered after a restart. A folder of `.svg` and `.svgz` files in thumbnail mode shows each drawing over that background; a gzip bomb renamed to `.svgz` is refused quickly without using much memory. In File types, click a pattern and use Up/Down to move the selection (one row per press), Tab/Shift+Tab or Left/Right to switch between the lists, then − removes the selected one. With a Files pane or a thumbnail grid behind Preferences, the arrow keys must not move their cursor. Fit enlarges small icons sharply; 100% shows the declared size. Turn off Preview: the XML source appears without a reload, Pretty and Wrap work, and selecting another file returns to the picture. A broken SVG shows "Cannot draw this SVG" above its source. An SVG with `<image href="/etc/hostname">` draws nothing for that element. Older settings: start with a prefs file from 0.2.1 and check Preferences > Content > File types lists SVG above XML with `*.svg`, and XML no longer has it.
 
-### Preview file-filter checks
+### Content file-filter checks
 
-In Preferences > Preview, scroll to File types. In both themes, select Logs, press + and type `*.trace` (Enter) and confirm a selected `.trace` file changes to log preview immediately. Click a pattern twice (or the pencil, or F2) to edit it in place and leave the field to save; Escape cancels the edit without closing Preferences. Select a pattern and press − (or Delete) to drop a name association (unmatched files still use content detection). Add `*.trace` to CSV too and confirm Logs wins; select CSV, press the up arrow and confirm CSV now wins. Try `../*.log` or `a;b` and confirm an inline error preserves the previous setting. Restore default file types, verify every pattern resets, then restart to check persistence. Check custom image extensions in both individual previews and directory thumbnails. HTML/CSV remain text previews.
+In Preferences > Content, scroll to File types. In both themes, select Logs, press + and type `*.trace` (Enter) and confirm a selected `.trace` file changes to log preview immediately. Click a pattern twice (or the pencil, or F2) to edit it in place and leave the field to save; Escape cancels the edit without closing Preferences. Select a pattern and press − (or Delete) to drop a name association (unmatched files still use content detection). Add `*.trace` to CSV too and confirm Logs wins; select CSV, press the up arrow and confirm CSV now wins. Try `../*.log` or `a;b` and confirm an inline error preserves the previous setting. Restore default file types, verify every pattern resets, then restart to check persistence. Check custom image extensions in both individual previews and directory thumbnails. HTML/CSV remain text previews.
 
 Focus a long `.txt`/source or `.md` preview, press Ctrl+A then Ctrl+C (Cmd on macOS)
 and paste elsewhere: all loaded text, including offscreen rows, should copy without
@@ -456,7 +456,7 @@ diagram copies its source; Copy as image pastes into a word processor or image
 editor as an opaque picture (check a dark-theme diagram on a white page); Show source swaps one diagram for its code (Show
 diagram swaps back, another file starts drawn); Ctrl+A, Ctrl+C keeps the source as code; Find skips drawn
 diagrams and finds text in the broken block; the source view shows everything as
-text. Preferences ▸ Preview ▸ Draw Mermaid diagrams off shows plain code blocks at
+text. Preferences ▸ Content ▸ Draw Mermaid diagrams off shows plain code blocks at
 once. A screen reader announces "Mermaid diagram, flowchart".
 
 Preview-only zoom: use the zoom button in the pane header (+ / percentage / −) or focus it and press
@@ -493,10 +493,10 @@ sorting must remain chronological. Log source text and UTC log time filters are
 unchanged. If detection fails, a notice and stderr diagnostic explain the UTC
 fallback.
 
-### Preview Find checks
+### Content Find checks
 
-Focus a text, structured or Markdown Preview and press Ctrl+F (or use Find in
-the toolbar/Preview menu). Check live match counts, Aa (case), Word and `.*`
+Focus a text, structured or Markdown Content pane and press Ctrl+F (or use Find in
+the toolbar/Content menu). Check live match counts, Aa (case), Word and `.*`
 (regex), invalid patterns, no matches and clearing the query. Enter/F3 advances;
 Shift+Enter/Shift+F3 goes back, wrapping at either end. Confirm off-screen matches
 are revealed in both axes, with Wrap off/on and preview zoom changed. Markdown
@@ -515,7 +515,7 @@ the pane type. Click it for + / percentage / − stacked vertically; a click
 outside or Escape closes it. Zoom a Files pane (text and rows grow, the header
 and other panes do not), a Trash, Network and Media pane, a terminal and a
 Preview (same as Ctrl+=). Ctrl+Shift+= / - / 0 zoom the whole app in every pane,
-a terminal or Preview included. While zoomed the button shows
+a terminal or Content pane included. While zoomed the button shows
 the percentage. Keyboard: Tab to the button, Enter opens, Tab to +, Space zooms,
 Escape closes and focus is back on the button. With a screen reader (Orca,
 Narrator, VoiceOver) the button reads "Zoom" / "Zoom, 120%" and collapsed or
@@ -591,10 +591,10 @@ Run on Linux, macOS and Windows (manual smoke; the OS watchers differ per platfo
 
 1. In a git repo, open it in a pane: modified files show a tinted name and an `M` in the icon gutter, untracked `U`, folders a dot; the footer shows `git: <branch> · N changed`.
 2. Edit/save a file externally: the marker appears within about a second.
-3. Open a Preview pane and select a modified file: it opens in the Diff view (aligned columns, word highlights, "Change N of M"). F7 / Shift+F7 (or the ▲▼ buttons) put the next/previous change's first line at the top; with the pane focused away from the diff, F7 is still New Folder. Narrow the pane: Unified/Ignore EOL/Reload fold into the ☰ menu and the columns shrink with it.
+3. Open a Content pane and select a modified file: it opens in the Diff view (aligned columns, word highlights, "Change N of M"). F7 / Shift+F7 (or the ▲▼ buttons) put the next/previous change's first line at the top; with the pane focused away from the diff, F7 is still New Folder. Narrow the pane: Unified/Ignore EOL/Reload fold into the ☰ menu and the columns shrink with it.
 4. Click the revision button (`HEAD ▾`): a resizable picker lists Recent, Local, Remote and Tags with search. Pick a branch, then select another file: it stays in Diff against that branch. Click Preview: following files stay in Preview. Folders and multi-selections show no Diff button.
 5. Preferences > Files > Git toggles the markers. Opening a huge repo must keep the UI responsive.
-6. Tests: `cargo test -p fm-git -p fm-engine --test git_status --test diff_pane`; snapshots `preview_diff_*` and `listing_git_markers_*` in `crates/ui/tests/snapshots.rs` (`UPDATE_SNAPSHOTS=1` to refresh). The fixtures call the real `git` binary; the product never does.
+6. Tests: `cargo test -p fm-git -p fm-engine --test git_status --test diff_pane`; snapshots `content_diff_*` and `listing_git_markers_*` in `crates/ui/tests/snapshots.rs` (`UPDATE_SNAPSHOTS=1` to refresh). The fixtures call the real `git` binary; the product never does.
 7. Windows/CRLF is untested on real hardware: check that a `core.autocrlf=true` checkout shows no markers.
 
 ## Windows drag-out checks

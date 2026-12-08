@@ -1,10 +1,10 @@
-# preview-pane Specification
+# content-pane Specification
 
 ## Purpose
 TBD - created by archiving change pane-preview. Update Purpose after archive.
 ## Requirements
 ### Requirement: Preview zoom reset takes precedence over workspace switching
-Ctrl+0 (Cmd+0 on macOS) SHALL reset only the focused Preview's zoom when no dialog or
+Ctrl+0 (Cmd+0 on macOS) SHALL reset only the focused Content pane's zoom when no dialog or
 text field owns the keyboard. It SHALL NOT switch
 workspaces or change interface zoom. Ctrl+Shift+0 SHALL reset the interface zoom,
 as in every other pane. Outside Preview, Ctrl+0 SHALL retain workspace 10
@@ -12,12 +12,12 @@ selection; terminal input and text fields SHALL keep their existing ownership.
 
 #### Scenario: Reset zoom from Preview
 - **WHEN** Preview is focused with no dialog or text field owning the keyboard and the user presses Ctrl+0
-- **THEN** only that Preview's zoom resets
+- **THEN** only that Content pane's zoom resets
 - **AND** the workspace and interface zoom do not change
 
 ### Requirement: Preview has pane-local Find
-`Ctrl+F`, the Preview menu and the toolbar Find button SHALL open/focus Find in the
-focused Preview, without opening the Files-pane filter. Text, structured text
+`Ctrl+F`, the Content menu and the toolbar Find button SHALL open/focus Find in the
+focused Content pane, without opening the Files-pane filter. Text, structured text
 (including raw/pretty mode) and rendered Markdown SHALL offer a query field,
 case-sensitive, whole-word and regular-expression options, a current/total match
 counter, Previous/Next buttons, and distinct current/other match highlighting in
@@ -49,11 +49,11 @@ is searched as code whenever it is shown as code.
 - **AND** Escape hides that panel without clearing its filters
 - **WHEN** Find is used in a table preview
 - **THEN** the table's quick filter gains focus
-- **WHEN** the Preview is an image, video, folder, binary, error or multi-file card grid
+- **WHEN** the Content pane is an image, video, folder, binary, error or multi-file card grid
 - **THEN** Find is disabled with an explanation rather than implying unavailable text/OCR/byte search
 - **AND** Files Ctrl+F, terminal input, dialogs and query-field Ctrl+A/Ctrl+C retain their existing behavior
 
-The `preview.find.{open,close,set,next,previous}` commands SHALL validate their
+The `content.find.{open,close,set,next,previous}` commands SHALL validate their
 parameters and remain pane-local; `set` accepts query/case/word/regex options and
 the other commands accept only an optional pane.
 
@@ -64,49 +64,49 @@ menu and Wrap, Find and the Edit/Preview switch visible. An open search/filter p
 below the toolbar.
 
 ### Requirement: Preview identifies the folder in its toolbar
-For a single item the Preview toolbar SHALL show its name and full containing
+For a single item the Content toolbar SHALL show its name and full containing
 folder path; for a folder it SHALL show that folder's own full path. The current
 folder entry (`.`) SHALL show the full folder path instead of a lone dot.
 Local paths SHALL use native path notation and remote paths SHALL retain their
 scheme and authority. Full names and paths SHALL remain available on hover.
 
-#### Scenario: Resize a Preview pane
+#### Scenario: Resize a Content pane
 - **WHEN** the pane becomes too narrow for both the name and folder path
 - **THEN** the name truncates first, preserving the folder path
 - **AND** if the path still cannot fit, it shortens with an ellipsis in the middle, retaining its beginning and end
 - **AND** the toolbar stays on one row and its controls remain accessible in both themes
 - **AND** multi-file previews retain their selected-file count without implying a single folder
 
-### Requirement: Items can be opened in an existing or new Preview pane
-The shared file-row/thumbnail context menu SHALL offer **Open in Preview Panel**
-through `preview.open {uri}`. It SHALL show the pointed item rather than a stale
-selection, reusing a Preview pane in the active workspace (preferring one already
-connected to the source Files pane). If no Preview pane exists it SHALL create
+### Requirement: Items can be opened in an existing or new Content pane
+The shared file-row/thumbnail context menu SHALL offer **Open in Content Pane**
+through `content.open {uri}`. It SHALL show the pointed item rather than a stale
+selection, reusing a Content pane in the active workspace (preferring one already
+connected to the source Files pane). If no Content pane exists it SHALL create
 one to the right of that Files pane. The panel SHALL be connected to the source
 Files pane and subsequent selections there SHALL continue to update it.
 
 #### Scenario: Explicit preview opening is not a toggle
-- **WHEN** the action is selected with a Preview pane already open
+- **WHEN** the action is selected with a Content pane already open
 - **THEN** the pane is reused, retargeted to the source Files pane if necessary, and never closed
-- **AND** repeated actions do not create extra panes, and pane zoom is cleared so the Preview is visible
+- **AND** repeated actions do not create extra panes, and pane zoom is cleared so the Content pane is visible
 - **AND** the source Files pane remains focused and only the pointed item is selected
 
 #### Scenario: Open a thumbnail in Preview
 - **WHEN** the action is selected on an item in a directory thumbnail grid
-- **THEN** the connected Files pane navigates to its parent if necessary and selects it, and an existing Preview is reused
+- **THEN** the connected Files pane navigates to its parent if necessary and selects it, and an existing Content pane is reused
 - **AND** all file reads and rendering remain background jobs
 
 #### Scenario: Bad or stale target
 - **WHEN** parameters are malformed or the requested URI is no longer in the source listing/grid
 - **THEN** the command returns an error without changing the layout
-- **AND** Ctrl+Shift+P retains its existing Preview toggle behavior
+- **AND** Ctrl+Shift+P retains its existing Content toggle behavior
 
 ### Requirement: Markdown code blocks have copy controls
 Every fenced or indented code block SHALL have a top-right copy icon, including
 blocks nested in lists/quotes and Markdown multi-file cards. The control SHALL
 be 50% opaque at rest and fully opaque on hover or keyboard focus, scale with
 preview zoom, and reserve space so it does not cover code. Activating
-`preview.code.copy {pane?, block, item?}` SHALL copy only that loaded block's
+`content.code.copy {pane?, block, item?}` SHALL copy only that loaded block's
 plain code text, without language labels, Markdown fences or UI chrome.
 
 #### Scenario: Selecting into text that overflows
@@ -124,10 +124,10 @@ plain code text, without language labels, Markdown fences or UI chrome.
 - **THEN** it returns an error without changing the clipboard or performing filesystem I/O
 
 ### Requirement: Preview follows a source Files pane
-A Preview pane SHALL display the entry focused in its source Files pane. The source SHALL default to the most recently focused Files pane and MAY be pinned to a specific Files pane from the pane header; a pinned source that closes SHALL revert to following focus. A Preview pane is never its own source. While a Preview holds unsaved PDF form values or placed signatures, it SHALL keep showing that document instead of following the source, until the changes are saved or discarded.
+A Content pane SHALL display the entry focused in its source Files pane. The source SHALL default to the most recently focused Files pane and MAY be pinned to a specific Files pane from the pane header; a pinned source that closes SHALL revert to following focus. A Content pane is never its own source. While a Content pane holds unsaved PDF form values or placed signatures, it SHALL keep showing that document instead of following the source, until the changes are saved or discarded.
 
 #### Scenario: Follow focus
-- **WHEN** two Files panes and a Preview pane exist and the user focuses the second Files pane and moves its cursor
+- **WHEN** two Files panes and a Content pane exist and the user focuses the second Files pane and moves its cursor
 - **THEN** the preview shows the entry under that cursor
 
 #### Scenario: Pinned source closes
@@ -135,8 +135,8 @@ A Preview pane SHALL display the entry focused in its source Files pane. The sou
 - **THEN** the preview follows the most recently focused Files pane again
 
 #### Scenario: Unsaved PDF holds the preview
-- **WHEN** a Preview has unsaved PDF form values and the source cursor moves to another file
-- **THEN** the Preview keeps the PDF and its values, and following resumes after Save or Discard
+- **WHEN** a Content pane has unsaved PDF form values and the source cursor moves to another file
+- **THEN** the Content pane keeps the PDF and its values, and following resumes after Save or Discard
 
 ### Requirement: Preview never blocks the UI
 Reading and rendering SHALL happen off the UI thread, debounced while the cursor moves rapidly; results for a no-longer-selected entry SHALL be discarded.
@@ -157,7 +157,7 @@ The renderer SHALL use the first matching configured filename association, with 
 - **THEN** it is previewed as an RTF document
 
 ### Requirement: Configurable preview filename filters
-Preferences > Preview SHALL show, for each of Logs, Images, Video, Audio, PDF, Markdown, RTF, SVG, JSON, YAML, TOML, XML, HTML, CSV and Text, an entry in a type list (with its pattern count) beside a list of the selected type's persisted filename patterns, each list with an icon toolbar (types: move up/down; patterns: add, remove, edit). Each pattern is one case-insensitive full-filename glob (`*`, `?`, character classes or an exact name); a pattern is edited in place (toolbar, a second click or F2; Enter or leaving the field saves, Escape cancels without closing Preferences), Delete removes the focused one, Up and Down move the selection in either list while it has keyboard focus, Tab, Shift+Tab, Left and Right move the keyboard between the two lists (Tab continues to the next control when the selected type has no patterns), and clicking a row gives it keyboard focus. While Preferences (or another dialog that owns the keyboard) is open, arrow keys SHALL NOT move the cursor of the Files listing, thumbnail grid, preview or playlist behind it. A short explanation of the pattern syntax is shown below the lists. Groups SHALL be checked from top to bottom and the first match SHALL win; users SHALL be able to move types up and down to change priority. A group with no rows disables filename matching for that type, not content detection. HTML SHALL use existing text rendering and never execute markup; CSV SHALL open in the table view (see `table-preview`).
+Preferences > Content SHALL show, for each of Logs, Images, Video, Audio, PDF, Markdown, RTF, SVG, JSON, YAML, TOML, XML, HTML, CSV and Text, an entry in a type list (with its pattern count) beside a list of the selected type's persisted filename patterns, each list with an icon toolbar (types: move up/down; patterns: add, remove, edit). Each pattern is one case-insensitive full-filename glob (`*`, `?`, character classes or an exact name); a pattern is edited in place (toolbar, a second click or F2; Enter or leaving the field saves, Escape cancels without closing Preferences), Delete removes the focused one, Up and Down move the selection in either list while it has keyboard focus, Tab, Shift+Tab, Left and Right move the keyboard between the two lists (Tab continues to the next control when the selected type has no patterns), and clicking a row gives it keyboard focus. While Preferences (or another dialog that owns the keyboard) is open, arrow keys SHALL NOT move the cursor of the Files listing, thumbnail grid, preview or playlist behind it. A short explanation of the pattern syntax is shown below the lists. Groups SHALL be checked from top to bottom and the first match SHALL win; users SHALL be able to move types up and down to change priority. A group with no rows disables filename matching for that type, not content detection. HTML SHALL use existing text rendering and never execute markup; CSV SHALL open in the table view (see `content-table`).
 
 Defaults SHALL cover supported extensions and common system logs (`syslog`, `messages`, `secure`, `maillog`, `cron`, `debug`, `dmesg`), including gzip and numeric/date rotations. Rotation patterns SHALL match a numeric-starting suffix using globs, not an exact rotation-name parser. SVG defaults to `*.svg` and `*.svgz` and comes before XML. RTF defaults to `*.rtf` and comes after Markdown. Settings are stored as an ordered list of `{type, patterns}` groups; the older one-string-per-type form SHALL migrate automatically and missing or unreadable groups SHALL use defaults. Stored settings without an SVG group SHALL gain one directly above XML, and the default `*.svg` pattern SHALL be removed from XML; other user patterns SHALL be kept. Stored settings without an RTF group SHALL gain one directly below Markdown (or above Text when there is no Markdown group). A restore action SHALL reset all groups and order.
 
@@ -184,7 +184,7 @@ Defaults SHALL cover supported extensions and common system logs (`syslog`, `mes
 - **THEN** RTF appears directly below Markdown with `*.rtf`, and every other pattern and the order of the other types are unchanged
 
 ### Requirement: Supported previews
-The preview SHALL render: text and source with syntax highlighting; JSON, YAML, TOML and XML as raw highlighted text with an optional pretty-printed view; Markdown; Rich Text Format documents as formatted text with their pictures (see `rtf-preview`); png, jpeg, gif (animated), webp, bmp and ico images; SVG drawings rendered as a picture with a switch to their source; PDF documents as rendered pages (see `pdf-view`), with form filling and signing (see `pdf-forms`, `pdf-signing`); CSV and TSV files as a sortable, filterable table (see `table-preview`); audio metadata; video with playback; a directory summary; and a hex dump for everything else.
+The preview SHALL render: text and source with syntax highlighting; JSON, YAML, TOML and XML as raw highlighted text with an optional pretty-printed view; Markdown; Rich Text Format documents as formatted text with their pictures (see `rtf-preview`); png, jpeg, gif (animated), webp, bmp and ico images; SVG drawings rendered as a picture with a switch to their source; PDF documents as rendered pages (see `pdf-view`), with form filling and signing (see `pdf-forms`, `pdf-signing`); CSV and TSV files as a sortable, filterable table (see `content-table`); audio metadata; video with playback; a directory summary; and a hex dump for everything else.
 
 Directory and file-information summaries SHALL use the dialog style guide's
 proportional text, neutral section headings, muted labels, aligned wrapping values
@@ -210,7 +210,7 @@ truncated folder names and full-name hover text.
 - **THEN** it is shown exactly as stored, and a Pretty button is available in the preview header
 
 #### Scenario: Pretty on demand
-- **WHEN** the user presses Pretty (or runs `preview.toggle_pretty`)
+- **WHEN** the user presses Pretty (or runs `content.toggle_pretty`)
 - **THEN** the file is shown re-indented, pressing it again returns to the raw text, and selecting another file resets to raw
 
 #### Scenario: Invalid structured file
@@ -276,29 +276,29 @@ Markdown SHALL enforce a 1 MiB source cap, the configured text-line cap,
 - **AND** resizing or zooming does not cause staggered rows or overlapping columns
 
 ### Requirement: Pane-local preview magnification
-Every Preview body SHALL support independent 50%-400% magnification in 20% steps
-through `preview.scale.in`, `preview.scale.out` and `preview.scale.reset`.
+Every Content body SHALL support independent 50%-400% magnification in 20% steps
+through `content.scale.in`, `content.scale.out` and `content.scale.reset`.
 The pane header's zoom (`panes` requirement "Pane zoom", which dispatches
 `pane.scale.*` and routes it to these commands) SHALL offer zoom in, the
 percentage/reset and zoom out for every view type, including text, Markdown,
 structured text, logs, images, hex, metadata, folder summaries, thumbnails,
-multi-file cards and video; the Preview toolbar SHALL NOT repeat them.
+multi-file cards and video; the Content toolbar SHALL NOT repeat them.
 Only that pane's content SHALL scale; pane chrome, other panes and the application
 zoom preference SHALL remain unchanged. Scale SHALL survive changes of previewed
 file within the same pane. Images SHALL retain Fit/Actual modes; choosing either
 SHALL reset additional magnification. Zoom SHALL NOT increase the file size or pixel limits.
 A still image is decoded for Fit with its longest side at most 2048 px; when it is drawn
 larger than that copy on screen (100%, magnified, or Fit in a large pane), the pane SHALL ask
-once per picture for a sharper decode with `preview.image.full {pane?, edge}` (edge at most
+once per picture for a sharper decode with `content.image.full {pane?, edge}` (edge at most
 8192 px and the GPU's largest texture, never above the original), run on the job lanes, which
 replaces the picture in place when done; a failed decode keeps the shown picture.
 A picture larger than the pane SHALL pan by clicking and dragging it with the mouse (it
 follows the pointer), besides the scroll bars and wheel; the pointer SHALL show an open hand
 over such a picture and a closed hand while dragging. A right-click still opens its menu.
 
-A focused Preview SHALL accept Ctrl/Cmd+= (or +), Ctrl/Cmd+- and Ctrl/Cmd+0.
+A focused Content pane SHALL accept Ctrl/Cmd+= (or +), Ctrl/Cmd+- and Ctrl/Cmd+0.
 A shortcut SHALL do the same in every pane: Ctrl/Cmd+Shift+= (or +), Ctrl/Cmd+Shift+-
-and Ctrl/Cmd+Shift+0 SHALL keep changing the interface zoom while a Preview has focus.
+and Ctrl/Cmd+Shift+0 SHALL keep changing the interface zoom while a Content pane has focus.
 Dialogs, popups and focused text fields SHALL retain keyboard ownership.
 Commands SHALL reject malformed parameters and invalid explicit panes.
 
@@ -307,21 +307,21 @@ Commands SHALL reject malformed parameters and invalid explicit panes.
 - **THEN** the picture is decoded again at 4000×3000 in the background and drawn sharp, and the "(preview downscaled)" note disappears
 
 #### Scenario: Zoom without changing the app
-- **WHEN** a focused Preview is zoomed in, out or reset
+- **WHEN** a focused Content pane is zoomed in, out or reset
 - **THEN** its body changes size while the toolbar, Files panes, other previews,
   global zoom preference and egui zoom factor remain unchanged
 - **AND** minimum/maximum scales are enforced and bad parameters return an error
 
 #### Scenario: Interface zoom keys from a Preview
-- **WHEN** a Preview has focus and the user presses Ctrl+Shift+=
-- **THEN** the whole application zooms in one step, as from any other pane, and the Preview's own zoom is unchanged
+- **WHEN** a Content pane has focus and the user presses Ctrl+Shift+=
+- **THEN** the whole application zooms in one step, as from any other pane, and the Content pane's own zoom is unchanged
 
 ### Requirement: Select and copy loaded preview text
 A focused single text, source, structured-text or Markdown preview SHALL support
 `Ctrl+A` (`Cmd+A` on macOS) followed by `Ctrl+C` (`Cmd+C`) to copy all loaded
 document text, including rows outside the viewport. The commands
-`preview.text.select_all` and `preview.text.copy` SHALL also be available in the
-Preview menu, reject non-null parameters and report unsupported or missing selections.
+`content.text.select_all` and `content.text.copy` SHALL also be available in the
+Content menu, reject non-null parameters and report unsupported or missing selections.
 Selection SHALL be highlighted in both themes. Clicking document content or Escape
 SHALL restore ordinary selection; dialogs, popups and focused text fields retain
 their own shortcuts.
@@ -361,10 +361,10 @@ Previews SHALL enforce size, line, dimension, frame and time limits, check image
 - **THEN** the pane shows that the PDF could not be read, with its file information, and the app keeps running
 
 ### Requirement: Video playback is owned by the pane
-A Preview pane SHALL play at most one video, with sound, starting automatically unless disabled in Preferences, controllable with play/pause, seek, volume and mute, decoded at a size fitted to the pane; leaving the file, switching the pane kind or closing the pane SHALL stop it and end the decoder process. This simple single-file playback SHALL remain independent of the Media pane's queue and SHALL NOT require a Media pane. Without a decoder available the pane SHALL show metadata and a hint instead; without an audio device it SHALL play silently with a hint.
+A Content pane SHALL play at most one video, with sound, starting automatically unless disabled in Preferences, controllable with play/pause, seek, volume and mute, decoded at a size fitted to the pane; leaving the file, switching the pane kind or closing the pane SHALL stop it and end the decoder process. This simple single-file playback SHALL remain independent of the Media pane's queue and SHALL NOT require a Media pane. Without a decoder available the pane SHALL show metadata and a hint instead; without an audio device it SHALL play silently with a hint.
 
 #### Scenario: Pane closed while playing
-- **WHEN** a Preview pane is closed during playback
+- **WHEN** a Content pane is closed during playback
 - **THEN** the decoder child process no longer exists
 
 #### Scenario: Video with sound
@@ -375,11 +375,11 @@ A Preview pane SHALL play at most one video, with sound, starting automatically 
 - **WHEN** a video is previewed on a machine with no audio device
 - **THEN** it plays silently and the pane shows a hint
 
-### Requirement: Preview commands
-`pane.preview.source`, `preview.zoom`, `preview.toggle_wrap`, `preview.toggle_pretty` and `preview.video.play`, `preview.video.seek` and `preview.video.fit` SHALL be commands with ids, menu paths and bad-parameter tests; they are no-ops unless the focused pane is a Preview. The PDF view, form and signing commands are specified in `pdf-view`, `pdf-forms` and `pdf-signing`.
+### Requirement: Content commands
+`pane.content.source`, `content.zoom`, `content.toggle_wrap`, `content.toggle_pretty` and `content.video.play`, `content.video.seek` and `content.video.fit` SHALL be commands with ids, menu paths and bad-parameter tests; they are no-ops unless the focused pane is a Content pane. The PDF view, form and signing commands are specified in `pdf-view`, `pdf-forms` and `pdf-signing`.
 
 #### Scenario: Bad source
-- **WHEN** `pane.preview.source` is given a pane that is not a Files pane
+- **WHEN** `pane.content.source` is given a pane that is not a Files pane
 - **THEN** it returns an error and the source is unchanged
 
 ### Requirement: Preview works on every supported platform
@@ -418,7 +418,7 @@ The preview SHALL follow selected entries in file-pane display order, falling ba
 - **WHEN** a selected source changes while a multi-file preview is loaded
 - **THEN** the loaded document or grid stays unchanged instead of automatically reloading
 - **AND** a Reload button appears only when newer content is detected
-- **AND** Reload or View > Reload Selected Files Preview loads current sources on a worker, preserving filters, ordering and display settings
+- **AND** Reload or View > Reload Selected Files loads current sources on a worker, preserving filters, ordering and display settings
 - **AND** multi-file logs show Refresh instead of Live tail in the filter toolbar, available even before source changes are detected; it reloads all selected sources through the same command, preserving filters, ordering and display settings
 - **AND** single-file logs retain Live tail; Refresh is disabled while a multi-file log operation is busy
 - **AND** changing the selection still loads its preview normally
@@ -443,9 +443,9 @@ When the previewed file is a log (by name, location or content), the preview SHA
 - **WHEN** the user hovers Live tail
 - **THEN** help explains background size checks on local, SFTP and SMB files, no content download when size is unchanged, and offset-based reads of appended bytes
 - **AND** it explains initial header/tail loading, markers surviving appends but resetting on shrink/reload, same-size replacements not being detected, and scrolling up pausing follow
-- **AND** it points to Preferences > Preview for the polling interval and initial tail size
-- **WHEN** the user changes log settings in Preferences > Preview
-- **THEN** `prefs.preview.log` validates and persists a polling interval of 100..60000 ms (default 500) and initial tail size of 1..64 MiB (default 8), or zero for an explicit Unlimited initial-tail option
+- **AND** it points to Preferences > Content for the polling interval and initial tail size
+- **WHEN** the user changes log settings in Preferences > Content
+- **THEN** `prefs.content.log` validates and persists a polling interval of 100..60000 ms (default 500) and initial tail size of 1..64 MiB (default 8), or zero for an explicit Unlimited initial-tail option
 - **AND** Unlimited removes only the initial-window limit: reads remain bounded to the 64 MiB single-log safety window or 32 MiB shared multi-file window, with existing parser/count/time limits retained; larger logs still start at the tail
 - **AND** interval changes reschedule active follow polls, while initial size changes apply to newly opened or reloaded logs (including follow reload after shrink), not by automatically reloading the current view
 - **AND** invalid settings return an error without partially changing preferences, and missing saved fields restore the bounded defaults
@@ -481,17 +481,17 @@ When the previewed file is a log (by name, location or content), the preview SHA
 
 Log and combined-text previews SHALL initially hide their options behind a prominent Filter button immediately next to the panel selector in the main toolbar. The button SHALL toggle a second row containing ordering, severity, search, regex, time and the other log controls. The row SHALL wrap in narrow panes rather than requiring an overflow popup. Hiding the row SHALL preserve applied filters and ordering.
 
-Non-log preview toolbar options that do not fit the pane width SHALL move into a menu button at the right. In text previews the line-number gutter SHALL NOT be selectable, and copying selected text SHALL yield the text without line numbers or extra blank lines. Ctrl+C/X/V in Preview and Trash panes SHALL act on selected text, not on files.
+Non-log preview toolbar options that do not fit the pane width SHALL move into a menu button at the right. In text previews the line-number gutter SHALL NOT be selectable, and copying selected text SHALL yield the text without line numbers or extra blank lines. Ctrl+C/X/V in Content and Trash panes SHALL act on selected text, not on files.
 
 #### Scenario: Clearing all preview filters
-- **WHEN** the user clicks Clear (the last button in the filter row) or chooses View > Clear All Preview Filters
+- **WHEN** the user clicks Clear (the last button in the filter row) or chooses View > Clear All Content Filters
 - **THEN** severity, search text, regex and both time bounds reset together and any filter error clears
 - **AND** all loaded records are shown again in the existing source order, preserving folding, columns and live-tail settings
 - **AND** the visible search and regex controls reflect the reset, and the button is disabled when no filters are set
 - **AND** every filter-row button and control has a tooltip explaining its purpose
 
 #### Scenario: Paging through preview content
-- **WHEN** a Preview pane is focused and Page Up or Page Down is pressed
+- **WHEN** a Content pane is focused and Page Up or Page Down is pressed
 - **THEN** its main scrollable body moves by approximately one visible page with a small overlap
 - **AND** paging a live log pauses live tail so it does not jump back to the end
 - **AND** inactive previews, text inputs, open menus and date/time pickers do not steal these keys
@@ -504,9 +504,9 @@ Non-log preview toolbar options that do not fit the pane width SHALL move into a
 - **THEN** the clipboard holds exactly those lines
 
 ### Requirement: Markdown links are clickable and Markdown has a source view
-Clicking a link in a rendered Markdown preview (paragraphs, headings, list items and table cells) SHALL follow it with `preview.open_link {url, pane?}`. `http`, `https` and `mailto` URLs of at most 2048 characters without whitespace or control characters SHALL open in the default browser or mail client. A path relative to the previewed file (percent-decoded, `?query` and `#fragment` ignored, `.` and `..` resolved) SHALL be shown in a Files pane like `file.reveal`: its folder opens and the item is selected. Any other link (`file:`, `javascript:`, absolute or `//` paths, in-page `#anchors`, paths that climb above the root) SHALL NOT be launched and SHALL report an error. Link text SHALL show a pointing-hand cursor and its URL on hover, and selecting text by dragging SHALL NOT open a link.
+Clicking a link in a rendered Markdown preview (paragraphs, headings, list items and table cells) SHALL follow it with `content.open_link {url, pane?}`. `http`, `https` and `mailto` URLs of at most 2048 characters without whitespace or control characters SHALL open in the default browser or mail client. A path relative to the previewed file (percent-decoded, `?query` and `#fragment` ignored, `.` and `..` resolved) SHALL be shown in a Files pane like `file.reveal`: its folder opens and the item is selected. Any other link (`file:`, `javascript:`, absolute or `//` paths, in-page `#anchors`, paths that climb above the root) SHALL NOT be launched and SHALL report an error. Link text SHALL show a pointing-hand cursor and its URL on hover, and selecting text by dragging SHALL NOT open a link.
 
-A Markdown preview SHALL offer a toggleable Preview toolbar button (`preview.toggle_source`, View menu) that shows the highlighted Markdown text instead of the rendered document. Find and Copy SHALL operate on whichever view is shown, and the view SHALL reset to rendered when the previewed file changes. JSON, YAML, TOML and XML keep their existing Pretty toggle, whose off state is the raw source.
+A Markdown preview SHALL offer a toggleable Content toolbar button (`content.toggle_source`, View menu) that shows the highlighted Markdown text instead of the rendered document. Find and Copy SHALL operate on whichever view is shown, and the view SHALL reset to rendered when the previewed file changes. JSON, YAML, TOML and XML keep their existing Pretty toggle, whose off state is the raw source.
 
 #### Scenario: Open a web link
 - **WHEN** the user clicks the text of `[docs](https://example.org)` in a rendered document
@@ -518,15 +518,15 @@ A Markdown preview SHALL offer a toggleable Preview toolbar button (`preview.tog
 
 #### Scenario: Refuse an unsafe link
 - **WHEN** a document links to `file:///etc/passwd` or `javascript:alert(1)` and the user clicks it
-- **THEN** nothing is launched and `preview.open_link` returns an error
+- **THEN** nothing is launched and `content.open_link` returns an error
 
 #### Scenario: Toggle the source
 - **WHEN** the user clicks the active Preview button on a Markdown preview and clicks it again
 - **THEN** the Markdown text is shown, then the rendered document, with Find matching the visible view
 
 ### Requirement: Preview and Diff views
-When the previewed file has a diff (see `git-diff`), the Preview toolbar SHALL show
-**Preview** / **Diff** buttons that switch the view through `preview.diff.toggle {show}`. The
+When the previewed file has a diff (see `git-diff`), the Content toolbar SHALL show
+**Preview** / **Diff** buttons that switch the view through `content.diff.toggle {show}`. The
 Diff view has a second bar with the revision button, "vs Working copy" and the diff options.
 
 #### Scenario: Toggle
@@ -565,7 +565,7 @@ refused above the root) and read through the file's own backend. Absolute paths,
 `data:`, `//` URLs and other schemes SHALL NOT be loaded. Supported formats are those
 of image previews. SVG images are rasterized like SVG previews: text is drawn with installed system fonts, and embedded or external resources are not loaded.
 
-`http` and `https` images SHALL be loaded only when Preferences > Preview > "Load remote
+`http` and `https` images SHALL be loaded only when Preferences > Content > "Load remote
 images in Markdown" is enabled; it SHALL default to off. While off, remote images SHALL
 show their alt text with a "Remote image blocked" hover hint and SHALL cause no network
 access.
@@ -597,14 +597,14 @@ dark and light themes. Copy SHALL treat an image as its alt text; Find does not 
 - **THEN** the link is followed by the normal Markdown link rules
 
 ### Requirement: SVG preview
-An SVG file SHALL be rasterized on the preview worker, never the UI thread, at the larger of its declared size and 2048 px on the longest edge, within the existing image edge and pixel limits. The picture SHALL be drawn over a background chosen in the header: Checkered (default, from theme colours), White, Black or 50% grey; the choice SHALL be saved in preferences, apply to every SVG preview, and stay reachable when narrow toolbars fold into their menu. The header Preview toggle (`preview.toggle_source`) SHALL switch between the picture and the file's highlighted XML source, with Pretty and wrap available in the source view; selecting another file SHALL return to the picture. Files matching no filename pattern whose start contains an `<svg` element SHALL be previewed as SVG. Gzip-compressed SVG (`.svgz`, or gzip data matched by an SVG pattern) SHALL be decompressed to at most 16 MiB before parsing; larger output SHALL be refused with a reason, never decoded further. SVG and SVGZ files matched by the SVG type SHALL get thumbnails in folder thumbnail grids, drawn by the same renderer with the same rules, within the thumbnail edge and cached like image thumbnails.
+An SVG file SHALL be rasterized on the preview worker, never the UI thread, at the larger of its declared size and 2048 px on the longest edge, within the existing image edge and pixel limits. The picture SHALL be drawn over a background chosen in the header: Checkered (default, from theme colours), White, Black or 50% grey; the choice SHALL be saved in preferences, apply to every SVG preview, and stay reachable when narrow toolbars fold into their menu. The header Preview toggle (`content.toggle_source`) SHALL switch between the picture and the file's highlighted XML source, with Pretty and wrap available in the source view; selecting another file SHALL return to the picture. Files matching no filename pattern whose start contains an `<svg` element SHALL be previewed as SVG. Gzip-compressed SVG (`.svgz`, or gzip data matched by an SVG pattern) SHALL be decompressed to at most 16 MiB before parsing; larger output SHALL be refused with a reason, never decoded further. SVG and SVGZ files matched by the SVG type SHALL get thumbnails in folder thumbnail grids, drawn by the same renderer with the same rules, within the thumbnail edge and cached like image thumbnails.
 
 Text SHALL be drawn with the installed system fonts, loaded once off the UI thread; fonts are never downloaded. Generic families (serif, sans-serif, monospace) SHALL map to installed fonts, text without a font-family SHALL be serif, and a named font that is not installed SHALL fall back to an installed font of the same kind (monospace for names such as Consolas or Courier, serif for names such as Times or Georgia, otherwise sans-serif, e.g. for Helvetica or Segoe UI).
 
 Rendering SHALL NOT load external files, URLs or embedded resources (including `<image>` references to local paths and `data:` URLs), nor run scripts or animation. An SVG that cannot be parsed, has no usable size or exceeds limits SHALL show the reason and the source view.
 
 #### Scenario: Background choice
-- **WHEN** the user picks Black from the SVG background dropdown (or runs `preview.svg.background` with `{value: "black"}`)
+- **WHEN** the user picks Black from the SVG background dropdown (or runs `content.svg.background` with `{value: "black"}`)
 - **THEN** transparent areas of every SVG picture show black, and the choice survives a restart
 
 #### Scenario: Switch to source and back
@@ -663,7 +663,7 @@ names and full names on hover.
 - **THEN** values wrap inside the pane rather than extending beyond its edge
 
 ### Requirement: Audio playback in Preview
-A Preview pane SHALL play one audio file at a time, showing cover art and tags with the same simple controls as video (play/pause, seek, volume, mute), without a queue. Playback SHALL stop when the selection changes, the pane kind switches or the pane closes. Audio SHALL NOT start automatically unless the "autoplay audio" preference is on (off by default) so browsing a music folder stays quiet.
+A Content pane SHALL play one audio file at a time, showing cover art and tags with the same simple controls as video (play/pause, seek, volume, mute), without a queue. Playback SHALL stop when the selection changes, the pane kind switches or the pane closes. Audio SHALL NOT start automatically unless the "autoplay audio" preference is on (off by default) so browsing a music folder stays quiet.
 
 #### Scenario: Preview an mp3
 - **WHEN** an mp3 is previewed and the user presses play
@@ -678,7 +678,7 @@ A Preview pane SHALL play one audio file at a time, showing cover art and tags w
 - **THEN** the playback stops
 
 ### Requirement: Familiar single-file keyboard controls
-When a Preview audio or video player owns keyboard input, it SHALL support the same basic shortcuts as the Media pane: Space/K for play/pause, J/L for backward/forward 10 seconds, Left/Right for backward/forward 5 seconds, Up/Down for volume changes of 5 percentage points, M for mute, 0–9 for 0%–90% seeking and Home/End for start/end. Percentage/end seeking requires a known duration. These shortcuts SHALL dispatch Preview commands and SHALL NOT affect the Media queue. They SHALL respect terminal, text, modal and interactive-widget input ownership and SHALL trigger at most one action per key event. Queue, fullscreen, speed, subtitle and frame-step shortcuts SHALL NOT add those features to simple Preview playback.
+When a Preview audio or video player owns keyboard input, it SHALL support the same basic shortcuts as the Media pane: Space/K for play/pause, J/L for backward/forward 10 seconds, Left/Right for backward/forward 5 seconds, Up/Down for volume changes of 5 percentage points, M for mute, 0–9 for 0%–90% seeking and Home/End for start/end. Percentage/end seeking requires a known duration. These shortcuts SHALL dispatch Content commands and SHALL NOT affect the Media queue. They SHALL respect terminal, text, modal and interactive-widget input ownership and SHALL trigger at most one action per key event. Queue, fullscreen, speed, subtitle and frame-step shortcuts SHALL NOT add those features to simple Preview playback.
 
 #### Scenario: Preview shortcut targets Preview
 - **WHEN** a Preview player owns keyboard input and the user presses K, then L
@@ -700,7 +700,7 @@ Preview playback and the Media pane SHALL share one audio output: starting playb
 - **THEN** it is appended to Media's queue while Preview continues from its current position
 
 ### Requirement: Pictures are shown upright and can be turned
-Raster pictures SHALL be shown the way their EXIF orientation says (rotation and mirroring), in the Preview pane, folder thumbnails, images inside Markdown, media cover art and Copy Image, and the size shown SHALL be the upright size. A picture's Preview toolbar SHALL offer Rotate left and Rotate right (`preview.image.rotate {direction: "left"|"right", pane?}`), which turn the shown picture a quarter turn at a time without changing the file. The turn SHALL belong to the file shown: another file starts upright, and returning to the same file in that pane keeps its turn. Fit SHALL fit the turned picture.
+Raster pictures SHALL be shown the way their EXIF orientation says (rotation and mirroring), in the Content pane, folder thumbnails, images inside Markdown, media cover art and Copy Image, and the size shown SHALL be the upright size. A picture's Content toolbar SHALL offer Rotate left and Rotate right (`content.image.rotate {direction: "left"|"right", pane?}`), which turn the shown picture a quarter turn at a time without changing the file. The turn SHALL belong to the file shown: another file starts upright, and returning to the same file in that pane keeps its turn. Fit SHALL fit the turned picture.
 
 #### Scenario: Phone photo stored sideways
 - **WHEN** a JPEG stored 4032×2268 with EXIF orientation 6 is previewed or thumbnailed
@@ -745,7 +745,7 @@ Camera RAW photos with a TIFF structure (DNG, CR2, NEF, NRW, ARW, SR2, SRF, ORF,
 - **THEN** the preview shows the picture or the no-picture card, never crashes and never hangs
 
 ### Requirement: Mermaid diagrams in Markdown
-A rendered Markdown preview SHALL draw a fenced code block whose language (the first word of the info string, case-insensitive) is `mermaid` as a diagram when Preferences > Preview > "Draw Mermaid diagrams" is on; the preference SHALL default to on, and when it is off such blocks SHALL be ordinary code blocks. Supported diagram types SHALL be flowchart (`flowchart`, `graph`), sequence, class, state, entity-relationship, Gantt, pie, user journey, timeline, git graph and mind map, with subgraphs, node and edge labels (including `<br/>` line breaks), and solid, dotted, thick, undirected and two-way edges.
+A rendered Markdown preview SHALL draw a fenced code block whose language (the first word of the info string, case-insensitive) is `mermaid` as a diagram when Preferences > Content > "Draw Mermaid diagrams" is on; the preference SHALL default to on, and when it is off such blocks SHALL be ordinary code blocks. Supported diagram types SHALL be flowchart (`flowchart`, `graph`), sequence, class, state, entity-relationship, Gantt, pie, user journey, timeline, git graph and mind map, with subgraphs, node and edge labels (including `<br/>` line breaks), and solid, dotted, thick, undirected and two-way edges.
 
 Diagrams SHALL use the app's current theme (dark or light, contrast and accent settings) for background, shapes, borders, text, lines, subgroup boxes and labels; theme settings in the document's own `%%{init}%%` directive SHALL NOT override them. A diagram SHALL scale down to the document width, never up past its natural size, and follow preview magnification, like Markdown images. While a diagram is being drawn, a placeholder SHALL reserve its space; the rest of the document SHALL stay usable.
 
@@ -778,37 +778,37 @@ When a diagram cannot be drawn (unknown or unsupported type, syntax error, a lim
 - **THEN** the clipboard holds the diagram as shown, without transparent pixels, so it stays readable when pasted on any background
 
 #### Scenario: Clear the diagram cache
-- **WHEN** the user activates Preferences > Advanced > "Clear diagram cache" (or Preview > Clear Diagram Cache)
+- **WHEN** the user activates Preferences > Advanced > "Clear diagram cache" (or Content > Clear Diagram Cache)
 - **THEN** every drawn diagram and remembered failure is forgotten, queued and running drawing work is dropped, and open documents draw their diagrams again
 
 #### Scenario: Preference off
 - **WHEN** "Draw Mermaid diagrams" is turned off
 - **THEN** every `mermaid` block is shown as an ordinary code block on the next frame, and Find searches its text
 
-### Requirement: Preview panes can edit
-A Preview pane SHALL be able to enter Edit mode as specified in `text-editor`. While in Edit mode, read-only preview commands that act on rendered content (`preview.toggle_pretty`, zoom of images, video commands) SHALL be disabled, `preview.toggle_wrap` SHALL control the editor's soft wrap, and Preview Find SHALL be replaced by the editor's find. A Preview pane in Edit mode SHALL NOT follow a source Files pane's selection while its buffer is dirty; with a clean buffer it SHALL follow as usual, and a file change SHALL trigger the autosave or warning rules of `text-editor`. Pane state saved in workspaces SHALL record the file, caret and scroll of an edited file but never its unsaved content.
+### Requirement: Content panes can edit
+A Content pane SHALL be able to enter Edit mode as specified in `text-editor`. While in Edit mode, read-only preview commands that act on rendered content (`content.toggle_pretty`, zoom of images, video commands) SHALL be disabled, `content.toggle_wrap` SHALL control the editor's soft wrap, and Content Find SHALL be replaced by the editor's find. A Content pane in Edit mode SHALL NOT follow a source Files pane's selection while its buffer is dirty; with a clean buffer it SHALL follow as usual, and a file change SHALL trigger the autosave or warning rules of `text-editor`. Pane state saved in workspaces SHALL record the file, caret and scroll of an edited file but never its unsaved content.
 
 #### Scenario: Dirty buffer pins the pane
-- **WHEN** a Preview pane follows a Files pane, is in Edit mode with unsaved changes (autosave off), and the user selects another file
+- **WHEN** a Content pane follows a Files pane, is in Edit mode with unsaved changes (autosave off), and the user selects another file
 - **THEN** the pane keeps its buffer and the warning from `text-editor` is shown instead of switching
 
 #### Scenario: Workspace restore
-- **WHEN** a workspace saved with a Preview pane in Edit mode is restored
+- **WHEN** a workspace saved with a Content pane in Edit mode is restored
 - **THEN** the pane reopens the same file in Edit mode at the same caret and scroll, loaded from disk
 
 #### Scenario: Old state file
 - **WHEN** a pane state saved before this change is loaded
-- **THEN** the Preview pane opens in preview mode as before
+- **THEN** the Content pane opens in preview mode as before
 
 ### Requirement: Preview can follow an editor
-A Preview pane's source MAY be a Preview pane in Edit mode in addition to a Files pane. A follower SHALL show the editor's current buffer as specified in `text-editor` and SHALL stay on that source until it is changed from the pane header, the editor pane closes (then it reverts to following the most recently focused Files pane), or it is pinned to another pane. A Preview pane SHALL NOT be its own source, and a follower SHALL NOT itself be used as the source of another pane. `pane.preview.source` SHALL accept an Edit-mode Preview pane id; it SHALL refuse ids that are not a Files pane or an Edit-mode Preview, that name the pane itself, or that name a follower.
+A Content pane's source MAY be a Content pane in Edit mode in addition to a Files pane. A follower SHALL show the editor's current buffer as specified in `text-editor` and SHALL stay on that source until it is changed from the pane header, the editor pane closes (then it reverts to following the most recently focused Files pane), or it is pinned to another pane. A Content pane SHALL NOT be its own source, and a follower SHALL NOT itself be used as the source of another pane. `pane.content.source` SHALL accept an Edit-mode Content pane id; it SHALL refuse ids that are not a Files pane or an Edit-mode Content pane, that name the pane itself, or that name a follower.
 
 #### Scenario: Pick the editor as source
-- **WHEN** a Preview pane's source is set to an editor Preview pane
+- **WHEN** a Content pane's source is set to an editor Content pane
 - **THEN** it renders that editor's buffer and updates as the text changes
 
 #### Scenario: Cycle refused
-- **WHEN** `pane.preview.source` is given the pane's own id, or the id of a pane that follows it
+- **WHEN** `pane.content.source` is given the pane's own id, or the id of a pane that follows it
 - **THEN** it returns an error and the source is unchanged
 
 #### Scenario: Source stops being an editor
@@ -816,11 +816,11 @@ A Preview pane's source MAY be a Preview pane in Edit mode in addition to a File
 - **THEN** the follower keeps showing that pane's file as a normal preview of the same content
 
 #### Scenario: Bad source kind
-- **WHEN** `pane.preview.source` is given a Terminal pane
+- **WHEN** `pane.content.source` is given a Terminal pane
 - **THEN** it returns an error and the source is unchanged
 
 ### Requirement: One toolbar layout for every preview and Edit mode
-Every Preview pane SHALL use the same toolbar layout, whatever it shows (text, structured data, Markdown, SVG, images, PDFs, tables, logs, folders, cards, diffs) and in Edit mode: the source picker (or, in Edit mode, the mode and unsaved marker) on the left, and at the right edge, always in this order and at the same place, Wrap, Find and the Edit/Preview switch (a pencil that enters Edit mode, an eye in Edit mode that returns to the rendered preview). These three SHALL always be shown, disabled with an explanatory tooltip where they do not apply, so they never move. The view's own tools (Source for Markdown, SVG and tables; Pretty; Diff; image zoom and rotation; SVG background; PDF page controls; table options; folder thumbnail options; Reload; in Edit mode Live preview, Go to line, Line numbers and Open in External Editor) SHALL sit left of them as painted icons with a tooltip and an accessible name, and SHALL fold into the View options menu as labelled toggles when the pane is too narrow. Save (Edit mode) and Fill & Sign (PDF) SHALL never fold. The left side SHALL be clipped rather than overlap the tools. Diff SHALL be a toggle: a second click returns to the file view.
+Every Content pane SHALL use the same toolbar layout, whatever it shows (text, structured data, Markdown, SVG, images, PDFs, tables, logs, folders, cards, diffs) and in Edit mode: the source picker (or, in Edit mode, the mode and unsaved marker) on the left, and at the right edge, always in this order and at the same place, Wrap, Find and the Edit/Preview switch (a pencil that enters Edit mode, an eye in Edit mode that returns to the rendered preview). These three SHALL always be shown, disabled with an explanatory tooltip where they do not apply, so they never move. The view's own tools (Source for Markdown, SVG and tables; Pretty; Diff; image zoom and rotation; SVG background; PDF page controls; table options; folder thumbnail options; Reload; in Edit mode Live preview, Go to line, Line numbers and Open in External Editor) SHALL sit left of them as painted icons with a tooltip and an accessible name, and SHALL fold into the View options menu as labelled toggles when the pane is too narrow. Save (Edit mode) and Fill & Sign (PDF) SHALL never fold. The left side SHALL be clipped rather than overlap the tools. Diff SHALL be a toggle: a second click returns to the file view.
 
 #### Scenario: Same spot in preview and Edit mode
 - **WHEN** the user switches a Markdown preview to Edit mode and back
@@ -835,7 +835,7 @@ Every Preview pane SHALL use the same toolbar layout, whatever it shows (text, s
 - **THEN** they move into the View options menu while Wrap, Find and the switch stay on the bar
 
 ### Requirement: Preview and editor scroll alike
-One mouse-wheel notch SHALL scroll the rendered preview and Edit mode the same distance, scaled by the Scroll speed preference (Preferences › Preview, 50–300 %, default 100 %, key `scroll_speed_pct`; out-of-range values are refused by `prefs.set` and clamped when read). Edit mode SHALL scroll smoothly by pixels, not snap to whole lines. Scroll bars in both SHALL be slim, rounded handles that stay faintly visible at rest and widen and strengthen under the pointer or while dragged, in theme colours.
+One mouse-wheel notch SHALL scroll the rendered preview and Edit mode the same distance, scaled by the Scroll speed preference (Preferences › Content, 50–300 %, default 100 %, key `scroll_speed_pct`; out-of-range values are refused by `prefs.set` and clamped when read). Edit mode SHALL scroll smoothly by pixels, not snap to whole lines. Scroll bars in both SHALL be slim, rounded handles that stay faintly visible at rest and widen and strengthen under the pointer or while dragged, in theme colours.
 
 #### Scenario: Faster scrolling
 - **WHEN** the user sets Scroll speed to 200 %
@@ -845,3 +845,45 @@ One mouse-wheel notch SHALL scroll the rendered preview and Edit mode the same d
 - **WHEN** `prefs.set` is given `scroll_speed_pct` 10 or "fast"
 - **THEN** it returns an error and the preference is unchanged
 
+### Requirement: Mode label in the header
+The header of a Content pane SHALL start with a mode label, an icon and a word, followed by the pane's subject (file name, folder name, or the selected names), with the full path in the tooltip. The mode SHALL follow from the pane's state, checked in this order:
+
+| Mode | When |
+|---|---|
+| *Editing* | the editor holds the file and takes typing |
+| *Read-only* | the editor holds the file but cannot change it (read-only or blocked) |
+| *Compare* | the Diff view, Compare With or the picture compare is shown |
+| *Live log* | log mode follows the file as it grows |
+| *N files* (e.g. *3 files*) | the subject is a multiple selection |
+| *Folder* | the subject is a folder (details or thumbnail grid) |
+| *Preview* | anything else: a file rendered read-only |
+
+With nothing selected the label is absent and the title reads "Nothing selected". Only *Editing* SHALL be coloured: a filled chip with a pencil in the editing colour, with the pane's editing frame. Every other mode SHALL be a muted chip from theme tokens. The label SHALL only inform; modes are switched with the existing controls (F4, the Preview / Diff buttons, log mode). It SHALL render correctly in dark, light and high-contrast schemes and at every pane zoom; in a narrow pane the subject truncates before the label.
+
+#### Scenario: Preview
+- **WHEN** a Content pane shows `README.md` rendered
+- **THEN** its header reads *Preview* followed by `README.md`
+
+#### Scenario: Diff
+- **WHEN** the Diff view of `git_panel.rs` is shown
+- **THEN** the header reads *Compare* followed by `git_panel.rs`
+
+#### Scenario: Folder
+- **WHEN** the subject is the folder `Photos` shown as a thumbnail grid
+- **THEN** the header reads *Folder* followed by `Photos/`
+
+#### Scenario: Multiple selection
+- **WHEN** three files are selected
+- **THEN** the header reads *3 files* followed by their names
+
+#### Scenario: Selection wins over folder
+- **WHEN** three entries, one of them a folder, are selected
+- **THEN** the header reads *3 files*, not *Folder*
+
+#### Scenario: Read-only editor
+- **WHEN** the editor holds a file that cannot be changed and a diff exists for it
+- **THEN** the header reads *Read-only* in a muted chip, not *Compare*
+
+#### Scenario: Editing wins
+- **WHEN** a file with a diff is opened in Edit mode
+- **THEN** the header reads *Editing* in the editing colour, not *Compare*

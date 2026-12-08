@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The Preview pane is now called the Content pane, and the Pane Switcher picks it with C. Ctrl+Shift+P still opens and closes it, and saved workspaces, settings and shortcuts keep working.
+- The Content pane's header starts with a label that says what the pane is doing (Editing, Read-only, Compare, Live log, a number of files, Folder or Preview), followed by the file or folder it shows.
+- Pane headers name what the pane holds instead of repeating the pane type: a terminal shows its current folder, the Git pane its repository and the Media pane the current track.
+
 ## [0.4.6] - 2026-12-08
 
 ### Added

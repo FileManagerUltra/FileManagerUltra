@@ -139,8 +139,8 @@ A pane's listing SHALL start with a `.` row for the current folder, followed by 
 - **THEN** the first row is `.` and, when the pane is not at a root location, the second row is `..`
 
 #### Scenario: The current folder can be previewed
-- **WHEN** the cursor is on the `.` row of a Files pane that a Preview pane follows
-- **THEN** the Preview pane shows the pane's folder itself (directory summary or thumbnail grid), not a child entry
+- **WHEN** the cursor is on the `.` row of a Files pane that a Content pane follows
+- **THEN** the Content pane shows the pane's folder itself (directory summary or thumbnail grid), not a child entry
 
 #### Scenario: The special rows stay out of the selection
 - **WHEN** the user Shift-clicks from `.` or `..` to an entry, or presses Ctrl+A

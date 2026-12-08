@@ -80,7 +80,7 @@ A pane of kind `Media` SHALL play audio and video with sound from the session pl
 - **THEN** playback position and queue are unchanged
 
 ### Requirement: Playback is owned by the session
-The playback queue, current item, position, volume, shuffle and repeat state SHALL live in the engine `Session`, not in a pane. At most one item SHALL play at a time across the whole app. Changing the selection in Files or Preview panes SHALL NOT affect playback. Closing or switching away from the Media pane SHALL stop video; audio SHALL continue when "keep playing in background" is on (default) and show a status-bar indicator with a stop control, and SHALL stop when it is off.
+The playback queue, current item, position, volume, shuffle and repeat state SHALL live in the engine `Session`, not in a pane. At most one item SHALL play at a time across the whole app. Changing the selection in Files or Content panes SHALL NOT affect playback. Closing or switching away from the Media pane SHALL stop video; audio SHALL continue when "keep playing in background" is on (default) and show a status-bar indicator with a stop control, and SHALL stop when it is off.
 
 #### Scenario: Browse while listening
 - **WHEN** music is playing and the user selects other files in a Files pane
@@ -180,7 +180,7 @@ The context menu of a playlist row SHALL offer "Show in folder", which opens the
 - **THEN** "Go to folder on disk" is disabled
 
 ### Requirement: Entry points
-Files and Preview panes SHALL offer Play, Play next, Add to queue and Play folder for supported media (context menu and menu bar); dropping supported files or a folder on a Media pane SHALL play them when dropped on the player and add them when dropped on the playlist (see `media-open-and-play-ux`); a Preview video card SHALL offer "Play in Media pane". If no Media pane exists, Play SHALL switch a suitable pane to `Media` (or open one beside the focused pane) rather than fail.
+Files and Content panes SHALL offer Play, Play next, Add to queue and Play folder for supported media (context menu and menu bar); dropping supported files or a folder on a Media pane SHALL play them when dropped on the player and add them when dropped on the playlist (see `media-open-and-play-ux`); a Preview video card SHALL offer "Play in Media pane". If no Media pane exists, Play SHALL switch a suitable pane to `Media` (or open one beside the focused pane) rather than fail.
 
 #### Scenario: Play from a Files pane
 - **WHEN** a Files pane has an mp3 selected and `media.play` runs for it with no Media pane open
@@ -312,7 +312,7 @@ While the status bar shows the media controls, it SHALL also show the playing po
 - **THEN** the readout shows `2:05 / 1:02:00` and the window draws no frames for it
 
 ### Requirement: Video frames reuse one texture
-Each video picture (Media pane, Preview pane) SHALL keep one GPU texture exactly the size of its frames: a frame of the same size SHALL overwrite it in place, and a frame of a new size (another video, a resized pane) SHALL re-specify it once. The texture SHALL survive up to 5 seconds of frames without a picture (seek, decoder restart) and be released after that or when its pane closes.
+Each video picture (Media pane, Content pane) SHALL keep one GPU texture exactly the size of its frames: a frame of the same size SHALL overwrite it in place, and a frame of a new size (another video, a resized pane) SHALL re-specify it once. The texture SHALL survive up to 5 seconds of frames without a picture (seek, decoder restart) and be released after that or when its pane closes.
 
 #### Scenario: Resizing while playing
 - **WHEN** a 1080p video plays and the pane is resized so the decode width changes several times

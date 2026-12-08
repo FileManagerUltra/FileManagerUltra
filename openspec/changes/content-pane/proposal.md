@@ -23,7 +23,7 @@ Mockup: https://claude.ai/artifact/3KzvfWUmQdgVku4uUzLmxi
 
 - `pane-types`: the kind's user-facing name; header titles show content, not the kind.
 - `pane-switcher`: the Content row and its letter.
-- `preview-pane`: the mode label in the header.
+- `content-pane` (formerly `preview-pane`): the mode label in the header.
 - `text-editor`: the Editing / Read-only badge becomes the mode label.
 
 ## Impact

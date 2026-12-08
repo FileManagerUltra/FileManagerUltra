@@ -1,17 +1,17 @@
-# preview-thumbnails Specification
+# content-thumbnails Specification
 
 ## Purpose
 TBD - created by archiving change thumbnails-and-open. Update Purpose after archive.
 ## Requirements
 ### Requirement: Folders get a thumbnail grid
-A Preview pane showing a directory SHALL offer a thumbnail grid (`preview.thumbs.toggle`): image files render a downscaled thumbnail, video files render their poster frame, PDF files render their first page (in original colours, within the PDF render bounds), and everything else renders a name tile. Encrypted PDFs that need a password and PDFs whose first page cannot render SHALL get a name tile. The grid SHALL come in three sizes (`preview.thumbs.size`: small 160 px, medium 256 px, large 512 px) and a per-tile hover label with the full name. Leaving the Preview pane kind or showing a non-directory body SHALL collapse the grid back to the renderer's default.
+A Content pane showing a directory SHALL offer a thumbnail grid (`content.thumbs.toggle`): image files render a downscaled thumbnail, video files render their poster frame, PDF files render their first page (in original colours, within the PDF render bounds), and everything else renders a name tile. Encrypted PDFs that need a password and PDFs whose first page cannot render SHALL get a name tile. The grid SHALL come in three sizes (`content.thumbs.size`: small 160 px, medium 256 px, large 512 px) and a per-tile hover label with the full name. Leaving the Content pane kind or showing a non-directory body SHALL collapse the grid back to the renderer's default.
 
 #### Scenario: A folder of images
-- **WHEN** a Preview pane follows a Files pane into a folder of images and thumbnails are enabled
+- **WHEN** a Content pane follows a Files pane into a folder of images and thumbnails are enabled
 - **THEN** tiles appear for the images (and name tiles for files without a thumbnail), and toggling thumbnails off returns the directory card
 
 #### Scenario: Size presets
-- **WHEN** `preview.thumbs.size` runs with no params while the grid is visible
+- **WHEN** `content.thumbs.size` runs with no params while the grid is visible
 - **THEN** the preset advances small → medium → large → small and the visible tiles are re-requested at the new edge
 
 #### Scenario: A folder of PDFs
@@ -19,7 +19,7 @@ A Preview pane showing a directory SHALL offer a thumbnail grid (`preview.thumbs
 - **THEN** each PDF tile shows its first page, and a password-protected PDF shows a name tile without asking for a password
 
 ### Requirement: Only the visible window is requested
-The grid SHALL tell the engine which entry window is on screen (`preview.thumbs.visible {first, count}`) and the engine SHALL queue those entries plus at most one extra screenful after and before them, newest window superseding older requests for that pane. Request parameters are bounded (count ≤ 10 000).
+The grid SHALL tell the engine which entry window is on screen (`content.thumbs.visible {first, count}`) and the engine SHALL queue those entries plus at most one extra screenful after and before them, newest window superseding older requests for that pane. Request parameters are bounded (count ≤ 10 000).
 
 #### Scenario: Scrolling a large folder
 - **WHEN** the user scrolls from the first to the fortieth screen of a 10 000-image folder
@@ -33,7 +33,7 @@ Thumbnails SHALL be produced by a dedicated small worker pool (never the file-jo
 - **THEN** frames keep painting and only the tiles that come to rest are decoded (intermediate windows are cancelled or skipped)
 
 ### Requirement: Cache is bounded and regenerable
-Thumbnails SHALL be cached in memory in a byte-capped LRU (128 MiB by default, configurable from 32 to 2048 MiB) and on disk as PNG files in the platform cache directory (`<cache>/thumbs`), trimmed to 256 MiB on first use, keyed by uri + mtime + size + edge and versioned so a format change invalidates old files. `preview.thumbs.clear_cache` SHALL drop both memory and disk copies and re-request the visible window. A stale mtime/size SHALL miss the cache rather than show an outdated thumbnail.
+Thumbnails SHALL be cached in memory in a byte-capped LRU (128 MiB by default, configurable from 32 to 2048 MiB) and on disk as PNG files in the platform cache directory (`<cache>/thumbs`), trimmed to 256 MiB on first use, keyed by uri + mtime + size + edge and versioned so a format change invalidates old files. `content.thumbs.clear_cache` SHALL drop both memory and disk copies and re-request the visible window. A stale mtime/size SHALL miss the cache rather than show an outdated thumbnail.
 
 #### Scenario: Cache size cap
 - **WHEN** the disk cache exceeds 256 MiB
@@ -48,10 +48,10 @@ Thumbnails SHALL be cached in memory in a byte-capped LRU (128 MiB by default, c
 - **THEN** decoded thumbnails use at most 128 MiB of memory, the least recently drawn going first
 
 ### Requirement: Thumbnails are local-only
-Only entries whose uri scheme is local `file://` SHALL be thumbnailed; a remote directory SHALL keep the summary card and not pull every file over the wire. Decoding SHALL reuse the Preview limits (file size, dimension checks) and never run on the UI thread.
+Only entries whose uri scheme is local `file://` SHALL be thumbnailed; a remote directory SHALL keep the summary card and not pull every file over the wire. Decoding SHALL reuse the content rendering limits (file size, dimension checks) and never run on the UI thread.
 
 #### Scenario: Remote folder
-- **WHEN** a Preview pane shows a folder on a remote backend with thumbnails enabled
+- **WHEN** a Content pane shows a folder on a remote backend with thumbnails enabled
 - **THEN** no thumbnails are downloaded and the pane stays responsive
 
 ### Requirement: The grid is keyboard-navigable
@@ -62,13 +62,13 @@ When the grid has keyboard focus, arrows move one tile / one row, PageUp/PageDow
 - **THEN** the focus ring moves to the next and then the next-row tile and the source Files pane's keyboard handling does not steal the keys
 
 #### Scenario: Bad window params
-- **WHEN** `preview.thumbs.visible` receives negative numbers or a count above 10 000
+- **WHEN** `content.thumbs.visible` receives negative numbers or a count above 10 000
 - **THEN** it returns `Err(InvalidParams)` and requests nothing
 
 ### Requirement: Thumbnail commands
-`preview.thumbs.toggle`, `preview.thumbs.size`, `preview.thumbs.visible` and `preview.thumbs.clear_cache` SHALL be registered commands with ids, menu paths, params documentation and `enabled` predicates that are no-ops unless the focused pane is a Preview; the toggle and size accept an optional `pane`.
+`content.thumbs.toggle`, `content.thumbs.size`, `content.thumbs.visible` and `content.thumbs.clear_cache` SHALL be registered commands with ids, menu paths, params documentation and `enabled` predicates that are no-ops unless the focused pane is a Content pane; the toggle and size accept an optional `pane`.
 
-#### Scenario: No Preview pane
+#### Scenario: No Content pane
 - **WHEN** thumbnails are toggled while the focused pane is a Files pane
 - **THEN** the command is a no-op (or an actionable error) and the layout does not change
 
