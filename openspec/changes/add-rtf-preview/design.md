@@ -23,7 +23,7 @@ Constraints: pure Rust, no `unsafe`, no new dependencies or licences; hostile in
 
 **Non-Goals:**
 - Editing RTF, or writing RTF.
-- Exact page layout: fonts, sizes, colours, indents, tab stops, columns, headers/footers, page breaks, text boxes and drawing shapes are not reproduced (colour and font size may come later).
+- Exact page layout: fonts, sizes, colours, indents, tab stops, columns, page breaks, text boxes and drawing shapes are not reproduced (colour and font size may come later).
 - Rendering vector WMF/EMF drawing records (only the embedded bitmap is used).
 - OLE objects, embedded fonts, revision marks, comments (annotations are skipped).
 - Thumbnails of RTF files.
@@ -32,7 +32,7 @@ Constraints: pure Rust, no `unsafe`, no new dependencies or licences; hostile in
 
 **D1. Own tokenizer and reader instead of a crate.** RTF syntax is small (groups, control words with optional numeric parameter, control symbols, `\'hh`, `\binN`, text). The available crates (`rtf-parser` and others) are immature, do not handle code pages per font, pictures or tables, and would still need hardening. A hand-written reader of a few hundred lines in `fm_preview::rtf` is easier to bound and fuzz. *Alternative:* `rtf-parser` 0.4: rejected for missing charset and picture support and unclear behaviour on hostile input.
 
-**D2. Map to `MdDoc`, reuse the Markdown renderer.** The reader keeps a group stack of character state (bold, italic, strike, font → code page, `\uc` count, hidden) and paragraph state (style → heading level, list marker, in-table). `\par` ends a paragraph; style-sheet names `heading 1…6` (localised names fall back to `\outlinelevelN`) give `MdBlock::Heading`; `\pntext`/`\listtext` with `\ls`/`\ilvl` give list items; `\trowd … \cell … \row` give a headerless `Table`; `{\field{\*\fldinst HYPERLINK "url"}{\fldrslt text}}` gives `Inline.link`. Unknown destinations marked `\*` and the font, colour, style, info, header/footer and annotation groups are skipped. *Alternative:* a dedicated `Preview::Rtf` renderer: rejected, it would duplicate selection, Find and zoom.
+**D2. Map to `MdDoc`, reuse the Markdown renderer.** The reader keeps a group stack of character state (bold, italic, strike, font → code page, `\uc` count, hidden) and paragraph state (style → heading level, list marker, in-table). `\par` ends a paragraph; style-sheet names `heading 1…6` (localised names fall back to `\outlinelevelN`) give `MdBlock::Heading`; `\pntext`/`\listtext` with `\ls`/`\ilvl` give list items; `\trowd … \cell … \row` give a `Table` with a `Grid` (column widths from the row definitions' edges, cell spans from merges, alignment and borders), which the view draws in proportion instead of uniform columns; `{\field{\*\fldinst HYPERLINK "url"}{\fldrslt text}}` gives `Inline.link`. The first page's header and footer are read like the body (the body's state is set aside meanwhile) and framed around it; other headers and footers, unknown destinations marked `\*` and the font, colour, style, info and annotation groups are skipped. *Alternative:* a dedicated `Preview::Rtf` renderer: rejected, it would duplicate selection, Find and zoom.
 
 **D3. A thin wrapper for the Source view.** `Preview::Markdown` already carries `source: TextDoc` for its Source toggle, so RTF reuses it: the RTF text, with picture hex runs collapsed to a `[picture: N KiB hex]` marker so the source stays readable and small. The Source view is capped like other text.
 

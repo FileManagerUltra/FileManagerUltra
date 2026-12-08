@@ -1687,6 +1687,11 @@ fn rtf_documents_dark_light() {
                 &include_bytes!("../../preview/tests/fixtures/rtf/letter.rtf")[..],
             ),
             (
+                "layout",
+                "layout.rtf",
+                &include_bytes!("../../preview/tests/fixtures/rtf/layout.rtf")[..],
+            ),
+            (
                 "codepages",
                 "codepages.rtf",
                 &include_bytes!("../../preview/tests/fixtures/rtf/codepages.rtf")[..],

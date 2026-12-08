@@ -78,6 +78,31 @@ pub struct Table {
     pub images: Vec<Vec<Vec<MdImage>>>,
     /// HTML tables without `<th>`: `header` is empty and index 0 of `images` is unused.
     pub headerless: bool,
+    /// The layout of a table that positions its cells itself (RTF): real column widths and
+    /// merged cells. Without it the columns are uniform and every cell is one column.
+    pub grid: Option<Grid>,
+}
+
+/// Column widths and cell spans of a laid-out table.
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct Grid {
+    /// Width of each grid column in pixels at 100 % zoom.
+    pub widths: Vec<u32>,
+    /// Per row in `images` order (index 0 is the header row), one entry per cell.
+    pub cells: Vec<Vec<GridCell>>,
+}
+
+/// Where one cell sits in its table's [`Grid`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GridCell {
+    pub col: u16,
+    pub cols: u16,
+    /// Rows spanned; 0 for a cell covered by a merged cell above or beside it (its text, if
+    /// any, was moved into that cell).
+    pub rows: u16,
+    pub align: Alignment,
+    /// The document draws a border around the cell.
+    pub border: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -343,6 +368,7 @@ fn table(events: &mut Events<'_>, budget: &mut Budget, alignments: Vec<Alignment
         rows: Vec::new(),
         images: Vec::new(),
         headerless: false,
+        grid: None,
     };
     let mut row = Vec::new();
     let mut row_images = Vec::new();

@@ -8,7 +8,7 @@ use egui::{Align, FontId, Id, Layout, RichText, ScrollArea, Stroke, TextFormat, 
 use fm_engine::md_diagrams::MdDiagramState;
 use fm_engine::md_images::MdImageState;
 use fm_layout::PaneId;
-use fm_preview::markdown::{Alignment, CodeBlock, Inline, MdBlock, MdDoc, MdImage, Table};
+use fm_preview::markdown::{Alignment, CodeBlock, Grid, Inline, MdBlock, MdDoc, MdImage, Table};
 use fm_preview::mermaid::{self, Diagram};
 use fm_preview::thumbs::Thumb;
 
@@ -740,6 +740,9 @@ fn images(ui: &mut Ui, tokens: &Tokens, row: &[MdImage], actions: &mut CodeActio
 }
 
 fn table(ui: &mut Ui, tokens: &Tokens, table: &Table, path: Id, actions: &mut CodeActions) {
+    if let Some(grid) = &table.grid {
+        return grid_table(ui, tokens, table, grid, path, actions);
+    }
     let columns = table.alignments.len().max(1);
     let padding = tokens.font_size * 0.5;
     let width = ((ui.available_width() - 2.0) / columns as f32 - padding * 2.0)
@@ -851,6 +854,178 @@ fn table(ui: &mut Ui, tokens: &Tokens, table: &Table, path: Id, actions: &mut Co
                 }
             }
         });
+}
+
+/// A table that lays itself out (RTF): column widths from the document, shrunk to fit,
+/// cells spanning columns and rows, borders only where the document draws them. Cells are
+/// formatted in the same row-by-column order as plain tables, which Find counts on.
+fn grid_table(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    table: &Table,
+    grid: &Grid,
+    path: Id,
+    actions: &mut CodeActions,
+) {
+    let scale = super::content_scale(ui);
+    let padding = tokens.font_size * 0.35;
+    let natural: f32 = grid.widths.iter().map(|w| *w as f32 * scale).sum();
+    let room = (ui.available_width() - 2.0).max(1.0);
+    let fit = if natural > room { room / natural } else { 1.0 };
+    let mut xs = vec![0.0f32];
+    for w in &grid.widths {
+        let last = xs.last().copied().unwrap_or(0.0);
+        xs.push(last + *w as f32 * scale * fit);
+    }
+    let edge = |col: usize| xs.get(col.min(xs.len() - 1)).copied().unwrap_or(0.0);
+    let columns = table.alignments.len().max(1);
+    let rows: Vec<(usize, &Vec<Vec<Inline>>)> = std::iter::once(&table.header)
+        .chain(table.rows.iter())
+        .enumerate()
+        .skip(usize::from(table.headerless))
+        .collect();
+    let first = usize::from(table.headerless);
+    struct Laid {
+        n: usize,
+        col: usize,
+        span: fm_preview::markdown::GridCell,
+        galley: Arc<egui::Galley>,
+        active: Option<std::ops::Range<usize>>,
+        need: f32,
+    }
+    let no_images: &[Vec<MdImage>] = &[];
+    let mut laid = Vec::new();
+    for &(n, row) in &rows {
+        let row_images = table.images.get(n).map_or(no_images, Vec::as_slice);
+        for col in 0..columns {
+            let span = grid.cells.get(n).and_then(|r| r.get(col)).copied();
+            let width = span.map_or(0.0, |c| {
+                edge(usize::from(c.col) + usize::from(c.cols)) - edge(usize::from(c.col))
+            });
+            let inner = (width - padding * 2.0).max(1.0);
+            let mut job = inline_job(
+                ui,
+                tokens,
+                row.get(col).map_or(&[], Vec::as_slice),
+                tokens.font_size,
+                n == 0 && !table.headerless,
+            );
+            job.wrap.max_width = inner;
+            job.justify = false;
+            job.halign = match span.map(|c| c.align) {
+                Some(Alignment::Center) => Align::Center,
+                Some(Alignment::Right) => Align::RIGHT,
+                _ => Align::LEFT,
+            };
+            let (job, active) = find::format(ui, tokens, job);
+            let galley = ui.fonts_mut(|f| f.layout_job(job));
+            let Some(span) = span.filter(|c| c.rows > 0) else {
+                continue;
+            };
+            let pics = row_images.get(col).map_or(&[][..], Vec::as_slice);
+            let text = if pics.is_empty() || has_glyphs(&galley) {
+                galley.size().y
+            } else {
+                0.0
+            };
+            let need = text
+                + pics
+                    .iter()
+                    .map(|i| {
+                        image_height(ui, tokens, i, inner, actions) + ui.spacing().item_spacing.y
+                    })
+                    .sum::<f32>()
+                + padding * 2.0;
+            laid.push(Laid {
+                n,
+                col,
+                span,
+                galley,
+                active,
+                need,
+            });
+        }
+    }
+    // Row heights: single-row cells first, then what a merged cell still needs goes to its
+    // last row.
+    let line = tokens.font_size * 1.3 + padding * 2.0;
+    let mut heights = vec![line; rows.len()];
+    for cell in laid.iter().filter(|c| c.span.rows == 1) {
+        if let Some(h) = heights.get_mut(cell.n - first) {
+            *h = h.max(cell.need);
+        }
+    }
+    for cell in laid.iter().filter(|c| c.span.rows > 1) {
+        let top = cell.n - first;
+        let end = (top + usize::from(cell.span.rows)).min(heights.len());
+        let have: f32 = heights.get(top..end).map_or(0.0, |h| h.iter().sum());
+        if cell.need > have
+            && let Some(h) = end.checked_sub(1).and_then(|last| heights.get_mut(last))
+        {
+            *h += cell.need - have;
+        }
+    }
+    let mut tops = vec![0.0f32];
+    for h in &heights {
+        let last = tops.last().copied().unwrap_or(0.0);
+        tops.push(last + h);
+    }
+    let total = vec2(edge(xs.len()), tops.last().copied().unwrap_or(0.0));
+    let (rect, _) = ui.allocate_exact_size(total, egui::Sense::hover());
+    let stroke = Stroke::new(tokens.border_width, tokens.border);
+    if !table.headerless
+        && let Some(h) = heights.first()
+    {
+        let header = egui::Rect::from_min_size(rect.min, vec2(total.x, *h));
+        ui.painter().rect_filled(header, 0.0, tokens.hover_bg);
+    }
+    for cell in laid {
+        let top = cell.n - first;
+        let end = (top + usize::from(cell.span.rows)).min(heights.len());
+        let left = edge(usize::from(cell.span.col));
+        let right = edge(usize::from(cell.span.col) + usize::from(cell.span.cols));
+        let area = egui::Rect::from_min_max(
+            rect.min + vec2(left, tops.get(top).copied().unwrap_or(0.0)),
+            rect.min + vec2(right, tops.get(end).copied().unwrap_or(0.0)),
+        );
+        if cell.span.border {
+            ui.painter()
+                .rect_stroke(area, 0.0, stroke, egui::StrokeKind::Inside);
+        }
+        let inner = area.shrink(padding);
+        if inner.width() < 1.0 {
+            continue;
+        }
+        let mut child = ui.new_child(
+            egui::UiBuilder::new()
+                .id_salt((path, cell.n, cell.col))
+                .max_rect(inner)
+                .layout(Layout::top_down(cell.galley.job.halign)),
+        );
+        child.set_clip_rect(inner.intersect(ui.clip_rect()));
+        let pics = table
+            .images
+            .get(cell.n)
+            .and_then(|r| r.get(cell.col))
+            .map_or(&[][..], Vec::as_slice);
+        let parts = match cell.n.checked_sub(1) {
+            None => &table.header,
+            Some(row) => table.rows.get(row).unwrap_or(&table.header),
+        };
+        if pics.is_empty() || has_glyphs(&cell.galley) {
+            let response = super::keep::label(&mut child, egui::Label::new(cell.galley.clone()));
+            find::reveal(&child, response.rect, &cell.galley, cell.active);
+            follow_link(
+                &response,
+                &cell.galley,
+                parts.get(cell.col).map_or(&[], Vec::as_slice),
+                actions,
+            );
+        }
+        for pic in pics {
+            image(&mut child, tokens, pic, actions);
+        }
+    }
 }
 
 fn blocks(

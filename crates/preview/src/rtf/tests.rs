@@ -32,8 +32,12 @@ fn a_word_letter_reads_as_headings_paragraphs_lists_a_table_and_a_link() {
     let doc = read(&fixture("letter.rtf"));
     assert!(!doc.truncated);
     let text = plain_text(&doc.blocks);
+    assert_eq!(
+        plain_text(&doc.blocks[..1]),
+        "Page header of every page",
+        "a plain \\header shows"
+    );
     for hidden in [
-        "Page header",
         "Secret Operator",
         "Times New Roman",
         "hidden comment",
@@ -42,7 +46,7 @@ fn a_word_letter_reads_as_headings_paragraphs_lists_a_table_and_a_link() {
         assert!(!text.contains(hidden), "{hidden} leaked: {text}");
     }
     assert!(
-        matches!(&doc.blocks[0], MdBlock::Heading(1, r) if r[0].text == "Appointment confirmation")
+        matches!(&doc.blocks[1], MdBlock::Heading(1, r) if r[0].text == "Appointment confirmation")
     );
     assert!(
         doc.blocks
@@ -341,4 +345,94 @@ fn field_codes_show_only_their_result_and_load_nothing() {
         !has_links_or_images,
         "no field but HYPERLINK makes a link or picture"
     );
+}
+
+fn tables(doc: &MdDoc) -> Vec<&Table> {
+    doc.blocks
+        .iter()
+        .filter_map(|b| match b {
+            MdBlock::Table(t) => Some(t),
+            _ => None,
+        })
+        .collect()
+}
+
+fn cell_text(cell: &[Inline]) -> String {
+    cell.iter().map(|i| i.text.as_str()).collect()
+}
+
+#[test]
+fn the_first_page_header_and_footer_frame_the_body() {
+    let doc = read(&fixture("layout.rtf"));
+    let text = plain_text(&doc.blocks);
+    for other in [
+        "page two onwards",
+        "Footer of later pages",
+        "Second section header",
+    ] {
+        assert!(!text.contains(other), "{other}: {text}");
+    }
+    let MdBlock::Table(letterhead) = &doc.blocks[0] else {
+        panic!("letterhead first: {:?}", doc.blocks[0])
+    };
+    assert_eq!(
+        cell_text(&letterhead.rows[0][1]),
+        "Example Bank Town and Country"
+    );
+    let n = doc.blocks.len();
+    assert!(matches!(doc.blocks[n - 2], MdBlock::Rule));
+    assert!(plain_text(&doc.blocks[n - 1..]).contains("registered in Example Town"));
+    assert!(text.find("Second section.") < text.find("registered"));
+}
+
+#[test]
+fn layout_tables_keep_their_columns_merges_alignment_and_borders() {
+    let doc = read(&fixture("layout.rtf"));
+    let all = tables(&doc);
+    let letter = all
+        .iter()
+        .find(|t| {
+            t.rows
+                .first()
+                .is_some_and(|r| cell_text(&r[0]) == "Post address")
+        })
+        .expect("layout table");
+    let grid = letter.grid.as_ref().expect("grid");
+    // Edges -1418, 0, 3969, 5783, 5812, 9015, 9072 twips.
+    assert_eq!(grid.widths, [95, 265, 121, 2, 214, 4]);
+    assert!(letter.headerless);
+    let row = |n: usize| &grid.cells[n + 1];
+    let address = row(0)[1];
+    assert_eq!((address.col, address.cols, address.rows), (1, 1, 3));
+    assert_eq!(
+        (row(0)[0].rows, row(0)[0].align, row(0)[0].border),
+        (3, Alignment::Right, false)
+    );
+    assert_eq!(row(1)[0].rows, 0, "covered by the label above");
+    assert_eq!(row(2)[1].rows, 0);
+    assert_eq!(
+        (row(1)[2].col, row(1)[2].cols),
+        (2, 2),
+        "Visit spans the sliver column"
+    );
+    let date = row(3)[1];
+    assert_eq!((date.col, date.cols), (1, 4));
+    assert_eq!(
+        cell_text(&letter.rows[3][0]),
+        "Date",
+        "leading empty paragraphs dropped"
+    );
+    assert!(cell_text(&letter.rows[0][1]).contains("\n\nMr. A. Example\nExample Street 8"));
+    assert_eq!(
+        cell_text(&letter.rows[2][3]),
+        "010-1234567\ninfo@example.org"
+    );
+
+    let boxed = all
+        .iter()
+        .find(|t| t.rows.first().is_some_and(|r| cell_text(&r[0]) == "Advice"))
+        .expect("bordered table");
+    let grid = boxed.grid.as_ref().expect("grid");
+    assert_eq!(grid.widths, [200, 200]);
+    assert!(grid.cells[1].iter().all(|c| c.border && c.rows == 1));
 }

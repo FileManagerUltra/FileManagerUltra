@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: RTF documents preview as formatted text
-Preview SHALL show a Rich Text Format file (content starting with `{\rtf`, optionally after a UTF-8 BOM, or matching the RTF filename filter) as a native formatted document, rendered with the same document view, zoom, themes, Find, selection and copy as Markdown. It SHALL support paragraphs and line breaks; bold, italic and strikethrough runs; headings taken from style-sheet names `heading 1` to `heading 6` or `\outlinelevel`; bulleted and numbered lists from `\pntext`/`\listtext`; tables from `\trowd … \cell … \row` (with a header row when `\trhdr` is present, headerless otherwise); and hyperlinks from `HYPERLINK` fields, opened only by an explicit click. Font tables, colour tables, style sheets, document info, headers, footers, footnotes, annotations, hidden text (`\v`) and destinations marked `\*` that are not understood SHALL be skipped without showing their contents.
+Preview SHALL show a Rich Text Format file (content starting with `{\rtf`, optionally after a UTF-8 BOM, or matching the RTF filename filter) as a native formatted document, rendered with the same document view, zoom, themes, Find, selection and copy as Markdown. It SHALL support paragraphs and line breaks; bold, italic and strikethrough runs; headings taken from style-sheet names `heading 1` to `heading 6` or `\outlinelevel`; bulleted and numbered lists from `\pntext`/`\listtext`; tables from `\trowd … \cell … \row` (with a header row when `\trhdr` is present, headerless otherwise) laid out as the document defines them: column widths from `\cellx`/`\trleft` (shrunk to fit, never stretched), cells merged across rows (`\clvmgf`/`\clvmrg`) or columns (`\clmgf`/`\clmrg`), paragraph alignment in cells, and borders only where the document draws them; the header and footer of the first page (`\headerf`/`\footerf` when `\titlepg` is set, otherwise `\header`/`\footer`) shown before and after the body, as on that page; and hyperlinks from `HYPERLINK` fields, opened only by an explicit click. Font tables, colour tables, style sheets, document info, the headers and footers of other pages and later sections, footnotes, annotations, hidden text (`\v`) and destinations marked `\*` that are not understood SHALL be skipped without showing their contents.
 
 #### Scenario: A Word letter with a table and links
 - **WHEN** an RTF written by Word with paragraphs, a table and a hyperlink is previewed
@@ -12,8 +12,12 @@ Preview SHALL show a Rich Text Format file (content starting with `{\rtf`, optio
 - **THEN** the heading is shown as a heading and the list items as a list
 
 #### Scenario: Skipped groups stay hidden
-- **WHEN** an RTF has a font table, document information, a header and hidden text
+- **WHEN** an RTF has a font table, document information, a header for even pages and hidden text
 - **THEN** none of their text appears in the preview
+
+#### Scenario: A letterhead and a layout table
+- **WHEN** a Word letter sets `\titlepg`, puts the bank's name in its first-page header and lays out the addresses in a table whose rows have different column edges, a label column left of the margin and an address cell merged over three rows, without borders
+- **THEN** the bank's name shows above the letter, the address spans the three rows beside right-aligned labels, the columns keep their proportions, no cell borders are drawn, and the first-page footer shows after the body
 
 ### Requirement: RTF text is decoded per code page
 Characters SHALL be decoded from `\'hh` escapes with the code page of the current font (`\fcharset`: 0, 161, 162, 163, 177, 178, 186, 204, 222, 238 and the double-byte 128, 129, 134, 136), falling back to `\ansicpg`, and from `\uN` (a signed 16-bit value, negative values offset by 65 536) followed by skipping the next `\ucN` characters (default 1). Text in the Symbol font (`\fcharset2`) SHALL map to Unicode where a mapping exists. Characters that cannot be decoded SHALL become U+FFFD, never an error.

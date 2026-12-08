@@ -500,6 +500,7 @@ impl Builder<'_> {
             rows: Vec::new(),
             images: Vec::new(),
             headerless,
+            grid: None,
         };
         if headerless {
             table.images.push(Vec::new());
