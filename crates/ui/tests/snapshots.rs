@@ -7311,3 +7311,73 @@ fn content_mode_chips_dark_light() {
         results.extend_harness(&mut harness);
     }
 }
+
+/// Terminal, Git and Trash headers name what the pane holds (`~`, the repository) or nothing,
+/// never the pane's kind on the left.
+#[test]
+fn pane_header_titles_dark_light() {
+    use fm_layout::PaneKind;
+    let _gpu = lock_gpu();
+    let mut results = SnapshotResults::new();
+    let tmp = tempfile::tempdir().expect("tmp");
+    let repo = tmp.path().join("website");
+    std::fs::create_dir(&repo).expect("dir");
+    let ok = std::process::Command::new("git")
+        .args(["init", "-q", "-b", "main"])
+        .current_dir(&repo)
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false);
+    assert!(ok, "git init");
+    let repo_uri = VfsUri::parse(&repo.to_string_lossy()).expect("uri");
+    let home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .and_then(|h| VfsUri::parse(&h.to_string_lossy()).ok());
+    for (tokens, theme) in [(Tokens::dark(), "dark"), (Tokens::light(), "light")] {
+        for kind in [PaneKind::Terminal, PaneKind::Git, PaneKind::Trash] {
+            let Some(renderer) = renderer_or_skip() else {
+                return;
+            };
+            let mut session = test_session();
+            session.trash.loaded = true;
+            let pane = 1;
+            let state = session.layout.state_mut(pane).expect("pane");
+            state.kind = kind;
+            state.term_dir = home.clone();
+            state.git.pinned = Some(repo_uri.clone());
+            if kind == PaneKind::Terminal {
+                session.ensure_terminal(pane).expect("shell");
+            }
+            let want = match kind {
+                PaneKind::Terminal => Some("~".to_string()),
+                PaneKind::Git => Some("website".to_string()),
+                _ => None,
+            };
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while session.pane_title(pane) != want {
+                session.poll();
+                assert!(Instant::now() < deadline, "{kind:?} title never arrived");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            let mut harness = Harness::builder()
+                .renderer(renderer)
+                .with_accessibility_check(false)
+                .build_ui(move |ui| {
+                    theme::apply_to(ui.ctx(), &tokens);
+                    ui.ctx().set_theme(if tokens.dark {
+                        egui::Theme::Dark
+                    } else {
+                        egui::Theme::Light
+                    });
+                    pane::show(ui, &mut session, pane, &tokens);
+                });
+            harness.set_size(egui::vec2(480.0, 44.0));
+            harness.run();
+            harness.snapshot(format!(
+                "pane_header_{}_{theme}",
+                kind.label().to_lowercase()
+            ));
+            results.extend_harness(&mut harness);
+        }
+    }
+}

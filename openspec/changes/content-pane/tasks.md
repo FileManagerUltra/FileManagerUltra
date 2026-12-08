@@ -20,8 +20,8 @@
 
 ## 4. Header titles
 
-- [ ] 4.1 Terminal current folder, Git repository name, Media current title, Trash empty; no kind label on the left
-- [ ] 4.2 Snapshots of Terminal, Git and Trash headers; re-render baselines with old wording and check them
+- [x] 4.1 Terminal current folder, Git repository name, Media current title, Trash empty; no kind label on the left
+- [x] 4.2 Snapshots of Terminal, Git and Trash headers; re-render baselines with old wording and check them
 
 ## 5. Docs, specs and wrap-up
 

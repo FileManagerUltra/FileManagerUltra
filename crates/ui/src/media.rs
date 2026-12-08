@@ -167,18 +167,7 @@ fn video_splitter(ui: &mut Ui, pane: PaneId, height: f32, max: f32, tokens: &Tok
 }
 
 fn title_of(media: &fm_engine::media_cmds::MediaSession) -> String {
-    media
-        .info
-        .as_ref()
-        .and_then(|info| info.tags.title.clone())
-        .or_else(|| {
-            media
-                .queue
-                .current()
-                .and_then(|uri| uri.file_name())
-                .map(str::to_owned)
-        })
-        .unwrap_or_else(|| "No media selected".into())
+    fm_engine::pane_title::media_title(media).unwrap_or_else(|| "No media selected".into())
 }
 
 /// The "now playing" panel: artwork, title, state chips, big clock and the seek bar.

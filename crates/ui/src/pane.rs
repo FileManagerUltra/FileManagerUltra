@@ -119,8 +119,18 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
                                         );
                                     } else if kind == PaneKind::Content {
                                         crate::content::header_title(ui, s, pane, tokens, focused);
-                                    } else {
-                                        ui.label(kind.label());
+                                    } else if let Some(title) = s.pane_title(pane) {
+                                        let color = if focused {
+                                            tokens.accent_text
+                                        } else {
+                                            tokens.text
+                                        };
+                                        ui.add(
+                                            egui::Label::new(
+                                                egui::RichText::new(title).strong().color(color),
+                                            )
+                                            .truncate(),
+                                        );
                                     }
                                 });
                             },

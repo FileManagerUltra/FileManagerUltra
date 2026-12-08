@@ -107,6 +107,7 @@ pub mod pane_cmds;
 pub mod pane_kind_cmds;
 pub mod pane_open_cmds;
 pub mod pane_scale_cmds;
+pub mod pane_title;
 pub mod pdf_form_cmds;
 pub mod pdf_service;
 pub mod pdf_sign_cmds;

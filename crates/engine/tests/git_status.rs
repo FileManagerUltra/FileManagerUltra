@@ -158,3 +158,25 @@ fn a_commit_through_a_slow_hook_clears_the_marks() {
         "marks still shown after the commit"
     );
 }
+
+#[test]
+fn a_git_pane_header_names_its_repository() {
+    let (tmp, mut s, uri) = repo();
+    assert!(wait(&mut s, &uri, |_| true));
+    s.dispatch("git.panel.show", &Params::Null).unwrap();
+    let pane = s.layout.focused();
+    let name = tmp
+        .path()
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut title = None;
+    while title.is_none() && Instant::now() < deadline {
+        s.poll();
+        title = s.pane_title(pane);
+        std::thread::sleep(Duration::from_millis(30));
+    }
+    assert_eq!(title, Some(name));
+}
