@@ -415,6 +415,27 @@ fn change_in<'a>(status: &'a RepoStatus, path: &str) -> Option<&'a Change> {
         .and_then(|i| status.changes.get(i))
 }
 
+/// The old path of `path` when it is a file moved in the worktree (not yet staged).
+fn moved_from<'a>(status: &'a RepoStatus, path: &str) -> Option<&'a str> {
+    change_in(status, path)
+        .filter(|c| c.unstaged == Some(Mark::Renamed))?
+        .from
+        .as_deref()
+}
+
+/// The path a row's content came from, when that row is a rename: the left side of its diff.
+pub(crate) fn rename_source(status: &RepoStatus, staged: bool, path: &str) -> Option<String> {
+    let change = change_in(status, path)?;
+    let mark = if staged {
+        change.staged
+    } else {
+        change.unstaged
+    };
+    (mark == Some(Mark::Renamed))
+        .then(|| change.from.as_deref().map(str::to_string))
+        .flatten()
+}
+
 fn has_row(status: &RepoStatus, key: &RowKey) -> bool {
     change_in(status, &key.1).is_some_and(|c| if key.0 { c.staged } else { c.unstaged }.is_some())
         || (!key.0
@@ -733,7 +754,15 @@ impl Session {
         force: bool,
     ) -> Result<(), FmError> {
         let verb: &[&str] = if force { &["add", "-f"] } else { &["add"] };
-        let args = exec::with_paths(verb, &paths).map_err(git_err)?;
+        // A file moved outside git: staging its old path too records the rename.
+        let olds: Vec<String> = self.git.status_of(root).map_or_else(Vec::new, |status| {
+            paths
+                .iter()
+                .filter_map(|p| moved_from(&status, p).map(str::to_string))
+                .collect()
+        });
+        let all: Vec<String> = paths.iter().cloned().chain(olds).collect();
+        let args = exec::with_paths(verb, &all).map_err(git_err)?;
         if !force && let Some(status) = self.git.status_of(root) {
             let ignored = ignored_among(&status, &paths);
             if !ignored.is_empty() {
@@ -1289,6 +1318,9 @@ struct Plan {
     added: Vec<String>,
     /// Unversioned: trashed.
     untracked: Vec<String>,
+    /// Old paths of moves whose content was only ever staged: restored from the index.
+    from_index: Vec<String>,
+    listed: usize,
 }
 
 impl Plan {
@@ -1297,6 +1329,8 @@ impl Plan {
             tracked: Vec::new(),
             added: Vec::new(),
             untracked: Vec::new(),
+            from_index: Vec::new(),
+            listed: paths.len(),
         };
         for path in paths {
             let change = change_in(status, path)
@@ -1309,6 +1343,19 @@ impl Plan {
                         .extend(change.from.as_deref().map(str::to_string));
                 }
                 (None, Some(Mark::Untracked)) => plan.untracked.push(path.clone()),
+                (None, Some(Mark::Renamed)) => {
+                    // Moved outside git: put the old path back, trash the new file.
+                    plan.untracked.push(path.clone());
+                    if let Some(from) = change.from.as_deref() {
+                        let only_staged =
+                            change_in(status, from).is_some_and(|c| c.staged == Some(Mark::Added));
+                        if only_staged {
+                            plan.from_index.push(from.to_string());
+                        } else {
+                            plan.tracked.push(from.to_string());
+                        }
+                    }
+                }
                 _ => plan.tracked.push(path.clone()),
             }
         }
@@ -1316,7 +1363,18 @@ impl Plan {
     }
 
     fn run(self, root: &Path, run: &mut Runner<'_>, has_head: bool) -> OpResult {
-        let total = self.tracked.len() + self.added.len() + self.untracked.len();
+        // Rows the user rolled back: a rename counts once, though it touches two paths.
+        let total = self.listed;
+        if !self.from_index.is_empty() {
+            let args = match exec::with_paths(&["restore", "--worktree"], &self.from_index) {
+                Ok(args) => args,
+                Err(e) => return failed("Rollback failed", e.to_string()),
+            };
+            match run.step(&args, None, QUICK) {
+                Ok(out) if out.success() => {}
+                other => return step_failed("Rollback failed", other),
+            }
+        }
         if !self.tracked.is_empty() {
             let verb: &[&str] = if has_head {
                 &["restore", "--source=HEAD", "--staged", "--worktree"]
@@ -2035,6 +2093,122 @@ pub(crate) mod tests {
             std::fs::read_to_string(d.join("a.txt")).expect("read"),
             "one\n"
         );
+    }
+
+    /// `LICENSE` committed, then moved to `docs/LICENSE` outside git.
+    fn moved_licence() -> tempfile::TempDir {
+        let t = repo();
+        let d = t.path();
+        std::fs::write(d.join("LICENSE"), "Permission is granted.\n".repeat(20)).expect("write");
+        git(d, &["add", "LICENSE"]);
+        git(d, &["commit", "-q", "-m", "licence"]);
+        std::fs::create_dir(d.join("docs")).expect("mkdir");
+        std::fs::rename(d.join("LICENSE"), d.join("docs/LICENSE")).expect("move");
+        t
+    }
+
+    fn is_move(st: &RepoStatus) -> bool {
+        st.changes.iter().any(|c| {
+            &*c.path == "docs/LICENSE"
+                && c.unstaged == Some(Mark::Renamed)
+                && c.from.as_deref() == Some("LICENSE")
+        })
+    }
+
+    #[test]
+    fn a_move_is_one_row_and_staging_it_records_a_rename() {
+        let t = moved_licence();
+        let d = t.path();
+        let (mut s, root) = session_in(d);
+        let st = settle(&mut s, &root, is_move);
+        s.poll();
+        let panel = s.git_panel.get(&root).expect("panel");
+        assert_eq!(panel.group(Group::Changes).len(), 1, "{:?}", st.changes);
+        assert!(panel.group(Group::Unversioned).is_empty());
+
+        s.dispatch(
+            "git.check",
+            &with(
+                &root,
+                json!({"group": "changes", "paths": ["docs/LICENSE"], "on": true}),
+            ),
+        )
+        .expect("check");
+        s.dispatch("git.stage", &repo_arg(&root)).expect("stage");
+        assert!(idle(&mut s, &root).outcome.expect("outcome").ok);
+        let out = Command::new("git")
+            .args(["status", "--porcelain"])
+            .current_dir(d)
+            .output()
+            .expect("git status");
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout),
+            "R  LICENSE -> docs/LICENSE\n"
+        );
+        settle(&mut s, &root, |st| {
+            st.changes.iter().any(|c| {
+                &*c.path == "docs/LICENSE"
+                    && c.staged == Some(Mark::Renamed)
+                    && c.unstaged.is_none()
+            })
+        });
+    }
+
+    #[test]
+    fn rolling_back_a_move_restores_the_old_path_and_trashes_the_new_one() {
+        let change = |path: &str, staged, unstaged, from: Option<&str>| Change {
+            path: path.into(),
+            staged,
+            unstaged,
+            from: from.map(Into::into),
+            folder: false,
+        };
+        let mut status = RepoStatus::default();
+        status.changes = vec![
+            change("docs/LICENSE", None, Some(Mark::Renamed), Some("LICENSE")),
+            change("lib/new.rs", None, Some(Mark::Renamed), Some("new.rs")),
+            change("new.rs", Some(Mark::Added), None, None),
+        ];
+        let paths = vec!["docs/LICENSE".to_string(), "lib/new.rs".to_string()];
+        let plan = Plan::of(&status, &paths).expect("plan");
+        assert_eq!(plan.untracked, paths, "the new files go to the trash");
+        assert_eq!(plan.tracked, vec!["LICENSE".to_string()], "back from HEAD");
+        assert_eq!(
+            plan.from_index,
+            vec!["new.rs".to_string()],
+            "never committed: back from the index"
+        );
+        assert!(plan.added.is_empty());
+        assert_eq!(plan.listed, 2);
+    }
+
+    #[test]
+    fn the_diff_of_a_move_compares_with_its_old_path() {
+        use fm_layout::{Axis, DiffSide};
+        let t = moved_licence();
+        let (mut s, root) = session_in(t.path());
+        settle(&mut s, &root, is_move);
+        let files = s.layout.focused();
+        let preview = s.layout.split(files, Axis::Horizontal, 0.5).expect("split");
+        s.layout.state_mut(preview).expect("pane").kind = PaneKind::Preview;
+        s.layout.focus_pane(files).expect("focus");
+        s.dispatch("git.panel.show", &Params::Null).expect("show");
+        s.dispatch(
+            "git.select",
+            &with(&root, json!({"group": "changes", "path": "docs/LICENSE"})),
+        )
+        .expect("select");
+        let diff = wait_for(&mut s, |s| {
+            s.pane_diff(preview)
+                .filter(|d| d.git_staged == Some(false))
+                .cloned()
+        });
+        assert!(
+            matches!(&diff.state.left, DiffSide::Index { rel, .. } if rel == "LICENSE"),
+            "{:?}",
+            diff.state.left
+        );
+        assert!(matches!(diff.state.right, DiffSide::File(_)));
     }
 
     #[test]

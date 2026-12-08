@@ -448,16 +448,26 @@ impl Session {
                     .as_ref()
                     .filter(|p| p.repo == repo)
                     .map_or_else(|| "HEAD".to_string(), |p| p.rev.clone());
+                // A renamed row compares with its old path, so a move shows only its edits.
+                let old = git_row
+                    .and_then(|staged| {
+                        let status = self.git.status_of(Path::new(&repo))?;
+                        crate::git_panel::rename_source(&status, staged, &rel)
+                    })
+                    .unwrap_or_else(|| rel.clone());
                 let (left, right) = match git_row {
                     Some(true) => (
                         DiffSide::Rev {
                             repo: repo.clone(),
                             rev: "HEAD".to_string(),
-                            rel: rel.clone(),
+                            rel: old,
                         },
                         DiffSide::Index { repo, rel },
                     ),
-                    Some(false) => (DiffSide::Index { repo, rel }, DiffSide::File(path.clone())),
+                    Some(false) => (
+                        DiffSide::Index { repo, rel: old },
+                        DiffSide::File(path.clone()),
+                    ),
                     None => (
                         DiffSide::Rev { repo, rev, rel },
                         DiffSide::File(path.clone()),

@@ -6490,6 +6490,63 @@ fn git_fixture_with(branches: impl FnOnce(&dyn Fn(&[&str]))) -> (tempfile::TempD
     (dir, session, pane)
 }
 
+/// A file moved outside git is one Renamed row under Changes, with its old path after the
+/// arrow, instead of a deletion plus an unversioned file.
+#[test]
+fn git_pane_shows_a_moved_file_as_one_row() {
+    let _gpu = lock_gpu();
+    let Some(renderer) = renderer_or_skip() else {
+        return;
+    };
+    let (dir, mut session, pane) = git_fixture();
+    let root = std::fs::canonicalize(dir.path()).expect("canonical");
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .args(["-c", "commit.gpgsign=false"])
+            .args(args)
+            .current_dir(&root)
+            .output()
+            .expect("git runs");
+        assert!(out.status.success(), "git {args:?}");
+    };
+    std::fs::write(root.join("LICENSE"), "Permission is granted.\n".repeat(20)).expect("write");
+    git(&["add", "LICENSE"]);
+    git(&["commit", "-q", "-m", "licence"]);
+    std::fs::create_dir_all(root.join("docs")).expect("mkdir");
+    std::fs::rename(root.join("LICENSE"), root.join("docs/LICENSE")).expect("move");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        session
+            .dispatch("git.refresh", &serde_json::json!({}))
+            .expect("refresh");
+        session.poll();
+        if session.git_panel_status(&root).is_some_and(|st| {
+            st.changes
+                .iter()
+                .any(|c| &*c.path == "docs/LICENSE" && c.from.as_deref() == Some("LICENSE"))
+        }) {
+            session.poll();
+            break;
+        }
+        assert!(Instant::now() < deadline, "the move never showed");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let tokens = Tokens::dark();
+    let mut harness = Harness::builder()
+        .renderer(renderer)
+        .with_accessibility_check(false)
+        .build_ui(move |ui| {
+            theme::apply_to(ui.ctx(), &tokens);
+            ui.ctx().set_theme(egui::Theme::Dark);
+            fm_ui::git_panel::show(ui, &mut session, pane, &tokens);
+        });
+    harness.set_size(egui::vec2(420.0, 480.0));
+    harness.run();
+    harness.snapshot("pane_git_moved_file");
+    drop(dir);
+}
+
 /// The Git pane: grouped changes with some rows ticked, one selected, and the commit box.
 #[test]
 fn git_pane_dark_light() {

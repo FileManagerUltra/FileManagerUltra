@@ -154,6 +154,17 @@ fn build_rows<'a>(
     rows
 }
 
+/// Where a renamed row came from: its old name when it stayed in its folder, else its old
+/// path from the repository root (`/LICENSE`), so a move never reads as a rename to itself.
+fn rename_source_text(path: &str, from: &str) -> String {
+    let folder = |p: &str| p.rsplit_once('/').map_or("", |(dir, _)| dir).to_string();
+    if folder(path) == folder(from) {
+        last_name(from).to_string()
+    } else {
+        format!("/{from}")
+    }
+}
+
 /// Render the pane body. Call only for `PaneKind::Git`.
 pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) {
     let root = match s.git_panel_target(pane) {
@@ -1161,7 +1172,7 @@ fn paint_row(
                 text_at(
                     ui,
                     end + 8.0,
-                    &format!("← {}", last_name(from)),
+                    &format!("← {}", rename_source_text(&change.path, from)),
                     tokens.text_muted,
                 );
             }
@@ -1194,5 +1205,21 @@ fn paint_row(
                 (None, _) => change.path.to_string(),
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::rename_source_text;
+
+    #[test]
+    fn a_rename_shows_the_old_name_and_a_move_its_path_from_the_root() {
+        assert_eq!(rename_source_text("src/new.rs", "src/old.rs"), "old.rs");
+        assert_eq!(rename_source_text("b.txt", "a.txt"), "a.txt");
+        assert_eq!(rename_source_text("docs/LICENSE", "LICENSE"), "/LICENSE");
+        assert_eq!(
+            rename_source_text("LICENSE", "docs/LICENSE"),
+            "/docs/LICENSE"
+        );
     }
 }

@@ -517,3 +517,64 @@ fn ignored_entries_are_listed_with_the_rule_that_ignores_them() {
     );
     assert!(s.ignored_entry("src/other.rs").is_none());
 }
+
+fn find<'a>(s: &'a fm_git::RepoStatus, path: &str) -> Option<&'a fm_git::Change> {
+    s.changes.iter().find(|c| &*c.path == path)
+}
+
+#[test]
+fn a_file_moved_outside_git_is_one_rename_from_its_old_path() {
+    let t = fixture();
+    let d = t.path();
+    std::fs::write(
+        d.join("LICENSE"),
+        "Permission is granted to anyone.\n".repeat(20),
+    )
+    .unwrap();
+    git(d, &["add", "LICENSE"]);
+    git(d, &["commit", "-q", "-m", "licence"]);
+    std::fs::create_dir(d.join("docs")).unwrap();
+    std::fs::rename(d.join("LICENSE"), d.join("docs/LICENSE")).unwrap();
+
+    let s = fm_git::status(d).unwrap();
+    let moved = find(&s, "docs/LICENSE").expect("moved entry");
+    assert_eq!(moved.unstaged, Some(Mark::Renamed));
+    assert_eq!(moved.staged, None);
+    assert_eq!(moved.from.as_deref(), Some("LICENSE"));
+    assert!(
+        find(&s, "LICENSE").is_none(),
+        "no deletion row: {:?}",
+        s.changes
+    );
+    assert_eq!(s.mark("docs/LICENSE"), Some(Mark::Renamed));
+}
+
+#[test]
+fn a_moved_and_edited_file_still_pairs_but_unrelated_files_do_not() {
+    let t = fixture();
+    let d = t.path();
+    let body: String = (0..40)
+        .map(|i| format!("line {i} of the module\n"))
+        .collect();
+    std::fs::write(d.join("old.rs"), &body).unwrap();
+    std::fs::write(d.join("other.txt"), "alpha beta gamma delta\n".repeat(10)).unwrap();
+    git(d, &["add", "."]);
+    git(d, &["commit", "-q", "-m", "more"]);
+    std::fs::remove_file(d.join("old.rs")).unwrap();
+    std::fs::write(d.join("new.rs"), body.replace("line 3 ", "row 3 ")).unwrap();
+    std::fs::remove_file(d.join("other.txt")).unwrap();
+    std::fs::write(
+        d.join("fresh.txt"),
+        "0123456789 completely different\n".repeat(10),
+    )
+    .unwrap();
+
+    let s = fm_git::status(d).unwrap();
+    let moved = find(&s, "new.rs").expect("moved entry");
+    assert_eq!(moved.unstaged, Some(Mark::Renamed));
+    assert_eq!(moved.from.as_deref(), Some("old.rs"));
+    assert!(find(&s, "old.rs").is_none());
+    assert_eq!(s.mark("other.txt"), Some(Mark::Removed));
+    assert_eq!(s.mark("fresh.txt"), Some(Mark::Untracked));
+    assert_eq!(find(&s, "fresh.txt").and_then(|c| c.from.clone()), None);
+}

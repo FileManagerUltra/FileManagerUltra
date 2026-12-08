@@ -82,7 +82,8 @@ pub struct Change {
     pub staged: Option<Mark>,
     /// Index versus the worktree (modified, deleted, untracked, conflicted).
     pub unstaged: Option<Mark>,
-    /// The path a staged rename came from.
+    /// The path a rename came from: a staged rename, or a file moved in the worktree
+    /// (then `unstaged` is [`Mark::Renamed`] and the old path has no entry of its own).
     pub from: Option<Box<str>>,
     /// An untracked folder, listed as one entry instead of every file in it.
     pub folder: bool,
@@ -486,6 +487,10 @@ fn status_with(
         .status(gix::progress::Discard)
         .map_err(err)?
         .untracked_files(UntrackedFiles::Files)
+        // Pair a tracked file missing from disk with an untracked one of similar content:
+        // a move made outside git shows as one rename. Git's tree defaults (renames only,
+        // 50 % alike, at most 1000 candidate pairs) keep the search bounded.
+        .index_worktree_rewrites(gix::diff::Rewrites::default())
         .dirwalk_options(|o| o.emit_ignored(Some(EmissionMode::Matching)))
         .into_iter(None)
         .map_err(err)?;
@@ -522,6 +527,15 @@ fn status_with(
                 }
                 _ => continue,
             },
+            Item::IndexWorktree(WtItem::Rewrite { source, copy, .. }) => {
+                if *copy {
+                    // Not requested; a copy leaves its source in place, so it is new.
+                    Mark::Untracked
+                } else {
+                    from = source.rela_path().to_str().ok().map(Box::<str>::from);
+                    Mark::Renamed
+                }
+            }
             Item::IndexWorktree(wt) => match wt.summary() {
                 Some(Summary::Removed) => Mark::Removed,
                 Some(Summary::Added | Summary::IntentToAdd) => Mark::Added,
