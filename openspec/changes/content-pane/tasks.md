@@ -14,9 +14,9 @@
 
 ## 3. Mode label
 
-- [ ] 3.1 Engine: `ContentMode` and `content_mode(pane)` in the order of the spec table; tests for each mode, for precedence (Editing over Compare, N files over Folder) and for no subject
-- [ ] 3.2 UI: mode chip with icon in the Content header, replacing the editor's Editing/Viewing badge; Editing filled in the editing colour, others muted; subject truncates first
-- [ ] 3.3 Snapshots: each mode chip in dark and light, plus a narrow pane
+- [x] 3.1 Engine: `ContentMode` and `content_mode(pane)` in the order of the spec table; tests for each mode, for precedence (Editing over Compare, N files over Folder) and for no subject
+- [x] 3.2 UI: mode chip with icon in the Content header, replacing the editor's Editing/Viewing badge; Editing filled in the editing colour, others muted; subject truncates first
+- [x] 3.3 Snapshots: each mode chip in dark and light, plus a narrow pane
 
 ## 4. Header titles
 

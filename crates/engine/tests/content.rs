@@ -1760,3 +1760,33 @@ fn a_gzipped_log_shows_as_a_log_not_an_archive() {
         "archive card"
     );
 }
+
+#[test]
+fn the_mode_label_follows_what_the_pane_shows() {
+    use fm_engine::content_mode::ContentMode;
+    let mut r = rig(&[("a.txt", b"x"), ("b.txt", b"y"), ("app.log", &monolog(5))]);
+    let p = r.content;
+    // Navigating starts on `.`: the folder itself.
+    r.wait_static();
+    assert_eq!(r.s.content_mode(p), Some(ContentMode::Folder));
+    r.cursor("a.txt");
+    assert!(pump(&mut r.s, |s| s.content_mode(p)
+        == Some(ContentMode::Preview)));
+    r.select(&["a.txt", "b.txt"]);
+    assert!(pump(&mut r.s, |s| s.content_mode(p)
+        == Some(ContentMode::Files(2))));
+    r.select(&[]);
+    r.cursor("app.log");
+    assert!(pump(&mut r.s, |s| s
+        .content_slot(p)
+        .is_some_and(|x| x.log().is_some())));
+    r.s.dispatch("content.log.follow", &json!({"on": true}))
+        .expect("follow");
+    assert_eq!(r.s.content_mode(p), Some(ContentMode::LiveLog));
+    r.s.layout
+        .state_mut(r.files)
+        .expect("pane")
+        .listing
+        .on_parent = true;
+    assert!(pump(&mut r.s, |s| s.content_mode(p).is_none()));
+}

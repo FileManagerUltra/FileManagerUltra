@@ -399,6 +399,10 @@ fn toggling_back_to_preview_saves_first() {
     let (mut s, _, _) = session(mem.clone(), &uri("/w"));
     let pane = open(&mut s, &uri("/w/a.md"));
     type_text(&mut s, pane, "x");
+    assert_eq!(
+        s.content_mode(pane),
+        Some(crate::content_mode::ContentMode::Editing)
+    );
     s.dispatch("editor.toggle", &json!(null)).expect("toggle");
     settle(&mut s, "leave", |s| s.editor(pane).is_none());
     assert_eq!(mem.get_file(&uri("/w/a.md")).expect("get"), b"x# t\n");

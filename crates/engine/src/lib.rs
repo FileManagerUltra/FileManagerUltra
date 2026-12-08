@@ -30,6 +30,7 @@ pub mod content_filter_cmds;
 pub mod content_find_cmds;
 pub mod content_image_cmds;
 pub mod content_link_cmds;
+pub mod content_mode;
 pub mod content_multi;
 pub mod content_open_cmds;
 pub mod content_order_cmds;

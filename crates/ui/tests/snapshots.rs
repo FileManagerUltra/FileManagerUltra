@@ -7273,3 +7273,41 @@ fn git_pane_shows_live_output_and_cancels_a_slow_hook() {
     );
     drop(dir);
 }
+
+/// Every Content mode chip: only Editing is filled in the editing colour.
+#[test]
+fn content_mode_chips_dark_light() {
+    use fm_engine::content_mode::ContentMode;
+    let _gpu = lock_gpu();
+    let mut results = SnapshotResults::new();
+    for (tokens, theme) in [(Tokens::dark(), "dark"), (Tokens::light(), "light")] {
+        let Some(renderer) = renderer_or_skip() else {
+            return;
+        };
+        let mut harness = Harness::builder().renderer(renderer).build_ui(move |ui| {
+            theme::apply_to(ui.ctx(), &tokens);
+            egui::Frame::new()
+                .fill(tokens.panel)
+                .inner_margin(8.0)
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        for mode in [
+                            ContentMode::Editing,
+                            ContentMode::ReadOnly,
+                            ContentMode::Compare,
+                            ContentMode::LiveLog,
+                            ContentMode::Files(3),
+                            ContentMode::Folder,
+                            ContentMode::Preview,
+                        ] {
+                            fm_ui::content::mode_chip(ui, &tokens, mode);
+                        }
+                    });
+                });
+        });
+        harness.set_size(egui::vec2(720.0, 48.0));
+        harness.run();
+        harness.snapshot(format!("content_mode_chips_{theme}"));
+        results.extend_harness(&mut harness);
+    }
+}

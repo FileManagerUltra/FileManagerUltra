@@ -35,6 +35,14 @@ pub(crate) enum Icon {
     Diff,
     /// Show the source text of a rendered document.
     Source,
+    /// A padlock: the editor cannot change the file.
+    Lock,
+    /// A folder.
+    Folder,
+    /// Two stacked sheets: several files.
+    Files,
+    /// A pulse line: a log followed as it grows.
+    Pulse,
 }
 
 /// Hit area of an icon button at zoom 1.
@@ -311,6 +319,60 @@ pub(crate) fn paint(p: &Painter, icon: Icon, c: Pos2, size: f32, color: Color32)
             line(&[(-3.0, -4.5), (-7.0, 0.0), (-3.0, 4.5)]);
             line(&[(3.0, -4.5), (7.0, 0.0), (3.0, 4.5)]);
             line(&[(1.5, -6.5), (-1.5, 6.5)]);
+        }
+        Icon::Lock => {
+            p.rect_stroke(
+                Rect::from_min_max(at(-5.5, -1.0), at(5.5, 6.5)),
+                1.0 * k,
+                st,
+                egui::StrokeKind::Middle,
+            );
+            line(&[
+                (-3.5, -1.0),
+                (-3.5, -3.5),
+                (-2.0, -5.5),
+                (2.0, -5.5),
+                (3.5, -3.5),
+                (3.5, -1.0),
+            ]);
+        }
+        Icon::Folder => {
+            p.add(Shape::closed_line(
+                vec![
+                    at(-7.0, -5.5),
+                    at(-2.5, -5.5),
+                    at(-1.0, -3.5),
+                    at(7.0, -3.5),
+                    at(7.0, 5.5),
+                    at(-7.0, 5.5),
+                ],
+                st,
+            ));
+        }
+        Icon::Files => {
+            p.rect_stroke(
+                Rect::from_min_max(at(-6.0, -3.5), at(3.0, 6.5)),
+                1.0 * k,
+                st,
+                egui::StrokeKind::Middle,
+            );
+            line(&[
+                (-3.0, -3.5),
+                (-3.0, -6.5),
+                (6.0, -6.5),
+                (6.0, 3.5),
+                (3.0, 3.5),
+            ]);
+        }
+        Icon::Pulse => {
+            line(&[
+                (-7.5, 0.0),
+                (-3.5, 0.0),
+                (-1.5, -5.5),
+                (1.5, 5.5),
+                (3.5, 0.0),
+                (7.5, 0.0),
+            ]);
         }
     }
 }

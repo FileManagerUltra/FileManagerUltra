@@ -248,16 +248,8 @@ fn toolbar(ui: &mut Ui, s: &Session, pane: PaneId, tokens: &Tokens, actions: &mu
         }
     };
     let mut context = |ui: &mut Ui| {
+        // The mode (Editing / Read-only) is the chip in the pane header.
         ui.add_space(4.0);
-        if doc.read_only.is_some() || blocked {
-            ui.label(
-                egui::RichText::new("Viewing")
-                    .color(tokens.accent_text)
-                    .strong(),
-            );
-        } else {
-            editing_badge(ui, tokens);
-        }
         if doc.dirty() {
             icons::dirty_dot(ui, tokens);
         }
@@ -287,15 +279,6 @@ fn toolbar(ui: &mut Ui, s: &Session, pane: PaneId, tokens: &Tokens, actions: &mu
 fn is_editing(s: &Session, pane: PaneId) -> bool {
     s.editor(pane)
         .is_some_and(|d| d.read_only.is_none() && d.blocked.is_none() && d.load_error.is_none())
-}
-
-/// The filled "Editing" badge in the editor's header: a pencil and the word, on the
-/// editing colour, so Edit mode reads at a glance.
-fn editing_badge(ui: &mut Ui, tokens: &Tokens) {
-    ui.add(
-        crate::badge::Badge::new(tokens, "Editing", tokens.editing, tokens.editing_text)
-            .icon(crate::tool_icons::Icon::Edit),
-    );
 }
 
 fn blocked_card(

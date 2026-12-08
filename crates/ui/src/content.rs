@@ -10,6 +10,7 @@ use fm_content::log::{Level, LogDoc, LogRecord};
 use fm_content::{Content, DirDoc, HexDoc, ImageDoc, MetaDoc, Span, StructDoc, SvgDoc, TextDoc};
 use fm_engine::Session;
 use fm_engine::content_cmds::{Body, LogView, Zoom};
+use fm_engine::content_mode::ContentMode;
 use fm_engine::prefs::SvgBackground;
 use fm_layout::{ContentSource, PaneId};
 use serde_json::{Value, json};
@@ -879,30 +880,15 @@ fn subject_label(entry: &fm_vfs::Entry) -> (String, String) {
     (name, path)
 }
 
-/// The shown file's name in the pane header, where a Files pane shows its path; the
-/// full path is in the tooltip. The pane-kind menu beside it already says "Content".
+/// The Content pane's header title: the mode chip, then the subject (file name, folder name
+/// or the selected names) with the full path in the tooltip. The pane-kind menu beside it
+/// already says "Content".
 pub fn header_title(ui: &mut Ui, s: &Session, pane: PaneId, tokens: &Tokens, focused: bool) {
-    let label = s.content_slot(pane).and_then(|slot| {
-        if slot.subjects.len() > 1 {
-            let n = slot.subjects.len();
-            let mut tip: Vec<String> = slot
-                .subjects
-                .iter()
-                .take(MAX_TIP_PATHS)
-                .map(|e| fm_engine::item_cmds::display_path(&e.uri))
-                .collect();
-            if n > MAX_TIP_PATHS {
-                tip.push(format!("and {} more", n - MAX_TIP_PATHS));
-            }
-            Some((format!("{n} selected files"), tip.join("\n")))
-        } else {
-            slot.subject.as_ref().map(subject_label)
-        }
-    });
-    let Some((name, tip)) = label else {
+    let Some(mode) = s.content_mode(pane) else {
         ui.label(RichText::new("Nothing selected").color(tokens.text_muted));
         return;
     };
+    let (name, tip) = header_subject(s, pane).unwrap_or_default();
     let color = if focused {
         tokens.accent_text
     } else {
@@ -913,10 +899,64 @@ pub fn header_title(ui: &mut Ui, s: &Session, pane: PaneId, tokens: &Tokens, foc
         size,
         egui::Layout::left_to_right(egui::Align::Center),
         |ui| {
+            mode_chip(ui, tokens, mode);
             ui.add(egui::Label::new(RichText::new(name).strong().color(color)).truncate())
                 .on_hover_text(tip);
         },
     );
+}
+
+/// The mode label: only Editing is coloured, every other mode is a muted chip.
+pub fn mode_chip(ui: &mut Ui, tokens: &Tokens, mode: ContentMode) {
+    use crate::tool_icons::Icon;
+    let icon = match mode {
+        ContentMode::Editing => Icon::Edit,
+        ContentMode::ReadOnly => Icon::Lock,
+        ContentMode::Compare => Icon::Diff,
+        ContentMode::LiveLog => Icon::Pulse,
+        ContentMode::Files(_) => Icon::Files,
+        ContentMode::Folder => Icon::Folder,
+        ContentMode::Preview => Icon::Preview,
+    };
+    let (fill, ink) = if mode == ContentMode::Editing {
+        (tokens.editing, tokens.editing_text)
+    } else {
+        (tokens.hover_bg, tokens.text_muted)
+    };
+    let label = mode.label();
+    ui.add(crate::badge::Badge::new(tokens, &label, fill, ink).icon(icon));
+}
+
+/// The header's subject and its tooltip: the edited file, the selected names, or the shown
+/// entry (a folder with a trailing `/`).
+fn header_subject(s: &Session, pane: PaneId) -> Option<(String, String)> {
+    if let Some(doc) = s.editor(pane) {
+        return Some((
+            doc.name.clone(),
+            fm_engine::item_cmds::display_path(&doc.uri),
+        ));
+    }
+    let slot = s.content_slot(pane)?;
+    if slot.subjects.len() > 1 {
+        let n = slot.subjects.len();
+        let names: Vec<&str> = slot.subjects.iter().map(|e| e.display_name()).collect();
+        let mut tip: Vec<String> = slot
+            .subjects
+            .iter()
+            .take(MAX_TIP_PATHS)
+            .map(|e| fm_engine::item_cmds::display_path(&e.uri))
+            .collect();
+        if n > MAX_TIP_PATHS {
+            tip.push(format!("and {} more", n - MAX_TIP_PATHS));
+        }
+        return Some((names.join(", "), tip.join("\n")));
+    }
+    let entry = slot.subject.as_ref()?;
+    let (name, path) = subject_label(entry);
+    if entry.is_dir_like() && !name.ends_with('/') {
+        return Some((format!("{name}/"), path));
+    }
+    Some((name, path))
 }
 
 /// Paths listed in the header tooltip of a multiple selection.
