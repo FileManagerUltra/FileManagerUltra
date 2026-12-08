@@ -44,26 +44,26 @@ fn svg_background() -> CommandSpec {
 fn filters() -> CommandSpec {
     CommandSpec {
         id: "prefs.content.filters",
-        label: "Preview Filename Filters",
-        menu: &["File", "Preferences", "Preview filename filters"],
+        label: "Content Filename Filters",
+        menu: &["File", "Preferences", "Content filename filters"],
         shortcut: None,
         params: "{groups: [{type: logs|images|video|audio|pdf|markdown|svg|json|yaml|toml|xml|html|csv|text, patterns: [string, ...]}, ...]} (array order is match priority; omitted types get defaults at the end, except svg which goes above xml and takes over *.svg) or {reset: true}",
         enabled: |_| true,
         run: |s, params| {
             let map = object(params)?
-                .ok_or_else(|| FmError::InvalidParams("preview filters object required".into()))?;
+                .ok_or_else(|| FmError::InvalidParams("content filters object required".into()))?;
             let next = if map.len() == 1 && map.get("reset") == Some(&serde_json::Value::Bool(true))
             {
                 ContentFilters::default()
             } else if let Some(value) = map.get("groups").filter(|_| map.len() == 1) {
                 let groups: Vec<FilterGroup> = serde_json::from_value(value.clone()).map_err(|_| {
                     FmError::InvalidParams(
-                        "groups must list {type, patterns: [string]} for supported preview types".into(),
+                        "groups must list {type, patterns: [string]} for supported content types".into(),
                     )
                 })?;
                 if groups.is_empty() {
                     return Err(FmError::InvalidParams(
-                        "at least one preview type is required".into(),
+                        "at least one content type is required".into(),
                     ));
                 }
                 let candidate = ContentFilters(groups);

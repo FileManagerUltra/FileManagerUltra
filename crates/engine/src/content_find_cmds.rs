@@ -352,7 +352,7 @@ fn prepare_ready(s: &mut Session, pane: PaneId) {
             Err(crossbeam_channel::TryRecvError::Disconnected) => {
                 find.pending = None;
                 find.error =
-                    Some("Preview search worker stopped; change the query to retry.".into());
+                    Some("Content search worker stopped; change the query to retry.".into());
             }
             Err(crossbeam_channel::TryRecvError::Empty) => {}
         }
@@ -390,7 +390,7 @@ fn prepare_ready(s: &mut Session, pane: PaneId) {
                     rx,
                 })
             }
-            Err(error) => find.error = Some(format!("Cannot start preview search: {error}")),
+            Err(error) => find.error = Some(format!("Cannot start content search: {error}")),
         }
     }
     find.busy = find.pending.is_some();
@@ -418,7 +418,7 @@ fn change(s: &mut Session, params: &Params, mode: &str) -> Result<(), FmError> {
             };
             if !valid {
                 return Err(FmError::InvalidParams(format!(
-                    "invalid preview find parameter: {key}"
+                    "invalid content find parameter: {key}"
                 )));
             }
         }
@@ -431,7 +431,7 @@ fn change(s: &mut Session, params: &Params, mode: &str) -> Result<(), FmError> {
         .contents
         .slots
         .get_mut(&pane)
-        .ok_or(FmError::Unsupported("no loaded preview"))?;
+        .ok_or(FmError::Unsupported("no loaded content"))?;
     if mode != "close"
         && !matches!(&slot.body, Body::Log(_))
         && !matches!(&slot.body, Body::Static(p) if searchable(p))
@@ -453,7 +453,7 @@ fn change(s: &mut Session, params: &Params, mode: &str) -> Result<(), FmError> {
         }
         "close" => {
             if !find.open {
-                return Err(FmError::Unsupported("Preview Find is not open"));
+                return Err(FmError::Unsupported("Content Find is not open"));
             }
             find.open = false;
         }
@@ -478,7 +478,7 @@ fn change(s: &mut Session, params: &Params, mode: &str) -> Result<(), FmError> {
         _ => {
             let count = find.matches.as_ref().map_or(0, |m| m.hits.len());
             if count == 0 || !find.open {
-                return Err(FmError::Unsupported("no preview search matches"));
+                return Err(FmError::Unsupported("no content search matches"));
             }
             find.current = if mode == "next" {
                 (find.current + 1) % count
@@ -495,8 +495,8 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec {
             id: "content.find.open",
-            label: "Find in Preview",
-            menu: &["Preview", "Find"],
+            label: "Find in Content",
+            menu: &["Content", "Find"],
             shortcut: Some("Ctrl+F"),
             params: "{pane?: number}",
             enabled: available,
@@ -504,8 +504,8 @@ pub fn specs() -> Vec<CommandSpec> {
         },
         CommandSpec {
             id: "content.find.close",
-            label: "Close Preview Find",
-            menu: &["Preview", "Close Find"],
+            label: "Close Content Find",
+            menu: &["Content", "Close Find"],
             shortcut: Some("Escape"),
             params: "{pane?: number}",
             enabled: can_close,
@@ -513,8 +513,8 @@ pub fn specs() -> Vec<CommandSpec> {
         },
         CommandSpec {
             id: "content.find.set",
-            label: "Set Preview Find Options",
-            menu: &["Preview", "Find Options"],
+            label: "Set Content Find Options",
+            menu: &["Content", "Find Options"],
             shortcut: None,
             params: "{pane?: number, query: string <=1024 characters, case_sensitive?: bool, whole_word?: bool, regex?: bool}",
             enabled: text_available,
@@ -522,8 +522,8 @@ pub fn specs() -> Vec<CommandSpec> {
         },
         CommandSpec {
             id: "content.find.next",
-            label: "Next Preview Match",
-            menu: &["Preview", "Next Match"],
+            label: "Next Content Match",
+            menu: &["Content", "Next Match"],
             shortcut: Some("F3"),
             params: "{pane?: number}",
             enabled: can_navigate,
@@ -531,8 +531,8 @@ pub fn specs() -> Vec<CommandSpec> {
         },
         CommandSpec {
             id: "content.find.previous",
-            label: "Previous Preview Match",
-            menu: &["Preview", "Previous Match"],
+            label: "Previous Content Match",
+            menu: &["Content", "Previous Match"],
             shortcut: Some("Shift+F3"),
             params: "{pane?: number}",
             enabled: can_navigate,

@@ -56,7 +56,7 @@ pub(super) fn spec() -> CommandSpec {
     CommandSpec {
         id: "content.diff.save_patch",
         label: "Save Diff as Patch…",
-        menu: &["View", "Preview Diff", "Save as Patch…"],
+        menu: &["View", "Diff", "Save as Patch…"],
         shortcut: None,
         params: "{uri: string (the .patch file to write), overwrite?: bool, pane?: number}",
         enabled: |s| {

@@ -94,12 +94,12 @@ pub(super) fn bar(
         let response = ui.add(
             egui::TextEdit::singleline(&mut options.query)
                 .id(query_id)
-                .hint_text("Find in preview")
+                .hint_text("Find in content")
                 .desired_width(160.0)
                 .char_limit(MAX_QUERY),
         );
         response.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Find in preview")
+            egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Find in content")
         });
         let focus_id = Id::NULL.with(("pv-find-focus", pane));
         if ui.data(|d| d.get_temp::<u64>(focus_id)) != Some(find.focus) {

@@ -336,7 +336,9 @@ fn video_slot<'a>(
         .get_mut(&pane)
         .and_then(|slot| slot.video.as_mut())
         .map(|v| (pane, v))
-        .ok_or_else(|| FmError::InvalidParams("the preview is not a playable video".into()))
+        .ok_or_else(|| {
+            FmError::InvalidParams("the Content pane is not showing a playable video".into())
+        })
 }
 
 fn has_video(s: &Session) -> bool {
@@ -359,7 +361,7 @@ pub fn play() -> CommandSpec {
     CommandSpec {
         id: "content.video.play",
         label: "Play / Pause Video",
-        menu: &["View", "Preview", "Play / pause video"],
+        menu: &["View", "Content", "Play / pause video"],
         shortcut: None,
         params: "{on?: bool, pane?: number}",
         enabled: has_video,
@@ -402,7 +404,7 @@ pub fn seek() -> CommandSpec {
     CommandSpec {
         id: "content.video.seek",
         label: "Seek Video",
-        menu: &["View", "Preview", "Seek video"],
+        menu: &["View", "Content", "Seek video"],
         shortcut: None,
         params: "{to: number, pane?: number}",
         enabled: has_video,
@@ -425,7 +427,7 @@ pub fn fit() -> CommandSpec {
     CommandSpec {
         id: "content.video.fit",
         label: "Fit Video Decode Size",
-        menu: &["View", "Preview", "Fit video size"],
+        menu: &["View", "Content", "Fit video size"],
         shortcut: None,
         params: "{width: number, pane?: number}",
         enabled: has_video,
@@ -454,7 +456,7 @@ fn volume() -> CommandSpec {
     CommandSpec {
         id: "content.video.volume",
         label: "Video Volume",
-        menu: &["View", "Preview", "Video volume"],
+        menu: &["View", "Content", "Video volume"],
         shortcut: None,
         params: "{value: number, pane?: number}: volume from 0 to 100",
         enabled: has_video,
@@ -474,7 +476,7 @@ fn mute() -> CommandSpec {
     CommandSpec {
         id: "content.video.mute",
         label: "Mute Video",
-        menu: &["View", "Preview", "Mute video"],
+        menu: &["View", "Content", "Mute video"],
         shortcut: None,
         params: "{on?: bool, pane?: number}: toggle or set mute",
         enabled: has_video,

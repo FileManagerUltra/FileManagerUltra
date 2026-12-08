@@ -38,7 +38,7 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![CommandSpec {
         id: "content.code.copy",
         label: "Copy Code Block",
-        menu: &["Preview", "Copy Code Block"],
+        menu: &["Content", "Copy Code Block"],
         shortcut: None,
         params: "{pane?: id, block: zero-based code-block index, item?: grid-item index}",
         enabled: |s| s.pane_kind(s.layout.focused()) == Some(PaneKind::Content),
@@ -67,7 +67,7 @@ pub fn specs() -> Vec<CommandSpec> {
                 .ok_or_else(|| FmError::InvalidParams("block: index required".into()))?;
             let item = index("item")?;
             if s.pane_kind(pane) != Some(PaneKind::Content) {
-                return Err(FmError::Unsupported("not a preview pane"));
+                return Err(FmError::Unsupported("not a Content pane"));
             }
             let slot = s
                 .content_slot(pane)

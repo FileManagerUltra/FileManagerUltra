@@ -748,7 +748,7 @@ pub fn specs() -> Vec<CommandSpec> {
             label: "Play in Media",
             menu: &["Media", "Play"],
             shortcut: None,
-            params: "{index?: number, from_start?: bool, uris?: string[], pane?: number}: play a queue row in place (a remembered audiobook or video continues unless from_start), or insert source media after current and play (Preview transfers position)",
+            params: "{index?: number, from_start?: bool, uris?: string[], pane?: number}: play a queue row in place (a remembered audiobook or video continues unless from_start), or insert source media after current and play (the Content pane transfers its position)",
             enabled: |s| !s.media.queue.items().is_empty() || has_sources(s),
             run: |s, params| {
                 let map = object(params)?;
@@ -811,7 +811,7 @@ pub fn specs() -> Vec<CommandSpec> {
             label: "Add to Queue",
             menu: &["Media", "Add to queue"],
             shortcut: None,
-            params: "{uris?: string[], pane?: number}: append local media from Files or Preview without changing playback",
+            params: "{uris?: string[], pane?: number}: append local media from Files or Content without changing playback",
             enabled: has_sources,
             run: |s, params| {
                 let map = object(params)?;

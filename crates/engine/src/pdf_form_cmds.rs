@@ -851,7 +851,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec {
             id: "pdf.form.edit",
             label: "Fill & Sign",
-            menu: &["Preview", "PDF", "Fill & Sign"],
+            menu: &["Content", "PDF", "Fill & Sign"],
             shortcut: None,
             params: "{pane?: number}",
             enabled: pdf_focused,
@@ -860,7 +860,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec {
             id: "pdf.form.set",
             label: "Set Form Field",
-            menu: &["Preview", "PDF", "Set Field"],
+            menu: &["Content", "PDF", "Set Field"],
             shortcut: None,
             params: "{field: string (full name), value: string | bool | [string], pane?: number}",
             enabled: session_ready,
@@ -869,7 +869,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec {
             id: "pdf.form.reset",
             label: "Reset Form",
-            menu: &["Preview", "PDF", "Reset Form"],
+            menu: &["Content", "PDF", "Reset Form"],
             shortcut: None,
             params: "{pane?: number}",
             enabled: session_ready,
@@ -878,7 +878,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec {
             id: "pdf.save",
             label: "Save Filled Copy",
-            menu: &["Preview", "PDF", "Save Copy"],
+            menu: &["Content", "PDF", "Save Copy"],
             shortcut: None,
             params: "{confirm?: bool, pane?: number} (confirm: save despite empty required fields)",
             enabled: session_dirty,
@@ -887,7 +887,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec {
             id: "pdf.save_as",
             label: "Save PDF As",
-            menu: &["Preview", "PDF", "Save As"],
+            menu: &["Content", "PDF", "Save As"],
             shortcut: None,
             params: "{uri: string, confirm?: bool, pane?: number}",
             enabled: session_dirty,
@@ -896,7 +896,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec {
             id: "pdf.save_overwrite",
             label: "Replace Original PDF",
-            menu: &["Preview", "PDF", "Replace Original"],
+            menu: &["Content", "PDF", "Replace Original"],
             shortcut: None,
             params: "{confirm: true, pane?: number} (refused when the file changed on disk)",
             enabled: session_dirty,
@@ -905,7 +905,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec {
             id: "pdf.discard",
             label: "Discard PDF Changes",
-            menu: &["Preview", "PDF", "Discard Changes"],
+            menu: &["Content", "PDF", "Discard Changes"],
             shortcut: None,
             params: "{pane?: number}",
             enabled: |s| {

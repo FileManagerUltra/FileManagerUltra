@@ -717,7 +717,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec {
             id: "pdf.sign.visual",
             label: "Make Signature",
-            menu: &["Preview", "PDF", "Make Signature"],
+            menu: &["Content", "PDF", "Make Signature"],
             shortcut: None,
             params: "{kind: \"drawn\", strokes: [[[x, y], ...], ...], width, height} | {kind: \"typed\", name} | {kind: \"image\", uri, remove_white?} | {kind: \"saved\", id}",
             enabled: active,
@@ -726,7 +726,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec {
             id: "pdf.sign.place",
             label: "Place Signature",
-            menu: &["Preview", "PDF", "Place Signature"],
+            menu: &["Content", "PDF", "Place Signature"],
             shortcut: None,
             params: "{page: number, rect: [x0, y0, x1, y1] (page points)} | {field: string (empty signature field)}",
             enabled: active,
@@ -735,7 +735,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec {
             id: "pdf.sign.move",
             label: "Move Signature",
-            menu: &["Preview", "PDF", "Move Signature"],
+            menu: &["Content", "PDF", "Move Signature"],
             shortcut: None,
             params: "{id: number, rect: [x0, y0, x1, y1], page?: number}",
             enabled: active,
@@ -744,7 +744,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec {
             id: "pdf.sign.remove",
             label: "Remove Signature",
-            menu: &["Preview", "PDF", "Remove Signature"],
+            menu: &["Content", "PDF", "Remove Signature"],
             shortcut: None,
             params: "{id: number}",
             enabled: active,
@@ -753,7 +753,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec {
             id: "pdf.sign.digital",
             label: "Sign Digitally",
-            menu: &["Preview", "PDF", "Sign Digitally"],
+            menu: &["Content", "PDF", "Sign Digitally"],
             shortcut: None,
             params: "{cert: uri (.p12/.pfx), password: string, field?: string | page + rect, appearance?: \"none\"|\"visual\"|\"name_date\", reason?, location?, contact?, uri? | overwrite?: true}",
             enabled: active,
@@ -762,7 +762,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec {
             id: "pdf.sign.saved.load",
             label: "Load Remembered Signatures",
-            menu: &["Preview", "PDF", "Remembered Signatures"],
+            menu: &["Content", "PDF", "Remembered Signatures"],
             shortcut: None,
             params: "{}",
             enabled: |s| s.pdf_signatures_dir.is_some(),
@@ -771,7 +771,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec {
             id: "pdf.sign.saved.store",
             label: "Remember Signature",
-            menu: &["Preview", "PDF", "Remember Signature"],
+            menu: &["Content", "PDF", "Remember Signature"],
             shortcut: None,
             params: "{pane?: number} (the signature made last)",
             enabled: active,
@@ -780,7 +780,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec {
             id: "pdf.sign.saved.delete",
             label: "Forget Signature",
-            menu: &["Preview", "PDF", "Forget Signature"],
+            menu: &["Content", "PDF", "Forget Signature"],
             shortcut: None,
             params: "{id: string}",
             enabled: |s| !s.pdf_saved.is_empty(),

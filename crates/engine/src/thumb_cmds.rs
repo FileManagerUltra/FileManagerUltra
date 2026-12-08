@@ -82,8 +82,8 @@ pub(crate) fn request(
 pub fn toggle() -> CommandSpec {
     CommandSpec {
         id: "content.thumbs.toggle",
-        label: "Preview Thumbnails",
-        menu: &["View", "Preview Thumbnails"],
+        label: "Content Thumbnails",
+        menu: &["View", "Content Thumbnails"],
         shortcut: None,
         params: "{on?: bool, pane?: number}",
         enabled: has_content,

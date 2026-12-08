@@ -143,7 +143,7 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
                     picker.selected.is_some(),
                     crate::kit::Glyph::Check,
                     "Compare",
-                    "Show the two files as a diff in the Preview pane",
+                    "Show the two files as a diff in the Content pane",
                 )
                 .clicked()
                 {

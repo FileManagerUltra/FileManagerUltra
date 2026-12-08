@@ -8,7 +8,7 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![CommandSpec {
         id: "content.log.clear_filters",
         label: "Log: Clear All Filters",
-        menu: &["View", "Clear All Preview Filters"],
+        menu: &["View", "Clear All Content Filters"],
         shortcut: None,
         params: "{pane?: number}",
         enabled: |s| s.contents.slots.values().any(|slot| slot.log().is_some()),

@@ -22,12 +22,12 @@ pub(crate) fn sources(s: &Session, map: Option<&Obj>) -> Result<MediaInput, FmEr
     let explicit = map.and_then(|map| map.get("uris"));
     let pane = map.and_then(|map| map.get("pane"));
     if explicit.is_some() && pane.is_some() {
-        return Err(bad("choose either uris or a Preview pane"));
+        return Err(bad("choose either uris or a Content pane"));
     }
     let content = if let Some(pane) = pane {
         Some(
             pane.as_u64()
-                .ok_or_else(|| bad("pane must be a Preview pane id"))?,
+                .ok_or_else(|| bad("pane must be a Content pane id"))?,
         )
     } else {
         let focused = s.layout.focused();
@@ -36,14 +36,14 @@ pub(crate) fn sources(s: &Session, map: Option<&Obj>) -> Result<MediaInput, FmEr
     let mut position = 0.0;
     let items = if let Some(pane) = content {
         if s.pane_kind(pane) != Some(PaneKind::Content) {
-            return Err(bad("pane must identify a Preview pane"));
+            return Err(bad("pane must identify a Content pane"));
         }
         let slot = s
             .contents
             .slots
             .get(&pane)
             .filter(|slot| slot.playback_ready())
-            .ok_or_else(|| bad("Preview is not showing playable local media"))?;
+            .ok_or_else(|| bad("The Content pane is not showing playable local media"))?;
         let path = if let Some(audio) = &slot.audio {
             position = audio.position;
             audio
@@ -55,12 +55,12 @@ pub(crate) fn sources(s: &Session, map: Option<&Obj>) -> Result<MediaInput, FmEr
             position = video.pos;
             video.info.path.as_str()
         } else {
-            return Err(bad("Preview is not showing playable local media"));
+            return Err(bad("The Content pane is not showing playable local media"));
         };
         if !position.is_finite() || position < 0.0 {
-            return Err(bad("invalid Preview position"));
+            return Err(bad("invalid Content position"));
         }
-        vec![VfsUri::parse(path).map_err(|_| bad("invalid Preview media path"))?]
+        vec![VfsUri::parse(path).map_err(|_| bad("invalid Content media path"))?]
     } else if let Some(value) = explicit {
         let values = value
             .as_array()
@@ -80,7 +80,7 @@ pub(crate) fn sources(s: &Session, map: Option<&Obj>) -> Result<MediaInput, FmEr
     };
     if items.is_empty() {
         return Err(bad(
-            "select media files, focus a playable Preview or supply uris",
+            "select media files, focus a playable Content pane or supply uris",
         ));
     }
     if s.media.queue.items().len().saturating_add(items.len()) > fm_media::MAX_QUEUE_ITEMS {
@@ -150,7 +150,7 @@ pub fn specs() -> Vec<CommandSpec> {
         label: "Play Next",
         menu: &["Media", "Play next"],
         shortcut: None,
-        params: "{uris?: string[], pane?: number}: insert after the current item without changing playback; Files selection or Preview by default",
+        params: "{uris?: string[], pane?: number}: insert after the current item without changing playback; Files selection or the Content pane by default",
         enabled: has_sources,
         run: |s, params| {
             let map = object(params)?;
@@ -271,7 +271,7 @@ mod tests {
         for id in ["media.enqueue", "media.play_next", "media.play"] {
             let (mut s, pane, uri) = setup();
             let before = s.media.queue.items().to_vec();
-            assert!(s.command_enabled(id), "{id} from focused Preview");
+            assert!(s.command_enabled(id), "{id} from focused Content pane");
             s.dispatch(id, &json!({"pane": pane})).expect("action");
             assert_eq!(s.media.queue.items().len(), 4);
             assert!(
@@ -307,7 +307,7 @@ mod tests {
         assert_eq!(s.media.queue.current_index(), Some(2));
         assert_eq!(
             s.media.position, 0.0,
-            "explicit URI is not a Preview handoff"
+            "explicit URI is not a Content handoff"
         );
         assert_eq!(s.media.queue.items().len(), 4);
         s.dispatch("media.play", &json!({"index": 0})).expect("row");

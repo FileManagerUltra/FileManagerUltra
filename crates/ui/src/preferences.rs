@@ -55,7 +55,7 @@ impl Topic {
             Self::Appearance => "Appearance",
             Self::Files => "Files",
             Self::FileOperations => "Copy and move",
-            Self::Content => "Preview",
+            Self::Content => "Content",
             Self::Editor => "Editor",
             Self::Media => "Media",
             Self::Terminal => "Terminal",
@@ -698,8 +698,8 @@ fn settings(ui: &mut egui::Ui, s: &mut Session, tokens: &Tokens, topic: Topic) {
             section(
                 ui,
                 tokens,
-                "Preview",
-                Some("A preview that takes longer is abandoned with an error card."),
+                "Content",
+                Some("Content that takes longer to render is abandoned with an error card."),
                 |ui| {
                     let mut secs = s.prefs.content_time_secs;
                     ui.horizontal(|ui| {
@@ -935,9 +935,9 @@ fn settings(ui: &mut egui::Ui, s: &mut Session, tokens: &Tokens, topic: Topic) {
             section_heading(ui, tokens, "Folders");
             let mut recursive = s.prefs.recursive_content;
             let response = ui
-                .checkbox(&mut recursive, "Recursive folder preview")
+                .checkbox(&mut recursive, "Recursive folder content")
                 .on_hover_text(
-                    "A folder in the preview pane counts, and in thumbnail mode lists, \
+                    "A folder in the Content pane counts, and in thumbnail mode lists, \
                      every file below it. Bounded by entry, depth and time limits; \
                      links are never followed.",
                 );
@@ -989,7 +989,7 @@ fn settings(ui: &mut egui::Ui, s: &mut Session, tokens: &Tokens, topic: Topic) {
                 s.dispatch_or_notice("prefs.content.mermaid", &json!({"value": mermaid}));
             }
             ui.add_space(18.0);
-            section_heading(ui, tokens, "Log previews");
+            section_heading(ui, tokens, "Log content");
             let mut poll = s.prefs.log_poll_ms.clamp(
                 *fm_engine::prefs::LOG_POLL_RANGE.start(),
                 *fm_engine::prefs::LOG_POLL_RANGE.end(),
@@ -1492,7 +1492,7 @@ fn editor_topic(ui: &mut egui::Ui, s: &mut Session, tokens: &Tokens) {
         tokens,
         "Colours and spacing",
         Some(
-            "Used by the editor and by code in the Preview pane. Each scheme has a dark and a light version that follow the app's theme.",
+            "Used by the editor and by code in the Content pane. Each scheme has a dark and a light version that follow the app's theme.",
         ),
         |ui| {
             use fm_engine::editor_prefs::EditorScheme;
@@ -2276,7 +2276,7 @@ mod tests {
                 ("Appearance", "Theme"),
                 ("Files", "Show hidden files at startup"),
                 ("Copy and move", "Re-target links when copying"),
-                ("Preview", "Recursive folder preview"),
+                ("Content", "Recursive folder content"),
                 ("Terminal", "Shell"),
                 ("Connections", "Require encrypted connections"),
                 ("Workspaces", "No saved workspaces (Workspace > Save)."),
@@ -2305,10 +2305,10 @@ mod tests {
             h.get_by_label("Re-target links when copying").click();
             h.run();
             assert_eq!(h.state().prefs.retarget_links, !retarget);
-            h.get_by_label("Preview").click();
+            h.get_by_label("Content").click();
             h.run();
             let recursive = h.state().prefs.recursive_content;
-            h.get_by_label("Recursive folder preview").click();
+            h.get_by_label("Recursive folder content").click();
             h.run();
             assert_eq!(h.state().prefs.recursive_content, !recursive);
             h.get_by_label("Connections").click();
@@ -2329,14 +2329,14 @@ mod tests {
     #[test]
     fn closing_and_reopening_remembers_topic_without_reverting_settings() {
         let mut h = harness(Tokens::dark(), egui::vec2(900.0, 650.0));
-        h.get_by_label("Preview").click();
+        h.get_by_label("Content").click();
         h.run();
         h.get_by_label("Close").click();
         h.run();
         assert!(!h.state().preferences_open);
         h.state_mut().preferences_open = true;
         h.run();
-        h.get_by_label("Recursive folder preview");
+        h.get_by_label("Recursive folder content");
         h.key_press(Key::Escape);
         h.run();
         assert!(!h.state().preferences_open);
@@ -2345,7 +2345,7 @@ mod tests {
     #[test]
     fn escape_in_a_text_field_leaves_it_before_closing() {
         let mut h = harness(Tokens::dark(), egui::vec2(900.0, 650.0));
-        h.get_by_label("Preview").click();
+        h.get_by_label("Content").click();
         h.run();
         let fields = h
             .query_all_by_role(egui::accesskit::Role::TextInput)
@@ -2396,7 +2396,7 @@ mod tests {
             "General",
             "Appearance",
             "Copy and move",
-            "Preview",
+            "Content",
             "Terminal",
             "Keyboard shortcuts",
         ] {
@@ -2565,7 +2565,7 @@ mod tests {
     #[test]
     fn content_audio_autoplay_is_opt_in() {
         let mut h = harness(Tokens::dark(), egui::vec2(900.0, 650.0));
-        h.get_by_label("Preview").click();
+        h.get_by_label("Content").click();
         h.run();
         assert!(!h.state().prefs.content_audio_autoplay);
         assert!(h.state().prefs.content_video_autoplay);
@@ -2583,7 +2583,7 @@ mod tests {
     #[test]
     fn log_settings_dispatch_and_unlimited_keeps_safety_caps() {
         let mut h = harness(Tokens::dark(), egui::vec2(900.0, 650.0));
-        h.get_by_label("Preview").click();
+        h.get_by_label("Content").click();
         h.run();
         h.get_by_label("Live tail interval (ms)").scroll_to_me();
         h.run();

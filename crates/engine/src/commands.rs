@@ -150,6 +150,24 @@ mod tests {
     use std::panic::{AssertUnwindSafe, catch_unwind};
 
     #[test]
+    fn the_content_toggle_keeps_ctrl_shift_p_and_sits_under_view_content() {
+        let specs = specs();
+        let toggle = specs
+            .iter()
+            .find(|s| s.id == "view.content.toggle")
+            .expect("content toggle");
+        assert_eq!(toggle.shortcut, Some("Ctrl+Shift+P"));
+        assert_eq!(toggle.menu, &["View", "Content"]);
+        assert_eq!(toggle.label, "Content");
+        let others: Vec<&str> = specs
+            .iter()
+            .filter(|s| s.shortcut == Some("Ctrl+Shift+P") && s.id != toggle.id)
+            .map(|s| s.id)
+            .collect();
+        assert!(others.is_empty(), "Ctrl+Shift+P also bound to {others:?}");
+    }
+
+    #[test]
     fn seed_catalogue_is_well_formed() {
         let specs = specs();
         assert!(specs.len() >= 6, "seed catalogue shrank");

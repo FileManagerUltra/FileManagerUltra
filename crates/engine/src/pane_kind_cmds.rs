@@ -15,7 +15,7 @@ fn parse(params: &Params) -> Result<(PaneKind, Option<PaneId>, bool), FmError> {
         .and_then(PaneKind::parse)
         .ok_or_else(|| {
             FmError::InvalidParams(
-                "kind must be files, terminal, preview, sftp, network, trash or media".to_string(),
+                "kind must be files, terminal, content, sftp, network, trash or media".to_string(),
             )
         })?;
     let pane = match map.get("pane") {
@@ -65,7 +65,7 @@ pub fn set_kind() -> CommandSpec {
         label: "Pane Type",
         menu: &["View", "Pane Type"],
         shortcut: None,
-        params: "{kind: \"files\"|\"terminal\"|\"preview\"|\"sftp\"|\"smb\"|\"trash\"|\"network\"|\"media\"|\"git\", pane?: number, confirm?: bool}",
+        params: "{kind: \"files\"|\"terminal\"|\"content\"|\"sftp\"|\"smb\"|\"trash\"|\"network\"|\"media\"|\"git\", pane?: number, confirm?: bool}",
         enabled: |_s| true,
         run: |s, p: &Params| {
             let (kind, pane, confirm) = parse(p)?;

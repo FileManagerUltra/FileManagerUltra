@@ -6,8 +6,8 @@ use crate::registry::CommandSpec;
 pub fn specs() -> Vec<CommandSpec> {
     vec![CommandSpec {
         id: "content.reload",
-        label: "Reload Selected Files Preview",
-        menu: &["View", "Reload Selected Files Preview"],
+        label: "Reload Selected Files",
+        menu: &["View", "Reload Selected Files"],
         shortcut: None,
         params: "{pane?: number}",
         enabled: |s| {

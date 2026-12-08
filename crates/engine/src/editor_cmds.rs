@@ -213,7 +213,7 @@ impl Session {
         let pane = match pane {
             Some(p) => {
                 if self.pane_kind(p) != Some(PaneKind::Content) {
-                    return Err(bad("pane: must be a Preview pane"));
+                    return Err(bad("pane: must be a Content pane"));
                 }
                 p
             }
@@ -564,7 +564,7 @@ pub fn specs() -> Vec<CommandSpec> {
             label: "Edit File",
             menu: &["File", "Edit File"],
             shortcut: Some("F4"),
-            params: "{pane?: number}: Files pane: edit the item under the cursor; Preview pane: switch between preview and Edit mode",
+            params: "{pane?: number}: Files pane: edit the item under the cursor; Content pane: switch between preview and Edit mode",
             enabled: toggle_enabled,
             run: |s, p| {
                 let map = fields(p, &["pane"])?;
@@ -577,7 +577,7 @@ pub fn specs() -> Vec<CommandSpec> {
                     Some(PaneKind::Content) => {
                         let entry = s
                             .content_subject(pane)
-                            .ok_or_else(|| bad("the preview shows no single file to edit"))?;
+                            .ok_or_else(|| bad("the Content pane shows no single file to edit"))?;
                         check_editable(&entry)?;
                         if let Some(crate::content_cmds::Body::Static(doc)) =
                             s.contents.slot(pane).map(|sl| &sl.body)
@@ -602,7 +602,7 @@ pub fn specs() -> Vec<CommandSpec> {
                         }
                         s.editor_open_uri(entry.uri, None, None, false)
                     }
-                    _ => Err(bad("F4 edits a file from a Files or Preview pane")),
+                    _ => Err(bad("F4 edits a file from a Files or Content pane")),
                 }
             },
         },
@@ -611,7 +611,7 @@ pub fn specs() -> Vec<CommandSpec> {
             label: "Open in Editor",
             menu: &["File", "Editor", "Open in Editor"],
             shortcut: None,
-            params: "{uri: string, line?: number from 1, pane?: number, activate?: bool}: open a file in Edit mode of a Preview pane; activate (Enter/double-click) sends a file that turns out binary to its default application instead",
+            params: "{uri: string, line?: number from 1, pane?: number, activate?: bool}: open a file in Edit mode of a Content pane; activate (Enter/double-click) sends a file that turns out binary to its default application instead",
             enabled: |_| true,
             run: |s, p| {
                 let map = fields(p, &["uri", "line", "pane", "activate"])?;

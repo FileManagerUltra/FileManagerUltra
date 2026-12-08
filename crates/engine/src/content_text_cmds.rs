@@ -72,8 +72,8 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec {
             id: "content.text.select_all",
-            label: "Select All Preview Text",
-            menu: &["Preview", "Select All Text"],
+            label: "Select All Content Text",
+            menu: &["Content", "Select All Text"],
             shortcut: Some("Ctrl+A"),
             params: "none",
             enabled: |s| document(s).is_some() || crate::pdf_view_cmds::pdf_focused(s),
@@ -97,8 +97,8 @@ pub fn specs() -> Vec<CommandSpec> {
         },
         CommandSpec {
             id: "content.text.copy",
-            label: "Copy Selected Preview Text",
-            menu: &["Preview", "Copy Text"],
+            label: "Copy Selected Content Text",
+            menu: &["Content", "Copy Text"],
             shortcut: Some("Ctrl+C"),
             params: "none",
             enabled: |s| {
@@ -115,7 +115,7 @@ pub fn specs() -> Vec<CommandSpec> {
                     return crate::pdf_view_cmds::copy(s, s.layout.focused());
                 }
                 if !selected(s, s.layout.focused()) {
-                    return Err(FmError::Unsupported("no preview text selection"));
+                    return Err(FmError::Unsupported("no content text selection"));
                 }
                 let (_, p, pretty) = document(s).ok_or(FmError::Unsupported("no text preview"))?;
                 s.clipboard_out = Some(contents(p, pretty)?);

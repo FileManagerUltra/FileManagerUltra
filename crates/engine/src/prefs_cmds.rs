@@ -202,8 +202,8 @@ pub fn mermaid() -> CommandSpec {
 pub fn content_wrap() -> CommandSpec {
     CommandSpec {
         id: "prefs.content.wrap",
-        label: "Wrap Long Lines in Previews",
-        menu: &["File", "Preferences", "Wrap long lines in previews"],
+        label: "Wrap Long Lines in Content",
+        menu: &["File", "Preferences", "Wrap long lines in content"],
         shortcut: None,
         params: "value?: bool",
         enabled: |_session| true,
@@ -224,8 +224,8 @@ pub fn content_wrap() -> CommandSpec {
 pub fn recursive_content() -> CommandSpec {
     CommandSpec {
         id: "prefs.content.recursive",
-        label: "Recursive Folder Preview",
-        menu: &["File", "Preferences", "Recursive folder preview"],
+        label: "Recursive Folder Content",
+        menu: &["File", "Preferences", "Recursive folder content"],
         shortcut: None,
         params: "value?: bool",
         enabled: |_session| true,

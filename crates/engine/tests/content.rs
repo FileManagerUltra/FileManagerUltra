@@ -174,7 +174,7 @@ fn rig(files: &[(&str, &[u8])]) -> Rig {
                 .state(*p)
                 .is_some_and(|st| st.kind == PaneKind::Content)
         })
-        .expect("preview pane");
+        .expect("Content pane");
     Rig {
         s,
         files: files_pane,

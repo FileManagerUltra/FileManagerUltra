@@ -39,7 +39,7 @@ fn session(fs: Arc<dyn Vfs>, root: &VfsUri) -> (Session, PaneId, PaneId) {
     }
     let files = s.layout.focused();
     s.dispatch("view.content.toggle", &json!(null))
-        .expect("preview pane");
+        .expect("Content pane");
     let content = s
         .layout
         .panes()
@@ -82,7 +82,7 @@ fn edits_round_trip_on_local_smb_and_sftp_backends() {
         let mem = Arc::new(mem);
         let (mut s, _, content) = session(mem.clone(), &root);
         let pane = open(&mut s, &file);
-        assert_eq!(pane, content, "the Preview pane edits the file");
+        assert_eq!(pane, content, "the Content pane edits the file");
         let doc = s.editor(pane).expect("doc");
         assert_eq!(doc.buffer.to_text(), "one\r\ntwo\r\n");
         assert_eq!(doc.eol, fm_editor::Eol::CrLf);
@@ -562,7 +562,7 @@ fn a_double_click_remembers_whether_the_editor_pane_was_made_for_it() {
     )
     .expect("open");
     let pane = s.layout.focused();
-    assert_ne!(pane, files, "a Preview pane was made");
+    assert_ne!(pane, files, "a Content pane was made");
     assert_eq!(s.editor(pane).and_then(|d| d.made_for), Some(files));
     // An existing Content pane is reused and stays, whatever the file turns out to be.
     s.layout.focus_pane(files).expect("files");

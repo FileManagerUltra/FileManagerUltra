@@ -1102,7 +1102,7 @@ pub fn menu_bar(ui: &mut egui::Ui, session: &mut Session, dialogs: &mut Dialogs)
         submenu(
             ui,
             "View",
-            "Hidden files, filter, zoom, preview, theme and sorting",
+            "Hidden files, filter, zoom, content, theme and sorting",
             |ui| {
                 // Unlike Ctrl+H and the status bar (this session only), the menu item also saves
                 // the choice as the startup default.
@@ -1143,7 +1143,7 @@ pub fn menu_bar(ui: &mut egui::Ui, session: &mut Session, dialogs: &mut Dialogs)
                     }
                     item(ui, session, dialogs, "git.refresh");
                 });
-                submenu(ui, "Preview", "Controls for the preview pane", |ui| {
+                submenu(ui, "Content", "Controls for the Content pane", |ui| {
                     item(ui, session, dialogs, CONTENT_SELECT_ALL);
                     item(ui, session, dialogs, CONTENT_COPY_TEXT);
                     item(ui, session, dialogs, CONTENT_SCALE_IN);
@@ -1824,7 +1824,7 @@ mod tests {
             .panes()
             .into_iter()
             .find(|p| s.pane_kind(*p) == Some(PaneKind::Content))
-            .expect("preview pane");
+            .expect("Content pane");
         s.layout.focus_pane(pane).expect("focus");
         let ctx = egui::Context::default();
         // Loading/empty previews reject find gracefully, but must never trigger the Files filter.
@@ -1899,7 +1899,7 @@ mod tests {
             if kind == PaneKind::Content {
                 // No slot means the Content pane was never zoomed (100%).
                 let scale = s.content_slot(pane).map_or(1.0, |p| p.scale);
-                assert_eq!(scale, 1.0, "the Preview's own zoom is untouched");
+                assert_eq!(scale, 1.0, "the Content pane's own zoom is untouched");
             }
         }
     }
@@ -1970,7 +1970,7 @@ mod tests {
         );
         assert_eq!(
             s.workspaces.active, 1,
-            "other digits still switch from Preview"
+            "other digits still switch from the Content pane"
         );
         s.dispatch("workspace.switch", &serde_json::json!({"n": 1}))
             .expect("return to first tab");

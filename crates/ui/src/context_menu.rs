@@ -728,7 +728,7 @@ mod tests {
                 );
             secondary_click(&mut harness, pos);
             assert_eq!(harness.state().0.layout.focused(), 1);
-            harness.get_by_label("Open in Preview Panel").click();
+            harness.get_by_label("Open in Content Pane").click();
             harness.run();
             let action = harness.state().1.as_ref().expect("preview action");
             assert_eq!(action.id, "content.open");

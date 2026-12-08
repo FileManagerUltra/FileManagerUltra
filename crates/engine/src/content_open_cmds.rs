@@ -20,8 +20,8 @@ fn source(s: &Session) -> Option<fm_layout::PaneId> {
 pub fn specs() -> Vec<CommandSpec> {
     vec![CommandSpec {
         id: "content.open",
-        label: "Open in Preview Panel",
-        menu: &["File", "Open in Preview Panel"],
+        label: "Open in Content Pane",
+        menu: &["File", "Open in Content Pane"],
         shortcut: None,
         params: "{uri: URI of an item in the focused listing or thumbnail grid}",
         enabled: |s| source(s).is_some(),

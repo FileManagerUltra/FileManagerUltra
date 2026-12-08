@@ -258,7 +258,7 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
             crate::archive_password::prompt(ui, s, &uri, &message, tokens);
         } else if let Some(slot) = s.content_slot(pane) {
             match &slot.body {
-                Body::Empty => centered(ui, tokens, "Select a file to preview it"),
+                Body::Empty => centered(ui, tokens, "Select a file to show it here"),
                 Body::Loading => {
                     // Switching from a video keeps its layout, so the pane does not blink.
                     // A video gets its box (its size depends only on the pane) with the
@@ -879,7 +879,7 @@ fn subject_label(entry: &fm_vfs::Entry) -> (String, String) {
     (name, path)
 }
 
-/// The previewed file's name in the pane header, where a Files pane shows its path; the
+/// The shown file's name in the pane header, where a Files pane shows its path; the
 /// full path is in the tooltip. The pane-kind menu beside it already says "Content".
 pub fn header_title(ui: &mut Ui, s: &Session, pane: PaneId, tokens: &Tokens, focused: bool) {
     let label = s.content_slot(pane).and_then(|slot| {
@@ -968,7 +968,7 @@ fn source_picker(ui: &mut Ui, s: &Session, pane: PaneId, actions: &mut Vec<Actio
                     state.content_source == ContentSource::Follow,
                     "Active pane (follows focus)",
                 )
-                .on_hover_text("Preview whichever file pane has focus")
+                .on_hover_text("Show whichever file pane has focus")
                 .clicked()
             {
                 actions.push(("pane.content.source", json!({ "source": "focus" })));
@@ -982,7 +982,7 @@ fn source_picker(ui: &mut Ui, s: &Session, pane: PaneId, actions: &mut Vec<Actio
                 };
                 if ui
                     .selectable_label(on, label)
-                    .on_hover_text("Always preview the selected file of this pane")
+                    .on_hover_text("Always show the selected file of this pane")
                     .clicked()
                 {}
             }
@@ -1001,7 +1001,7 @@ fn source_picker(ui: &mut Ui, s: &Session, pane: PaneId, actions: &mut Vec<Actio
         })
         .response;
     response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::Role::ComboBox, response.enabled(), "Preview source")
+        egui::WidgetInfo::labeled(egui::Role::ComboBox, response.enabled(), "Content source")
     });
 }
 
@@ -1827,7 +1827,7 @@ fn media_actions(ui: &mut Ui, actions: &mut Vec<Action>) -> bool {
         (
             "Play in Media",
             "media.play",
-            "Insert after the current Media item and play from the Preview position.",
+            "Insert after the current Media item and play from the Content pane's position.",
         ),
         (
             "Play next",
@@ -3008,7 +3008,7 @@ fn log_toolbar(ui: &mut Ui, pane: PaneId, v: &LogView, actions: &mut Vec<Action>
             })
             .response;
         response.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::Role::ComboBox, response.enabled(), "Preview order")
+            egui::WidgetInfo::labeled(egui::Role::ComboBox, response.enabled(), "Content order")
         });
         response.on_hover_text("Concatenate in file-pane order, or merge by timestamp (unknown times last). Filename gutter is not copied.");
     }
@@ -3127,7 +3127,7 @@ fn log_toolbar(ui: &mut Ui, pane: PaneId, v: &LogView, actions: &mut Vec<Action>
                 ui.label("Opening loads a small header and the configured tail window, not the whole file by default.");
                 ui.label("Markers survive normal appends. If the file shrinks, its tail reloads and markers reset. Same-size replacements are not detected.");
                 ui.add_space(4.0);
-                ui.label("Set the polling interval and initial tail size in Preferences > Preview.");
+                ui.label("Set the polling interval and initial tail size in Preferences > Content.");
                 ui.label("Scrolling up pauses live tail.");
             });
         })
@@ -3980,7 +3980,7 @@ mod tests {
                     .state(*p)
                     .is_some_and(|st| st.kind == PaneKind::Content)
             })
-            .expect("preview pane");
+            .expect("Content pane");
         for name in ["a.rs", "b.json", "c.md", "d.png", "e.bin", "f.log"] {
             let (entries, ix) = s.pane_view(files_pane).expect("view");
             let row = ix
@@ -4039,7 +4039,7 @@ mod tests {
                     harness.run();
                     harness.get_by_label("Unchanged: no file content downloaded. Growth: reads only appended bytes from the last offset.");
                     harness.get_by_label(
-                        "Set the polling interval and initial tail size in Preferences > Preview.",
+                        "Set the polling interval and initial tail size in Preferences > Content.",
                     );
                     for (button, help) in [
                         (
@@ -4100,7 +4100,7 @@ mod tests {
                     .state(*p)
                     .is_some_and(|st| st.kind == PaneKind::Content)
             })
-            .expect("preview pane");
+            .expect("Content pane");
         let st = s.layout.state_mut(files_pane).expect("pane");
         st.listing.on_current = false;
         st.listing.on_parent = false;
@@ -4229,7 +4229,7 @@ mod tests {
                     .state(*p)
                     .is_some_and(|st| st.kind == PaneKind::Content)
             })
-            .expect("preview pane");
+            .expect("Content pane");
         let st = s.layout.state_mut(files_pane).expect("pane");
         st.listing.on_current = false;
         st.listing.on_parent = false;

@@ -68,7 +68,7 @@ fn flag(map: &Map<String, Params>, key: &str) -> Result<Option<bool>, FmError> {
 }
 
 fn no_table() -> FmError {
-    bad("the preview is not showing a table")
+    bad("the Content pane is not showing a table")
 }
 
 fn table_pane(s: &Session, params: &Params) -> Result<PaneId, FmError> {

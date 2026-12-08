@@ -41,9 +41,9 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![CommandSpec {
         id: "content.image.full",
         label: "Load Sharper Picture",
-        menu: &["Preview", "Load Sharper Picture"],
+        menu: &["Content", "Load Sharper Picture"],
         shortcut: None,
-        params: "{pane?: number (default the focused Preview), edge: number (longest side in pixels, at most 8192)}",
+        params: "{pane?: number (default the focused Content pane), edge: number (longest side in pixels, at most 8192)}",
         enabled: has_content,
         run: full,
     }]

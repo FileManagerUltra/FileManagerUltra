@@ -615,9 +615,9 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![CommandSpec {
         id: "content.md_images.want",
         label: "Load Markdown Images",
-        menu: &["Preview", "Load Markdown Images"],
+        menu: &["Content", "Load Markdown Images"],
         shortcut: None,
-        params: "{urls: [string] (at most 200), pane?: number}: queue the images of the previewed Markdown file; relative paths, and http/https only when remote images are enabled",
+        params: "{urls: [string] (at most 200), pane?: number}: queue the images of the shown Markdown file; relative paths, and http/https only when remote images are enabled",
         enabled: |_| true,
         run: |s, params| {
             let urls = urls_param(params)?;
@@ -625,7 +625,7 @@ pub fn specs() -> Vec<CommandSpec> {
             let document = s
                 .content_slot(pane)
                 .and_then(|slot| slot.subject.clone())
-                .ok_or_else(|| FmError::InvalidParams("Nothing is previewed".into()))?;
+                .ok_or_else(|| FmError::InvalidParams("Nothing is shown".into()))?;
             let vfs = s.backends.require(&document.uri)?;
             s.md_images.want(
                 &document,

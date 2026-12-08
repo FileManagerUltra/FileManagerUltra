@@ -33,7 +33,7 @@ fn parse_open(params: &Params) -> Result<(PaneKind, Axis), FmError> {
         .and_then(PaneKind::parse)
         .ok_or_else(|| {
             FmError::InvalidParams(
-                "kind must be files, terminal, preview, sftp, network, trash, media or git"
+                "kind must be files, terminal, content, sftp, network, trash, media or git"
                     .to_string(),
             )
         })?;
@@ -109,7 +109,7 @@ pub fn open_pane() -> CommandSpec {
         label: "New Pane",
         menu: &["Panes", "New Pane"],
         shortcut: None,
-        params: "{kind: \"files\"|\"terminal\"|\"preview\"|\"sftp\"|\"network\"|\"trash\"|\"media\"|\"git\", axis?: \"horizontal\"|\"vertical\"}",
+        params: "{kind: \"files\"|\"terminal\"|\"content\"|\"sftp\"|\"network\"|\"trash\"|\"media\"|\"git\", axis?: \"horizontal\"|\"vertical\"}",
         enabled: |_s| true,
         run: |s, p: &Params| {
             let (kind, axis) = parse_open(p)?;

@@ -201,7 +201,7 @@ fn toolbar(ui: &mut Ui, s: &Session, pane: PaneId, tokens: &Tokens, actions: &mu
                 ui,
                 Icon::Live,
                 "Live Preview",
-                "Live preview: your unsaved text rendered in another Preview pane",
+                "Live preview: your unsaved text rendered in another Content pane",
                 "editor.open_live_preview",
                 false,
             );

@@ -249,7 +249,7 @@ pub fn specs() -> Vec<CommandSpec> {
         label: "Live Preview",
         menu: &["File", "Editor", "Live Preview"],
         shortcut: None,
-        params: "{pane?: number}: show the editor's unsaved text rendered in another Preview pane",
+        params: "{pane?: number}: show the editor's unsaved text rendered in another Content pane",
         enabled: |s| {
             s.editor(s.layout.focused())
                 .is_some_and(|d| d.blocked.is_none())

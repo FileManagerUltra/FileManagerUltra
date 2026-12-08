@@ -773,7 +773,7 @@ mod tests {
             .iter()
             .find(|(_, st)| st.kind == fm_layout::PaneKind::Content)
             .map(|(id, _)| *id)
-            .expect("preview pane");
+            .expect("Content pane");
         let slot = t.contents.slots.get(&restored).expect("slot");
         assert!(slot.wrap == Some(true) && slot.thumbs && slot.thumb_size == 2);
     }

@@ -7,14 +7,14 @@ use crate::registry::CommandSpec;
 pub fn specs() -> Vec<CommandSpec> {
     vec![CommandSpec {
         id: "prefs.content.log",
-        label: "Log Preview Settings",
-        menu: &["File", "Preferences", "Log preview"],
+        label: "Log Content Settings",
+        menu: &["File", "Preferences", "Log content"],
         shortcut: None,
         params: "{poll_ms?: 100..60000, tail_mib?: 0..64 (0 = unlimited initial window, safety caps retained)}",
         enabled: |_| true,
         run: |s, params| {
             let map = object(params)?.ok_or_else(|| {
-                FmError::InvalidParams("log preview settings object required".into())
+                FmError::InvalidParams("log content settings object required".into())
             })?;
             if map.is_empty() || map.keys().any(|key| key != "poll_ms" && key != "tail_mib") {
                 return Err(FmError::InvalidParams("use poll_ms and/or tail_mib".into()));

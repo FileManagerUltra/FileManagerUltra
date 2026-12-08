@@ -1196,7 +1196,7 @@ impl Session {
         let slot = self.contents.slots.get_mut(&pane).ok_or_else(no_content)?;
         if slot.table().is_none() {
             return Err(FmError::InvalidParams(
-                "the preview is not showing a table".into(),
+                "the Content pane is not showing a table".into(),
             ));
         }
         let entry = slot.subject.clone().ok_or_else(no_content)?;
@@ -1276,11 +1276,11 @@ impl Session {
 }
 
 pub(crate) fn no_content() -> FmError {
-    FmError::NotFound("no preview pane".to_string())
+    FmError::NotFound("no Content pane".to_string())
 }
 
 fn no_log() -> FmError {
-    FmError::InvalidParams("the preview is not showing a log".to_string())
+    FmError::InvalidParams("the Content pane is not showing a log".to_string())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1380,8 +1380,8 @@ fn bool_param(params: &Params, key: &str) -> Option<bool> {
 pub fn toggle() -> CommandSpec {
     CommandSpec {
         id: "view.content.toggle",
-        label: "Preview",
-        menu: &["View", "Preview"],
+        label: "Content",
+        menu: &["View", "Content"],
         shortcut: Some("Ctrl+Shift+P"),
         params: "none",
         enabled: |_s| true,
@@ -1415,8 +1415,8 @@ pub fn toggle() -> CommandSpec {
 pub fn source() -> CommandSpec {
     CommandSpec {
         id: "pane.content.source",
-        label: "Preview Source",
-        menu: &["Panes", "Preview Source"],
+        label: "Content Source",
+        menu: &["Panes", "Content Source"],
         shortcut: None,
         params: "{source: number|\"focus\", pane?: number}",
         enabled: has_content,
@@ -1472,8 +1472,8 @@ pub fn source() -> CommandSpec {
 pub fn zoom() -> CommandSpec {
     CommandSpec {
         id: "content.zoom",
-        label: "Preview Zoom",
-        menu: &["View", "Preview Zoom"],
+        label: "Content Zoom",
+        menu: &["View", "Content Zoom"],
         shortcut: None,
         params: "{mode: \"fit\"|\"actual\"|\"in\"|\"out\", pane?: number}",
         enabled: has_content,
@@ -1513,8 +1513,8 @@ pub fn zoom() -> CommandSpec {
 pub fn toggle_wrap() -> CommandSpec {
     CommandSpec {
         id: "content.toggle_wrap",
-        label: "Preview Word Wrap",
-        menu: &["View", "Preview Word Wrap"],
+        label: "Content Word Wrap",
+        menu: &["View", "Content Word Wrap"],
         shortcut: None,
         params: "{pane?: number}",
         enabled: has_content,
@@ -1536,8 +1536,8 @@ pub fn toggle_wrap() -> CommandSpec {
 pub fn toggle_pretty() -> CommandSpec {
     CommandSpec {
         id: "content.toggle_pretty",
-        label: "Preview Pretty Print",
-        menu: &["View", "Preview Pretty Print"],
+        label: "Content Pretty Print",
+        menu: &["View", "Content Pretty Print"],
         shortcut: None,
         params: "{pane?: number}",
         enabled: has_structured,
@@ -1569,8 +1569,8 @@ pub fn toggle_pretty() -> CommandSpec {
 pub fn toggle_source() -> CommandSpec {
     CommandSpec {
         id: "content.toggle_source",
-        label: "Preview Source",
-        menu: &["View", "Preview Source"],
+        label: "Show Source Text",
+        menu: &["View", "Show Source Text"],
         shortcut: None,
         params: "{pane?: number}",
         enabled: has_markdown,

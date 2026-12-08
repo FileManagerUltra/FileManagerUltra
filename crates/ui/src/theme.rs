@@ -349,7 +349,7 @@ impl CodePalette {
 }
 
 /// How far one wheel notch scrolls in the Content pane and its editor, relative to egui's
-/// default (before the user's Preferences › Preview › Scroll speed).
+/// default (before the user's Preferences › Content › Scroll speed).
 pub const WHEEL_BOOST: f32 = 3.0;
 
 /// Scroll bars of the Content pane and its editor: slim, rounded handles that stay faintly

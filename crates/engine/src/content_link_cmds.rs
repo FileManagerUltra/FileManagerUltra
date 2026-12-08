@@ -97,10 +97,10 @@ pub(crate) fn resolve(document: &VfsUri, link: &str) -> Result<VfsUri, FmError> 
 pub fn specs() -> Vec<CommandSpec> {
     vec![CommandSpec {
         id: "content.open_link",
-        label: "Open Preview Link",
-        menu: &["Preview", "Open Link"],
+        label: "Open Content Link",
+        menu: &["Content", "Open Link"],
         shortcut: None,
-        params: "{url: string, pane?: number}: http/https/mailto, or a path relative to the previewed file",
+        params: "{url: string, pane?: number}: http/https/mailto, or a path relative to the shown file",
         enabled: |_| true,
         run: |s, params| {
             let url = params
@@ -130,7 +130,7 @@ pub fn specs() -> Vec<CommandSpec> {
                         .content_slot(pane)
                         .and_then(|slot| slot.subject.as_ref())
                         .map(|entry| entry.uri.clone())
-                        .ok_or_else(|| FmError::InvalidParams("Nothing is previewed".into()))?;
+                        .ok_or_else(|| FmError::InvalidParams("Nothing is shown".into()))?;
                     let target = resolve(&document, link)?;
                     s.dispatch(
                         "file.reveal",

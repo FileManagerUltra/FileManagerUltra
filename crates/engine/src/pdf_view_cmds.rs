@@ -29,7 +29,7 @@ pub const MAX_VISIBLE: usize = 32;
 pub const MAX_COPY_BYTES: usize = 8 << 20;
 
 fn no_pdf() -> FmError {
-    FmError::InvalidParams("the preview is not showing a PDF".into())
+    FmError::InvalidParams("the Content pane is not showing a PDF".into())
 }
 
 /// The focused (or named) Content pane, which must show a PDF.
@@ -571,7 +571,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec {
             id: "content.pdf.page",
             label: "Go to Page",
-            menu: &["Preview", "PDF", "Go to Page"],
+            menu: &["Content", "PDF", "Go to Page"],
             shortcut: None,
             params: "{page: number (1-based) | string (page number or label), pane?: number}",
             enabled: pdf_focused,
@@ -580,7 +580,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec {
             id: "content.pdf.next",
             label: "Next Page",
-            menu: &["Preview", "PDF", "Next Page"],
+            menu: &["Content", "PDF", "Next Page"],
             shortcut: None,
             params: "{pane?: number}",
             enabled: pdf_focused,
@@ -589,7 +589,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec {
             id: "content.pdf.prev",
             label: "Previous Page",
-            menu: &["Preview", "PDF", "Previous Page"],
+            menu: &["Content", "PDF", "Previous Page"],
             shortcut: None,
             params: "{pane?: number}",
             enabled: pdf_focused,
@@ -598,7 +598,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec {
             id: "content.pdf.first",
             label: "First Page",
-            menu: &["Preview", "PDF", "First Page"],
+            menu: &["Content", "PDF", "First Page"],
             shortcut: None,
             params: "{pane?: number}",
             enabled: pdf_focused,
@@ -607,7 +607,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec {
             id: "content.pdf.last",
             label: "Last Page",
-            menu: &["Preview", "PDF", "Last Page"],
+            menu: &["Content", "PDF", "Last Page"],
             shortcut: None,
             params: "{pane?: number}",
             enabled: pdf_focused,
@@ -616,7 +616,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec {
             id: "content.pdf.fit",
             label: "Page Fit",
-            menu: &["Preview", "PDF", "Page Fit"],
+            menu: &["Content", "PDF", "Page Fit"],
             shortcut: None,
             params: "{mode?: \"width\"|\"page\"|\"actual\", pane?: number} (omitted: the next mode)",
             enabled: pdf_focused,
@@ -625,7 +625,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec {
             id: "content.pdf.colors",
             label: "Page Colours",
-            menu: &["Preview", "PDF", "Page Colours"],
+            menu: &["Content", "PDF", "Page Colours"],
             shortcut: None,
             params: "{mode?: \"original\"|\"dark\"|\"high_contrast\", pane?: number} (omitted: the next mode)",
             enabled: pdf_focused,
@@ -634,7 +634,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec {
             id: "content.pdf.outline.toggle",
             label: "Show Bookmarks",
-            menu: &["Preview", "PDF", "Bookmarks"],
+            menu: &["Content", "PDF", "Bookmarks"],
             shortcut: None,
             params: "{pane?: number}",
             enabled: pdf_focused,
@@ -643,7 +643,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec {
             id: "content.pdf.outline.go",
             label: "Go to Bookmark",
-            menu: &["Preview", "PDF", "Go to Bookmark"],
+            menu: &["Content", "PDF", "Go to Bookmark"],
             shortcut: None,
             params: "{index: number (outline entry), pane?: number}",
             enabled: pdf_focused,
@@ -652,7 +652,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec {
             id: "content.pdf.link",
             label: "Follow PDF Link",
-            menu: &["Preview", "PDF", "Follow Link"],
+            menu: &["Content", "PDF", "Follow Link"],
             shortcut: None,
             params: "{page: number (0-based), index: number (link on that page), pane?: number}",
             enabled: pdf_focused,
@@ -661,7 +661,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec {
             id: "content.pdf.visible",
             label: "Report Visible PDF Pages",
-            menu: &["Preview", "PDF", "Visible Pages"],
+            menu: &["Content", "PDF", "Visible Pages"],
             shortcut: None,
             params: "{pages: [number ≤ 32], scale: number (pixels per point), current?: number, tiles?: [[page, x, y, w, h]], contrast?: [[r,g,b],[r,g,b]], pane?: number}",
             enabled: pdf_focused,
@@ -670,7 +670,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec {
             id: "content.pdf.password",
             label: "Unlock PDF",
-            menu: &["Preview", "PDF", "Unlock"],
+            menu: &["Content", "PDF", "Unlock"],
             shortcut: None,
             params: "{password: string, pane?: number} (held in memory for this document only)",
             enabled: |s| {
@@ -682,7 +682,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec {
             id: "content.pdf.signatures.toggle",
             label: "Show Signatures",
-            menu: &["Preview", "PDF", "Signatures"],
+            menu: &["Content", "PDF", "Signatures"],
             shortcut: None,
             params: "{pane?: number}",
             enabled: pdf_focused,
@@ -691,7 +691,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec {
             id: "content.pdf.select",
             label: "Select PDF Text",
-            menu: &["Preview", "PDF", "Select Text"],
+            menu: &["Content", "PDF", "Select Text"],
             shortcut: None,
             params: "{start: {page, offset}, end: {page, offset}, pane?: number} (none clears)",
             enabled: pdf_focused,

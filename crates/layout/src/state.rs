@@ -583,7 +583,7 @@ impl PaneKind {
         match self {
             Self::Files => "Files",
             Self::Terminal => "Terminal",
-            Self::Content => "Preview",
+            Self::Content => "Content",
             Self::Sftp => "SFTP",
             Self::Smb => "SMB",
             Self::Network => "Network",
@@ -607,7 +607,7 @@ impl PaneKind {
         match self {
             Self::Files => Some('F'),
             Self::Terminal => Some('T'),
-            Self::Content => Some('P'),
+            Self::Content => Some('C'),
             Self::Sftp => Some('S'),
             Self::Network => Some('N'),
             Self::Trash => Some('B'),
@@ -631,7 +631,7 @@ pub enum ContentSource {
     Follow,
     /// A pinned Files pane (falls back to `Follow` when it closes).
     Pane(PaneId),
-    /// Live preview of a Preview pane in Edit mode: its unsaved text (falls back to
+    /// Live preview of a Content pane in Edit mode: its unsaved text (falls back to
     /// `Follow` when that pane closes).
     Editor(PaneId),
 }
@@ -1329,6 +1329,8 @@ mod tests {
         );
         assert!(keys.iter().all(|c| c.is_ascii_uppercase() && *c != 'W'));
         assert_eq!(PaneKind::Smb.switcher_key(), None);
+        assert_eq!(PaneKind::Content.label(), "Content");
+        assert_eq!(PaneKind::Content.switcher_key(), Some('C'));
     }
 
     #[test]

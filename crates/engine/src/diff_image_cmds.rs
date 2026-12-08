@@ -219,7 +219,7 @@ fn image_mode() -> CommandSpec {
     CommandSpec {
         id: "content.diff.image",
         label: "Picture Compare Mode",
-        menu: &["View", "Preview Diff", "Picture Compare Mode"],
+        menu: &["View", "Diff", "Picture Compare Mode"],
         shortcut: None,
         params: "{pane?: number, mode?: \"side\"|\"swipe\"|\"difference\"} (default: next mode)",
         enabled: showing_pictures,
@@ -252,7 +252,7 @@ fn source() -> CommandSpec {
     CommandSpec {
         id: "content.diff.source",
         label: "Diff SVG Source",
-        menu: &["View", "Preview Diff", "SVG Source or Picture"],
+        menu: &["View", "Diff", "SVG Source or Picture"],
         shortcut: None,
         params: "{pane?: number, on?: boolean} (default: toggle)",
         enabled: |s| {

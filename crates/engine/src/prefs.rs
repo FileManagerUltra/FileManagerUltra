@@ -891,7 +891,7 @@ pub fn load(path: &Path) -> Prefs {
     };
     let mut prefs: Prefs = toml::from_str(&text).unwrap_or_else(|_| salvage(&text));
     if let Err(error) = prefs.content_filters.compile() {
-        eprintln!("Invalid preview filename filters; restoring defaults: {error}");
+        eprintln!("Invalid content filename filters; restoring defaults: {error}");
         prefs.content_filters = crate::content_types::ContentFilters::default();
     }
     // A hand-edited file may hold junk bookmarks: drop them rather than the whole file.

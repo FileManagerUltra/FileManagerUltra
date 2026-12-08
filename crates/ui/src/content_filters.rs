@@ -1,4 +1,4 @@
-//! Preferences > Preview > File types: a list of preview types beside the filename patterns
+//! Preferences > Content > File types: a list of preview types beside the filename patterns
 //! of the selected type, each list with a small icon toolbar.
 
 use egui::{

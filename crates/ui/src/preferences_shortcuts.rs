@@ -30,7 +30,7 @@ impl Group {
             Self::Navigation => "Files and folder navigation",
             Self::Selection => "File selection and clipboard",
             Self::Operations => "File operations",
-            Self::Content => "Preview and thumbnails",
+            Self::Content => "Content and thumbnails",
             Self::LogsAndDiff => "Logs and diffs",
             Self::Editor => "Text editor",
             Self::Terminal => "Terminal pane",
@@ -86,21 +86,23 @@ fn context(spec: &CommandSpec) -> &'static str {
         }
         Group::Operations => "Files pane, outside dialogs and text fields.",
         Group::Content if spec.id == "content.find.open" => {
-            "Focused Preview; logs open their existing Filter search."
+            "Focused Content pane; logs open their existing Filter search."
         }
         Group::Content if spec.id == "content.scale.reset" => {
-            "Focused Preview owns Ctrl+0 for zoom reset; elsewhere it switches to workspace 10."
+            "Focused Content pane owns Ctrl+0 for zoom reset; elsewhere it switches to workspace 10."
         }
         Group::Content if spec.id == "content.find.close" => {
-            "Close Preview Find or log filters; retain applied log filters."
+            "Close Content Find or log filters; retain applied log filters."
         }
-        Group::Content => "Focused Preview; text fields keep their editing shortcuts.",
-        Group::LogsAndDiff if spec.id.starts_with("content.diff.") => "An active diff in Preview.",
-        Group::LogsAndDiff => "Log preview.",
+        Group::Content => "Focused Content pane; text fields keep their editing shortcuts.",
+        Group::LogsAndDiff if spec.id.starts_with("content.diff.") => {
+            "An active diff in the Content pane."
+        }
+        Group::LogsAndDiff => "Log content.",
         Group::Editor if spec.id == "editor.toggle" => {
-            "Files pane: edit the item under the cursor; Preview pane: switch preview and Edit mode."
+            "Files pane: edit the item under the cursor; Content pane: switch preview and Edit mode."
         }
-        Group::Editor => "Preview pane in Edit mode.",
+        Group::Editor => "Content pane in Edit mode.",
         Group::Terminal => "Focused terminal; other control keys belong to the shell.",
         Group::TextAndDialogs => "Focused field or dialog.",
     }
@@ -136,7 +138,7 @@ fn rows(s: &Session, mac: bool) -> Vec<Row> {
             Group::Workspaces,
             "Switch workspace",
             "Ctrl+1 through Ctrl+9 / Ctrl+0",
-            "Tabs 1-9 and 10, with or without Shift; outside terminals and text fields. In Preview, Ctrl+0 resets zoom instead.",
+            "Tabs 1-9 and 10, with or without Shift; outside terminals and text fields. In the Content pane, Ctrl+0 resets zoom instead.",
         ),
         (
             Group::Navigation,
@@ -230,21 +232,21 @@ fn rows(s: &Session, mac: bool) -> Vec<Row> {
         ),
         (
             Group::Content,
-            "Scroll preview",
+            "Scroll content",
             "Up / Down / Left / Right",
-            "Preview body; horizontal arrows scroll horizontally.",
+            "Content body; horizontal arrows scroll horizontally.",
         ),
         (
             Group::Content,
-            "Page through preview",
+            "Page through content",
             "PageUp / PageDown",
-            "Preview body.",
+            "Content body.",
         ),
         (
             Group::Content,
-            "Start or end of preview",
+            "Start or end of content",
             "Home / End",
-            "Preview body.",
+            "Content body.",
         ),
         (
             Group::Content,
@@ -266,9 +268,9 @@ fn rows(s: &Session, mac: bool) -> Vec<Row> {
         ),
         (
             Group::Content,
-            "Clear preview text selection",
+            "Clear content text selection",
             "Escape",
-            "Preview body when Find is closed.",
+            "Content body when Find is closed.",
         ),
         (
             Group::Editor,
@@ -469,15 +471,13 @@ mod tests {
         );
         assert!(mac.iter().any(|row| row.keys.starts_with("Ctrl+key")));
         assert!(
-            mac.iter().any(
-                |row| row.keys == "Cmd+0" && row.context.contains("Focused Preview owns Cmd+0")
-            )
+            mac.iter().any(|row| row.keys == "Cmd+0"
+                && row.context.contains("Focused Content pane owns Cmd+0"))
         );
         let rows = rows(&s, false);
         assert!(
-            rows.iter()
-                .any(|row| row.keys == "Ctrl+0"
-                    && row.context.contains("Focused Preview owns Ctrl+0"))
+            rows.iter().any(|row| row.keys == "Ctrl+0"
+                && row.context.contains("Focused Content pane owns Ctrl+0"))
         );
         for query in ["  PASTE  ", "ctrl+q", "scrollback", "workspace tabs"] {
             assert!(rows.iter().any(|row| matches(row, query)), "{query}");

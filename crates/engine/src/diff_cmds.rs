@@ -672,7 +672,7 @@ fn toggle() -> CommandSpec {
     CommandSpec {
         id: "content.diff.toggle",
         label: "Show Diff",
-        menu: &["View", "Preview Diff"],
+        menu: &["View", "Diff"],
         shortcut: None,
         params: "{pane?: number, show?: boolean} (default: switch between preview and diff)",
         enabled: has_target,
@@ -699,7 +699,7 @@ fn picker() -> CommandSpec {
     CommandSpec {
         id: "content.diff.picker",
         label: "Choose Diff Revision",
-        menu: &["View", "Preview Diff", "Choose Revision"],
+        menu: &["View", "Diff", "Choose Revision"],
         shortcut: None,
         params: "{pane?: number, open?: boolean} (default: toggle)",
         enabled: |s| showing(s) && has_rev(s),
@@ -767,7 +767,7 @@ fn next() -> CommandSpec {
     CommandSpec {
         id: "content.diff.next",
         label: "Next Change",
-        menu: &["View", "Preview Diff", "Next Change"],
+        menu: &["View", "Diff", "Next Change"],
         shortcut: Some("F7"),
         params: "{pane?: number}",
         enabled: showing,
@@ -779,7 +779,7 @@ fn prev() -> CommandSpec {
     CommandSpec {
         id: "content.diff.prev",
         label: "Previous Change",
-        menu: &["View", "Preview Diff", "Previous Change"],
+        menu: &["View", "Diff", "Previous Change"],
         shortcut: Some("Shift+F7"),
         params: "{pane?: number}",
         enabled: showing,
@@ -791,7 +791,7 @@ fn mode() -> CommandSpec {
     CommandSpec {
         id: "content.diff.mode",
         label: "Diff Layout",
-        menu: &["View", "Preview Diff", "Toggle Unified"],
+        menu: &["View", "Diff", "Toggle Unified"],
         shortcut: None,
         params: "{pane?: number, mode?: \"split\"|\"unified\"} (default: toggle)",
         enabled: showing,
@@ -824,7 +824,7 @@ fn swap() -> CommandSpec {
     CommandSpec {
         id: "content.diff.swap",
         label: "Swap Diff Sides",
-        menu: &["View", "Preview Diff", "Swap Sides"],
+        menu: &["View", "Diff", "Swap Sides"],
         shortcut: None,
         params: "{pane?: number} (two-file comparison only)",
         enabled: |s| {
@@ -853,7 +853,7 @@ fn eol() -> CommandSpec {
     CommandSpec {
         id: "content.diff.eol",
         label: "Ignore Line Endings",
-        menu: &["View", "Preview Diff", "Ignore Line Endings"],
+        menu: &["View", "Diff", "Ignore Line Endings"],
         shortcut: None,
         params: "{pane?: number}",
         enabled: showing,
@@ -869,7 +869,7 @@ fn reload() -> CommandSpec {
     CommandSpec {
         id: "content.diff.reload",
         label: "Reload Diff",
-        menu: &["View", "Preview Diff", "Reload"],
+        menu: &["View", "Diff", "Reload"],
         shortcut: None,
         params: "{pane?: number}",
         enabled: showing,
@@ -887,7 +887,7 @@ fn rev() -> CommandSpec {
     CommandSpec {
         id: "content.diff.rev",
         label: "Set Diff Revision",
-        menu: &["View", "Preview Diff", "Set Revision"],
+        menu: &["View", "Diff", "Set Revision"],
         shortcut: None,
         params: "{pane?: number, rev: string}",
         enabled: has_rev,

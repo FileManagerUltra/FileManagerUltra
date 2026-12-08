@@ -152,7 +152,9 @@ fn state<'a>(s: &'a mut Session, params: &Params) -> Result<&'a mut AudioState, 
         .slots
         .get_mut(&pane)
         .and_then(|slot| slot.audio.as_mut())
-        .ok_or_else(|| FmError::InvalidParams("the preview is not playable audio".into()))
+        .ok_or_else(|| {
+            FmError::InvalidParams("the Content pane is not showing playable audio".into())
+        })
 }
 
 pub fn specs() -> Vec<CommandSpec> {
@@ -160,7 +162,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec {
             id: "content.audio.play",
             label: "Play / Pause Audio",
-            menu: &["View", "Preview", "Play / pause audio"],
+            menu: &["View", "Content", "Play / pause audio"],
             shortcut: None,
             params: "{on?: bool, pane?: number}: toggle or set playback",
             enabled: |s| s.contents.slots.values().any(|slot| slot.audio.is_some()),
@@ -187,7 +189,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec {
             id: "content.audio.seek",
             label: "Seek Audio",
-            menu: &["View", "Preview", "Seek audio"],
+            menu: &["View", "Content", "Seek audio"],
             shortcut: None,
             params: "{to: number, pane?: number}: absolute position in seconds",
             enabled: |s| s.contents.slots.values().any(|slot| slot.audio.is_some()),
@@ -214,7 +216,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec {
             id: "content.audio.volume",
             label: "Audio Volume",
-            menu: &["View", "Preview", "Audio volume"],
+            menu: &["View", "Content", "Audio volume"],
             shortcut: None,
             params: "{value: number, pane?: number}: volume from 0 to 100",
             enabled: |s| s.contents.slots.values().any(|slot| slot.audio.is_some()),
@@ -233,7 +235,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec {
             id: "content.audio.mute",
             label: "Mute Audio",
-            menu: &["View", "Preview", "Mute audio"],
+            menu: &["View", "Content", "Mute audio"],
             shortcut: None,
             params: "{on?: bool, pane?: number}: toggle or set mute",
             enabled: |s| s.contents.slots.values().any(|slot| slot.audio.is_some()),

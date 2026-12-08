@@ -41,12 +41,12 @@ fn rotate(s: &mut Session, params: &Params) -> Result<(), FmError> {
         .slots
         .get_mut(&pane)
         .filter(|slot| shows_picture(slot))
-        .ok_or_else(|| bad("the preview does not show a picture"))?;
+        .ok_or_else(|| bad("the Content pane does not show a picture"))?;
     let uri = slot
         .subject
         .as_ref()
         .map(|subject| subject.uri.clone())
-        .ok_or_else(|| bad("the preview does not show a picture"))?;
+        .ok_or_else(|| bad("the Content pane does not show a picture"))?;
     let turns = (slot.image_turns() + step) % 4;
     slot.turn = Some((uri, turns));
     Ok(())
@@ -55,8 +55,8 @@ fn rotate(s: &mut Session, params: &Params) -> Result<(), FmError> {
 pub fn specs() -> Vec<CommandSpec> {
     vec![CommandSpec {
         id: "content.image.rotate",
-        label: "Rotate Preview Picture",
-        menu: &["View", "Preview", "Rotate Picture"],
+        label: "Rotate Content Picture",
+        menu: &["View", "Content", "Rotate Picture"],
         shortcut: None,
         params: "{direction: \"left\"|\"right\", pane?: number}: turn the shown picture a quarter turn; the file is not changed",
         enabled: any_picture,

@@ -27,7 +27,7 @@ pub(crate) enum Icon {
     SkipForward,
     ChapterPrev,
     ChapterNext,
-    /// List toolbars (Preferences > Preview > File types).
+    /// List toolbars (Preferences > Content > File types).
     Add,
     Remove,
     Edit,

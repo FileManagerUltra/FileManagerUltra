@@ -135,7 +135,7 @@ fn compare() -> CommandSpec {
     CommandSpec {
         id: "content.diff.compare",
         label: "Compare Files",
-        menu: &["View", "Preview Diff", "Compare Files"],
+        menu: &["View", "Diff", "Compare Files"],
         shortcut: None,
         params: "{a?: string, b?: string} (default: the Compare With… source and chosen file)",
         enabled: |s| s.compare.as_ref().is_some_and(|c| c.selected.is_some()),
@@ -164,7 +164,7 @@ fn compare() -> CommandSpec {
                 .into_iter()
                 .filter(|id| s.pane_kind(*id) == Some(PaneKind::Content))
                 .find(|id| s.layout.content_target(*id) == Some(origin))
-                .ok_or(FmError::NotFound("no preview pane".into()))?;
+                .ok_or(FmError::NotFound("no Content pane".into()))?;
             s.pin_pair(pane, a, b);
             s.compare = None;
             Ok(())

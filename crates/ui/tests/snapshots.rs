@@ -942,7 +942,7 @@ fn preferences_dialog_dark_light() {
             "Appearance",
             "Files",
             "Copy and move",
-            "Preview",
+            "Content",
             "Editor",
             "Media",
             "Terminal",
@@ -1013,7 +1013,7 @@ fn preferences_dialog_dark_light() {
                 harness.run_steps(3);
                 harness.snapshot(format!("dialog_preferences_editor_open_{theme}"));
             }
-            if topic == "Preview" {
+            if topic == "Content" {
                 harness
                     .get_by_label("Filename patterns for Logs")
                     .scroll_to_me();
@@ -1330,7 +1330,7 @@ fn content_find_navigates_offscreen_text_and_keeps_keyboard_in_the_query() {
             );
         harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::F);
         harness.run();
-        harness.get_by_label("Find in preview").type_text("needle");
+        harness.get_by_label("Find in content").type_text("needle");
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
             harness.run_steps(2);
@@ -1569,7 +1569,7 @@ fn content_find_options_recompute_and_report_invalid_regex() {
             },
             s,
         );
-    harness.get_by_label("Find in preview").type_text("needle");
+    harness.get_by_label("Find in content").type_text("needle");
     for (toggle, expected) in [(None, 3), (Some("Aa"), 2), (Some("Word"), 1)] {
         if let Some(toggle) = toggle {
             harness.get_by_label(toggle).click();
@@ -1591,9 +1591,9 @@ fn content_find_options_recompute_and_report_invalid_regex() {
     }
     harness.get_by_label(".*").click();
     harness.run_steps(2);
-    harness.get_by_label("Find in preview").click();
+    harness.get_by_label("Find in content").click();
     harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
-    harness.get_by_label("Find in preview").type_text("[");
+    harness.get_by_label("Find in content").type_text("[");
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         harness.run_steps(2);
@@ -3108,7 +3108,7 @@ fn svg_thumbnails_dark_light() {
             .dispatch("app.preferences", &serde_json::Value::Null)
             .expect("preferences");
         h.run_steps(3);
-        h.get_by_label("Preview").click();
+        h.get_by_label("Content").click();
         h.run_steps(3);
         h.get_by_label("Filename patterns for Logs").scroll_to_me();
         h.run_steps(3);
@@ -3698,7 +3698,7 @@ fn content_toolbar_keeps_controls_on_one_row_and_logs_search_through_find() {
                         s,
                     );
                 harness.run();
-                let source = harness.get_by_label("Preview source").rect();
+                let source = harness.get_by_label("Content source").rect();
                 // Wrap, Find and Edit are always on the bar, at the same spots.
                 for name in ["Wrap", "Find", "Edit"] {
                     let r = harness.get_by_label(name).rect();
@@ -3713,14 +3713,14 @@ fn content_toolbar_keeps_controls_on_one_row_and_logs_search_through_find() {
                     "logs search through Find"
                 );
                 // The zoom (− 100% +) moved to the pane header.
-                assert!(harness.query_by_label("Reset preview zoom").is_none());
+                assert!(harness.query_by_label("Reset content zoom").is_none());
                 if width == 1000.0 {
                     if !log {
                         let find = harness.get_by_label("Find").rect();
                         assert!((find.center().y - source.center().y).abs() < 2.0);
                         harness.get_by_label("Find").click();
                         harness.run();
-                        harness.get_by_label("Find in preview");
+                        harness.get_by_label("Find in content");
                     }
                 } else {
                     // Narrow toolbars fold into "View options" when they do not fit.
@@ -3733,7 +3733,7 @@ fn content_toolbar_keeps_controls_on_one_row_and_logs_search_through_find() {
                         );
                         harness.get_by_label("View options").click();
                         harness.run();
-                        assert!(harness.query_by_label("Reset preview zoom").is_none());
+                        assert!(harness.query_by_label("Reset content zoom").is_none());
                     }
                     if !log {
                         // Menu actions may leave the menu open.
@@ -3745,7 +3745,7 @@ fn content_toolbar_keeps_controls_on_one_row_and_logs_search_through_find() {
                         assert!(find.right() <= width, "Find stays within the toolbar");
                         harness.get_by_label("Find").click();
                         harness.run();
-                        harness.get_by_label("Find in preview");
+                        harness.get_by_label("Find in content");
                     }
                 }
             }
@@ -3753,7 +3753,7 @@ fn content_toolbar_keeps_controls_on_one_row_and_logs_search_through_find() {
     }
 }
 
-/// The previewed file's name is in the pane header, where a Files pane shows its path.
+/// The shown file's name is in the pane header, where a Files pane shows its path.
 #[test]
 fn content_header_shows_the_file_name_dark_light() {
     let _gpu = lock_gpu();
@@ -3892,7 +3892,7 @@ fn content_filter_row_toggles_and_preserves_settings_dark_light() {
                 "Filter button stays visible"
             );
             for label in [
-                "Preview order",
+                "Content order",
                 "Minimum severity",
                 ".*",
                 "Time",
@@ -5407,7 +5407,7 @@ fn opening_the_content_source_list_does_not_panic_and_lists_numbered_panes() {
             s,
         );
     harness.run();
-    harness.get_by_label("Preview source").click();
+    harness.get_by_label("Content source").click();
     harness.run();
     harness.get_by_label_contains("Pane 1");
 }

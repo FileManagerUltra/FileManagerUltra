@@ -606,7 +606,7 @@ impl WriterState {
         if let Some(ui) = self.ui.take() {
             let frame = &ui.frame;
             line.push_str(&format!(
-                " tex={} texmem={} players={} panes={} workspaces={} previews={} terms={} thumbs={} ppp={:.2}",
+                " tex={} texmem={} players={} panes={} workspaces={} contents={} terms={} thumbs={} ppp={:.2}",
                 frame.textures,
                 mib(frame.texture_bytes),
                 ui.live_players,

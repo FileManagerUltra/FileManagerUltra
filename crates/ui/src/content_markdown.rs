@@ -632,7 +632,7 @@ fn image(ui: &mut Ui, tokens: &Tokens, img: &MdImage, actions: &mut CodeActions)
         Some(MdImageState::Failed(why)) => (reserve(ui, tokens, img, &label), Some(why)),
         Some(MdImageState::Blocked) => (
             reserve(ui, tokens, img, &label),
-            Some("Remote image blocked. Enable it in Preferences > Preview.".to_string()),
+            Some("Remote image blocked. Enable it in Preferences > Content.".to_string()),
         ),
         Some(MdImageState::Pending) => {
             actions.waiting = true;

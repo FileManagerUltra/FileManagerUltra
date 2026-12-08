@@ -476,11 +476,11 @@ fn shown_blocks(
         None => s.layout.focused(),
     };
     if s.pane_kind(pane) != Some(PaneKind::Content) {
-        return Err(FmError::InvalidParams("pane: not a preview pane".into()));
+        return Err(FmError::InvalidParams("pane: not a Content pane".into()));
     }
     let slot = s
         .content_slot(pane)
-        .ok_or(FmError::Unsupported("nothing is previewed"))?;
+        .ok_or(FmError::Unsupported("nothing is shown"))?;
     let (Body::Static(content), Some(_)) = (&slot.body, &slot.subject) else {
         return Err(FmError::Unsupported("not a Markdown preview"));
     };
@@ -501,7 +501,7 @@ fn toggle_source() -> CommandSpec {
     CommandSpec {
         id: "content.md_diagrams.toggle_source",
         label: "Show Diagram Source",
-        menu: &["Preview", "Show Diagram Source"],
+        menu: &["Content", "Show Diagram Source"],
         shortcut: None,
         params: "{pane?: number, block: code-block index of a drawable Mermaid block}: switch that block between diagram and source code",
         enabled: |s| s.prefs.content_mermaid,
@@ -526,12 +526,12 @@ fn toggle_source() -> CommandSpec {
                 .contents
                 .slots
                 .get_mut(&pane)
-                .ok_or(FmError::Unsupported("nothing is previewed"))?;
+                .ok_or(FmError::Unsupported("nothing is shown"))?;
             let uri = slot
                 .subject
                 .as_ref()
                 .map(|e| e.uri.clone())
-                .ok_or(FmError::Unsupported("nothing is previewed"))?;
+                .ok_or(FmError::Unsupported("nothing is shown"))?;
             let mut blocks = slot.diagram_sources().to_vec();
             if let Some(at) = blocks.iter().position(|b| *b == block) {
                 blocks.remove(at);
@@ -550,7 +550,7 @@ fn copy_image() -> CommandSpec {
     CommandSpec {
         id: "content.md_diagrams.copy_image",
         label: "Copy Diagram as Image",
-        menu: &["Preview", "Copy Diagram as Image"],
+        menu: &["Content", "Copy Diagram as Image"],
         shortcut: None,
         params: "{pane?: number, block: code-block index of a drawn Mermaid block, palette: as for preview.md_diagrams.want, scale: number 0.25-8}",
         enabled: |s| s.prefs.content_mermaid,
@@ -597,7 +597,7 @@ fn clear_cache() -> CommandSpec {
     CommandSpec {
         id: "content.md_diagrams.clear_cache",
         label: "Clear Diagram Cache",
-        menu: &["Preview", "Clear Diagram Cache"],
+        menu: &["Content", "Clear Diagram Cache"],
         shortcut: None,
         params: "none",
         enabled: |_s| true,
@@ -623,9 +623,9 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec {
             id: "content.md_diagrams.want",
             label: "Draw Mermaid Diagrams",
-            menu: &["Preview", "Draw Mermaid Diagrams"],
+            menu: &["Content", "Draw Mermaid Diagrams"],
             shortcut: None,
-            params: "{pane?: number, blocks: [code-block index] (Mermaid blocks, at most 50), palette: {dark, background, node_fill, node_border, text, line, cluster_fill, cluster_border, label_background, note_fill, note_border} (#rrggbb), scale: number 0.25-8}: queue the diagrams of the previewed Markdown file",
+            params: "{pane?: number, blocks: [code-block index] (Mermaid blocks, at most 50), palette: {dark, background, node_fill, node_border, text, line, cluster_fill, cluster_border, label_background, note_fill, note_border} (#rrggbb), scale: number 0.25-8}: queue the diagrams of the shown Markdown file",
             enabled: |s| s.prefs.content_mermaid,
             run: |s, params| {
                 let map = crate::file_cmds::object(params)?
@@ -665,7 +665,7 @@ pub fn specs() -> Vec<CommandSpec> {
                 let subject = s
                     .content_slot(pane)
                     .and_then(|slot| slot.subject.as_ref())
-                    .ok_or(FmError::Unsupported("nothing is previewed"))?;
+                    .ok_or(FmError::Unsupported("nothing is shown"))?;
                 let shown = (subject.uri.clone(), subject.modified);
                 s.md_diagrams.want(pane, &shown, &sources, &palette, scale);
                 Ok(())

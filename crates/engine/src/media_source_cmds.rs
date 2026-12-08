@@ -582,7 +582,7 @@ pub fn specs() -> Vec<CommandSpec> {
             label: "Play Folder",
             menu: &["Media", "Play folder"],
             shortcut: None,
-            params: "{uri?: string, pane?: number}: insert a folder's media after current in natural order and play; Preview uses its file's parent",
+            params: "{uri?: string, pane?: number}: insert a folder's media after current in natural order and play; the Content pane uses its file's parent",
             enabled: |s| {
                 !s.media_source.is_busy()
                     // Windows "This PC" lists drives: only a selected drive is playable.
@@ -599,7 +599,7 @@ pub fn specs() -> Vec<CommandSpec> {
                     return Err(bad("only uri or pane is accepted"));
                 }
                 if map.is_some_and(|map| map.contains_key("uri") && map.contains_key("pane")) {
-                    return Err(bad("choose either uri or a Preview pane"));
+                    return Err(bad("choose either uri or a Content pane"));
                 }
                 let uri = if let Some(value) = map.and_then(|map| map.get("uri")) {
                     let raw = value
@@ -614,7 +614,7 @@ pub fn specs() -> Vec<CommandSpec> {
                         .items
                         .first()
                         .and_then(VfsUri::parent)
-                        .ok_or_else(|| bad("The previewed file needs a parent folder."))?
+                        .ok_or_else(|| bad("The shown file needs a parent folder."))?
                 } else {
                     match focused_selection(s).as_slice() {
                         [one]
