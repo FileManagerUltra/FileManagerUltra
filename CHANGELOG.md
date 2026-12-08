@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.6] - 2026-12-08
+
 ### Added
 
 - Preferences → Text: "Wrap long lines" sets the default for previews, like the editor's setting. A pane's own Word Wrap toggle still overrides it.
@@ -515,7 +517,8 @@ First public release (beta).
 
 - macOS install notes: clear the quarantine flag on the downloaded `.dmg` (`xattr -d com.apple.quarantine`), as the app is not yet signed or notarized.
 
-[Unreleased]: https://github.com/FileManagerUltra/FileManagerUltra/compare/v0.4.5...HEAD
+[Unreleased]: https://github.com/FileManagerUltra/FileManagerUltra/compare/v0.4.6...HEAD
+[0.4.6]: https://github.com/FileManagerUltra/FileManagerUltra/compare/v0.4.5...v0.4.6
 [0.4.5]: https://github.com/FileManagerUltra/FileManagerUltra/compare/v0.4.4...v0.4.5
 [0.4.4]: https://github.com/FileManagerUltra/FileManagerUltra/compare/v0.4.3...v0.4.4
 [0.4.3]: https://github.com/FileManagerUltra/FileManagerUltra/compare/v0.4.2...v0.4.3
