@@ -281,6 +281,7 @@ pub(super) fn image(tag: &Tag, dark: Option<String>, link: Option<String>) -> Op
         link,
         dark_url: dark,
         width: width_of(tag),
+        height: None,
     })
 }
 

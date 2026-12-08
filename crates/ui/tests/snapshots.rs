@@ -1672,6 +1672,85 @@ fn markdown_document_dark_light() {
     }
 }
 
+/// RTF documents in the Markdown view (change `add-rtf-preview`): a Word-style letter with
+/// headings, a list, a table and a link; code pages; pictures (a bitmap metafile, a vector
+/// one with its placeholder, an object's result) and the Source view.
+#[test]
+fn rtf_documents_dark_light() {
+    let _gpu = lock_gpu();
+    let mut results = SnapshotResults::new();
+    for (tokens, theme) in [(Tokens::dark(), "dark"), (Tokens::light(), "light")] {
+        for (case, file, bytes) in [
+            (
+                "letter",
+                "Letter.rtf",
+                &include_bytes!("../../preview/tests/fixtures/rtf/letter.rtf")[..],
+            ),
+            (
+                "codepages",
+                "codepages.rtf",
+                &include_bytes!("../../preview/tests/fixtures/rtf/codepages.rtf")[..],
+            ),
+            (
+                "pictures",
+                "picture.rtf",
+                &include_bytes!("../../preview/tests/fixtures/rtf/picture.rtf")[..],
+            ),
+            (
+                "source",
+                "picture.rtf",
+                &include_bytes!("../../preview/tests/fixtures/rtf/picture.rtf")[..],
+            ),
+        ] {
+            let Some(renderer) = renderer_or_skip() else {
+                return;
+            };
+            let (mut s, pane) = preview_fixture(file, bytes, false);
+            s.layout.focus_pane(pane).expect("focus");
+            assert!(
+                matches!(
+                    s.preview_slot(pane).map(|slot| &slot.body),
+                    Some(fm_engine::preview_cmds::Body::Static(p))
+                        if matches!(&**p, fm_preview::Preview::Markdown(m) if m.source.lang == "rtf")
+                ),
+                "{case} previews as an RTF document"
+            );
+            let mut harness = Harness::builder()
+                .with_size(egui::vec2(700.0, 760.0))
+                .renderer(renderer)
+                .build_ui_state(
+                    move |ui, s: &mut Session| {
+                        theme::apply_to(ui.ctx(), &tokens);
+                        ui.ctx().set_theme(if tokens.dark {
+                            egui::Theme::Dark
+                        } else {
+                            egui::Theme::Light
+                        });
+                        fm_ui::preview::show(ui, s, pane, &tokens);
+                    },
+                    s,
+                );
+            let end = Instant::now() + Duration::from_secs(10);
+            loop {
+                harness.run_steps(2);
+                harness.state_mut().poll();
+                if !harness.state().md_images.is_busy() || Instant::now() > end {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            harness.run_steps(4);
+            if case == "source" {
+                use egui_kittest::kittest::Queryable;
+                harness.get_by_label("Source").click();
+                harness.run_steps(4);
+            }
+            harness.snapshot(format!("rtf_{case}_{theme}"));
+            results.extend_harness(&mut harness);
+        }
+    }
+}
+
 /// Drawn diagram with subgroups, the first-frame placeholder, a failed block with its
 /// reason, and the preference off (change `markdown-mermaid`).
 #[test]

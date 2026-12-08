@@ -11,6 +11,8 @@ pub enum Kind {
     Pdf,
     Log,
     Markdown,
+    /// A Rich Text Format document, read into the Markdown document view.
+    Rtf,
     /// An SVG drawing: rendered, with its XML source one toggle away.
     Svg,
     Structured(Format),
@@ -80,6 +82,9 @@ fn magic(head: &[u8]) -> Option<Kind> {
     }
     if h.starts_with(b"%PDF") {
         return Some(Kind::Pdf);
+    }
+    if crate::rtf::is_rtf(h) {
+        return Some(Kind::Rtf);
     }
     None
 }
@@ -305,6 +310,9 @@ pub fn content(path: &str, head: &[u8]) -> Kind {
 /// Associations choose a renderer, but do not turn binary input into text.
 pub fn configured(path: &str, head: &[u8], association: Option<Kind>) -> Kind {
     match association {
+        // A name that says RTF is believed only with the header; otherwise the content decides.
+        Some(Kind::Rtf) if crate::rtf::is_rtf(head) => Kind::Rtf,
+        Some(Kind::Rtf) => content(path, head),
         Some(kind @ (Kind::Log | Kind::Svg)) if head.starts_with(&[0x1f, 0x8b]) => kind,
         Some(Kind::Table) if is_text(head) || !head.contains(&0) => Kind::Table,
         Some(

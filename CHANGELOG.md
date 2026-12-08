@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Git pane: a file moved or renamed outside git now shows as one renamed row with the path it came from, instead of a deleted file plus a new one. Stage records the move in git, Roll Back moves the file back, and its diff shows only what changed in the move.
+- RTF documents preview as formatted documents: headings, bold and italic text, lists, tables, links and pictures, in any code page. Pictures load as you scroll to them, and a picture that cannot be shown says why. Source shows the RTF itself. Nothing in a document (objects, linked pictures, field codes) is ever opened or fetched.
 
 ## [0.4.5] - 2026-12-07
 

@@ -34,6 +34,9 @@ pub struct MdImage {
     pub dark_url: Option<String>,
     /// Requested display width in pixels (HTML `width`), already range-checked.
     pub width: Option<u32>,
+    /// Display height in pixels when the document says it (RTF goal sizes): lets the view
+    /// reserve the picture's space before it is decoded.
+    pub height: Option<u32>,
 }
 
 impl MdImage {
@@ -105,11 +108,11 @@ pub struct MdDoc {
 }
 
 const MAX_BYTES: usize = 1 << 20;
-const MAX_BLOCKS: usize = 5_000;
+pub(crate) const MAX_BLOCKS: usize = 5_000;
 const MAX_DEPTH: usize = 32;
-const MAX_INLINES: usize = 30_000;
-const MAX_CELLS: usize = 4_096;
-const MAX_COLUMNS: usize = 64;
+pub(crate) const MAX_INLINES: usize = 30_000;
+pub(crate) const MAX_CELLS: usize = 4_096;
+pub(crate) const MAX_COLUMNS: usize = 64;
 const MAX_IMAGES: usize = 200;
 const MAX_ALT_CHARS: usize = 300;
 

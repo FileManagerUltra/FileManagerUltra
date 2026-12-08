@@ -17,6 +17,7 @@ pub enum PreviewType {
     Audio,
     Pdf,
     Markdown,
+    Rtf,
     Svg,
     Json,
     Yaml,
@@ -29,13 +30,14 @@ pub enum PreviewType {
 
 impl PreviewType {
     /// Also the matching priority shown in Preferences.
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 15] = [
         Self::Logs,
         Self::Images,
         Self::Video,
         Self::Audio,
         Self::Pdf,
         Self::Markdown,
+        Self::Rtf,
         Self::Svg,
         Self::Json,
         Self::Yaml,
@@ -54,6 +56,7 @@ impl PreviewType {
             Self::Audio => "Audio",
             Self::Pdf => "PDF",
             Self::Markdown => "Markdown",
+            Self::Rtf => "RTF",
             Self::Svg => "SVG",
             Self::Json => "JSON",
             Self::Yaml => "YAML",
@@ -88,6 +91,7 @@ impl PreviewType {
             Self::Audio => "*.mp3; *.flac; *.ogg; *.wav; *.m4a; *.aac".into(),
             Self::Pdf => "*.pdf".into(),
             Self::Markdown => "*.md; *.markdown".into(),
+            Self::Rtf => "*.rtf".into(),
             Self::Svg => "*.svg; *.svgz".into(),
             Self::Json => "*.json; *.geojson; *.webmanifest".into(),
             Self::Yaml => "*.yaml; *.yml".into(),
@@ -107,6 +111,7 @@ impl PreviewType {
             Self::Audio => Kind::Audio,
             Self::Pdf => Kind::Pdf,
             Self::Markdown => Kind::Markdown,
+            Self::Rtf => Kind::Rtf,
             Self::Svg => Kind::Svg,
             Self::Json => Kind::Structured(Format::Json),
             Self::Yaml => Kind::Structured(Format::Yaml),
@@ -191,6 +196,7 @@ impl PreviewFilters {
     ///
     /// Settings from before the SVG type existed listed `*.svg` under XML: SVG is inserted
     /// directly above XML and takes that default pattern over; other patterns stay put.
+    /// Settings from before the RTF type existed get it directly below Markdown.
     pub fn from_groups(groups: Vec<FilterGroup>) -> Self {
         let mut out: Vec<FilterGroup> = Vec::new();
         for group in groups {
@@ -209,6 +215,17 @@ impl PreviewFilters {
                 FilterGroup {
                     kind: PreviewType::Svg,
                     patterns: PreviewType::Svg.default_patterns(),
+                },
+            );
+        }
+        if !out.iter().any(|g| g.kind == PreviewType::Rtf)
+            && let Some(markdown) = out.iter().position(|g| g.kind == PreviewType::Markdown)
+        {
+            out.insert(
+                markdown + 1,
+                FilterGroup {
+                    kind: PreviewType::Rtf,
+                    patterns: PreviewType::Rtf.default_patterns(),
                 },
             );
         }
@@ -306,5 +323,41 @@ impl PreviewRules {
             .iter()
             .find(|(_, glob)| glob.matches(name))
             .map(|(kind, _)| kind.kind())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rtf_names_preview_as_rtf_and_old_settings_gain_the_group_below_markdown() {
+        let rules = PreviewFilters::default()
+            .compile()
+            .expect("defaults compile");
+        assert_eq!(rules.kind("Letter.RTF"), Some(Kind::Rtf));
+        assert_eq!(rules.kind("notes.md"), Some(Kind::Markdown));
+
+        // Settings saved before RTF existed: Markdown moved to the top by the user.
+        let saved =
+            r#"[{"type":"markdown","patterns":["*.md"]},{"type":"logs","patterns":["*.log"]}]"#;
+        let filters: PreviewFilters = serde_json::from_str(saved).expect("loads");
+        let order: Vec<PreviewType> = filters.0.iter().map(|g| g.kind).collect();
+        assert_eq!(
+            &order[..3],
+            [PreviewType::Markdown, PreviewType::Rtf, PreviewType::Logs]
+        );
+        assert_eq!(filters.patterns(PreviewType::Rtf), ["*.rtf"]);
+        assert_eq!(
+            filters.patterns(PreviewType::Markdown),
+            ["*.md"],
+            "other groups stay as saved"
+        );
+
+        // A user who emptied the RTF group keeps it empty.
+        let saved = r#"[{"type":"rtf","patterns":[]},{"type":"markdown","patterns":["*.md"]}]"#;
+        let filters: PreviewFilters = serde_json::from_str(saved).expect("loads");
+        assert!(filters.patterns(PreviewType::Rtf).is_empty());
+        assert_eq!(filters.compile().expect("compiles").kind("a.rtf"), None);
     }
 }

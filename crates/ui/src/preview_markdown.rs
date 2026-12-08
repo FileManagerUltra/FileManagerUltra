@@ -574,14 +574,15 @@ fn mermaid_block(
 /// An image, or the alt-text placeholder explaining why there is none.
 fn image(ui: &mut Ui, tokens: &Tokens, img: &MdImage, actions: &mut CodeActions) {
     let url = img.url_for(tokens.dark);
+    // Not requested yet: asked for only once its place comes near the view, so a long
+    // document with many pictures decodes them as they scroll in.
+    let mut unrequested = false;
     let state = match &actions.images {
         None => None,
         Some(states) => match states.get(url) {
             Some(Some(state)) => Some(state.clone()),
             _ => {
-                if !actions.want.iter().any(|u| u == url) {
-                    actions.want.push(url.to_string());
-                }
+                unrequested = true;
                 Some(MdImageState::Pending)
             }
         },
@@ -624,16 +625,25 @@ fn image(ui: &mut Ui, tokens: &Tokens, img: &MdImage, actions: &mut CodeActions)
             actions.textures_used.insert(key, (thumb, tex));
             (response, None)
         }
-        Some(MdImageState::Failed(why)) => (ui.label(tokens.muted(&label)), Some(why)),
+        // A picture inside the document (RTF) says why it is missing in place.
+        Some(MdImageState::Failed(why)) if url.starts_with("embedded:") => {
+            (reserve(ui, tokens, img, &format!("[{why}]")), None)
+        }
+        Some(MdImageState::Failed(why)) => (reserve(ui, tokens, img, &label), Some(why)),
         Some(MdImageState::Blocked) => (
-            ui.label(tokens.muted(&label)),
+            reserve(ui, tokens, img, &label),
             Some("Remote image blocked. Enable it in Preferences > Preview.".to_string()),
         ),
         Some(MdImageState::Pending) => {
             actions.waiting = true;
-            (ui.label(tokens.muted(&label)), Some("Loading…".to_string()))
+            let response = reserve(ui, tokens, img, &label);
+            let near = response.rect.expand2(vec2(0.0, ui.clip_rect().height()));
+            if unrequested && ui.is_rect_visible(near) && !actions.want.iter().any(|u| u == url) {
+                actions.want.push(url.to_string());
+            }
+            (response, Some("Loading…".to_string()))
         }
-        None => (ui.label(tokens.muted(&label)), None),
+        None => (reserve(ui, tokens, img, &label), None),
     };
     let response = match (note, hover.is_empty()) {
         (Some(note), true) => response.on_hover_text(note),
@@ -647,6 +657,45 @@ fn image(ui: &mut Ui, tokens: &Tokens, img: &MdImage, actions: &mut CodeActions)
             actions.link = Some(link.clone());
         }
     }
+}
+
+/// The text standing in for an image; when the document gives the picture's size (RTF),
+/// a frame of that size, so the layout does not jump once it loads.
+fn reserve(ui: &mut Ui, tokens: &Tokens, img: &MdImage, text: &str) -> egui::Response {
+    let (Some(w), Some(h)) = (img.width, img.height) else {
+        return ui.label(tokens.muted(text));
+    };
+    let scale = super::content_scale(ui);
+    let room = ui.available_width().max(1.0);
+    let mut size = vec2(w as f32, h as f32) * scale;
+    if size.x > room {
+        size *= room / size.x;
+    }
+    // Never smaller than its text: a tiny picture's reason must stay readable.
+    let pad = vec2(8.0, 4.0) * scale;
+    let galley = ui.painter().layout(
+        text.to_string(),
+        FontId::proportional(tokens.font_size * 0.9 * scale),
+        tokens.text_muted,
+        (size.x.max(room.min(320.0 * scale)) - 2.0 * pad.x).max(8.0),
+    );
+    let size = size
+        .max(galley.size() + 2.0 * pad)
+        .min(vec2(room, f32::INFINITY));
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::hover());
+    if ui.is_rect_visible(rect) {
+        ui.painter().rect_stroke(
+            rect,
+            tokens.corner_radius,
+            Stroke::new(1.0, tokens.border),
+            egui::StrokeKind::Inside,
+        );
+        let at = rect.center() - galley.size() / 2.0;
+        ui.painter()
+            .with_clip_rect(rect.intersect(ui.clip_rect()))
+            .galley(at, galley, tokens.text_muted);
+    }
+    response
 }
 
 fn has_glyphs(g: &egui::Galley) -> bool {

@@ -92,6 +92,46 @@ impl Store {
 enum Target {
     Local(VfsUri),
     Remote(String),
+    /// A picture stored inside the document itself (RTF): its byte range there.
+    Embedded(Embedded),
+}
+
+/// `embedded:{kind}:{hex|bin}:{offset}:{len}`, as `fm_preview::rtf` writes it.
+struct Embedded {
+    document: VfsUri,
+    kind: String,
+    hex: bool,
+    offset: u64,
+    len: u64,
+}
+
+/// Stored bytes of one embedded picture: hex digits take twice the room, plus line breaks.
+const MAX_EMBEDDED_STORED: u64 = 4 * MAX_BYTES as u64;
+
+fn embedded(document: &VfsUri, url: &str) -> Option<Result<Embedded, String>> {
+    let rest = url.strip_prefix("embedded:")?;
+    let parsed = (|| {
+        let mut parts = rest.split(':');
+        let kind = parts.next()?;
+        let hex = match parts.next()? {
+            "hex" => true,
+            "bin" => false,
+            _ => return None,
+        };
+        let offset = parts.next()?.parse().ok()?;
+        let len = parts.next()?.parse().ok()?;
+        if parts.next().is_some() || kind.len() > 8 {
+            return None;
+        }
+        Some(Embedded {
+            document: document.clone(),
+            kind: kind.to_string(),
+            hex,
+            offset,
+            len,
+        })
+    })();
+    Some(parsed.ok_or_else(|| "The picture reference is not valid".to_string()))
 }
 
 struct Job {
@@ -136,6 +176,7 @@ impl Inner {
         let loaded = catch_unwind(AssertUnwindSafe(|| match &job.target {
             Target::Local(uri) => load_local(&*job.vfs, uri),
             Target::Remote(url) => fetch(url, self.allow_private).and_then(|b| decode(&b)),
+            Target::Embedded(picture) => load_embedded(&*job.vfs, picture),
         }))
         .unwrap_or_else(|_| Err("The image could not be decoded".into()));
         self.finish(&job.key, loaded);
@@ -177,6 +218,9 @@ impl Default for MdImageService {
 fn target_of(document: &VfsUri, url: &str) -> Result<Target, String> {
     if url.len() > MAX_URL {
         return Err("The image address is too long".into());
+    }
+    if let Some(picture) = embedded(document, url) {
+        return picture.map(Target::Embedded);
     }
     match classify(url) {
         Ok(Link::External(u))
@@ -248,6 +292,10 @@ impl MdImageService {
             let (job_vfs, remote) = match &target {
                 Target::Remote(_) if !allow_remote => continue,
                 Target::Remote(_) => (vfs.clone(), true),
+                Target::Embedded(picture) => match backends.require(&picture.document) {
+                    Ok(v) => (v, false),
+                    Err(_) => continue,
+                },
                 Target::Local(uri) => match backends.require(uri) {
                     Ok(v) => (v, false),
                     Err(e) => {
@@ -383,6 +431,29 @@ fn load_local(vfs: &dyn Vfs, uri: &VfsUri) -> Result<Thumb, String> {
         return Err("The image is larger than 8 MiB".into());
     }
     decode(&buf)
+}
+
+/// A picture inside the document: its byte range read through the document's backend,
+/// decoded from hex or `\bin` and turned into an image file (PNG/JPEG as stored, bitmaps
+/// out of metafiles and DIBs).
+fn load_embedded(vfs: &dyn Vfs, picture: &Embedded) -> Result<Thumb, String> {
+    if picture.len > MAX_EMBEDDED_STORED {
+        return Err("The picture is larger than 8 MiB".into());
+    }
+    let document = vfs.stat(&picture.document).map_err(|e| e.to_string())?;
+    let end = picture.offset.checked_add(picture.len);
+    if document.size.zip(end).is_some_and(|(size, end)| end > size) {
+        return Err(fm_preview::rtf::pict::DAMAGED.into());
+    }
+    let mut stored = Vec::new();
+    vfs.open_read_at(&picture.document, picture.offset)
+        .map_err(|e| e.to_string())?
+        .take(picture.len)
+        .read_to_end(&mut stored)
+        .map_err(|e| FmError::from(e).to_string())?;
+    let data = fm_preview::rtf::pict::decode_data(&stored, picture.hex, MAX_BYTES)?;
+    let file = fm_preview::rtf::pict::to_image(&picture.kind, data)?;
+    decode(&file)
 }
 
 /// Loopback, private, link-local, shared, multicast, unspecified and reserved addresses.
@@ -736,6 +807,57 @@ mod tests {
             Some(MdImageState::Failed(_))
         ));
         assert!(svc.take_changed());
+    }
+
+    #[test]
+    fn pictures_inside_an_rtf_load_from_its_own_bytes_or_say_why_not() {
+        let dir = tempfile::tempdir().expect("tmp");
+        let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../preview/tests/fixtures/rtf/picture.rtf");
+        let bytes = std::fs::read(&fixture).expect("fixture");
+        let path = dir.path().join("picture.rtf");
+        std::fs::write(&path, &bytes).expect("copy");
+        let mut doc = Entry::new(
+            VfsUri::parse(&path.to_string_lossy()).expect("uri"),
+            EntryKind::File,
+        );
+        doc.size = Some(bytes.len() as u64);
+        let parsed = fm_preview::rtf::parse(&bytes, &Limits::default(), bytes.len() as u64, false);
+        let urls: Vec<String> = parsed
+            .blocks
+            .iter()
+            .flat_map(|b| match b {
+                fm_preview::markdown::MdBlock::Images(i) => i.clone(),
+                _ => Vec::new(),
+            })
+            .map(|i| i.url)
+            .collect();
+        assert_eq!(urls.len(), 3);
+        let past_end = format!("embedded:png:hex:{}:10", bytes.len());
+        let mut all: Vec<&str> = urls.iter().map(String::as_str).collect();
+        all.extend([
+            past_end.as_str(),
+            "embedded:png:hex:x:1",
+            "embedded:png:hex:0:999999999",
+        ]);
+        let svc = MdImageService::default();
+        want(&svc, &doc, &all, false);
+        let Some(MdImageState::Ready(t)) = svc.state(&doc, &urls[0], false) else {
+            panic!("bitmap metafile")
+        };
+        assert_eq!((t.width, t.height), (16, 12));
+        let failed = |url: &str| match svc.state(&doc, url, false) {
+            Some(MdImageState::Failed(why)) => why,
+            other => panic!("{url}: {other:?}"),
+        };
+        assert_eq!(failed(&urls[1]), fm_preview::rtf::pict::VECTOR_ONLY);
+        assert!(matches!(
+            svc.state(&doc, &urls[2], false),
+            Some(MdImageState::Ready(_))
+        ));
+        assert_eq!(failed(&past_end), fm_preview::rtf::pict::DAMAGED);
+        assert!(failed("embedded:png:hex:x:1").contains("not valid"));
+        assert!(failed("embedded:png:hex:0:999999999").contains("8 MiB"));
     }
 
     #[test]

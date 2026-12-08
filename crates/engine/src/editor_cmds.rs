@@ -576,14 +576,14 @@ pub fn specs() -> Vec<CommandSpec> {
                         check_editable(&entry)?;
                         if let Some(crate::preview_cmds::Body::Static(doc)) =
                             s.previews.slot(pane).map(|sl| &sl.body)
-                            && matches!(
+                            && (matches!(
                                 &**doc,
                                 fm_preview::Preview::Image(_)
                                     | fm_preview::Preview::Pdf(_)
                                     | fm_preview::Preview::Dir(_)
                                     | fm_preview::Preview::Hex(_)
                                     | fm_preview::Preview::Meta(_)
-                            )
+                            ) || matches!(&**doc, fm_preview::Preview::Markdown(m) if m.source.lang == "rtf"))
                         {
                             return Err(bad("this type of file cannot be edited"));
                         }

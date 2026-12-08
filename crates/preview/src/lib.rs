@@ -20,6 +20,7 @@ pub mod pixels;
 pub mod platform;
 pub mod player;
 pub mod raw_prev;
+pub mod rtf;
 pub mod snapshot;
 pub mod sniff;
 pub mod structured;
@@ -406,6 +407,7 @@ fn render_inner(
         Kind::Table => table::render(vfs, entry, limits, table::TableOptions::default()),
         Kind::Structured(f) => structured::render(vfs, entry, limits, f),
         Kind::Markdown => markdown::render(vfs, entry, limits),
+        Kind::Rtf => rtf::render(vfs, entry, limits),
         Kind::Svg => svg::render(vfs, entry, limits).map(Preview::Svg),
         Kind::Video => Ok(video::render(entry, limits)),
         Kind::Audio => audio::render(entry, limits),
