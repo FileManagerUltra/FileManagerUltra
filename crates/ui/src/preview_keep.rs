@@ -26,11 +26,18 @@ fn selecting(ui: &Ui) -> bool {
 }
 
 /// Adds a selectable, non-interactive label; while a selection exists it also takes part
-/// in it when scrolled out of view, so the selection is not dropped.
+/// in it when scrolled out of view, so the selection is not dropped. A drag selects from
+/// and to the text nearest the pointer, so it may start or pass over empty space.
 pub(super) fn label(ui: &mut Ui, label: egui::Label) -> Response {
     // Outside the area the selection started in (see `select_scope`) it takes no labels.
-    if !selecting(ui) || !crate::select_scope::selectable(ui) {
+    if !crate::select_scope::selectable(ui) {
         return ui.add(label);
+    }
+    let pressed = ui.input(|i| i.pointer.primary_pressed());
+    if !selecting(ui) && !pressed {
+        let response = ui.add(label);
+        nearest(ui, response.id, response.rect);
+        return response;
     }
     let (pos, galley, response) = label.layout_in_ui(ui);
     response.widget_info(|| {
@@ -39,8 +46,143 @@ pub(super) fn label(ui: &mut Ui, label: egui::Label) -> Response {
     // As `egui::Label` paints a selectable label, but also when it is not visible: painting
     // outside the clip rect costs nothing on screen.
     let color = ui.style().visuals.text_color();
-    LabelSelectionState::label_text_selection(ui, &response, pos, galley, color, Stroke::NONE);
+    let mut stand_in = response.clone();
+    let near = nearest(ui, response.id, response.rect);
+    if near.drag && !response.contains_pointer() {
+        stand_in.flags |= egui::response::Flags::CONTAINS_POINTER;
+    }
+    if near.start && !response.hovered() {
+        // A press on empty space starts the selection at the nearest text, as on it.
+        stand_in.flags |= egui::response::Flags::HOVERED
+            | egui::response::Flags::CONTAINS_POINTER
+            | egui::response::Flags::IS_POINTER_BUTTON_DOWN_ON;
+    }
+    if clicking(ui) {
+        // egui scrolls a label that does not fit the view to the selection's moving end, and
+        // a double- or triple-click puts that at the end of the word or line: a long line
+        // jumped sideways. It only checks the label's rect for that, so hand it one in view.
+        stand_in.rect = Rect::from_center_size(ui.clip_rect().center(), egui::Vec2::ZERO);
+    }
+    LabelSelectionState::label_text_selection(ui, &stand_in, pos, galley, color, Stroke::NONE);
     response
+}
+
+/// A press or release this frame: a click, not a drag, is changing the selection.
+fn clicking(ui: &Ui) -> bool {
+    ui.input(|i| i.pointer.any_pressed() || i.pointer.any_released())
+}
+
+/// A label's place, and the visible area of the view it is in.
+#[derive(Clone, Copy)]
+struct Placed {
+    id: Id,
+    rect: Rect,
+    view: Rect,
+}
+
+/// The labels of the last two frames, and which one the dragged pointer is closest to.
+#[derive(Clone, Default)]
+struct Labels {
+    pass: u64,
+    previous: Vec<Placed>,
+    current: Vec<Placed>,
+    nearest: Option<Id>,
+    /// The press this frame landed on empty space beside the labels, not on one.
+    on_space: bool,
+}
+
+/// What [`nearest`] found for one label.
+struct Near {
+    /// The selection is dragged and this label is closest to the pointer.
+    drag: bool,
+    /// The press this frame landed on empty space and this label is closest to it.
+    start: bool,
+}
+
+/// Most labels remembered for the nearest-label search.
+const MAX_LABELS: usize = 50_000;
+
+/// egui extends a dragged selection only into the label under the pointer, and starts one
+/// only on a label, so it froze where the pointer left the text (on the gap between lines,
+/// right of a short line, beside or past the pane) and ignored a press beside the text.
+/// While the button is down this reports whether the label `id` is the one closest to the
+/// pointer, among the labels of the view the press landed in (the pointer held inside that
+/// view), judged by the previous frame's layout, so that label can act as if under it.
+fn nearest(ui: &Ui, id: Id, rect: Rect) -> Near {
+    let key = Id::NULL.with("fm-select-nearest");
+    let pass = ui.ctx().cumulative_pass_nr();
+    let (down, pressed, pointer, origin) = ui.input(|i| {
+        let p = &i.pointer;
+        (
+            p.primary_down() || p.primary_pressed(),
+            p.primary_pressed(),
+            p.latest_pos(),
+            p.press_origin(),
+        )
+    });
+    let scroll = &ui.spacing().scroll;
+    let bar = scroll.bar_inner_margin + scroll.bar_width + scroll.bar_outer_margin;
+    let view = ui.clip_rect();
+    // Widgets that would take the press (links, buttons…), with their rects; read before
+    // `data_mut`, which holds the context lock.
+    let takers: Vec<Rect> = if pressed {
+        let hovered: Vec<Id> = ui
+            .ctx()
+            .interaction_snapshot(|i| i.hovered.iter().copied().collect());
+        hovered
+            .into_iter()
+            .filter_map(|h| ui.ctx().read_response(h))
+            .filter(|r| r.sense.senses_click() || r.sense.senses_drag())
+            .map(|r| r.rect)
+            .collect()
+    } else {
+        Vec::new()
+    };
+    ui.data_mut(|d| {
+        let state = d.get_temp_mut_or_default::<Labels>(key);
+        if state.pass != pass {
+            state.previous = std::mem::take(&mut state.current);
+            state.pass = pass;
+            state.on_space = false;
+            state.nearest = None;
+            if let (true, Some(p), Some(o)) = (down, pointer, origin) {
+                let in_view: Vec<&Placed> = state
+                    .previous
+                    .iter()
+                    .filter(|l| l.view.contains(o))
+                    .collect();
+                if let Some(area) = in_view.first().map(|l| l.view) {
+                    let p = p.clamp(area.min, area.max);
+                    // Lines count more than columns: a pointer level with a row belongs to it.
+                    let cost = |r: &Rect| {
+                        let d = r.distance_to_pos(p);
+                        let dy = (p.y - p.y.clamp(r.top(), r.bottom())).abs();
+                        d * d + dy * dy * 8.0
+                    };
+                    state.nearest = in_view
+                        .iter()
+                        .min_by(|a, b| cost(&a.rect).total_cmp(&cost(&b.rect)))
+                        .map(|l| l.id);
+                    // Not on a label, nor on the scroll bars floating over the view's edges.
+                    let text_area = Rect::from_min_max(area.min, area.max - egui::vec2(bar, bar));
+                    // Nor on another widget; the view itself and what holds it do not count.
+                    let on_widget = takers.iter().any(|r| !r.contains_rect(area));
+                    state.on_space = pressed
+                        && text_area.contains(o)
+                        && !on_widget
+                        && !in_view.iter().any(|l| l.rect.contains(o));
+                }
+            }
+        }
+        if state.current.len() < MAX_LABELS {
+            state.current.push(Placed { id, rect, view });
+        }
+        let is_nearest = state.nearest == Some(id);
+        Near {
+            drag: is_nearest,
+            start: is_nearest && state.on_space,
+        }
+    })
 }
 
 /// Lays out `range` of a `show_rows` view (rows `stride` apart, `total` in all) with `row`,
@@ -203,6 +345,132 @@ mod tests {
         // A view that lays out only the visible rows.
         assert!(!selection_survives_scrolling(false, Some(500)));
         assert!(selection_survives_scrolling(true, Some(500)));
+    }
+
+    /// Triple-clicks the start of a line far wider than the view; returns how far the view
+    /// scrolled sideways.
+    fn sideways_after_triple_click(kept: bool) -> f32 {
+        let ctx = egui::Context::default();
+        let screen = Rect::from_min_size(Pos2::ZERO, egui::vec2(300.0, 200.0));
+        let mut offset = 0.0;
+        let mut frame = |events: Vec<Event>| {
+            let input = RawInput {
+                screen_rect: Some(screen),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                let shown = ScrollArea::both().show(ui, |ui| {
+                    for i in 0..3 {
+                        let text = format!("line {i} {}", "wide ".repeat(80));
+                        let l = egui::Label::new(text).selectable(true).extend();
+                        if kept {
+                            label(ui, l);
+                        } else {
+                            ui.add(l);
+                        }
+                    }
+                });
+                offset = shown.state.clamped_offset().x;
+            });
+            out.textures_delta.clear();
+        };
+        let at = pos2(10.0, 8.0);
+        let button = |pressed: bool| Event::PointerButton {
+            pos: at,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        frame(vec![Event::PointerMoved(at)]);
+        for _ in 0..3 {
+            frame(vec![button(true)]);
+            frame(vec![button(false)]);
+        }
+        for _ in 0..3 {
+            frame(vec![]);
+        }
+        assert!(
+            ctx.plugin::<LabelSelectionState>().lock().has_selection(),
+            "the clicks must select"
+        );
+        offset
+    }
+
+    #[test]
+    fn a_triple_click_on_a_long_line_does_not_scroll_sideways() {
+        // Plain egui labels jump to the end of the line; that is the bug worked around here.
+        assert!(sideways_after_triple_click(false) > 0.0);
+        assert_eq!(sideways_after_triple_click(true), 0.0);
+    }
+
+    /// Presses right of a short line, on empty space, drags two lines down and copies;
+    /// returns what was copied.
+    fn copied_after_a_drag_from_empty_space(kept: bool) -> String {
+        copied_after_a_drag_from(kept, 250.0)
+    }
+
+    fn copied_after_a_drag_from(kept: bool, x: f32) -> String {
+        let ctx = egui::Context::default();
+        let screen = Rect::from_min_size(Pos2::ZERO, egui::vec2(400.0, 300.0));
+        let mut copied = String::new();
+        // Real times: at time zero egui takes the first press for the third of a triple-click.
+        let mut time = 10.0;
+        let mut frame = |events: Vec<Event>| {
+            time += 0.1;
+            let input = RawInput {
+                screen_rect: Some(screen),
+                time: Some(time),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                ScrollArea::vertical().show(ui, |ui| {
+                    for i in 0..10 {
+                        let l = egui::Label::new(format!("row {i}")).selectable(true);
+                        if kept {
+                            label(ui, l);
+                        } else {
+                            ui.add(l);
+                        }
+                    }
+                });
+            });
+            for cmd in &out.platform_output.commands {
+                if let egui::OutputCommand::CopyText(t) = cmd {
+                    copied.clone_from(t);
+                }
+            }
+            out.textures_delta.clear();
+        };
+        let start = pos2(x, 8.0);
+        let button = |p: Pos2, pressed: bool| Event::PointerButton {
+            pos: p,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        frame(vec![Event::PointerMoved(start)]);
+        frame(vec![]);
+        frame(vec![button(start, true)]);
+        for y in [20.0, 40.0, 50.0] {
+            frame(vec![Event::PointerMoved(pos2(250.0, y))]);
+        }
+        frame(vec![button(pos2(250.0, 50.0), false)]);
+        frame(vec![Event::Copy]);
+        frame(vec![]);
+        copied
+    }
+
+    #[test]
+    fn a_drag_can_start_on_empty_space_beside_the_text() {
+        // Plain egui labels select nothing; that is the bug worked around here.
+        assert_eq!(copied_after_a_drag_from_empty_space(false), "");
+        // As a press at the end of the pressed row's text (egui copies a label whose part
+        // of the selection is empty whole, so both include "row 0").
+        let copied = copied_after_a_drag_from_empty_space(true);
+        assert!(copied.ends_with("row 2"), "{copied:?}");
+        assert_eq!(copied, copied_after_a_drag_from(true, 31.0));
     }
 
     #[test]

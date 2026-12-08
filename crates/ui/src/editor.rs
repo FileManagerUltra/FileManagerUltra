@@ -26,6 +26,8 @@ const LONG_MARGIN: usize = 256;
 const BRACKET_LIMIT: usize = 20_000;
 const GUTTER_PAD: f32 = 10.0;
 const SCROLLBAR: f32 = 10.0;
+/// Breathing room between the last line and the horizontal scroll bar.
+const BOTTOM_MARGIN: f32 = 6.0;
 
 /// View state the engine does not need: horizontal offset, the sub-line part of the
 /// vertical position, text of the inline prompts.
@@ -41,6 +43,18 @@ struct ViewUi {
     goto_focus: bool,
     drag_v: Option<f32>,
     drag_h: Option<f32>,
+    /// A mouse click moved the caret: the text under the pointer must not slide sideways.
+    keep_x: bool,
+    /// The last press in the text and how many quick presses led up to it (3: triple).
+    last_press: Option<(f64, Pos2)>,
+    presses: u8,
+    /// The gesture began with a double- (`false`) or triple-click (`true`): a drag extends
+    /// by whole words or lines.
+    by_line: Option<bool>,
+    /// The line in the middle of the view last frame, and whether lines wrapped then:
+    /// toggling wrap keeps that line in the middle.
+    mid: Option<usize>,
+    was_wrap: Option<bool>,
 }
 
 fn view_id(pane: PaneId) -> Id {
@@ -899,7 +913,9 @@ fn text_area(
     } + fold_w;
     let text_left = rect.left() + gutter_w;
     let text_w = (rect.width() - gutter_w - SCROLLBAR).max(char_w * 4.0);
-    let rows_fit = ((rect.height() - SCROLLBAR) / row_h).floor().max(1.0) as usize;
+    let rows_fit = ((rect.height() - SCROLLBAR - BOTTOM_MARGIN) / row_h)
+        .floor()
+        .max(1.0) as usize;
     // Keyboard first, so this frame shows its result.
     if has_focus {
         keyboard(ui, s, pane, rows_fit);
@@ -944,7 +960,7 @@ fn text_area(
             top = t;
             view.sub = 0.0;
         }
-        if !wrap {
+        if !wrap && !std::mem::take(&mut view.keep_x) {
             let caret_x = caret_pos.col as f32 * char_w;
             if caret_x < view.x_off {
                 view.x_off = (caret_x - char_w * 4.0).max(0.0);
@@ -953,23 +969,36 @@ fn text_area(
             }
         }
     }
+    let cols_fit = ((text_w / char_w).floor() as usize).max(1);
+    let rows_of = |l: usize| {
+        if !wrap {
+            return 1;
+        }
+        let len = doc
+            .buffer
+            .line_text(l)
+            .map_or(0, |t| t.trim_end_matches(['\n', '\r']).chars().count());
+        len.div_ceil(cols_fit).max(1)
+    };
+    if view.was_wrap.replace(wrap).is_some_and(|was| was != wrap)
+        && let Some(mid) = view.mid
+    {
+        let mid = folds.visible_at(mid.min(total - 1));
+        top = last_top(
+            mid,
+            (rows_fit / 2).max(1),
+            |l| folds.prev_visible(l),
+            rows_of,
+        );
+        view.sub = 0.0;
+    }
     // Scrolled all the way down, the last line sits at the bottom of the view, not alone at
     // its top: however the scroll got there (wheel, keys, bar, selection drag).
-    let cols_fit = ((text_w / char_w).floor() as usize).max(1);
     let last = last_top(
         folds.visible_at(total - 1),
         rows_fit,
         |l| folds.prev_visible(l),
-        |l| {
-            if !wrap {
-                return 1;
-            }
-            let len = doc
-                .buffer
-                .line_text(l)
-                .map_or(0, |t| t.trim_end_matches(['\n', '\r']).chars().count());
-            len.div_ceil(cols_fit).max(1)
-        },
+        rows_of,
     );
     if top >= last {
         top = last;
@@ -1011,7 +1040,7 @@ fn text_area(
     let cols = (text_w / char_w).ceil() as usize + 2;
     let mut widest = 0.0f32;
     let mut line = top;
-    while line < total && y < rect.bottom() {
+    while line < total && y < rect.bottom() - SCROLLBAR {
         let raw = doc.buffer.line_text(line).unwrap_or_default();
         let text = raw.trim_end_matches(['\n', '\r']);
         let len = text.chars().count();
@@ -1057,12 +1086,19 @@ fn text_area(
         line = folds.next_visible(line);
     }
     view.widest = view.widest.max(widest);
+    let mid_y = rect.top() + (rect.height() - SCROLLBAR) / 2.0;
+    view.mid = laid
+        .iter()
+        .rev()
+        .find(|l| l.top <= mid_y)
+        .or(laid.first())
+        .map(|l| l.line);
     let max_x = (view.widest - text_w + char_w * 4.0).max(0.0);
     view.x_off = view.x_off.min(max_x);
     let (sel_a, sel_b) = doc.selection();
     let clip = Rect::from_min_max(
         pos2(text_left - 2.0, rect.top()),
-        pos2(rect.right() - SCROLLBAR, rect.bottom()),
+        pos2(rect.right() - SCROLLBAR, rect.bottom() - SCROLLBAR),
     );
     let text_painter = ui.painter_at(clip);
     // Current line, selection, find matches, bracket pair: behind the text.
@@ -1255,14 +1291,10 @@ fn text_area(
         pos2(rect.right() - SCROLLBAR, rect.top()),
         pos2(rect.right(), rect.bottom() - SCROLLBAR),
     );
-    let frac = |n: usize| n as f32 / total.max(1) as f32;
     let thumb_h = (v_track.height() * (rows_fit as f32 / total as f32).min(1.0))
         .max(24.0)
         .min(v_track.height());
-    let thumb_y = v_track.top()
-        + (v_track.height() - thumb_h)
-            * frac(top).min(1.0)
-            * (total as f32 / (total.saturating_sub(rows_fit).max(1)) as f32).min(1.0);
+    let thumb_y = thumb_top(v_track.top(), v_track.height(), thumb_h, top, last);
     let v_thumb = Rect::from_min_size(
         pos2(v_track.left() + 2.0, thumb_y),
         vec2(SCROLLBAR - 4.0, thumb_h),
@@ -1278,7 +1310,7 @@ fn text_area(
             v_resp.dragged(),
             tokens,
         );
-        if let Some(p) = v_resp.interact_pointer_pos() {
+        if let Some(p) = drag_pointer(ui, &v_resp, id.with("vbar")) {
             if v_resp.drag_started() || v_resp.clicked() {
                 view.drag_v = Some(if v_thumb.contains(p) {
                     p.y - v_thumb.top()
@@ -1289,7 +1321,7 @@ fn text_area(
             if let Some(grab) = view.drag_v {
                 let span = (v_track.height() - thumb_h).max(1.0);
                 let t = ((p.y - grab - v_track.top()) / span).clamp(0.0, 1.0);
-                new_top = Some((t * total.saturating_sub(rows_fit) as f32).round() as usize);
+                new_top = Some((t * last as f32).round() as usize);
             }
         }
         if !v_resp.dragged() && !v_resp.clicked() {
@@ -1320,7 +1352,7 @@ fn text_area(
             h_resp.dragged(),
             tokens,
         );
-        if let Some(p) = h_resp.interact_pointer_pos() {
+        if let Some(p) = drag_pointer(ui, &h_resp, id.with("hbar")) {
             if h_resp.drag_started() || h_resp.clicked() {
                 view.drag_h = Some(if h_thumb.contains(p) {
                     p.x - h_thumb.left()
@@ -1337,12 +1369,13 @@ fn text_area(
             view.drag_h = None;
         }
     }
-    // Pointer: place the caret, drag to select, double-click selects a word.
+    // Pointer: place the caret, drag to select, double-click selects a word, triple a line.
     let mut pointer_action: Option<Value> = None;
     // Set when a drag starts: the anchor goes where the button went down, not
     // where the pointer is once egui's drag threshold is crossed.
     let mut drag_anchor: Option<Value> = None;
     let mut edge_scroll = 0.0f32;
+    let mut edge_scroll_x = 0.0f32;
     if response.hovered() {
         ui.ctx().set_cursor_icon(CursorIcon::Text);
     }
@@ -1355,9 +1388,34 @@ fn text_area(
     {
         if let Some((line, col)) = hit(&laid, p, row_h) {
             let shift = ui.input(|i| i.modifiers.shift);
-            if response.double_clicked() {
-                pointer_action =
-                    Some(json!({"op": "select_word", "line": line, "col": col, "pane": pane}));
+            // As the Preview's text: the second press selects the word, the third the line,
+            // already on the press, and a drag that follows extends by words or lines.
+            let pressed = response.hovered() && ui.input(|i| i.pointer.primary_pressed());
+            if pressed {
+                let time = ui.input(|i| i.time);
+                let options = ui.ctx().options(|o| o.input_options);
+                view.presses = press_count(view, time, p, &options);
+                view.by_line = match view.presses {
+                    _ if shift => None,
+                    2 => Some(false),
+                    3 => Some(true),
+                    _ => None,
+                };
+            }
+            let by = view.by_line.map(|l| if l { "line" } else { "word" });
+            if pressed && let Some(line_unit) = view.by_line {
+                let op = if line_unit {
+                    "select_line"
+                } else {
+                    "select_word"
+                };
+                pointer_action = Some(json!({"op": op, "line": line, "col": col, "pane": pane}));
+            } else if let Some(by) = by.filter(|_| response.dragged()) {
+                pointer_action = Some(json!({
+                    "op": "click", "line": line, "col": col, "extend": true, "by": by, "pane": pane
+                }));
+            } else if by.is_some() {
+                // The release of a double- or triple-click: the press already selected.
             } else if response.drag_started() {
                 let origin = ui
                     .input(|i| i.pointer.press_origin())
@@ -1386,9 +1444,18 @@ fn text_area(
                 pos2(text_hit.right(), rect.bottom() - SCROLLBAR),
             );
             edge_scroll = edge_scroll_px(ui, p, text);
+            if !wrap {
+                // The gutter is not text either: the left edge is where the text starts.
+                let text_x = Rect::from_min_max(
+                    pos2(text_left, text.top()),
+                    pos2(text.right(), text.bottom()),
+                );
+                edge_scroll_x = edge_scroll_x_px(ui, p, text_x);
+            }
         }
     }
     response.context_menu(|ui| context_menu(ui, s, pane));
+    view.keep_x |= drag_anchor.is_some() || pointer_action.is_some();
     if let Some(params) = drag_anchor {
         s.dispatch_or_notice("editor.input", &params);
     }
@@ -1415,6 +1482,10 @@ fn text_area(
         scroll_by(s, pane, view, edge_scroll, row_h, total);
         ui.ctx().request_repaint();
     }
+    if edge_scroll_x != 0.0 {
+        view.x_off = (view.x_off + edge_scroll_x).max(0.0);
+        ui.ctx().request_repaint();
+    }
 }
 
 /// Distance from the text area's top or bottom (points) where dragging a selection scrolls.
@@ -1435,6 +1506,28 @@ fn edge_scroll_px(ui: &Ui, p: Pos2, text: Rect) -> f32 {
     } else {
         0.0
     }
+}
+
+/// Like [`edge_scroll_px`], sideways: negative scrolls left, positive right. The pointer
+/// is compared with the left and right edges of the text.
+fn edge_scroll_x_px(ui: &Ui, p: Pos2, text: Rect) -> f32 {
+    let dt = ui.input(|i| i.stable_dt.clamp(0.0, 0.1));
+    let past = |d: f32| ((d + EDGE_ZONE) / EDGE_ZONE).clamp(0.0, 10.0);
+    let right = p.x - text.right();
+    let left = text.left() - p.x;
+    if right > -EDGE_ZONE {
+        past(right) * 240.0 * dt
+    } else if left > -EDGE_ZONE {
+        -past(left) * 240.0 * dt
+    } else {
+        0.0
+    }
+}
+
+/// Where the vertical thumb starts: at the track's top for line 0, flush with its bottom
+/// once scrolled to `last`, the highest top line.
+fn thumb_top(track_top: f32, track_h: f32, thumb_h: f32, top: usize, last: usize) -> f32 {
+    track_top + (track_h - thumb_h) * (top as f32 / last.max(1) as f32).clamp(0.0, 1.0)
 }
 
 /// The highest top line that still fills the view: walking back from `last` (the last
@@ -1460,6 +1553,16 @@ fn last_top(
         top = p;
     }
     top
+}
+
+/// How many quick presses, near each other, a press at `pos` makes (1 to 3), counted as
+/// egui counts double- and triple-clicks, but known already on the press.
+fn press_count(view: &mut ViewUi, time: f64, pos: Pos2, options: &egui::InputOptions) -> u8 {
+    let quick = view.last_press.is_some_and(|(t, at)| {
+        time - t < options.max_double_click_delay && at.distance(pos) < options.max_click_dist
+    });
+    view.last_press = Some((time, pos));
+    if quick { (view.presses + 1).min(3) } else { 1 }
 }
 
 /// Where the pointer acts on the text. Once it has left the window during a drag, egui keeps
@@ -2141,6 +2244,29 @@ mod tests {
             assert!(up_near < 0.0 && up_far < up_near);
         });
         output.textures_delta.clear();
+    }
+
+    #[test]
+    fn selection_drag_scrolls_sideways_near_and_past_the_edges_only() {
+        let ctx = egui::Context::default();
+        let text = Rect::from_min_max(pos2(50.0, 100.0), pos2(450.0, 500.0));
+        let mut output = ctx.run_ui(Default::default(), |ui| {
+            assert_eq!(edge_scroll_x_px(ui, pos2(250.0, 300.0), text), 0.0);
+            let right_near = edge_scroll_x_px(ui, pos2(440.0, 300.0), text);
+            let right_far = edge_scroll_x_px(ui, pos2(600.0, 300.0), text);
+            assert!(right_near > 0.0 && right_far > right_near);
+            let left_near = edge_scroll_x_px(ui, pos2(60.0, 300.0), text);
+            let left_far = edge_scroll_x_px(ui, pos2(0.0, 300.0), text);
+            assert!(left_near < 0.0 && left_far < left_near);
+        });
+        output.textures_delta.clear();
+    }
+
+    #[test]
+    fn the_thumb_reaches_the_bottom_when_scrolled_to_the_last_top_line() {
+        assert_eq!(thumb_top(10.0, 500.0, 100.0, 0, 139), 10.0);
+        assert_eq!(thumb_top(10.0, 500.0, 100.0, 139, 139), 410.0);
+        assert_eq!(thumb_top(10.0, 500.0, 100.0, 0, 0), 10.0);
     }
 
     #[test]

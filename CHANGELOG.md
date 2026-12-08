@@ -9,8 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Preferences → Text: "Wrap long lines" sets the default for previews, like the editor's setting. A pane's own Word Wrap toggle still overrides it.
 - Git pane: a file moved or renamed outside git now shows as one renamed row with the path it came from, instead of a deleted file plus a new one. Stage records the move in git, Roll Back moves the file back, and its diff shows only what changed in the move.
 - RTF documents preview as formatted documents: headings, bold and italic text, lists, tables laid out as in the document (column widths, merged cells, borders), the letterhead and footer of the first page, links and pictures, in any code page. Pictures load as you scroll to them, and a picture that cannot be shown says why. Source shows the RTF itself. Nothing in a document (objects, linked pictures, field codes) is ever opened or fetched.
+
+### Fixed
+
+- Selecting text in a preview with the mouse keeps following the pointer when it moves fast, leaves the pane or passes empty space, instead of stopping at the last text it touched.
+- The editor scrolls sideways when a selection is dragged past its edge, and no longer jumps sideways when you triple-click or click a long line.
+- The editor's scroll bar reaches the bottom at the end of the file, keeps scrolling when the pointer leaves the window while dragging, and the last line no longer hides behind the horizontal scroll bar.
+- Dragging any scroll bar (editor, preview, lists) keeps scrolling when the pointer leaves the window.
+- A preview selection can start on the empty space beside the text, and a triple-click no longer scrolls the preview sideways.
+- In the editor, a triple-click selects the whole line, and dragging after a double- or triple-click extends the selection by words or lines, as in the preview.
+- Turning word wrap on or off in the editor or a preview keeps the line in the middle of the view in place instead of jumping to the top.
+- Renaming a folder selected in the tree no longer fails with "not found", and a pane showing a renamed or moved folder (or a folder inside it) follows it to its new name.
 
 ## [0.4.5] - 2026-12-07
 

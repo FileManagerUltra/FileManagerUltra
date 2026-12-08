@@ -353,7 +353,7 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
                         pretty: slot.pretty,
                         subject: slot.subject.as_ref().map(|e| &e.uri),
                         source: slot.source,
-                        wrap: slot.wrap,
+                        wrap: slot.wraps(s.prefs.preview_wrap),
                         zoom: slot.zoom,
                         turns: slot.image_turns(),
                     };
@@ -448,7 +448,13 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
                     }
                 }
                 Body::Grid(items) => multi_grid(ui, pane, tokens, items, &mut actions),
-                Body::Table(v) if slot.source => text_view(ui, pane, tokens, &v.doc.raw, slot.wrap),
+                Body::Table(v) if slot.source => text_view(
+                    ui,
+                    pane,
+                    tokens,
+                    &v.doc.raw,
+                    slot.wraps(s.prefs.preview_wrap),
+                ),
                 Body::Table(v) => table::body(ui, pane, tokens, v, &mut actions),
                 Body::Log(v) => {
                     log_body(ui, pane, tokens, v, &mut actions);
@@ -696,7 +702,7 @@ fn toolbar(ui: &mut Ui, s: &Session, pane: PaneId, tokens: &Tokens, actions: &mu
             "Find is available for text, structured, Markdown, PDF, table and log previews"
         },
         wrap_enabled: wraps,
-        wrap_active: slot.wrap,
+        wrap_active: slot.wraps(s.prefs.preview_wrap),
         wrap_tip: if wraps {
             "Wrap long lines"
         } else {
@@ -1313,6 +1319,13 @@ fn text_view(ui: &mut Ui, pane: PaneId, tokens: &Tokens, d: &TextDoc, wrap: bool
     // `show_rows` sizes the scrollable height from the spacing of the Ui it is called on, so the
     // tight spacing must be set here, not only inside the rows.
     tight_rows(ui);
+    // Toggling wrap keeps the line that was in the middle of the view in the middle.
+    let mid_id = Id::NULL.with(("pv-text-mid", pane));
+    let rewrap = ui
+        .data(|d| d.get_temp::<(usize, bool)>(mid_id))
+        .and_then(|(line, was)| (was != wrap).then_some(line));
+    let stride = row_h + ui.spacing().item_spacing.y;
+    let view_h = ui.available_height();
     let area = if wrap {
         ScrollArea::vertical()
     } else {
@@ -1321,16 +1334,20 @@ fn text_view(ui: &mut Ui, pane: PaneId, tokens: &Tokens, d: &TextDoc, wrap: bool
     let area = paged_scroll(ui, area, ("pv-text", pane)).auto_shrink(false);
     let area = if !wrap && let Some(line) = find::target_line(ui) {
         area.vertical_scroll_offset(line as f32 * row_h)
+    } else if !wrap && let Some(line) = rewrap {
+        area.vertical_scroll_offset(unwrapped_offset(line, stride, view_h))
     } else {
         area
     };
+    let mut mid = None;
     let output = if wrap {
         area.show(ui, |ui| {
             tight_rows(ui);
             select_edge_scroll(ui, egui::Vec2b::new(false, true));
+            let mid_y = ui.clip_rect().center().y;
             for (i, line) in d.lines.iter().enumerate() {
                 find::set_segment(ui, i);
-                ui.horizontal_top(|ui| {
+                let row = ui.horizontal_top(|ui| {
                     ui.add(
                         egui::Label::new(
                             RichText::new(format!("{:>gutter$}", i + 1))
@@ -1347,6 +1364,16 @@ fn text_view(ui: &mut Ui, pane: PaneId, tokens: &Tokens, d: &TextDoc, wrap: bool
                         true,
                     );
                 });
+                if rewrap == Some(i) {
+                    ui.scroll_to_rect_animation(
+                        row.response.rect,
+                        Some(egui::Align::Center),
+                        egui::style::ScrollAnimation::none(),
+                    );
+                }
+                if row.response.rect.top() <= mid_y {
+                    mid = Some(i);
+                }
             }
         })
     } else {
@@ -1382,7 +1409,20 @@ fn text_view(ui: &mut Ui, pane: PaneId, tokens: &Tokens, d: &TextDoc, wrap: bool
             }
         })
     };
+    if !wrap {
+        let centre = output.state.clamped_offset().y + output.inner_rect.height() / 2.0;
+        mid = Some((centre / stride.max(1.0)) as usize);
+    }
+    if let Some(line) = mid {
+        let line = line.min(d.lines.len().saturating_sub(1));
+        ui.data_mut(|data| data.insert_temp(mid_id, (line, wrap)));
+    }
     remember_scroll(ui, &output);
+}
+
+/// The offset that puts `line` (fixed rows of `stride`) in the middle of a view `view_h` high.
+fn unwrapped_offset(line: usize, stride: f32, view_h: f32) -> f32 {
+    ((line as f32 + 0.5) * stride - view_h / 2.0).max(0.0)
 }
 
 fn structured(ui: &mut Ui, pane: PaneId, tokens: &Tokens, d: &StructDoc, pretty: bool, wrap: bool) {
@@ -3446,6 +3486,56 @@ pub fn grid_has_keyboard(ctx: &egui::Context) -> bool {
 mod tests {
     use super::*;
     use fm_layout::PaneKind;
+
+    #[test]
+    fn toggling_wrap_keeps_the_middle_line_in_the_middle() {
+        let long = format!("start {}", "word ".repeat(60));
+        let doc = TextDoc {
+            lines: (0..300)
+                .map(|_| {
+                    vec![Span {
+                        text: long.clone(),
+                        class: fm_preview::highlight::Class::Plain,
+                    }]
+                })
+                .collect(),
+            lang: "text".into(),
+            truncated: false,
+            total_bytes: 0,
+        };
+        let tokens = Tokens::dark();
+        let wrap = std::cell::Cell::new(false);
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(vec2(500.0, 300.0))
+            .build_ui(|ui| text_view(ui, 1, &tokens, &doc, wrap.get()));
+        harness.run_steps(2);
+        harness.hover_at(egui::pos2(200.0, 150.0));
+        harness.event(egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: vec2(0.0, -2500.0),
+            modifiers: egui::Modifiers::NONE,
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
+        });
+        harness.run_steps(20);
+        let mid = |h: &egui_kittest::Harness<'_>| {
+            h.ctx
+                .data(|d| d.get_temp::<(usize, bool)>(Id::NULL.with(("pv-text-mid", 1u64))))
+                .map(|(line, _)| line)
+                .unwrap_or_default()
+        };
+        let before = mid(&harness);
+        assert!(before > 50, "scrolled into the file: {before}");
+        for on in [true, false] {
+            wrap.set(on);
+            harness.run_steps(3);
+            let now = mid(&harness);
+            assert!(
+                now.abs_diff(before) <= 1,
+                "wrap {on}: middle {now}, was {before}"
+            );
+        }
+    }
 
     #[test]
     fn selecting_past_the_right_edge_keeps_scrolling_while_the_mouse_is_still() {

@@ -322,6 +322,10 @@ fn commands_refuse_bad_params_and_the_wrong_pane() {
         ("editor.input", json!({"op": "fly"})),
         ("editor.input", json!({"op": "insert"})),
         ("editor.input", json!({"op": "move", "to": "sideways"})),
+        (
+            "editor.input",
+            json!({"op": "click", "line": 0, "by": "page"}),
+        ),
         ("editor.set_eol", json!({"eol": "cr"})),
         ("editor.set_encoding", json!({"encoding": "ebcdic"})),
         ("editor.resolve", json!({"choice": "maybe"})),

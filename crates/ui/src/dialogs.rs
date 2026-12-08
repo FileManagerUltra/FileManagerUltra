@@ -209,9 +209,11 @@ pub fn dialog_for(id: &str, s: &Session) -> Option<Dialog> {
             name: String::new(),
         }),
         "file.rename" if selection.len() == 1 => {
-            let current = selection.first()?.file_name()?.to_string();
+            let item = selection.first()?;
+            let current = item.file_name()?.to_string();
+            // The item's own folder: a folder selected in the tree is also the pane's folder.
             Some(Dialog::Rename {
-                dir,
+                dir: item.parent().unwrap_or(dir),
                 name: current.clone(),
                 current,
             })

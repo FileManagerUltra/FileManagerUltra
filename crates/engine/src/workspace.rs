@@ -458,7 +458,7 @@ impl Session {
                     *id,
                     PreviewSettings {
                         pretty: slot.pretty,
-                        wrap: slot.wrap,
+                        wrap: slot.wrap == Some(true),
                         thumbs: slot.thumbs,
                         thumb_size: slot.thumb_size,
                         zoom: slot.zoom,
@@ -644,7 +644,7 @@ impl Session {
             }
             let mut slot = PreviewSlot::new();
             slot.pretty = settings.pretty;
-            slot.wrap = settings.wrap;
+            slot.wrap = settings.wrap.then_some(true);
             slot.thumbs = settings.thumbs;
             slot.thumb_size = settings
                 .thumb_size

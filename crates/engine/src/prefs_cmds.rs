@@ -197,6 +197,28 @@ pub fn mermaid() -> CommandSpec {
     }
 }
 
+/// `prefs.preview.wrap` — whether text previews wrap long lines by default (the Wrap button
+/// of a pane overrides it for that pane). Without `value` the setting is toggled.
+pub fn preview_wrap() -> CommandSpec {
+    CommandSpec {
+        id: "prefs.preview.wrap",
+        label: "Wrap Long Lines in Previews",
+        menu: &["File", "Preferences", "Wrap long lines in previews"],
+        shortcut: None,
+        params: "value?: bool",
+        enabled: |_session| true,
+        run: |session, params| {
+            session.prefs.preview_wrap = match object(params)?.and_then(|m| m.get("value")) {
+                None => !session.prefs.preview_wrap,
+                Some(v) => v.as_bool().ok_or_else(|| {
+                    FmError::InvalidParams("value must be true or false".to_string())
+                })?,
+            };
+            Ok(())
+        },
+    }
+}
+
 /// `prefs.preview.recursive` — whether a folder in the preview pane counts and thumbnails
 /// every file below it. Without `value` the setting is toggled.
 pub fn recursive_preview() -> CommandSpec {
@@ -426,6 +448,18 @@ mod tests {
         assert!(!s.prefs.preview_remote_images);
         assert!((remote_images().run)(&mut s, &json!({"value": "yes"})).is_err());
         assert!(!s.prefs.preview_remote_images, "unchanged on error");
+    }
+
+    #[test]
+    fn preview_wrap_default_off_toggle_and_reject_bad_values() {
+        let mut s = Session::default();
+        assert!(!s.prefs.preview_wrap);
+        (preview_wrap().run)(&mut s, &Params::Null).expect("toggle");
+        assert!(s.prefs.preview_wrap);
+        assert!((preview_wrap().run)(&mut s, &json!({"value": 1})).is_err());
+        assert!(s.prefs.preview_wrap, "unchanged on error");
+        let old: crate::prefs::Prefs = toml::from_str("check_updates = true").expect("parse");
+        assert!(!old.preview_wrap);
     }
 
     #[test]

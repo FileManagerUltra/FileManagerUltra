@@ -1312,7 +1312,7 @@ fn preview_find_navigates_offscreen_text_and_keeps_keyboard_in_the_query() {
             .join("\n");
         let (mut s, pane) = preview_fixture("find.txt", body.as_bytes(), false);
         s.layout.focus_pane(pane).expect("focus preview");
-        s.previews.slots.get_mut(&pane).expect("slot").wrap = wrap;
+        s.previews.slots.get_mut(&pane).expect("slot").wrap = Some(wrap);
         let mut harness = Harness::builder()
             .with_size(egui::vec2(850.0, 360.0))
             .build_ui_state(

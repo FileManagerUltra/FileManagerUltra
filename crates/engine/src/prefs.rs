@@ -264,6 +264,9 @@ pub struct Prefs {
     /// Markdown previews draw Mermaid code blocks as diagrams (change `markdown-mermaid`).
     #[serde(default = "default_true")]
     pub preview_mermaid: bool,
+    /// Text previews wrap long lines unless a pane was toggled by hand.
+    #[serde(default)]
+    pub preview_wrap: bool,
     /// Browsing music stays quiet unless explicitly enabled.
     #[serde(default)]
     pub preview_audio_autoplay: bool,
@@ -688,6 +691,7 @@ impl Default for Prefs {
             compact_thumb_names: false,
             preview_remote_images: false,
             preview_mermaid: true,
+            preview_wrap: false,
             preview_audio_autoplay: false,
             preview_video_autoplay: true,
             media_background_audio: true,
@@ -1225,6 +1229,7 @@ mod tests {
                 "preview_remote_images",
                 "preview_time_secs",
                 "preview_video_autoplay",
+                "preview_wrap",
                 "profiles",
                 "recursive_preview",
                 "remote_keepalive_secs",

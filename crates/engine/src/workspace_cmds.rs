@@ -757,7 +757,7 @@ mod tests {
             st.kind = fm_layout::PaneKind::Preview;
         }
         let mut slot = crate::preview_cmds::PreviewSlot::new();
-        slot.wrap = true;
+        slot.wrap = Some(true);
         slot.thumbs = true;
         slot.thumb_size = 2;
         s.previews.slots.insert(pane, slot);
@@ -775,7 +775,7 @@ mod tests {
             .map(|(id, _)| *id)
             .expect("preview pane");
         let slot = t.previews.slots.get(&restored).expect("slot");
-        assert!(slot.wrap && slot.thumbs && slot.thumb_size == 2);
+        assert!(slot.wrap == Some(true) && slot.thumbs && slot.thumb_size == 2);
     }
 
     #[test]

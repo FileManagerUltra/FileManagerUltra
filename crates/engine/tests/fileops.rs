@@ -226,6 +226,29 @@ fn rename_validates_synchronously_and_undo_restores_the_name() {
 }
 
 #[test]
+fn a_pane_inside_a_renamed_folder_follows_it() {
+    let fs = MemFs::new();
+    fs.put_str("/d/old/sub/a.txt", b"x").expect("put");
+    let mut s = session_on(Arc::new(fs));
+    let pane = s.layout.focused();
+    s.layout
+        .state_mut(pane)
+        .expect("pane")
+        .navigate(uri("/d/old/sub"));
+
+    dispatch(
+        &mut s,
+        "file.rename",
+        json!({"uri": "/d/old", "name": "new"}),
+    )
+    .expect("rename");
+    let id = only_job(&s.fileops);
+    assert_eq!(finish(&mut s, id), OpState::Finished);
+    let state = s.layout.state(pane).expect("pane");
+    assert_eq!(state.location, uri("/d/new/sub"));
+}
+
+#[test]
 fn a_stale_undo_fails_actionably_and_is_dropped() {
     let fs = MemFs::new();
     fs.put_str("/d/a.txt", b"x").expect("put");

@@ -13,6 +13,7 @@
 mod dragout;
 mod media_controls;
 mod menu;
+mod pointer_hold;
 mod renderer;
 mod window;
 
@@ -45,6 +46,7 @@ struct App {
     last_ws_tick: std::time::Instant,
     window: window::Tracker,
     out_drag: dragout::OutDrag,
+    pointer_hold: pointer_hold::PointerHold,
     /// MPRIS / SMTC / Now Playing (`media-integration`).
     media_controls: media_controls::MediaControls,
     /// Why frames were drawn since the last diagnostic sample.
@@ -414,6 +416,7 @@ impl eframe::App for App {
 
     fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
         self.out_drag.raw_input(raw_input);
+        self.pointer_hold.raw_input(raw_input);
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
@@ -1003,6 +1006,7 @@ impl App {
             last_ws_tick: std::time::Instant::now(),
             window: tracker,
             out_drag: dragout::OutDrag::new(cc),
+            pointer_hold: pointer_hold::PointerHold::default(),
             media_controls: media_controls::MediaControls::new(),
             diag_frames: DiagFrames::default(),
         }

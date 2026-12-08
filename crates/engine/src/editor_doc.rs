@@ -132,6 +132,9 @@ pub struct EditorDoc {
     pub clean_version: u64,
     pub caret: usize,
     pub anchor: usize,
+    /// The word or line a double- or triple-click selected: a drag that follows extends
+    /// the selection by whole words or lines and keeps this selected.
+    pub(crate) unit_anchor: Option<(usize, usize)>,
     pub(crate) goal_col: Option<usize>,
     /// Topmost visible line, for restoring the view.
     pub scroll_line: usize,
@@ -239,6 +242,7 @@ impl EditorDoc {
             clean_version: 0,
             caret: 0,
             anchor: 0,
+            unit_anchor: None,
             goal_col: None,
             scroll_line: 0,
             wrap: false,
@@ -690,13 +694,12 @@ impl EditorDoc {
         self.undo.break_run();
     }
 
-    /// Selects the word (or run of punctuation or spaces) around a char index.
-    pub fn select_word(&mut self, idx: usize) {
+    /// The word (or run of punctuation or spaces) around a char index; empty at a line end.
+    fn word_at(&self, idx: usize) -> (usize, usize) {
         let idx = self.clamp(idx);
         let class = self.buffer.char_at(idx).map(char_class);
         let Some(class) = class.filter(|c| *c != Class::Newline) else {
-            self.set_caret(idx, false);
-            return;
+            return (idx, idx);
         };
         let back = self
             .buffer
@@ -712,8 +715,60 @@ impl EditorDoc {
             .flatten()
             .take_while(|c| char_class(*c) == class)
             .count();
-        self.set_caret(idx - back, false);
-        self.set_caret(idx + ahead, true);
+        (idx.saturating_sub(back), self.clamp(idx + ahead))
+    }
+
+    /// The text of the line holding a char index, without its line ending.
+    fn line_at(&self, idx: usize) -> (usize, usize) {
+        let idx = self.clamp(idx);
+        let line = self.buffer.char_to_pos(idx).map(|p| p.line).unwrap_or(0);
+        let start = self.buffer.line_start(line).unwrap_or(idx);
+        let len = self.buffer.line_len(line).unwrap_or(0);
+        (start, self.clamp(start + len))
+    }
+
+    fn select_unit(&mut self, (start, end): (usize, usize)) {
+        self.set_caret(start, false);
+        self.set_caret(end, true);
+        self.unit_anchor = Some((start, end));
+    }
+
+    /// Selects the word (or run of punctuation or spaces) around a char index.
+    pub fn select_word(&mut self, idx: usize) {
+        let unit = self.word_at(idx);
+        self.select_unit(unit);
+    }
+
+    /// Selects the line around a char index, without its line ending (as a triple-click).
+    pub fn select_line(&mut self, idx: usize) {
+        let unit = self.line_at(idx);
+        self.select_unit(unit);
+    }
+
+    /// A drag after a double- (`line` false) or triple-click: selects from the clicked word
+    /// or line to the whole word or line at `idx`, keeping the clicked one selected.
+    pub fn extend_by_unit(&mut self, idx: usize, line: bool) {
+        let idx = self.clamp(idx);
+        let Some((a0, a1)) = self.unit_anchor else {
+            self.set_caret(idx, true);
+            return;
+        };
+        let (a0, a1) = (self.clamp(a0), self.clamp(a1));
+        let (u0, u1) = if line {
+            self.line_at(idx)
+        } else {
+            self.word_at(idx)
+        };
+        let (anchor, caret) = if idx < a0 {
+            (a1, u0)
+        } else if idx > a1 || a0 == a1 {
+            (a0, u1.max(a1))
+        } else {
+            (a0, a1)
+        };
+        self.set_caret(anchor, false);
+        self.set_caret(caret, true);
+        self.unit_anchor = Some((a0, a1));
     }
 
     /// Places the caret at a char index (pointer click or drag).
@@ -721,6 +776,7 @@ impl EditorDoc {
         self.caret = self.clamp(idx);
         if !extend {
             self.anchor = self.caret;
+            self.unit_anchor = None;
         }
         self.goal_col = None;
         self.undo.break_run();
@@ -906,6 +962,45 @@ mod tests {
         d.phase = Phase::Ready;
         d.lang = Some(Lang::Rust);
         d
+    }
+
+    #[test]
+    fn triple_click_selects_the_line_and_drags_extend_by_whole_words_or_lines() {
+        // "one two three\r\nfour five\nsix": line 0 is chars 0..13, line 1 15..24, line 2 25..28.
+        let mut d = doc("one two three\r\nfour five\nsix");
+        d.select_line(5);
+        assert_eq!(d.selection(), (0, 13), "the line, without its line ending");
+        d.extend_by_unit(26, true);
+        assert_eq!((d.anchor, d.caret), (0, 28), "down a line: whole lines");
+        d.extend_by_unit(6, true);
+        assert_eq!(
+            d.selection(),
+            (0, 13),
+            "back inside: the clicked line stays"
+        );
+
+        d.select_word(5);
+        assert_eq!(d.selection(), (4, 7));
+        d.extend_by_unit(10, false);
+        assert_eq!(
+            (d.anchor, d.caret),
+            (4, 13),
+            "forward: to the end of that word"
+        );
+        d.extend_by_unit(1, false);
+        assert_eq!(
+            (d.anchor, d.caret),
+            (7, 0),
+            "backward: the clicked word stays"
+        );
+
+        // A plain click ends the word/line gesture: a later extend moves by characters.
+        d.set_caret(2, false);
+        d.extend_by_unit(5, false);
+        assert_eq!(d.selection(), (2, 5));
+        // Past the end of the text.
+        d.select_line(usize::MAX);
+        assert_eq!(d.selection(), (25, 28));
     }
 
     #[test]

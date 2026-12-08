@@ -141,7 +141,8 @@ pub struct PreviewSlot {
     pub pretty: bool,
     /// Show a Markdown file's text instead of its rendered document.
     pub source: bool,
-    pub wrap: bool,
+    /// Wrapping set by hand for this pane; `None` follows `Prefs::preview_wrap`.
+    pub wrap: Option<bool>,
     pub zoom: Zoom,
     /// Magnification for this pane's content, separate from image fit mode and UI zoom.
     pub scale: f32,
@@ -188,6 +189,11 @@ pub struct PreviewSlot {
 }
 
 impl PreviewSlot {
+    /// Whether long lines wrap: this pane's own choice, else the preference `default`.
+    pub fn wraps(&self, default: bool) -> bool {
+        self.wrap.unwrap_or(default)
+    }
+
     pub(crate) fn playback_ready(&self) -> bool {
         self.pending.is_none()
     }
@@ -199,7 +205,7 @@ impl PreviewSlot {
             body: Body::Empty,
             pretty: false,
             source: false,
-            wrap: false,
+            wrap: None,
             zoom: Zoom::Fit,
             scale: 1.0,
             turn: None,
@@ -1514,12 +1520,13 @@ pub fn toggle_wrap() -> CommandSpec {
         enabled: has_preview,
         run: |s, p: &Params| {
             let pane = s.preview_pane(p)?;
+            let default = s.prefs.preview_wrap;
             let slot = s
                 .previews
                 .slots
                 .entry(pane)
                 .or_insert_with(PreviewSlot::new);
-            slot.wrap = !slot.wrap;
+            slot.wrap = Some(!slot.wraps(default));
             Ok(())
         },
     }
@@ -1845,6 +1852,38 @@ pub fn specs() -> Vec<CommandSpec> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wrap_follows_the_preference_until_a_pane_is_toggled() {
+        let mut s = Session::default();
+        let pane = s.layout.focused();
+        if let Some(st) = s.layout.state_mut(pane) {
+            st.kind = PaneKind::Preview;
+        }
+        s.previews.slots.insert(pane, PreviewSlot::new());
+        s.prefs.preview_wrap = true;
+        let wraps = |s: &Session| s.previews.slot(pane).map(|v| v.wraps(s.prefs.preview_wrap));
+        assert_eq!(
+            wraps(&s),
+            Some(true),
+            "the preference applies to a fresh pane"
+        );
+        let toggle = |s: &mut Session| (toggle_wrap().run)(s, &serde_json::json!({"pane": pane}));
+        toggle(&mut s).ok();
+        assert_eq!(
+            wraps(&s),
+            Some(false),
+            "toggling flips what the pane showed"
+        );
+        s.prefs.preview_wrap = false;
+        assert_eq!(
+            wraps(&s),
+            Some(false),
+            "a toggled pane ignores the preference"
+        );
+        toggle(&mut s).ok();
+        assert_eq!(wraps(&s), Some(true));
+    }
 
     #[test]
     #[allow(clippy::expect_used)]

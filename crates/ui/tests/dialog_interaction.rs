@@ -2718,3 +2718,22 @@ fn close_archive_with_changes_asks_and_discard_closes() {
         .is_none();
     assert!(closed, "the archive was closed without its changes");
 }
+
+/// A folder renamed from the tree (which also opens it in the pane) is renamed in its own
+/// parent, not looked up inside itself.
+#[test]
+fn renaming_a_folder_from_the_tree_names_it_in_its_parent() {
+    let mut s = Session::new().expect("session");
+    let pane = s.layout.focused();
+    let folder = VfsUri::parse("/code/project").expect("uri");
+    let state = s.layout.state_mut(pane).expect("pane");
+    state.location = folder.clone();
+    state.tree.active = true;
+    state.tree.focused = Some(folder);
+    let dialog = fm_ui::dialogs::dialog_for("file.rename", &s).expect("rename dialog");
+    let Dialog::Rename { dir, current, .. } = dialog else {
+        panic!("not the rename dialog");
+    };
+    assert_eq!(dir, VfsUri::parse("/code").expect("uri"));
+    assert_eq!(current, "project");
+}

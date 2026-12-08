@@ -395,3 +395,114 @@ fn save_prompt_closes_as_cancel_and_links_to_preferences() {
         assert_eq!(s.preferences_open, how == "hint", "{how}");
     }
 }
+
+/// As in the Preview: a triple-click selects the line (without its line ending) and does not
+/// scroll sideways; a drag that follows extends by whole lines.
+#[test]
+fn triple_click_selects_the_line_and_a_drag_extends_by_lines() {
+    let text: String = (0..60)
+        .map(|n| format!("line {n} {}\n", "long ".repeat(n % 7 * 30)))
+        .collect();
+    let (s, pane) = editing("lines.txt", &text);
+    let tokens = Tokens::dark();
+    let session = std::rc::Rc::new(std::cell::RefCell::new(s));
+    let shared = session.clone();
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(640.0, 420.0))
+        .build_ui(move |ui| {
+            fm_ui::editor::show(ui, &mut shared.borrow_mut(), pane, &tokens);
+        });
+    // Test frames are far apart in time: allow for that as a quick succession of clicks.
+    harness
+        .ctx
+        .options_mut(|o| o.input_options.max_double_click_delay = 10.0);
+    harness.run_steps(2);
+    let at = egui::pos2(120.0, 200.0);
+    let button = |pressed: bool| egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    harness.hover_at(at);
+    harness.step();
+    for _ in 0..3 {
+        harness.event(button(true));
+        harness.event(button(false));
+        harness.step();
+    }
+    harness.run_steps(2);
+    let line_of = |s: &Session| {
+        let doc = s.editor(pane).expect("doc");
+        let (a, b) = doc.selection();
+        let pos = doc.buffer.char_to_pos(a).expect("pos");
+        let start = doc.buffer.line_start(pos.line).expect("start");
+        let len = doc.buffer.line_len(pos.line).expect("len");
+        (pos.line, a == start, b - a, len, doc.scroll_line)
+    };
+    let (line, at_start, selected, len, _) = line_of(&session.borrow());
+    assert!(
+        at_start && selected == len && len > 0,
+        "line {line}: {selected} of {len}"
+    );
+    // Click twice and press a third time, then drag down: whole lines, from the clicked one.
+    for _ in 0..2 {
+        harness.event(button(true));
+        harness.event(button(false));
+        harness.step();
+    }
+    harness.event(button(true));
+    harness.step();
+    for y in [210.0, 240.0, 260.0] {
+        harness.event(egui::Event::PointerMoved(egui::pos2(60.0, y)));
+        harness.step();
+    }
+    let s = session.borrow();
+    let doc = s.editor(pane).expect("doc");
+    let (a, b) = doc.selection();
+    let end = doc.buffer.char_to_pos(b).expect("pos");
+    assert_eq!(doc.buffer.char_to_pos(a).expect("pos").line, line);
+    assert!(end.line > line, "the drag reached a later line");
+    assert_eq!(Some(end.col), doc.buffer.line_len(end.line), "to its end");
+}
+
+#[test]
+fn toggling_wrap_keeps_the_middle_line_in_view() {
+    let text: String = (0..300)
+        .map(|n| format!("line {n} {}\n", "word ".repeat(40)))
+        .collect();
+    let (s, pane) = editing("wide.txt", &text);
+    let tokens = Tokens::dark();
+    let session = std::rc::Rc::new(std::cell::RefCell::new(s));
+    let shared = session.clone();
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(640.0, 420.0))
+        .build_ui(move |ui| {
+            fm_ui::editor::show(ui, &mut shared.borrow_mut(), pane, &tokens);
+        });
+    harness.run_steps(2);
+    session
+        .borrow_mut()
+        .editor_mut(pane)
+        .expect("doc")
+        .scroll_line = 150;
+    harness.run_steps(2);
+    let toggle = |harness: &mut Harness<'_>| {
+        session
+            .borrow_mut()
+            .dispatch("editor.toggle_wrap", &json!({ "pane": pane }))
+            .expect("toggle");
+        harness.run_steps(2);
+        session.borrow().editor(pane).expect("doc").scroll_line
+    };
+    // Wrapped, each line takes several rows: the top moves down towards the middle line,
+    // which was about 12 lines below the old top.
+    let wrapped = toggle(&mut harness);
+    assert!((155..=168).contains(&wrapped), "wrapped top {wrapped}");
+    // And back: the old view again, give or take a line.
+    let unwrapped = toggle(&mut harness);
+    assert!(
+        (148..=152).contains(&unwrapped),
+        "unwrapped top {unwrapped}"
+    );
+}

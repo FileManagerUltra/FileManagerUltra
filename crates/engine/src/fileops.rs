@@ -1296,6 +1296,10 @@ impl Session {
         } else {
             Vec::new()
         };
+        let moved = match (kind, report.as_ref()) {
+            (Some(OpKind::Rename | OpKind::Move), Some(report)) => report.moved.clone(),
+            _ => Vec::new(),
+        };
         if let (Some(kind), Some(report)) = (kind, report.as_ref()) {
             self.undo.push_report(kind, report);
         }
@@ -1306,6 +1310,7 @@ impl Session {
             }
         }
         self.leave_removed_folders(&removed);
+        self.follow_moved_folders(&moved);
         self.pdf_save_finished(id, &pdf_outcome.0, &pdf_outcome.1);
         if ask.is_some() {
             self.archives.password_ask = ask;
@@ -1318,6 +1323,36 @@ impl Session {
         }
         self.fileops.trim();
         true
+    }
+
+    /// Files panes showing a folder that was just renamed or moved (or a folder inside
+    /// it) follow it to its new path instead of showing "not found".
+    fn follow_moved_folders(&mut self, moved: &[(VfsUri, VfsUri)]) {
+        if moved.is_empty() {
+            return;
+        }
+        let mut reads = Vec::new();
+        for state in self.layout.states.values_mut() {
+            if !state.kind.is_files() {
+                continue;
+            }
+            let next = moved.iter().find_map(|(from, to)| {
+                let rest = state.location.path_str().strip_prefix(from.path_str())?;
+                (from.is_same_or_descendant_of(&state.location)
+                    && (rest.is_empty() || rest.starts_with('/')))
+                .then(|| to.with_path(&format!("{}{rest}", to.path_str())).ok())
+                .flatten()
+            });
+            if let Some(next) = next {
+                state.navigate(next.clone());
+                reads.push(next);
+            }
+        }
+        for uri in reads {
+            if let Err(err) = self.ensure_read(uri.clone()) {
+                self.dirs.set_failed(&uri, err.to_string());
+            }
+        }
     }
 
     /// Files panes showing a folder that was just deleted (or a folder inside it) move to

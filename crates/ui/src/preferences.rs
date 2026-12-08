@@ -955,6 +955,16 @@ fn settings(ui: &mut egui::Ui, s: &mut Session, tokens: &Tokens, topic: Topic) {
                 s.dispatch_or_notice("prefs.preview.compact_names", &json!({"value": compact}));
             }
             ui.add_space(18.0);
+            section_heading(ui, tokens, "Text");
+            let mut wrap = s.prefs.preview_wrap;
+            let response = ui.checkbox(&mut wrap, "Wrap long lines").on_hover_text(
+                "Wrap long lines in text previews instead of scrolling sideways. \
+                 The Wrap button in a preview's toolbar overrides this for that pane.",
+            );
+            if response.changed() {
+                s.dispatch_or_notice("prefs.preview.wrap", &json!({"value": wrap}));
+            }
+            ui.add_space(18.0);
             section_heading(ui, tokens, "Markdown");
             let mut remote = s.prefs.preview_remote_images;
             let response = ui

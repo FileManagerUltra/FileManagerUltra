@@ -495,15 +495,18 @@ fn input_op(s: &mut Session, params: &Params) -> Result<(), FmError> {
         "insert" => &["op", "pane", "text"],
         "backspace" | "delete" => &["op", "pane", "word"],
         "move" => &["op", "pane", "to", "extend", "page"],
-        "click" => &["op", "pane", "line", "col", "extend"],
-        "select_word" => &["op", "pane", "line", "col"],
+        "click" => &["op", "pane", "line", "col", "extend", "by"],
+        "select_word" | "select_line" => &["op", "pane", "line", "col"],
         "move_lines" => &["op", "pane", "down"],
         "newline" | "select_all" | "indent" | "outdent" | "duplicate_lines" | "delete_lines"
         | "toggle_comment" | "cut" => &["op", "pane"],
         other => return Err(bad(format!("unknown op {other:?}"))),
     };
     let map = fields(params, allowed)?;
-    let edits_text = !matches!(op, "move" | "click" | "select_word" | "select_all");
+    let edits_text = !matches!(
+        op,
+        "move" | "click" | "select_word" | "select_line" | "select_all"
+    );
     let doc = s.editor_mut(pane).ok_or_else(no_editor)?;
     match op {
         "insert" => {
@@ -520,7 +523,7 @@ fn input_op(s: &mut Session, params: &Params) -> Result<(), FmError> {
             let page = opt_count(map, "page")?.unwrap_or(20).clamp(1, 10_000);
             doc.move_caret(mv, extend, page)?;
         }
-        "click" | "select_word" => {
+        "click" | "select_word" | "select_line" => {
             let line = opt_count(map, "line")?.ok_or_else(|| bad("line: integer required"))?;
             let col = opt_count(map, "col")?.unwrap_or(0);
             let last = doc.buffer.len_lines().saturating_sub(1);
@@ -530,10 +533,12 @@ fn input_op(s: &mut Session, params: &Params) -> Result<(), FmError> {
                 .buffer
                 .pos_to_char(Pos { line, col })
                 .map_err(|e| bad(e.to_string()))?;
-            if op == "click" {
-                doc.set_caret(at, opt_bool(map, "extend")?.unwrap_or(false));
-            } else {
-                doc.select_word(at);
+            match (op, opt_str(map, "by")?) {
+                ("click", None) => doc.set_caret(at, opt_bool(map, "extend")?.unwrap_or(false)),
+                ("click", Some(by @ ("word" | "line"))) => doc.extend_by_unit(at, by == "line"),
+                ("click", Some(by)) => return Err(bad(format!("by: {by:?} is not word or line"))),
+                ("select_line", _) => doc.select_line(at),
+                _ => doc.select_word(at),
             }
         }
         "select_all" => doc.select_all(),
@@ -896,7 +901,7 @@ pub fn specs() -> Vec<CommandSpec> {
             label: "Editor Input",
             menu: &["File", "Editor", "Editor Input"],
             shortcut: None,
-            params: "{op: \"insert\" {text} | \"newline\" | \"backspace\"/\"delete\" {word?} | \"move\" {to, extend?, page?} | \"click\" {line, col?, extend?} | \"select_word\" {line, col?} | \"select_all\" | \"indent\" | \"outdent\" | \"duplicate_lines\" | \"delete_lines\" | \"move_lines\" {down?} | \"toggle_comment\" | \"cut\", pane?: number}",
+            params: "{op: \"insert\" {text} | \"newline\" | \"backspace\"/\"delete\" {word?} | \"move\" {to, extend?, page?} | \"click\" {line, col?, extend?, by?: \"word\"|\"line\"} | \"select_word\"/\"select_line\" {line, col?} | \"select_all\" | \"indent\" | \"outdent\" | \"duplicate_lines\" | \"delete_lines\" | \"move_lines\" {down?} | \"toggle_comment\" | \"cut\", pane?: number}",
             enabled: editing_text,
             run: input_op,
         },
@@ -958,8 +963,8 @@ pub fn specs() -> Vec<CommandSpec> {
             enabled: editing_text,
             run: |s, p| {
                 with_doc(s, p, &["pane"], |doc, _| {
+                    // The view keeps its middle line in place (no jump to the caret).
                     doc.wrap = !doc.wrap;
-                    doc.reveal = true;
                     Ok(())
                 })
             },

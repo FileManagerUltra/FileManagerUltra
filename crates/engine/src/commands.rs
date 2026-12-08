@@ -37,6 +37,7 @@ pub fn specs() -> Vec<CommandSpec> {
         prefs_cmds::compact_thumb_names(),
         prefs_cmds::remote_images(),
         prefs_cmds::mermaid(),
+        prefs_cmds::preview_wrap(),
         prefs_cmds::terminal_shell(),
         prefs_cmds::sftp_timing(),
         prefs_cmds::smb_encryption(),
