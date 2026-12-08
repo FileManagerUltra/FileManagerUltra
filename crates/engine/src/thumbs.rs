@@ -1,6 +1,6 @@
 //! Thumbnail service for the preview pane's grid (capability `preview-pane`): a small worker
 //! pool of its own (so decoding never blocks the file-job lanes), a byte-capped in-memory LRU
-//! and the owner-only PNG disk cache from `fm-preview`.
+//! and the owner-only PNG disk cache from `fm-content`.
 //!
 //! The UI asks for the window of entries it shows ([`ThumbService::want`]); a newer request
 //! for the same pane supersedes older ones, so scrolling fast skips what scrolled past.
@@ -12,8 +12,8 @@ use std::sync::{Arc, Mutex, RwLock};
 use std::time::SystemTime;
 
 use crossbeam_channel::{Receiver, Sender};
+use fm_content::thumbs::{DiskCache, Thumb, ThumbKind, classify, make_as};
 use fm_layout::PaneId;
-use fm_preview::thumbs::{DiskCache, Thumb, ThumbKind, classify, make_as};
 use fm_vfs::{Entry, Vfs, VfsUri};
 
 /// Decoded thumbnails kept in memory (least recently drawn go first).
@@ -291,13 +291,13 @@ impl ThumbService {
     ) {
         self.want_with(pane, vfs, entries, edge, |entry| {
             match rules.kind(&entry.name) {
-                Some(fm_preview::Kind::Image(_)) => ThumbKind::Image,
-                Some(fm_preview::Kind::Video) => ThumbKind::Video,
-                Some(fm_preview::Kind::Svg) => ThumbKind::Svg,
-                Some(fm_preview::Kind::Pdf) => ThumbKind::Pdf,
+                Some(fm_content::Kind::Image(_)) => ThumbKind::Image,
+                Some(fm_content::Kind::Video) => ThumbKind::Video,
+                Some(fm_content::Kind::Svg) => ThumbKind::Svg,
+                Some(fm_content::Kind::Pdf) => ThumbKind::Pdf,
                 // No configured type: like the preview's content check, camera RAW photos
                 // are still pictures (their extensions are not in the default patterns).
-                None if fm_preview::raw_prev::is_raw_name(&entry.name) => ThumbKind::Image,
+                None if fm_content::raw_prev::is_raw_name(&entry.name) => ThumbKind::Image,
                 _ => ThumbKind::Other,
             }
         });

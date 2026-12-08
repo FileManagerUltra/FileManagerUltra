@@ -1,7 +1,7 @@
 //! Turning the shown picture by quarter turns. Only the view turns: the file is never
 //! changed, and the next file starts upright (after its own EXIF orientation).
 
-use fm_preview::Preview;
+use fm_content::Preview;
 use fm_vfs::FmError;
 
 use crate::preview_cmds::{Body, PreviewSlot};
@@ -68,8 +68,8 @@ pub fn specs() -> Vec<CommandSpec> {
 mod tests {
     use std::sync::Arc;
 
+    use fm_content::ImageDoc;
     use fm_layout::PaneKind;
-    use fm_preview::ImageDoc;
     use fm_vfs::{Entry, EntryKind, VfsUri};
     use serde_json::json;
 

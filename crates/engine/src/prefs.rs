@@ -541,8 +541,8 @@ impl Prefs {
         pct as f32 / 100.0
     }
 
-    pub fn log_limits(&self) -> fm_preview::log::LogLimits {
-        let limits = fm_preview::log::LogLimits::default();
+    pub fn log_limits(&self) -> fm_content::log::LogLimits {
+        let limits = fm_content::log::LogLimits::default();
         let initial_tail = if self.log_tail_mib == 0 {
             limits.max_bytes
         } else {
@@ -550,7 +550,7 @@ impl Prefs {
                 .clamp(*LOG_TAIL_RANGE.start(), *LOG_TAIL_RANGE.end())
                 << 20
         };
-        fm_preview::log::LogLimits {
+        fm_content::log::LogLimits {
             initial_tail,
             ..limits
         }

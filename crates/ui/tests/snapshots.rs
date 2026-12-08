@@ -288,15 +288,15 @@ fn media_preview_controls(video: bool, in_media: bool, fullscreen: bool) {
         let mut pane = session.layout.focused();
         session.poll();
         session.previews.slots.get_mut(&pane).expect("slot").body =
-            fm_engine::preview_cmds::Body::Static(Arc::new(fm_preview::Preview::Meta(
-                fm_preview::MetaDoc {
+            fm_engine::preview_cmds::Body::Static(Arc::new(fm_content::Preview::Meta(
+                fm_content::MetaDoc {
                     rows: vec![
                         ("Title".into(), "Sample track".into()),
                         ("Artist".into(), "Example artist".into()),
                     ],
                     hint: None,
                     poster: None,
-                    video: video.then(|| fm_preview::VideoInfo {
+                    video: video.then(|| fm_content::VideoInfo {
                         path: "/sample/movie.mkv".into(),
                         range: None,
                         width: 640,
@@ -307,7 +307,7 @@ fn media_preview_controls(video: bool, in_media: bool, fullscreen: bool) {
                         audio_delay: 0.0,
                         tracks: Default::default(),
                     }),
-                    audio: (!video).then(|| fm_preview::audio::AudioDoc {
+                    audio: (!video).then(|| fm_content::audio::AudioDoc {
                         path: "/sample/track.flac".into(),
                         duration: Some(215.0),
                     }),
@@ -326,7 +326,7 @@ fn media_preview_controls(video: bool, in_media: bool, fullscreen: bool) {
                 .video
                 .as_mut()
                 .expect("video");
-            state.frame = Some(Arc::new(fm_preview::player::Frame::new(
+            state.frame = Some(Arc::new(fm_content::player::Frame::new(
                 32,
                 18,
                 vec![128; 32 * 18 * 4],
@@ -356,14 +356,14 @@ fn media_preview_controls(video: bool, in_media: bool, fullscreen: bool) {
             session.media.queue.select(0).expect("current");
             session.media.position = 42.0;
             if fullscreen {
-                let track = |label: &str| fm_preview::AudioTrack {
+                let track = |label: &str| fm_content::AudioTrack {
                     label: label.into(),
                     format: None,
                     delay: 0.0,
                 };
-                state.info.tracks = fm_preview::Tracks {
+                state.info.tracks = fm_content::Tracks {
                     audio: vec![track("English"), track("Commentary")],
-                    subtitles: vec![fm_preview::SubtitleTrack {
+                    subtitles: vec![fm_content::SubtitleTrack {
                         label: "English".into(),
                         text: true,
                         language: Some("eng".into()),
@@ -444,18 +444,18 @@ fn video_preview_poster_before_the_first_frame() {
             })
             .collect();
         session.previews.slots.get_mut(&pane).expect("slot").body =
-            fm_engine::preview_cmds::Body::Static(Arc::new(fm_preview::Preview::Meta(
-                fm_preview::MetaDoc {
+            fm_engine::preview_cmds::Body::Static(Arc::new(fm_content::Preview::Meta(
+                fm_content::MetaDoc {
                     rows: vec![("Duration".into(), "3:35".into())],
                     hint: None,
-                    poster: Some(Box::new(fm_preview::ImageDoc {
+                    poster: Some(Box::new(fm_content::ImageDoc {
                         width: w,
                         height: h,
                         frames: vec![(rgba, 0)],
                         original: (w, h),
                         format: "JPEG",
                     })),
-                    video: Some(fm_preview::VideoInfo {
+                    video: Some(fm_content::VideoInfo {
                         path: "/sample/movie.mkv".into(),
                         range: None,
                         width: 1280,
@@ -837,7 +837,7 @@ fn about_dialog_dark_light() {
             if case == "licence" {
                 // The ELK row by its place in the notices, not the last row (bzip2 came
                 // after it).
-                let elk = fm_preview::notices::NOTICES
+                let elk = fm_content::notices::NOTICES
                     .iter()
                     .position(|n| n.licence == "EPL-2.0")
                     .expect("ELK notice");
@@ -1684,27 +1684,27 @@ fn rtf_documents_dark_light() {
             (
                 "letter",
                 "Letter.rtf",
-                &include_bytes!("../../preview/tests/fixtures/rtf/letter.rtf")[..],
+                &include_bytes!("../../content/tests/fixtures/rtf/letter.rtf")[..],
             ),
             (
                 "layout",
                 "layout.rtf",
-                &include_bytes!("../../preview/tests/fixtures/rtf/layout.rtf")[..],
+                &include_bytes!("../../content/tests/fixtures/rtf/layout.rtf")[..],
             ),
             (
                 "codepages",
                 "codepages.rtf",
-                &include_bytes!("../../preview/tests/fixtures/rtf/codepages.rtf")[..],
+                &include_bytes!("../../content/tests/fixtures/rtf/codepages.rtf")[..],
             ),
             (
                 "pictures",
                 "picture.rtf",
-                &include_bytes!("../../preview/tests/fixtures/rtf/picture.rtf")[..],
+                &include_bytes!("../../content/tests/fixtures/rtf/picture.rtf")[..],
             ),
             (
                 "source",
                 "picture.rtf",
-                &include_bytes!("../../preview/tests/fixtures/rtf/picture.rtf")[..],
+                &include_bytes!("../../content/tests/fixtures/rtf/picture.rtf")[..],
             ),
         ] {
             let Some(renderer) = renderer_or_skip() else {
@@ -1716,7 +1716,7 @@ fn rtf_documents_dark_light() {
                 matches!(
                     s.preview_slot(pane).map(|slot| &slot.body),
                     Some(fm_engine::preview_cmds::Body::Static(p))
-                        if matches!(&**p, fm_preview::Preview::Markdown(m) if m.source.lang == "rtf")
+                        if matches!(&**p, fm_content::Preview::Markdown(m) if m.source.lang == "rtf")
                 ),
                 "{case} previews as an RTF document"
             );
@@ -1997,8 +1997,8 @@ fn markdown_code_buttons_in_nested_blocks_and_multi_file_cards() {
         s.layout.focus_pane(pane).expect("focus preview");
         if grid {
             let slot = s.previews.slots.get_mut(&pane).expect("slot");
-            let doc = Arc::new(fm_preview::Preview::Markdown(fm_preview::markdown::MdDoc {
-                blocks: fm_preview::markdown::parse("```\ngrid code\n```"),
+            let doc = Arc::new(fm_content::Preview::Markdown(fm_content::markdown::MdDoc {
+                blocks: fm_content::markdown::parse("```\ngrid code\n```"),
                 source: Default::default(),
                 truncated: false,
                 total_bytes: 0,
@@ -2198,7 +2198,7 @@ fn preview_zoom_shortcuts_scale_each_renderer_without_changing_ui() {
         let (mut s, pane) = preview_fixture(name, bytes, false);
         s.layout.focus_pane(pane).expect("focus");
         if matches!(name, "all.meta" | "all.video") {
-            let video = (name == "all.video").then(|| fm_preview::VideoInfo {
+            let video = (name == "all.video").then(|| fm_content::VideoInfo {
                 path: "/nonexistent-preview-test.mp4".into(),
                 range: None,
                 width: 640,
@@ -2210,8 +2210,8 @@ fn preview_zoom_shortcuts_scale_each_renderer_without_changing_ui() {
                 tracks: Default::default(),
             });
             s.previews.slots.get_mut(&pane).expect("slot").body =
-                fm_engine::preview_cmds::Body::Static(Arc::new(fm_preview::Preview::Meta(
-                    fm_preview::MetaDoc {
+                fm_engine::preview_cmds::Body::Static(Arc::new(fm_content::Preview::Meta(
+                    fm_content::MetaDoc {
                         rows: vec![("Name".into(), name.into())],
                         hint: None,
                         poster: None,
@@ -2231,7 +2231,7 @@ fn preview_zoom_shortcuts_scale_each_renderer_without_changing_ui() {
                     .as_mut()
                     .expect("video state");
                 video.playing = false;
-                video.frame = Some(Arc::new(fm_preview::player::Frame::new(
+                video.frame = Some(Arc::new(fm_content::player::Frame::new(
                     32,
                     18,
                     vec![128; 32 * 18 * 4],
@@ -2466,7 +2466,7 @@ fn selected_images_and_mixed_cards_dark_light() {
             ]);
             assert!(matches!(
                 &session.preview_slot(pane).expect("slot").body,
-                fm_engine::preview_cmds::Body::Grid(items) if matches!(&*items[0].1, fm_preview::Preview::Image(_))
+                fm_engine::preview_cmds::Body::Grid(items) if matches!(&*items[0].1, fm_content::Preview::Image(_))
             ));
             let mut harness = Harness::builder()
                 .renderer(renderer)
@@ -3058,7 +3058,7 @@ fn svg_thumbnails_dark_light() {
             let edge = s
                 .preview_slot(pane)
                 .map(|slot| {
-                    fm_preview::thumbs::EDGES
+                    fm_content::thumbs::EDGES
                         .get(slot.thumb_size)
                         .copied()
                         .unwrap_or(160)
@@ -4070,11 +4070,11 @@ fn log_time_picker_dark_light() {
             .filter;
         assert_eq!(
             filter.from,
-            fm_preview::log::parse_bound("2024-05-01 09:00:00")
+            fm_content::log::parse_bound("2024-05-01 09:00:00")
         );
         assert_eq!(
             filter.to,
-            fm_preview::log::parse_bound("2024-05-02 11:30:45")
+            fm_content::log::parse_bound("2024-05-02 11:30:45")
         );
         harness.get_by_label("Time").click();
         harness.run();
@@ -4519,9 +4519,9 @@ fn filter_bar_and_places_dark_light() {
 #[test]
 fn volume_preview_dark_light() {
     use egui_kittest::kittest::Queryable;
+    use fm_content::Preview;
     use fm_engine::devices::{Device, Removal};
     use fm_engine::preview_cmds::Body;
-    use fm_preview::Preview;
 
     let _gpu = lock_gpu();
     let mut results = SnapshotResults::new();

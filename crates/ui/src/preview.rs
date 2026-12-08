@@ -5,13 +5,13 @@ use std::sync::Arc;
 
 use egui::text::LayoutJob;
 use egui::{FontId, Id, RichText, ScrollArea, Sense, TextFormat, Ui, vec2};
+use fm_content::arrange::ThumbSort;
+use fm_content::log::{Level, LogDoc, LogRecord};
+use fm_content::{DirDoc, HexDoc, ImageDoc, MetaDoc, Preview, Span, StructDoc, SvgDoc, TextDoc};
 use fm_engine::Session;
 use fm_engine::prefs::SvgBackground;
 use fm_engine::preview_cmds::{Body, LogView, Zoom};
 use fm_layout::{PaneId, PreviewSource};
-use fm_preview::arrange::ThumbSort;
-use fm_preview::log::{Level, LogDoc, LogRecord};
-use fm_preview::{DirDoc, HexDoc, ImageDoc, MetaDoc, Preview, Span, StructDoc, SvgDoc, TextDoc};
 use serde_json::{Value, json};
 
 use crate::kit::{self, Glyph};
@@ -382,7 +382,7 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
                         (Preview::Markdown(m), false, true) => Some(
                             fm_engine::md_diagrams::mermaid_blocks(&m.blocks)
                                 .into_iter()
-                                .take(fm_preview::mermaid::MAX_PER_DOCUMENT)
+                                .take(fm_content::mermaid::MAX_PER_DOCUMENT)
                                 .map(|(index, source)| {
                                     let state = s.md_diagrams.state(
                                         source,
@@ -1925,7 +1925,7 @@ const VIDEO_BOX_SHARE: f32 = 0.75;
 /// in it. The box depends only on the pane size, never on the file, so switching videos or a
 /// poster turning into frames never moves the controls. In a very short pane the box gives
 /// up a fixed amount of room so the controls still fit.
-fn video_box(ui: &Ui, avail: egui::Vec2, info: &fm_preview::VideoInfo) -> (egui::Vec2, egui::Vec2) {
+fn video_box(ui: &Ui, avail: egui::Vec2, info: &fm_content::VideoInfo) -> (egui::Vec2, egui::Vec2) {
     let height = video_box_height(ui, avail);
     let natural = vec2(info.width.max(1) as f32, info.height.max(1) as f32);
     let fit = (avail.x / natural.x).min(height / natural.y);
@@ -1989,7 +1989,7 @@ fn pending_video_body(
     pane: PaneId,
     tokens: &Tokens,
     m: &MetaDoc,
-    info: &fm_preview::VideoInfo,
+    info: &fm_content::VideoInfo,
 ) {
     let avail = ui.available_size();
     let output = paged_scroll(ui, ScrollArea::both(), ("pv-video", pane))
@@ -2006,7 +2006,7 @@ fn pending_video_body(
 }
 
 fn is_video_entry(entry: &fm_vfs::Entry) -> bool {
-    fm_preview::thumbs::classify(&entry.name) == fm_preview::thumbs::ThumbKind::Video
+    fm_content::thumbs::classify(&entry.name) == fm_content::thumbs::ThumbKind::Video
 }
 
 /// The poster's first frame as a texture, cached per pane and preview.
@@ -2039,7 +2039,7 @@ fn poster_texture(
 /// How long a video texture outlives frames that do not draw it (seek, decoder restart).
 const VIDEO_TEXTURE_KEEP: std::time::Duration = std::time::Duration::from_secs(5);
 
-fn frame_image(frame: &fm_preview::player::Frame) -> egui::ColorImage {
+fn frame_image(frame: &fm_content::player::Frame) -> egui::ColorImage {
     egui::ColorImage::from_rgba_unmultiplied(
         [frame.width as usize, frame.height as usize],
         &frame.rgba,
@@ -2053,11 +2053,11 @@ fn frame_image(frame: &fm_preview::player::Frame) -> egui::ColorImage {
 pub(crate) fn video_texture(
     ctx: &egui::Context,
     id: Id,
-    frame: &Arc<fm_preview::player::Frame>,
+    frame: &Arc<fm_content::player::Frame>,
 ) -> egui::TextureHandle {
     use fm_engine::diag::{self, Counter};
     let cached =
-        ctx.data(|d| d.get_temp::<(Arc<fm_preview::player::Frame>, egui::TextureHandle)>(id));
+        ctx.data(|d| d.get_temp::<(Arc<fm_content::player::Frame>, egui::TextureHandle)>(id));
     let size = [frame.width as usize, frame.height as usize];
     let texture = match cached {
         Some((old, texture)) if Arc::ptr_eq(&old, frame) => texture,
@@ -2093,7 +2093,7 @@ pub(crate) fn video_texture(
         }
     };
     ctx.data_mut(|d| d.insert_temp(id, (frame.clone(), texture.clone())));
-    crate::frame_cache::touch_kept::<(Arc<fm_preview::player::Frame>, egui::TextureHandle)>(
+    crate::frame_cache::touch_kept::<(Arc<fm_content::player::Frame>, egui::TextureHandle)>(
         ctx,
         id,
         VIDEO_TEXTURE_KEEP,
@@ -2271,7 +2271,7 @@ struct GridPlan {
 
 impl GridPlan {
     fn new(
-        a: &fm_preview::arrange::Arranged,
+        a: &fm_content::arrange::Arranged,
         cols: usize,
         row_h: &dyn Fn(usize, usize) -> f32,
         head_h: f32,
@@ -2393,7 +2393,7 @@ fn arranged_for(
     d: &DirDoc,
     sort: ThumbSort,
     group: bool,
-) -> Arc<fm_preview::arrange::Arranged> {
+) -> Arc<fm_content::arrange::Arranged> {
     let key = (
         d.items.as_ptr() as usize,
         d.items.len(),
@@ -2406,7 +2406,7 @@ fn arranged_for(
     let id = Id::NULL.with(("pv-thumb-arranged", pane));
     type Cached = (
         (usize, usize, usize, u64, bool, ThumbSort, bool),
-        Arc<fm_preview::arrange::Arranged>,
+        Arc<fm_content::arrange::Arranged>,
     );
     crate::frame_cache::touch::<Cached>(ctx, id);
     if let Some((k, a)) = ctx.data(|dt| dt.get_temp::<Cached>(id))
@@ -2414,7 +2414,7 @@ fn arranged_for(
     {
         return a;
     }
-    let a = Arc::new(fm_preview::arrange::arrange(d, sort, group));
+    let a = Arc::new(fm_content::arrange::arrange(d, sort, group));
     ctx.data_mut(|dt| dt.insert_temp(id, (key, a.clone())));
     a
 }
@@ -2436,8 +2436,8 @@ fn thumb_grid(
     dir: Option<fm_vfs::VfsUri>,
     published: &mut Option<fm_engine::file_cmds::GridSelection>,
 ) {
+    use fm_content::thumbs::EDGES;
     use fm_engine::thumbs::ThumbState;
-    use fm_preview::thumbs::EDGES;
 
     let arranged = arranged_for(ui.ctx(), pane, d, sort, group);
     let items = &arranged.items;
@@ -2463,7 +2463,7 @@ fn thumb_grid(
     let max_label_rows = if full_names { 8 } else { 1 };
     let lines_of = |e: &fm_vfs::Entry| {
         if full_names {
-            fm_preview::arrange::base_name(&e.name)
+            fm_content::arrange::base_name(&e.name)
                 .chars()
                 .count()
                 .div_ceil(per_row)
@@ -2486,7 +2486,7 @@ fn thumb_grid(
     let ctx = ui.ctx().clone();
     let cache_id = Id::NULL.with(("pv-thumb-tex", pane));
     type Cache =
-        std::collections::HashMap<usize, (Arc<fm_preview::thumbs::Thumb>, egui::TextureHandle)>;
+        std::collections::HashMap<usize, (Arc<fm_content::thumbs::Thumb>, egui::TextureHandle)>;
     let mut cache: Cache = ctx.data_mut(|dt| dt.get_temp(cache_id)).unwrap_or_default();
     let mut used: Cache = Cache::new();
     let mut waiting = false;
@@ -2743,8 +2743,8 @@ fn thumb_grid(
                         let fit = cell / edge as f32;
                         let draw = natural * fit;
                         let at = egui::Rect::from_center_size(art.center(), draw);
-                        if fm_preview::thumbs::classify(&entry.name)
-                            == fm_preview::thumbs::ThumbKind::Svg
+                        if fm_content::thumbs::classify(&entry.name)
+                            == fm_content::thumbs::ThumbKind::Svg
                         {
                             svg_backdrop(ui, tokens, at, s.prefs.svg_background);
                         }
@@ -2798,7 +2798,7 @@ fn thumb_grid(
                     }
                 }
                 let mut job = LayoutJob::simple(
-                    fm_preview::arrange::base_name(&entry.name).to_string(),
+                    fm_content::arrange::base_name(&entry.name).to_string(),
                     tokens.font(),
                     tokens.text,
                     (cell - 2.0 * gap).max(16.0),
@@ -3495,7 +3495,7 @@ mod tests {
                 .map(|_| {
                     vec![Span {
                         text: long.clone(),
-                        class: fm_preview::highlight::Class::Plain,
+                        class: fm_content::highlight::Class::Plain,
                     }]
                 })
                 .collect(),
@@ -3545,7 +3545,7 @@ mod tests {
                 .map(|_| {
                     vec![Span {
                         text: long.clone(),
-                        class: fm_preview::highlight::Class::Plain,
+                        class: fm_content::highlight::Class::Plain,
                     }]
                 })
                 .collect(),
@@ -3708,7 +3708,7 @@ mod tests {
     #[test]
     fn video_frames_of_the_same_size_reuse_one_gpu_texture() {
         let frame = |seq: u64, width: u32, height: u32| {
-            Arc::new(fm_preview::player::Frame::new(
+            Arc::new(fm_content::player::Frame::new(
                 width,
                 height,
                 vec![seq as u8; (width * height * 4) as usize],
@@ -3743,7 +3743,7 @@ mod tests {
     #[test]
     fn a_video_texture_survives_frames_without_a_picture() {
         let frame = |seq: u64, width: u32, height: u32| {
-            Arc::new(fm_preview::player::Frame::new(
+            Arc::new(fm_content::player::Frame::new(
                 width,
                 height,
                 vec![seq as u8; (width * height * 4) as usize],
@@ -3805,7 +3805,7 @@ mod tests {
                     rows: Vec::new(),
                     hint: None,
                     poster: None,
-                    video: video.then(|| fm_preview::VideoInfo {
+                    video: video.then(|| fm_content::VideoInfo {
                         path: "/music/preview.mkv".into(),
                         range: None,
                         width: 320,
@@ -3816,7 +3816,7 @@ mod tests {
                         audio_delay: 0.0,
                         tracks: Default::default(),
                     }),
-                    audio: (!video).then(|| fm_preview::audio::AudioDoc {
+                    audio: (!video).then(|| fm_content::audio::AudioDoc {
                         path: "/music/preview.mp3".into(),
                         duration: Some(120.0),
                     }),
@@ -4191,7 +4191,7 @@ mod tests {
 
     #[test]
     fn a_video_renders_with_controls_in_both_palettes() {
-        let Some(ffmpeg) = fm_preview::video::find_tool("ffmpeg") else {
+        let Some(ffmpeg) = fm_content::video::find_tool("ffmpeg") else {
             return;
         };
         let dir = tempfile::tempdir().expect("tmp");

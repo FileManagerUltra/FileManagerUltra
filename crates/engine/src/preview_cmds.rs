@@ -8,11 +8,11 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant, SystemTime};
 
-use fm_layout::{Axis, PaneId, PaneKind, PreviewSource};
-use fm_preview::log::{
+use fm_content::log::{
     self, FollowUpdate, Level, LogDoc, LogFilter, LogLimits, apply_filter, parse_bound,
 };
-use fm_preview::{Limits, Preview};
+use fm_content::{Limits, Preview};
+use fm_layout::{Axis, PaneId, PaneKind, PreviewSource};
 use fm_vfs::{Entry, EntryKind, FmError, Vfs, VfsUri};
 
 use crate::backends::lane_for;
@@ -154,10 +154,10 @@ pub struct PreviewSlot {
     pub find: crate::preview_find_cmds::Find,
     /// Directory thumbnail grid instead of the summary card.
     pub thumbs: bool,
-    /// Index into [`fm_preview::thumbs::EDGES`].
+    /// Index into [`fm_content::thumbs::EDGES`].
     pub thumb_size: usize,
     /// Order of the thumbnail grid.
-    pub thumb_sort: fm_preview::arrange::ThumbSort,
+    pub thumb_sort: fm_content::arrange::ThumbSort,
     /// Recursive grids: headings per subfolder instead of one flat list.
     pub thumb_group: bool,
     /// Entries the grid last asked for: `(first, count)`.
@@ -361,7 +361,7 @@ pub fn run_budgeted<T: Send + 'static>(
 ) -> Option<T> {
     let (tx, rx) = crossbeam_channel::bounded(1);
     std::thread::Builder::new()
-        .name("fm-preview".into())
+        .name("fm-content".into())
         .spawn(move || {
             let _ = tx.send(work());
         })
@@ -743,7 +743,7 @@ impl Session {
                 .name("fm-dirscan".into())
                 .spawn(move || {
                     let (progress_inbox, progress_flag) = (inbox.clone(), flag.clone());
-                    let progress = move |doc: fm_preview::DirDoc| {
+                    let progress = move |doc: fm_content::DirDoc| {
                         if !progress_flag.load(std::sync::atomic::Ordering::Relaxed) {
                             PreviewHub::push(
                                 &progress_inbox,
@@ -756,7 +756,7 @@ impl Session {
                         }
                     };
                     let run = std::panic::AssertUnwindSafe(|| {
-                        fm_preview::dir::summarize_cancellable(
+                        fm_content::dir::summarize_cancellable(
                             &*vfs,
                             &entry,
                             &Limits::unbounded_scan(),
@@ -1191,7 +1191,7 @@ impl Session {
     pub(crate) fn rerender_table(
         &mut self,
         pane: PaneId,
-        options: fm_preview::table::TableOptions,
+        options: fm_content::table::TableOptions,
     ) -> Result<(), FmError> {
         let slot = self.previews.slots.get_mut(&pane).ok_or_else(no_preview)?;
         if slot.table().is_none() {
@@ -1206,7 +1206,7 @@ impl Session {
         let inbox = self.previews.inbox.clone();
         self.jobs.submit(lane_for(entry.uri.scheme()), move |_ctx| {
             let preview =
-                match fm_preview::table::render(&*vfs, &entry, &Limits::default(), options) {
+                match fm_content::table::render(&*vfs, &entry, &Limits::default(), options) {
                     Ok(p) => p,
                     Err(e) => Preview::Error(e.to_string()),
                 };
@@ -1302,16 +1302,16 @@ pub(crate) fn render_budgeted(
         // A gzipped log is a document: the log viewer reads it compressed. Enter still
         // browses inside it like any single compressed file.
         let kind = rules.kind(&entry.name);
-        let document = kind == Some(fm_preview::Kind::Log)
-            || fm_preview::sniff::is_compressed_log(&entry.name);
+        let document = kind == Some(fm_content::Kind::Log)
+            || fm_content::sniff::is_compressed_log(&entry.name);
         if !document && let Some(card) = crate::archive_preview::card(&vfs, &entry) {
             return card;
         }
-        fm_preview::render_configured(
+        fm_content::render_configured(
             &*vfs,
             &entry,
             &limits,
-            fm_preview::RenderOpts {
+            fm_content::RenderOpts {
                 recursive,
                 show_hidden,
             },
@@ -1336,7 +1336,7 @@ fn has_structured(s: &Session) -> bool {
 }
 
 /// The document Pretty applies to: a structured file, or an SVG while its source is shown.
-fn structured_doc(p: &Preview, source: bool) -> Option<&fm_preview::StructDoc> {
+fn structured_doc(p: &Preview, source: bool) -> Option<&fm_content::StructDoc> {
     match p {
         Preview::Structured(doc) => Some(doc),
         Preview::Svg(doc) if source => Some(&doc.source),
@@ -1896,11 +1896,11 @@ mod tests {
             slot.subject = Some(a.clone());
             slot.subjects = vec![a.clone()];
             slot.key = Some(vec![key_of(&a, false, false)]);
-            slot.body = Body::Static(Arc::new(Preview::Meta(fm_preview::MetaDoc {
+            slot.body = Body::Static(Arc::new(Preview::Meta(fm_content::MetaDoc {
                 rows: vec![],
                 hint: None,
                 poster: None,
-                video: video.then(|| fm_preview::VideoInfo {
+                video: video.then(|| fm_content::VideoInfo {
                     path: "/a.mp4".into(),
                     range: None,
                     width: 640,
@@ -1911,7 +1911,7 @@ mod tests {
                     audio_delay: 0.0,
                     tracks: Default::default(),
                 }),
-                audio: (!video).then(|| fm_preview::audio::AudioDoc {
+                audio: (!video).then(|| fm_content::audio::AudioDoc {
                     path: "/a.mp3".into(),
                     duration: Some(60.0),
                 }),

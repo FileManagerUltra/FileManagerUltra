@@ -1,5 +1,5 @@
 //! Help ▸ About: who the app is (logo, name, version, build, licence), with a button to
-//! Help ▸ Third-party Licences: the parts built into the app (`fm_preview::notices`), with
+//! Help ▸ Third-party Licences: the parts built into the app (`fm_content::notices`), with
 //! their licence texts one at a time.
 
 use egui::{Align, Context, Id, Layout, RichText, ScrollArea, Stroke, Ui, vec2};
@@ -20,7 +20,7 @@ fn logo(ctx: &Context) -> Option<egui::TextureHandle> {
     if let Some(texture) = ctx.data(|d| d.get_temp::<egui::TextureHandle>(id)) {
         return Some(texture);
     }
-    let (w, h, rgba) = fm_preview::image_prev::decode_original(fm_brand::ICON_PNG, 1 << 20).ok()?;
+    let (w, h, rgba) = fm_content::image_prev::decode_original(fm_brand::ICON_PNG, 1 << 20).ok()?;
     let image = egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba);
     let texture = ctx.load_texture("fm-about-logo", image, egui::TextureOptions::LINEAR);
     ctx.data_mut(|d| d.insert_temp(id, texture.clone()));
@@ -114,7 +114,7 @@ fn open_id() -> Id {
 /// The third-party table: one row per part (name and purpose, licence, a button that shows
 /// its licence text below the table).
 pub fn third_party(ui: &mut Ui, tokens: &Tokens) {
-    let notices = fm_preview::notices::NOTICES;
+    let notices = fm_content::notices::NOTICES;
     let mut shown: Option<usize> = ui.data(|d| d.get_temp(open_id())).flatten();
     ui.label(quiet(
         tokens,
@@ -178,7 +178,7 @@ pub fn third_party(ui: &mut Ui, tokens: &Tokens) {
     ui.data_mut(|d| d.insert_temp(open_id(), shown));
 }
 
-fn licence_text(ui: &mut Ui, tokens: &Tokens, notice: &fm_preview::notices::Notice) {
+fn licence_text(ui: &mut Ui, tokens: &Tokens, notice: &fm_content::notices::Notice) {
     ui.vertical(|ui| {
         ui.spacing_mut().item_spacing.y = 4.0;
         ui.add(
@@ -232,7 +232,7 @@ mod tests {
                 third_party(ui, &tokens);
             });
         harness.run();
-        for notice in fm_preview::notices::NOTICES {
+        for notice in fm_content::notices::NOTICES {
             harness.get_by_label_contains(notice.name);
         }
         assert!(
@@ -241,8 +241,8 @@ mod tests {
                 .is_none()
         );
         let buttons = harness.get_all_by_label("View licence").count();
-        assert_eq!(buttons, fm_preview::notices::NOTICES.len());
-        let elk = fm_preview::notices::NOTICES
+        assert_eq!(buttons, fm_content::notices::NOTICES.len());
+        let elk = fm_content::notices::NOTICES
             .iter()
             .position(|n| n.licence == "EPL-2.0")
             .expect("ELK notice");

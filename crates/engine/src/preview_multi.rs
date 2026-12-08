@@ -3,8 +3,8 @@ use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use fm_preview::log::{LogDoc, LogFormat, LogLimits, LogRecord};
-use fm_preview::{Limits, Preview, RenderOpts, TextDoc};
+use fm_content::log::{LogDoc, LogFormat, LogLimits, LogRecord};
+use fm_content::{Limits, Preview, RenderOpts, TextDoc};
 use fm_vfs::{Entry, Vfs};
 
 use crate::preview_cmds::{Body, LogView, run_budgeted};
@@ -86,7 +86,7 @@ fn render_inner(
         .into_iter()
         .take_while(|_| !cancel.load(Ordering::Relaxed))
         .map(|entry| {
-            let preview = fm_preview::render_configured(
+            let preview = fm_content::render_configured(
                 vfs,
                 &entry,
                 &limits,
@@ -95,7 +95,7 @@ fn render_inner(
                 rules.kind(&entry.name),
             );
             let preview = if matches!(preview, Preview::Markdown(_)) {
-                fm_preview::text::render_text(vfs, &entry, &limits, "text")
+                fm_content::text::render_text(vfs, &entry, &limits, "text")
                     .unwrap_or_else(|e| Preview::Error(e.to_string()))
             } else {
                 preview

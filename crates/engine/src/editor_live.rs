@@ -7,9 +7,9 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use fm_content::snapshot::SnapshotVfs;
+use fm_content::{Limits, Preview};
 use fm_layout::{Axis, PaneId, PaneKind, PreviewSource};
-use fm_preview::snapshot::SnapshotVfs;
-use fm_preview::{Limits, Preview};
 use fm_vfs::{Entry, FmError, Vfs, VfsUri};
 
 use crate::editor_doc::Phase;

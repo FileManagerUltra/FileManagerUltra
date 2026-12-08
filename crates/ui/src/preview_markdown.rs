@@ -5,12 +5,12 @@ use std::sync::Arc;
 
 use egui::text::LayoutJob;
 use egui::{Align, FontId, Id, Layout, RichText, ScrollArea, Stroke, TextFormat, Ui, vec2};
+use fm_content::markdown::{Alignment, CodeBlock, Grid, Inline, MdBlock, MdDoc, MdImage, Table};
+use fm_content::mermaid::{self, Diagram};
+use fm_content::thumbs::Thumb;
 use fm_engine::md_diagrams::MdDiagramState;
 use fm_engine::md_images::MdImageState;
 use fm_layout::PaneId;
-use fm_preview::markdown::{Alignment, CodeBlock, Grid, Inline, MdBlock, MdDoc, MdImage, Table};
-use fm_preview::mermaid::{self, Diagram};
-use fm_preview::thumbs::Thumb;
 
 use super::mermaid_ui::{self, DiagramStates};
 use super::{find, paged_scroll, remember_scroll, select_edge_scroll, selection_job};
@@ -888,7 +888,7 @@ fn grid_table(
     struct Laid {
         n: usize,
         col: usize,
-        span: fm_preview::markdown::GridCell,
+        span: fm_content::markdown::GridCell,
         galley: Arc<egui::Galley>,
         active: Option<std::ops::Range<usize>>,
         need: f32,
@@ -1333,7 +1333,7 @@ mod tests {
     fn images_request_loading_and_show_placeholder_when_blocked() {
         use egui_kittest::{Harness, kittest::Queryable};
         let doc = MdDoc {
-            blocks: fm_preview::markdown::parse("![logo](a.png)\n\n![far](https://x.test/b.png)"),
+            blocks: fm_content::markdown::parse("![logo](a.png)\n\n![far](https://x.test/b.png)"),
             ..Default::default()
         };
         assert_eq!(
@@ -1372,7 +1372,7 @@ mod tests {
         use egui_kittest::{Harness, kittest::Queryable};
         let source = format!("Intro\n\n```\nstart {} THE-END\n```\n", "word ".repeat(150));
         let doc = MdDoc {
-            blocks: fm_preview::markdown::parse(&source),
+            blocks: fm_content::markdown::parse(&source),
             ..Default::default()
         };
         let tokens = Tokens::dark();
@@ -1429,7 +1429,7 @@ mod tests {
     fn clicking_a_link_reports_its_url_and_plain_text_does_not() {
         use egui_kittest::{Harness, kittest::Queryable};
         let doc = MdDoc {
-            blocks: fm_preview::markdown::parse(
+            blocks: fm_content::markdown::parse(
                 "plain words and [the link](https://example.org/x) end\n\n| a | b |\n| - | - |\n| [cell](mailto:a@b.c) | x |",
             ),
             ..Default::default()

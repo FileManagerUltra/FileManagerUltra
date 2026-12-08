@@ -1,10 +1,10 @@
 #![allow(clippy::expect_used)]
 
+use fm_content::{Format, Kind};
 use fm_engine::{
     Prefs, Session,
     preview_types::{FilterGroup, PreviewFilters, PreviewType},
 };
-use fm_preview::{Format, Kind};
 use serde_json::json;
 
 #[test]

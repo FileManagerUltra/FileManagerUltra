@@ -24,7 +24,7 @@ fn track_index(value: &serde_json::Value) -> Result<usize, FmError> {
     value
         .as_u64()
         .and_then(|value| usize::try_from(value).ok())
-        .filter(|value| *value < fm_preview::MAX_TRACKS)
+        .filter(|value| *value < fm_content::MAX_TRACKS)
         .ok_or_else(|| bad("track index must be a small non-negative integer"))
 }
 
@@ -73,8 +73,8 @@ pub fn specs() -> Vec<CommandSpec> {
 pub(crate) mod tests {
     use super::*;
     use crate::video_cmds::VideoState;
+    use fm_content::{AudioTrack, SubtitleTrack, Tracks, VideoInfo};
     use fm_media::AudioFormat;
-    use fm_preview::{AudioTrack, SubtitleTrack, Tracks, VideoInfo};
     use serde_json::json;
 
     fn session(subtitles: usize) -> Session {

@@ -13,8 +13,8 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
     if !s.ffmpeg.prompt {
         return;
     }
-    let found = fm_preview::video::find_tool("ffmpeg").is_some()
-        && fm_preview::video::find_tool("ffprobe").is_some();
+    let found = fm_content::video::find_tool("ffmpeg").is_some()
+        && fm_content::video::find_tool("ffprobe").is_some();
     if found && !s.ffmpeg.installing() {
         s.ffmpeg.prompt = false;
         return;

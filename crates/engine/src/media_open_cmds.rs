@@ -45,7 +45,7 @@ pub fn media_open_kind(uri: &VfsUri) -> Option<MediaKind> {
         return None;
     }
     let name = uri.file_name()?;
-    if fm_preview::video::is_disc_image(name) {
+    if fm_content::video::is_disc_image(name) {
         return None;
     }
     crate::media_cmds::validate_media_source(uri).ok()?;

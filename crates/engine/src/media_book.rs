@@ -619,7 +619,7 @@ impl Session {
             {
                 self.media.books.chapters_probed = true;
                 self.media.books.chapter_job = Some(self.spawn_probe(move |cancelled| {
-                    fm_preview::video::chapters(&uri, cancelled).unwrap_or_default()
+                    fm_content::video::chapters(&uri, cancelled).unwrap_or_default()
                 }));
             }
         }

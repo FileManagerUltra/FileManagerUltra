@@ -9,11 +9,11 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
+use fm_content::Preview;
 use fm_layout::PaneId;
 use fm_pdf::forms::{Field, FieldInput, FieldValue, FormDoc};
 use fm_pdf::visual::{Placement, Visual};
 use fm_pdf::{Document, PdfError, Secret};
-use fm_preview::Preview;
 use fm_vfs::{Entry, EntryKind, FmError, VfsUri};
 use serde_json::Value;
 
@@ -641,9 +641,9 @@ impl Session {
                 match result {
                     Ok(doc) => {
                         session.built = Some(Shown {
-                            id: fm_preview::pdf_prev::next_id(),
+                            id: fm_content::pdf_prev::next_id(),
                             doc,
-                            text: Arc::new(fm_preview::pdf_prev::TextCache::default()),
+                            text: Arc::new(fm_content::pdf_prev::TextCache::default()),
                         });
                         session.built_revision = revision;
                     }
@@ -761,8 +761,8 @@ impl Session {
                 }
                 let mut entry = Entry::new(saved.clone(), EntryKind::File);
                 entry.size = Some(bytes.len() as u64);
-                let rows = fm_preview::base_meta(&entry);
-                let preview = fm_preview::pdf_prev::open_bytes(rows, bytes);
+                let rows = fm_content::base_meta(&entry);
+                let preview = fm_content::pdf_prev::open_bytes(rows, bytes);
                 self.preview_show_saved(pane, entry, preview);
                 let name = saved.file_name().unwrap_or("the file").to_string();
                 let mut info = format!("Saved {name}.");

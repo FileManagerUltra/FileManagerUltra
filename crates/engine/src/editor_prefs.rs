@@ -65,7 +65,7 @@ impl EditorKind {
         }
         // Rotated logs too (`app.log.1`, `app.log-20240101`), as the preview sees them;
         // gzipped ones are not text to edit.
-        if fm_preview::sniff::is_log_name(&lower) && !lower.ends_with(".gz") {
+        if fm_content::sniff::is_log_name(&lower) && !lower.ends_with(".gz") {
             return Some(Self::Log);
         }
         let (stem, ext) = lower.rsplit_once('.').unwrap_or((lower.as_str(), ""));

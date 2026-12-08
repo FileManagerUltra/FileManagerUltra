@@ -8,7 +8,7 @@ use std::sync::Arc;
 use fm_archive::NodeKind;
 use fm_archive::index::ROOT;
 use fm_archive::{FormatId, LazyArchive};
-use fm_preview::{MetaDoc, Preview};
+use fm_content::{MetaDoc, Preview};
 use fm_vfs::{Entry, Vfs, VfsUri};
 
 use crate::archive_ops::{group, human};

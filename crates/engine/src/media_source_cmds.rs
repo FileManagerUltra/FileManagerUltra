@@ -351,11 +351,11 @@ impl Scan {
             let foreign_image = child
                 .uri
                 .file_name()
-                .is_some_and(fm_preview::video::is_disc_image)
+                .is_some_and(fm_content::video::is_disc_image)
                 && !child
                     .uri
                     .local_path()
-                    .is_some_and(|path| fm_preview::dvd_iso::is_dvd_image(&path));
+                    .is_some_and(|path| fm_content::dvd_iso::is_dvd_image(&path));
             if child.is_file() && !menu && !foreign_image && validate_media(&child.uri).is_ok() {
                 if self.items.len() == MAX_QUEUE_ITEMS {
                     return Err(bad("Too many media files; the queue limit is 10,000."));

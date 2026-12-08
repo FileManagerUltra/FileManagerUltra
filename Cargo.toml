@@ -28,7 +28,7 @@ fm-ops = { path = "crates/ops" }
 fm-sync = { path = "crates/sync" }
 fm-layout = { path = "crates/layout" }
 fm-term = { path = "crates/term" }
-fm-preview = { path = "crates/preview" }
+fm-content = { path = "crates/content" }
 fm-pdf = { path = "crates/pdf" }
 fm-archive = { path = "crates/archive" }
 fm-media = { path = "crates/media" }
@@ -93,7 +93,7 @@ souvlaki = { version = "0.9.3", default-features = false, features = ["use_zbus"
 # same major as eframe uses.
 raw-window-handle = "0.6"
 
-# external — previews (fm-preview; fm-engine uses image, flate2 and plist too).
+# external — previews (fm-content; fm-engine uses image, flate2 and plist too).
 # Members add the features they need.
 image = { version = "0.25", default-features = false }
 flate2 = { version = "1", default-features = false }
@@ -103,7 +103,7 @@ syntect = { version = "5", default-features = false }
 pulldown-cmark = { version = "0.13", default-features = false }
 fast_image_resize = "6"
 resvg = { version = "0.50", default-features = false, features = ["text", "system-fonts"] }
-# Mermaid diagrams in Markdown (change markdown-mermaid): pure Rust, only behind fm_preview::mermaid.
+# Mermaid diagrams in Markdown (change markdown-mermaid): pure Rust, only behind fm_content::mermaid.
 merman = { version = "=0.11.0", default-features = false, features = ["svg", "native-fonts", "layout-elk", "diagram-flowchart", "diagram-sequence", "diagram-class", "diagram-state", "diagram-er", "diagram-gantt", "diagram-pie", "diagram-journey", "diagram-timeline", "diagram-git-graph", "diagram-mindmap"] }
 merman-export = { version = "=0.11.0", default-features = false, features = ["native-fonts"] }
 plist = "1"
@@ -228,7 +228,7 @@ opt-level = 3
 debug = false
 
 # Decoding/resizing is generic and inlined into this crate, so it needs optimising too.
-[profile.dev.package.fm-preview]
+[profile.dev.package.fm-content]
 opt-level = 3
 
 # Real-time audio DSP (time stretch, equalizer) must keep up in dev builds too.

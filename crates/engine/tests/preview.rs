@@ -5,10 +5,10 @@ use std::time::{Duration, Instant};
 
 use serde_json::json;
 
+use fm_content::Preview;
 use fm_engine::Session;
 use fm_engine::preview_cmds::Body;
 use fm_layout::{PaneId, PaneKind, PreviewSource};
-use fm_preview::Preview;
 use fm_vfs::VfsUri;
 
 struct Rig {
@@ -316,7 +316,7 @@ fn custom_structured_text_and_media_filters_reach_workers() {
     .expect("custom filters");
     r.cursor("a.custom");
     assert!(
-        matches!(&*r.wait_static(), Preview::Structured(doc) if doc.format == fm_preview::Format::Json)
+        matches!(&*r.wait_static(), Preview::Structured(doc) if doc.format == fm_content::Format::Json)
     );
     r.cursor("b.custom");
     let pane = r.preview;
@@ -1249,7 +1249,7 @@ fn thumbnail_mode_requests_only_the_visible_window() {
 
 #[test]
 fn a_video_plays_pauses_and_seeks_in_the_preview_pane() {
-    let Some(ffmpeg) = fm_preview::video::find_tool("ffmpeg") else {
+    let Some(ffmpeg) = fm_content::video::find_tool("ffmpeg") else {
         return;
     };
     let dir = tempfile::tempdir().expect("tmp");
@@ -1686,7 +1686,7 @@ fn zip_with(files: &[(&str, &[u8])]) -> Vec<u8> {
     w.finish().expect("finish").into_inner()
 }
 
-fn row<'a>(doc: &'a fm_preview::MetaDoc, key: &str) -> Option<&'a str> {
+fn row<'a>(doc: &'a fm_content::MetaDoc, key: &str) -> Option<&'a str> {
     doc.rows
         .iter()
         .find(|(k, _)| k == key)

@@ -366,7 +366,7 @@ impl TimePicker {
 mod tests {
     use super::*;
     use egui_kittest::{Harness, kittest::Queryable};
-    use fm_preview::log::parse_bound;
+    use fm_content::log::parse_bound;
 
     fn fixture() -> TimePicker {
         TimePicker {

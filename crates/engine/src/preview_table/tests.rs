@@ -1,9 +1,9 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use fm_preview::Preview;
-use fm_preview::table::query::{Condition, Op, SortKey};
-use fm_preview::table::{TableOptions, render};
+use fm_content::Preview;
+use fm_content::table::query::{Condition, Op, SortKey};
+use fm_content::table::{TableOptions, render};
 use fm_testkit::MemFs;
 use fm_vfs::{Vfs, VfsUri};
 
@@ -18,7 +18,7 @@ pub(crate) fn open_table(csv: &[u8], memory_cap: u64) -> TableView {
     let Ok(Preview::Table(doc)) = render(
         &fs,
         &entry,
-        &fm_preview::Limits::default(),
+        &fm_content::Limits::default(),
         TableOptions::default(),
     ) else {
         panic!("not a table");

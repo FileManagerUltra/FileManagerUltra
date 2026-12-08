@@ -5,8 +5,8 @@
 use std::sync::Arc;
 
 use egui::{Id, Ui, vec2};
+use fm_content::mermaid::{self, Diagram};
 use fm_engine::md_diagrams::MdDiagramState;
-use fm_preview::mermaid::{self, Diagram};
 
 use crate::theme::Tokens;
 

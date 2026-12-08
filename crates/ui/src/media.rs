@@ -1577,7 +1577,7 @@ fn track_menus(ui: &mut Ui, s: &Session, actions: &mut Vec<(&'static str, Value)
 fn subtitle_menu(
     ui: &mut Ui,
     s: &Session,
-    tracks: &fm_preview::Tracks,
+    tracks: &fm_content::Tracks,
     actions: &mut Vec<(&'static str, Value)>,
 ) {
     use fm_engine::media_subtitle_cmds::SubtitleSource;
@@ -1909,12 +1909,12 @@ fn player_menu_popup(
 }
 
 /// Which decoder the player menu reports.
-fn decoding_label(decoding: fm_preview::player::Decoding) -> String {
+fn decoding_label(decoding: fm_content::player::Decoding) -> String {
     match decoding {
-        fm_preview::player::Decoding::Hardware(accel) => {
+        fm_content::player::Decoding::Hardware(accel) => {
             format!("Decoding: hardware ({})", accel.label())
         }
-        fm_preview::player::Decoding::Software => "Decoding: software".to_string(),
+        fm_content::player::Decoding::Software => "Decoding: software".to_string(),
     }
 }
 
@@ -2131,10 +2131,10 @@ fn next_second(position: f64, speed: f64) -> std::time::Duration {
     std::time::Duration::from_secs_f64((left / speed + 0.01).clamp(0.02, 1.0))
 }
 
-fn cover(ui: &mut Ui, pane: PaneId, image: Option<&Arc<fm_preview::ImageDoc>>, tokens: &Tokens) {
+fn cover(ui: &mut Ui, pane: PaneId, image: Option<&Arc<fm_content::ImageDoc>>, tokens: &Tokens) {
     let id = Id::NULL.with(("media-cover", pane));
     let Some(image) = image else {
-        ui.data_mut(|d| d.remove::<(Arc<fm_preview::ImageDoc>, egui::TextureHandle)>(id));
+        ui.data_mut(|d| d.remove::<(Arc<fm_content::ImageDoc>, egui::TextureHandle)>(id));
         ui.allocate_ui(egui::vec2(72.0, 72.0) * tokens.zoom, |ui| {
             ui.centered_and_justified(|ui| {
                 ui.label(tokens.muted("Audio"));
@@ -2145,7 +2145,7 @@ fn cover(ui: &mut Ui, pane: PaneId, image: Option<&Arc<fm_preview::ImageDoc>>, t
     let Some((rgba, _)) = image.frames.first() else {
         return;
     };
-    let cached = ui.data(|d| d.get_temp::<(Arc<fm_preview::ImageDoc>, egui::TextureHandle)>(id));
+    let cached = ui.data(|d| d.get_temp::<(Arc<fm_content::ImageDoc>, egui::TextureHandle)>(id));
     let texture =
         if let Some((_, texture)) = cached.filter(|(previous, _)| Arc::ptr_eq(previous, image)) {
             texture
@@ -2161,7 +2161,7 @@ fn cover(ui: &mut Ui, pane: PaneId, image: Option<&Arc<fm_preview::ImageDoc>>, t
             ui.data_mut(|d| d.insert_temp(id, (image.clone(), texture.clone())));
             texture
         };
-    crate::frame_cache::touch::<(Arc<fm_preview::ImageDoc>, egui::TextureHandle)>(ui.ctx(), id);
+    crate::frame_cache::touch::<(Arc<fm_content::ImageDoc>, egui::TextureHandle)>(ui.ctx(), id);
     let scale = 72.0 * tokens.zoom / image.width.max(image.height).max(1) as f32;
     ui.add(
         egui::Image::from_texture(&texture).fit_to_exact_size(egui::vec2(

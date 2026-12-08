@@ -14,10 +14,10 @@ use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
 use crossbeam_channel::{Receiver, Sender};
+use fm_content::markdown::MdBlock;
+use fm_content::mermaid::{self, Cancel, Diagram, DiagramError, Palette};
+use fm_content::{Limits, Preview};
 use fm_layout::{PaneId, PaneKind};
-use fm_preview::markdown::MdBlock;
-use fm_preview::mermaid::{self, Cancel, Diagram, DiagramError, Palette};
-use fm_preview::{Limits, Preview};
 use fm_vfs::{FmError, VfsUri};
 use serde_json::Value;
 
@@ -681,7 +681,7 @@ mod tests {
     use crate::Session;
     use crate::preview_cmds::PreviewSlot;
     use crate::registry::Params;
-    use fm_preview::markdown::{MdDoc, parse};
+    use fm_content::markdown::{MdDoc, parse};
     use fm_vfs::{Entry, EntryKind};
     use serde_json::json;
     use std::time::{Duration, Instant};

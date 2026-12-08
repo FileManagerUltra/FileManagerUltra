@@ -1,8 +1,8 @@
 //! Single-file audio in Preview. Files and devices are opened only by fm-media's worker.
 
 use crate::audio_owner::AudioOwner;
+use fm_content::{Preview, audio::AudioDoc};
 use fm_media::{AudioPlayer, Gain, PlaybackState};
-use fm_preview::{Preview, audio::AudioDoc};
 use fm_vfs::FmError;
 
 use crate::Session;
@@ -268,7 +268,7 @@ mod tests {
             .expect("preview");
         let pane = s.layout.focused();
         let mut slot = crate::preview_cmds::PreviewSlot::new();
-        slot.body = Body::Static(Arc::new(Preview::Meta(fm_preview::MetaDoc {
+        slot.body = Body::Static(Arc::new(Preview::Meta(fm_content::MetaDoc {
             rows: vec![],
             hint: None,
             poster: None,
@@ -339,12 +339,12 @@ mod tests {
             .split(audio_pane, fm_layout::Axis::Horizontal, 0.5)
             .expect("split");
         let mut slot = crate::preview_cmds::PreviewSlot::new();
-        slot.body = Body::Static(Arc::new(Preview::Meta(fm_preview::MetaDoc {
+        slot.body = Body::Static(Arc::new(Preview::Meta(fm_content::MetaDoc {
             rows: vec![],
             hint: None,
             poster: None,
             audio: None,
-            video: Some(fm_preview::VideoInfo {
+            video: Some(fm_content::VideoInfo {
                 path: "/missing/video.mp4".into(),
                 range: None,
                 width: 640,

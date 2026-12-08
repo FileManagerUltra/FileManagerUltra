@@ -5,10 +5,10 @@
 
 use std::sync::Arc;
 
+use fm_content::Preview;
 use fm_layout::PaneId;
 use fm_pdf::render::page_pixels;
 use fm_pdf::{LinkTarget, MAX_PIXELS, Secret, Tile};
-use fm_preview::Preview;
 use fm_vfs::FmError;
 use serde_json::{Map, Value};
 
@@ -556,7 +556,7 @@ fn floor_char(s: &str, mut i: usize) -> usize {
 }
 
 /// Body of `Preview::Pdf` replaced by the unlocked document (used by `poll`).
-pub(crate) fn replace_body(s: &mut Session, pane: PaneId, doc: fm_preview::pdf_prev::PdfDoc) {
+pub(crate) fn replace_body(s: &mut Session, pane: PaneId, doc: fm_content::pdf_prev::PdfDoc) {
     if let Some(slot) = s.previews.slots.get_mut(&pane) {
         let id = doc.id;
         slot.body = Body::Static(Arc::new(Preview::Pdf(doc)));
@@ -711,7 +711,7 @@ pub(crate) mod tests {
         let pane = s.layout.focused();
         s.layout.state_mut(pane).expect("pane").kind = fm_layout::PaneKind::Preview;
         let mut slot = crate::preview_cmds::PreviewSlot::new();
-        slot.body = Body::Static(Arc::new(fm_preview::pdf_prev::open_bytes(
+        slot.body = Body::Static(Arc::new(fm_content::pdf_prev::open_bytes(
             Vec::new(),
             bytes.into(),
         )));
@@ -876,7 +876,7 @@ pub(crate) mod tests {
         assert!(s.pdf_view(pane).is_some_and(|v| v.password.is_some()));
         // Another file in the pane: the password is gone with the old view.
         if let Some(slot) = s.previews.slots.get_mut(&pane) {
-            slot.body = Body::Static(Arc::new(fm_preview::pdf_prev::open_bytes(
+            slot.body = Body::Static(Arc::new(fm_content::pdf_prev::open_bytes(
                 Vec::new(),
                 fm_pdf::fixtures::encrypted("pw").into(),
             )));

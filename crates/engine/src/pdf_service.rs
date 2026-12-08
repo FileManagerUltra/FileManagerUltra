@@ -11,11 +11,11 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
+use fm_content::pdf_prev::TextCache;
 use fm_layout::PaneId;
 use fm_pdf::render::{ColorMode, Pixels, Tile};
 use fm_pdf::verify::SignatureReport;
 use fm_pdf::{Document, render, text, verify};
-use fm_preview::pdf_prev::TextCache;
 
 /// Render workers.
 pub const WORKERS: usize = 2;

@@ -158,7 +158,7 @@ mod tests {
             .expect("enqueue");
         s.media.queue.select(0).expect("current");
         s.media.video = Some(VideoState::new(
-            fm_preview::VideoInfo {
+            fm_content::VideoInfo {
                 path: "/video/movie.mkv".into(),
                 range: None,
                 width: 320,
@@ -188,8 +188,8 @@ mod tests {
     }
 
     fn clip() -> Option<(tempfile::TempDir, VfsUri)> {
-        let ffmpeg = fm_preview::video::find_tool("ffmpeg")?;
-        fm_preview::video::find_tool("ffprobe")?;
+        let ffmpeg = fm_content::video::find_tool("ffmpeg")?;
+        fm_content::video::find_tool("ffprobe")?;
         let dir = tempfile::tempdir().expect("directory");
         let path = dir.path().join("clip.mkv");
         assert!(
@@ -415,7 +415,7 @@ mod tests {
             .expect("fit");
         assert_eq!(
             s.media.video.as_ref().expect("video").width,
-            Some(fm_preview::player::MAX_WIDTH)
+            Some(fm_content::player::MAX_WIDTH)
         );
         s.dispatch("media.step", &Params::Null).expect("step");
         wait(&mut s, |s| {
@@ -473,7 +473,7 @@ mod tests {
         assert_eq!(s.messages.len(), 1);
         assert_eq!(s.media.queue.items().len(), 2);
         let mut video = VideoState::new(
-            fm_preview::VideoInfo {
+            fm_content::VideoInfo {
                 path: s
                     .media
                     .queue

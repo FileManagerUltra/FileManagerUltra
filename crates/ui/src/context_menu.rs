@@ -87,7 +87,7 @@ pub fn attach(response: &Response, s: &Session, uri: &VfsUri, open: &mut Option<
             ui.close();
         }
         if uri.file_name().is_some_and(|n| {
-            fm_preview::thumbs::classify(n) == fm_preview::thumbs::ThumbKind::Image
+            fm_content::thumbs::classify(n) == fm_content::thumbs::ThumbKind::Image
         }) {
             copy_image_item(ui, uri);
         }

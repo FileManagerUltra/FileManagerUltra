@@ -13,11 +13,11 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, RwLock};
 use std::time::{Duration, Instant};
 
-use fm_preview::table::index::{self, Index};
-use fm_preview::table::query::{Filter, SortKey, ViewError, ViewRow, ViewSpec, run_view};
-use fm_preview::table::scan::MAX_FIELDS;
-use fm_preview::table::source::{ByteSource, MemSource, VfsSource};
-use fm_preview::table::{Encoding, MEMORY_BYTES, Row, TableDoc, transcode_utf16};
+use fm_content::table::index::{self, Index};
+use fm_content::table::query::{Filter, SortKey, ViewError, ViewRow, ViewSpec, run_view};
+use fm_content::table::scan::MAX_FIELDS;
+use fm_content::table::source::{ByteSource, MemSource, VfsSource};
+use fm_content::table::{Encoding, MEMORY_BYTES, Row, TableDoc, transcode_utf16};
 use fm_vfs::{Entry, Vfs};
 
 /// Parsed rows kept per table.

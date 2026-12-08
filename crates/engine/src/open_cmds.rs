@@ -187,8 +187,8 @@ fn known_entry(s: &Session, uri: &VfsUri) -> Option<Entry> {
         .and_then(|list| list.iter().find(|e| e.uri == *uri).cloned());
     cached.or_else(|| {
         s.previews.slots.values().find_map(|slot| {
-            let from_doc = |doc: &fm_preview::Preview| match doc {
-                fm_preview::Preview::Dir(d) => d.items.iter().find(|e| e.uri == *uri).cloned(),
+            let from_doc = |doc: &fm_content::Preview| match doc {
+                fm_content::Preview::Dir(d) => d.items.iter().find(|e| e.uri == *uri).cloned(),
                 _ => None,
             };
             slot.subjects
@@ -666,17 +666,17 @@ mod tests {
         let folder = VfsUri::parse(&dir.path().to_string_lossy()).expect("uri");
         let vfs = s.backends.require(&folder).expect("vfs");
         let subject = vfs.stat(&folder).expect("stat");
-        let doc = fm_preview::dir::summarize(
+        let doc = fm_content::dir::summarize(
             vfs.as_ref(),
             &subject,
-            &fm_preview::Limits::default(),
+            &fm_content::Limits::default(),
             false,
         )
         .expect("summary");
         let mut slot = crate::preview_cmds::PreviewSlot::new();
         slot.subject = Some(subject);
         slot.body =
-            crate::preview_cmds::Body::Static(std::sync::Arc::new(fm_preview::Preview::Dir(doc)));
+            crate::preview_cmds::Body::Static(std::sync::Arc::new(fm_content::Preview::Dir(doc)));
         s.previews.slots.insert(1, slot);
 
         let file = folder.join("a.txt").expect("join");

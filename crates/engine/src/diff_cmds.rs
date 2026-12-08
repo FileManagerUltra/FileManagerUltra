@@ -221,9 +221,9 @@ fn diffable_by_default(body: &Body) -> bool {
     match body {
         Body::Static(p) => matches!(
             &**p,
-            fm_preview::Preview::Text(_)
-                | fm_preview::Preview::Structured(_)
-                | fm_preview::Preview::Markdown(_)
+            fm_content::Preview::Text(_)
+                | fm_content::Preview::Structured(_)
+                | fm_content::Preview::Markdown(_)
         ),
         Body::Log(_) => true,
         _ => false,

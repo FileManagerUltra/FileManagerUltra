@@ -7,7 +7,7 @@ use std::io::Read;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use fm_preview::thumbs::{ThumbKind, classify};
+use fm_content::thumbs::{ThumbKind, classify};
 use fm_vfs::{FmError, VfsUri};
 
 use crate::backends::lane_for;
@@ -55,7 +55,7 @@ fn load(uri: &VfsUri, vfs: &dyn fm_vfs::Vfs) -> Result<ClipImage, String> {
     if bytes.len() as u64 > MAX_BYTES {
         return Err("the image file is too large to copy".into());
     }
-    let (w, h, rgba) = fm_preview::image_prev::decode_original(&bytes, MAX_PIXELS)?;
+    let (w, h, rgba) = fm_content::image_prev::decode_original(&bytes, MAX_PIXELS)?;
     Ok(ClipImage {
         width: w as usize,
         height: h as usize,

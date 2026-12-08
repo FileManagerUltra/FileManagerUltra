@@ -7,10 +7,10 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use egui::{Align2, CursorIcon, FontId, Id, Pos2, Rect, RichText, Sense, Stroke, Ui, vec2};
+use fm_content::table::delimiter_label;
+use fm_content::table::query::Op;
 use fm_engine::preview_table::{TableView, ViewStatus};
 use fm_layout::PaneId;
-use fm_preview::table::delimiter_label;
-use fm_preview::table::query::Op;
 use serde_json::json;
 
 use super::Action;
@@ -474,7 +474,7 @@ fn record_panel(ui: &mut Ui, tokens: &Tokens, v: &TableView) {
                 if data.cut.contains(&c) {
                     ui.label(tokens.muted(format!(
                         "Cut at {} KiB; open the file in an editor for the rest.",
-                        fm_preview::table::scan::MAX_CELL >> 10
+                        fm_content::table::scan::MAX_CELL >> 10
                     )));
                 }
                 ui.add_space(6.0);

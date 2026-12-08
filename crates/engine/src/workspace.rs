@@ -648,7 +648,7 @@ impl Session {
             slot.thumbs = settings.thumbs;
             slot.thumb_size = settings
                 .thumb_size
-                .min(fm_preview::thumbs::EDGES.len().saturating_sub(1));
+                .min(fm_content::thumbs::EDGES.len().saturating_sub(1));
             slot.zoom = settings.zoom;
             self.previews.slots.insert(*new, slot);
         }

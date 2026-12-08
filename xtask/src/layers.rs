@@ -27,7 +27,7 @@ const TABLE: &[(&str, u8)] = &[
     ("fm-ops", 1),
     ("fm-sync", 1),
     ("fm-term", 1),
-    ("fm-preview", 1),
+    ("fm-content", 1),
     ("fm-archive", 1),
     ("fm-pdf", 1),
     ("fm-media", 1),

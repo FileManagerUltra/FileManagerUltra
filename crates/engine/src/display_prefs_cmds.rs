@@ -107,7 +107,7 @@ pub fn set(s: &mut Session, key: &str, value: &Value) -> Result<(), FmError> {
             let on = boolean(key, value)?;
             if on && !s.prefs.media_hardware_decoding {
                 // The device may work now (driver installed, GPU attached): try it again.
-                fm_preview::player::reset_hardware();
+                fm_content::player::reset_hardware();
             }
             s.prefs.media_hardware_decoding = on;
         }

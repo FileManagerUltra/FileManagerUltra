@@ -2,8 +2,8 @@
 
 use std::sync::Arc;
 
+use fm_content::{Preview, TextDoc};
 use fm_layout::{PaneId, PaneKind};
-use fm_preview::{Preview, TextDoc};
 use fm_vfs::FmError;
 
 use crate::{CommandSpec, Params, Session, preview_cmds::Body};
@@ -63,7 +63,7 @@ fn contents(p: &Preview, pretty: bool) -> Result<String, FmError> {
             &d.raw
         }),
         Preview::Markdown(d) if pretty => plain_text(&d.source),
-        Preview::Markdown(d) => fm_preview::markdown::plain_text(&d.blocks),
+        Preview::Markdown(d) => fm_content::markdown::plain_text(&d.blocks),
         _ => return Err(FmError::Unsupported("no text preview")),
     })
 }
@@ -129,7 +129,7 @@ pub fn specs() -> Vec<CommandSpec> {
 mod tests {
     use super::*;
     use crate::preview_cmds::PreviewSlot;
-    use fm_preview::{Class, Span};
+    use fm_content::{Class, Span};
 
     fn text(lines: &[&str]) -> Preview {
         Preview::Text(TextDoc {
@@ -189,8 +189,8 @@ mod tests {
 
     #[test]
     fn markdown_and_structured_copy_match_displayed_content() {
-        let md = Preview::Markdown(fm_preview::markdown::MdDoc {
-            blocks: fm_preview::markdown::parse(
+        let md = Preview::Markdown(fm_content::markdown::MdDoc {
+            blocks: fm_content::markdown::parse(
                 "# Title\n\nHello **world**.\n\n```rs\nlet x = 1;\n```",
             ),
             source: Default::default(),
@@ -221,8 +221,8 @@ mod tests {
         let Preview::Text(pretty) = text(&["{", "  \"a\": 1", "}"]) else {
             panic!("text")
         };
-        let structured = Preview::Structured(fm_preview::StructDoc {
-            format: fm_preview::Format::Json,
+        let structured = Preview::Structured(fm_content::StructDoc {
+            format: fm_content::Format::Json,
             raw,
             pretty: Ok(pretty),
             pretty_note: None,
@@ -240,8 +240,8 @@ mod tests {
         let pane = s.layout.focused();
         s.layout.state_mut(pane).expect("pane").kind = PaneKind::Preview;
         let mut slot = PreviewSlot::new();
-        slot.body = Body::Static(Arc::new(Preview::Markdown(fm_preview::markdown::MdDoc {
-            blocks: fm_preview::markdown::parse(
+        slot.body = Body::Static(Arc::new(Preview::Markdown(fm_content::markdown::MdDoc {
+            blocks: fm_content::markdown::parse(
                 "- [x] **done**\n  - nested\n- [ ] pending\n\n> quoted\n\n| A | B |\n| - | - |\n| `one` | ~~two~~ |\n\n```rs\nlet x = 1;\n```",
             ),
             source: Default::default(),

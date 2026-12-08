@@ -17,7 +17,7 @@ use crate::registry::{CommandSpec, Params};
 
 #[derive(Debug)]
 struct VideoProbe {
-    receiver: Receiver<Result<fm_preview::VideoInfo, String>>,
+    receiver: Receiver<Result<fm_content::VideoInfo, String>>,
     cancelled: Arc<AtomicBool>,
 }
 
@@ -28,7 +28,7 @@ impl Drop for VideoProbe {
 }
 
 /// A decoded cover and its PNG export for the OS media controls, or why decoding failed.
-pub(crate) type CoverResult = Result<(fm_preview::ImageDoc, Option<std::path::PathBuf>), String>;
+pub(crate) type CoverResult = Result<(fm_content::ImageDoc, Option<std::path::PathBuf>), String>;
 
 /// Queue rows just added by one request, for the playlist to select and scroll to once.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -51,7 +51,7 @@ pub struct MediaSession {
     /// Speed for items that are not audiobooks; books remember their own.
     pub session_speed: f64,
     pub info: Option<Arc<AudioInfo>>,
-    pub cover: Option<Arc<fm_preview::ImageDoc>>,
+    pub cover: Option<Arc<fm_content::ImageDoc>>,
     pub error: Option<String>,
     pub video: Option<crate::video_cmds::VideoState>,
     /// Subtitle sources, selection, cues and delay of the current video.
@@ -368,7 +368,7 @@ impl Session {
             if ctx.is_cancelled() || work_cancelled.load(Ordering::Acquire) {
                 return Ok(());
             }
-            let result = fm_preview::video::playback_info(&uri, &work_cancelled)
+            let result = fm_content::video::playback_info(&uri, &work_cancelled)
                 .map_err(|error| fm_vfs::redact::redact(&error.to_string()));
             let _ = tx.send(result);
             Ok(())
@@ -540,14 +540,14 @@ impl Session {
                     if ctx.is_cancelled() {
                         return Ok(());
                     }
-                    let limits = fm_preview::Limits {
+                    let limits = fm_content::Limits {
                         image_edge: 512,
                         image_pixels: 4_000_000,
                         ..Default::default()
                     };
-                    let result = match fm_preview::image_prev::decode_still(&entry, &bytes, &limits)
+                    let result = match fm_content::image_prev::decode_still(&entry, &bytes, &limits)
                     {
-                        fm_preview::Preview::Image(image) => {
+                        fm_content::Preview::Image(image) => {
                             let file = crate::media_cover_file::export(&image);
                             Ok((image, file))
                         }
@@ -609,8 +609,8 @@ impl Session {
                 status.error.as_deref().unwrap_or("media playback failed")
             );
             if self.media.is_video()
-                && (fm_preview::video::find_tool("ffmpeg").is_none()
-                    || fm_preview::video::find_tool("ffprobe").is_none())
+                && (fm_content::video::find_tool("ffmpeg").is_none()
+                    || fm_content::video::find_tool("ffprobe").is_none())
             {
                 self.ffmpeg.prompt = true;
             }
@@ -663,8 +663,8 @@ fn bad(message: &str) -> FmError {
 
 pub(crate) fn is_video(uri: &VfsUri) -> bool {
     uri.file_name().is_some_and(|name| {
-        fm_preview::thumbs::classify(name) == fm_preview::thumbs::ThumbKind::Video
-            || fm_preview::video::is_disc_image(name)
+        fm_content::thumbs::classify(name) == fm_content::thumbs::ThumbKind::Video
+            || fm_content::video::is_disc_image(name)
     })
 }
 
@@ -698,7 +698,7 @@ pub(crate) fn validate_media_source(uri: &VfsUri) -> Result<(), FmError> {
     // A multi-gigabyte image is read in place, never downloaded to the spool.
     if uri
         .file_name()
-        .is_some_and(fm_preview::video::is_disc_image)
+        .is_some_and(fm_content::video::is_disc_image)
         && uri.local_path().is_none()
     {
         return Err(bad("DVD images (.iso) must be on this computer to play."));
@@ -1200,13 +1200,13 @@ mod tests {
         s.dispatch("pane.kind.set", &json!({"kind": "preview"}))
             .expect("preview");
         let mut slot = crate::preview_cmds::PreviewSlot::new();
-        slot.body = crate::preview_cmds::Body::Static(Arc::new(fm_preview::Preview::Meta(
-            fm_preview::MetaDoc {
+        slot.body = crate::preview_cmds::Body::Static(Arc::new(fm_content::Preview::Meta(
+            fm_content::MetaDoc {
                 rows: vec![],
                 hint: None,
                 poster: None,
                 video: None,
-                audio: Some(fm_preview::audio::AudioDoc {
+                audio: Some(fm_content::audio::AudioDoc {
                     path: "/nonexistent-fm-media-tests/preview.mp3".into(),
                     duration: Some(60.0),
                 }),

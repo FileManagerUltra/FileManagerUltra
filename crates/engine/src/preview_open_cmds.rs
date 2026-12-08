@@ -43,7 +43,7 @@ pub fn specs() -> Vec<CommandSpec> {
                 s.preview_slot(focused)
                     .is_some_and(|slot| match &slot.body {
                         Body::Static(doc) => match &**doc {
-                            fm_preview::Preview::Dir(dir) => dir.items.iter().any(|e| e.uri == uri),
+                            fm_content::Preview::Dir(dir) => dir.items.iter().any(|e| e.uri == uri),
                             _ => false,
                         },
                         _ => false,

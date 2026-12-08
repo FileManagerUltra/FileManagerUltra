@@ -2,9 +2,9 @@
 //! overrides, selection, copying, Go to row, hidden columns and the Record panel. Every
 //! parameter is checked before the view changes.
 
+use fm_content::table::TableOptions;
+use fm_content::table::query::{Condition, MAX_CONDITIONS, MAX_QUERY, MAX_SORT_KEYS, Op, SortKey};
 use fm_layout::PaneId;
-use fm_preview::table::TableOptions;
-use fm_preview::table::query::{Condition, MAX_CONDITIONS, MAX_QUERY, MAX_SORT_KEYS, Op, SortKey};
 use fm_vfs::FmError;
 use serde_json::Map;
 

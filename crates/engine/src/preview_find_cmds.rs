@@ -3,11 +3,11 @@
 use std::{ops::Range, sync::Arc};
 
 use crossbeam_channel::Receiver;
-use fm_layout::PaneId;
-use fm_preview::{
+use fm_content::{
     Preview, TextDoc,
     markdown::{Inline, MdBlock},
 };
+use fm_layout::PaneId;
 use fm_vfs::FmError;
 use regex::RegexBuilder;
 
@@ -121,7 +121,7 @@ fn diagram_blocks(s: &Session, p: &Preview, pretty: bool, as_source: &[usize]) -
     }
     crate::md_diagrams::mermaid_blocks(&doc.blocks)
         .into_iter()
-        .take(fm_preview::mermaid::MAX_PER_DOCUMENT)
+        .take(fm_content::mermaid::MAX_PER_DOCUMENT)
         .filter(|(index, source)| !as_source.contains(index) && !s.md_diagrams.has_failed(source))
         .map(|(index, _)| index)
         .collect()
@@ -372,7 +372,7 @@ fn prepare_ready(s: &mut Session, pane: PaneId) {
         let worker_options = options.clone();
         let worker_diagrams = diagrams.clone();
         match std::thread::Builder::new()
-            .name("fm-preview-find".into())
+            .name("fm-content-find".into())
             .spawn(move || {
                 let _ = tx.send(search_skipping(
                     &worker_doc,
@@ -545,7 +545,7 @@ pub fn specs() -> Vec<CommandSpec> {
 mod tests {
     use super::*;
     use crate::preview_cmds::PreviewSlot;
-    use fm_preview::{Class, Span};
+    use fm_content::{Class, Span};
     use serde_json::json;
 
     fn text(lines: &[&str]) -> Preview {
@@ -630,8 +630,8 @@ mod tests {
 
     #[test]
     fn drawn_diagrams_keep_their_segment_but_have_no_matches() {
-        let p = Preview::Markdown(fm_preview::markdown::MdDoc {
-            blocks: fm_preview::markdown::parse(
+        let p = Preview::Markdown(fm_content::markdown::MdDoc {
+            blocks: fm_content::markdown::parse(
                 "foo\n\n```mermaid\nflowchart LR\nfoo-->bar\n```\n\n```text\nfoo\n```\n\n```mermaid\nflowchart LR\n foo[[[ }}}\n```\n\nfoo",
             ),
             source: Default::default(),
@@ -677,8 +677,8 @@ mod tests {
 
     #[test]
     fn markdown_segments_match_render_order_and_exclude_chrome() {
-        let p = Preview::Markdown(fm_preview::markdown::MdDoc {
-            blocks: fm_preview::markdown::parse(
+        let p = Preview::Markdown(fm_content::markdown::MdDoc {
+            blocks: fm_content::markdown::parse(
                 "# **needle**\n\n> quoted needle\n\n- needle\n\n```needle\nneedle\n```\n\n| needle | other |\n| --- | --- |\n| cell | needle |\n",
             ),
             source: Default::default(),
@@ -706,8 +706,8 @@ mod tests {
         let Preview::Text(pretty) = text(&["pretty", "needle"]) else {
             panic!("text")
         };
-        let p = Preview::Structured(fm_preview::StructDoc {
-            format: fm_preview::Format::Json,
+        let p = Preview::Structured(fm_content::StructDoc {
+            format: fm_content::Format::Json,
             raw,
             pretty: Ok(pretty),
             pretty_note: None,

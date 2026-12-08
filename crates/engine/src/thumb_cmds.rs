@@ -6,10 +6,10 @@
 
 use std::sync::Arc;
 
+use fm_content::Preview;
+use fm_content::arrange::ThumbSort;
+use fm_content::thumbs::EDGES;
 use fm_layout::PaneId;
-use fm_preview::Preview;
-use fm_preview::arrange::ThumbSort;
-use fm_preview::thumbs::EDGES;
 use fm_vfs::{Entry, FmError};
 
 use crate::file_cmds::object;
@@ -57,7 +57,7 @@ pub(crate) fn request(
         return Ok(());
     };
     let (first, count) = window;
-    let items = fm_preview::arrange::arrange(doc, slot.thumb_sort, slot.thumb_group).items;
+    let items = fm_content::arrange::arrange(doc, slot.thumb_sort, slot.thumb_group).items;
     let len = items.len();
     let (vis_end, ahead_end) = (
         first.saturating_add(count).min(len),

@@ -21,8 +21,8 @@ pub fn install(ctx: &Context) {
         .cloned()
         .unwrap_or_default();
     for (name, bytes) in [
-        (REGULAR, fm_preview::fonts::REGULAR),
-        (BOLD, fm_preview::fonts::BOLD),
+        (REGULAR, fm_content::fonts::REGULAR),
+        (BOLD, fm_content::fonts::BOLD),
     ] {
         fonts
             .font_data

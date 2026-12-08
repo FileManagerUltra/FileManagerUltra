@@ -516,9 +516,9 @@ fn encrypted_entries_are_known_for_the_lock_badge() {
 
 #[test]
 fn a_preview_inside_an_encrypted_zip_shows_after_the_password() {
+    use fm_content::Preview;
     use fm_engine::preview_cmds::Body;
     use fm_layout::PaneKind;
-    use fm_preview::Preview;
     let f = fixture();
     let zip = f.work.join("secret.zip");
     std::fs::write(&zip, aes_zip("right")).expect("zip");

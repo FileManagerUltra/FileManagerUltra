@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use fm_preview::{Format, Kind};
+use fm_content::{Format, Kind};
 use fm_vfs::FmError;
 use serde::{Deserialize, Serialize};
 

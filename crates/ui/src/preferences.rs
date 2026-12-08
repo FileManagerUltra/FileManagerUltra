@@ -793,7 +793,7 @@ fn settings(ui: &mut egui::Ui, s: &mut Session, tokens: &Tokens, topic: Topic) {
                         .checkbox(&mut hardware, "Hardware video decoding")
                         .on_hover_text(format!(
                             "Decode video on the graphics card ({}). If it cannot, playback continues in software. The player's menu shows which is used",
-                            fm_preview::player::HwAccel::for_platform().label()
+                            fm_content::player::HwAccel::for_platform().label()
                         ))
                         .changed()
                     {
@@ -1925,7 +1925,7 @@ fn section(
 
 /// Where ffmpeg was found and, where a verified build is pinned, how to download it.
 fn ffmpeg_section(ui: &mut egui::Ui, s: &mut Session, tokens: &Tokens) {
-    let found = fm_preview::video::find_tool("ffmpeg").zip(fm_preview::video::find_tool("ffprobe"));
+    let found = fm_content::video::find_tool("ffmpeg").zip(fm_content::video::find_tool("ffprobe"));
     let managed = found
         .as_ref()
         .zip(s.ffmpeg.dir())

@@ -174,7 +174,7 @@ mod tests {
     use crate::audio_owner::AudioOwner;
     use crate::preview_cmds::{Body, PreviewSlot};
     use crate::registry::Params;
-    use fm_preview::{MetaDoc, Preview, audio::AudioDoc};
+    use fm_content::{MetaDoc, Preview, audio::AudioDoc};
     use serde_json::json;
     use std::sync::Arc;
 
@@ -348,7 +348,7 @@ mod tests {
                 hint: None,
                 poster: None,
                 audio: None,
-                video: Some(fm_preview::VideoInfo {
+                video: Some(fm_content::VideoInfo {
                     path: path.to_string_lossy().into_owned(),
                     range: None,
                     width: 320,

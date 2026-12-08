@@ -5,7 +5,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use fm_preview::table::Row;
+use fm_content::table::Row;
 
 use crate::Session;
 use crate::preview_table::TableView;

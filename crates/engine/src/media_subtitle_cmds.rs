@@ -6,8 +6,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError, sync_channel};
 
+use fm_content::subtitles::{ExternalSubtitle, MAX_EXTERNAL};
 use fm_media::{Cue, Cues, MAX_DELAY_MS, normalize_language};
-use fm_preview::subtitles::{ExternalSubtitle, MAX_EXTERNAL};
 use fm_vfs::{FmError, VfsUri};
 use serde_json::Value;
 
@@ -112,7 +112,7 @@ fn bad(message: &str) -> FmError {
 }
 
 impl Session {
-    fn subtitle_tracks(&self) -> &[fm_preview::SubtitleTrack] {
+    fn subtitle_tracks(&self) -> &[fm_content::SubtitleTrack] {
         self.media
             .video
             .as_ref()
@@ -199,7 +199,7 @@ impl Session {
                     .map(|video| video.info.path.clone())
                     .ok_or_else(|| bad("no video is loaded"))?;
                 Box::new(move |cancelled| {
-                    fm_preview::subtitles::extract_embedded(&path, index, cancelled)
+                    fm_content::subtitles::extract_embedded(&path, index, cancelled)
                 })
             }
             SubtitleSource::External(index) => {
@@ -210,7 +210,7 @@ impl Session {
                     .get(index)
                     .cloned()
                     .ok_or_else(|| bad("subtitle file out of range"))?;
-                Box::new(move |cancelled| fm_preview::subtitles::load_external(&sub, cancelled))
+                Box::new(move |cancelled| fm_content::subtitles::load_external(&sub, cancelled))
             }
         };
         let load = spawn(move |cancelled| {
@@ -229,8 +229,8 @@ impl Session {
 
     /// The selected picture subtitle track as a video overlay, sized and raised by the
     /// subtitle style. Their colours are part of the picture and cannot change.
-    pub(crate) fn media_subtitle_overlay(&self) -> Option<fm_preview::player::Overlay> {
-        use fm_preview::player::{OVERLAY_LIFT_MAX, OVERLAY_SCALE, Overlay};
+    pub(crate) fn media_subtitle_overlay(&self) -> Option<fm_content::player::Overlay> {
+        use fm_content::player::{OVERLAY_LIFT_MAX, OVERLAY_SCALE, Overlay};
         let Some(SubtitleSource::Embedded(stream)) = self.media.subtitles.selected else {
             return None;
         };
@@ -262,7 +262,7 @@ impl Session {
         {
             self.media.subtitles.scanned = Some(uri.clone());
             if let Some(path) = uri.local_path() {
-                match spawn(move |_| fm_preview::subtitles::discover(&path)) {
+                match spawn(move |_| fm_content::subtitles::discover(&path)) {
                     Ok(work) => self.media.subtitles.discovery = Some(work),
                     Err(error) => self.messages.push(&error.to_string()),
                 }
@@ -504,7 +504,7 @@ pub fn validate_path(text: &str) -> Result<std::path::PathBuf, FmError> {
 mod tests {
     use super::*;
     use crate::media_track_cmds::tests::session_with;
-    use fm_preview::SubtitleTrack;
+    use fm_content::SubtitleTrack;
     use serde_json::json;
     use std::time::{Duration, Instant};
 

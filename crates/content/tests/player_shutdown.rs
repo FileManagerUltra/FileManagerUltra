@@ -3,9 +3,9 @@
 use std::process::Command;
 use std::time::{Duration, Instant};
 
+use fm_content::player::{PlaySpec, Player, shutdown};
+use fm_content::{VideoInfo, video::find_tool};
 use fm_media::Gain;
-use fm_preview::player::{PlaySpec, Player, shutdown};
-use fm_preview::{VideoInfo, video::find_tool};
 
 #[test]
 fn quitting_waits_for_active_and_replaced_video_workers() {

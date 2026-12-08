@@ -5,10 +5,10 @@
 
 use std::sync::{Arc, Mutex};
 
+use fm_content::Preview;
+use fm_content::pdf_prev::{PdfDoc, TextCache};
 use fm_layout::PaneId;
 use fm_pdf::{ColorMode, Document, Secret};
-use fm_preview::Preview;
-use fm_preview::pdf_prev::{PdfDoc, TextCache};
 use serde::{Deserialize, Serialize};
 
 use crate::pdf_form_cmds::PdfSession;

@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use fm_preview::ImageDoc;
+use fm_content::ImageDoc;
 
 /// The per-process cover folder, created on first use.
 static DIR: Mutex<Option<PathBuf>> = Mutex::new(None);

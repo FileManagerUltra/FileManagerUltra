@@ -1,7 +1,7 @@
 //! Copy a code block from an already-loaded Markdown preview.
 
+use fm_content::{Preview, markdown::MdBlock};
 use fm_layout::PaneKind;
-use fm_preview::{Preview, markdown::MdBlock};
 use fm_vfs::FmError;
 
 use crate::{CommandSpec, Params, preview_cmds::Body};
@@ -97,7 +97,7 @@ pub fn specs() -> Vec<CommandSpec> {
 mod tests {
     use super::*;
     use crate::{Session, preview_cmds::PreviewSlot};
-    use fm_preview::markdown::{MdDoc, parse};
+    use fm_content::markdown::{MdDoc, parse};
     use serde_json::json;
     use std::sync::Arc;
 

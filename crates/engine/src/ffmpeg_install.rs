@@ -334,7 +334,7 @@ impl Default for Ffmpeg {
     fn default() -> Self {
         let dir = tools_dir();
         if let Some(dir) = &dir {
-            fm_preview::video::set_managed_tools_dir(dir.clone());
+            fm_content::video::set_managed_tools_dir(dir.clone());
         }
         let installed = pin()
             .zip(dir.as_deref())

@@ -622,8 +622,8 @@ impl Tokens {
     }
 
     /// Syntax class -> colour, from the user's code scheme (the code preview).
-    pub fn syntax(&self, class: fm_preview::Class) -> Color32 {
-        use fm_preview::Class as C;
+    pub fn syntax(&self, class: fm_content::Class) -> Color32 {
+        use fm_content::Class as C;
         let c = &self.code;
         match class {
             C::Plain => c.text,
@@ -676,8 +676,8 @@ impl Tokens {
     }
 
     /// Log level -> colour.
-    pub fn level(&self, level: Option<fm_preview::log::Level>) -> Color32 {
-        use fm_preview::log::Level as L;
+    pub fn level(&self, level: Option<fm_content::log::Level>) -> Color32 {
+        use fm_content::log::Level as L;
         match level {
             None => self.text,
             Some(L::Debug) => self.text_muted,
@@ -1158,7 +1158,7 @@ impl Tokens {
     /// Mermaid diagram colours (change `markdown-mermaid`), so dark/light, contrast and
     /// accent settings apply. Text keeps 4.5:1 on every fill; lines and borders keep 3:1 on
     /// what they sit on (WCAG 1.4.3, 1.4.11).
-    pub fn mermaid_palette(&self) -> fm_preview::mermaid::Palette {
+    pub fn mermaid_palette(&self) -> fm_content::mermaid::Palette {
         let background = self.panel;
         let node_fill = self.hover_bg;
         // Groups are told apart by their border; a fill of their own would leave edge labels
@@ -1168,7 +1168,7 @@ impl Tokens {
         let line = readable(line, self.text, cluster_fill, 3.0);
         let cluster_border = readable(self.border, line, cluster_fill, 3.0);
         let cluster_border = readable(cluster_border, line, background, 3.0);
-        fm_preview::mermaid::Palette {
+        fm_content::mermaid::Palette {
             dark: self.dark,
             background: hex(background),
             node_fill: hex(node_fill),

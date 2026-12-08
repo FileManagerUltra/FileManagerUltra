@@ -5,10 +5,10 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 
+use fm_content::Limits;
+use fm_content::pixels::{self, Raster};
 use fm_git::diff::Content;
 use fm_layout::ImageCompare;
-use fm_preview::Limits;
-use fm_preview::pixels::{self, Raster};
 use fm_vfs::FmError;
 
 use crate::file_cmds::object;
@@ -90,7 +90,7 @@ impl ImagePair {
 }
 
 fn decode(bytes: &[u8]) -> Option<(Picture, bool)> {
-    if let Ok((width, height, rgba)) = fm_preview::image_prev::decode_original(bytes, MAX_PIXELS) {
+    if let Ok((width, height, rgba)) = fm_content::image_prev::decode_original(bytes, MAX_PIXELS) {
         return Some((
             Picture {
                 width,
@@ -100,14 +100,14 @@ fn decode(bytes: &[u8]) -> Option<(Picture, bool)> {
             false,
         ));
     }
-    if !fm_preview::svg::looks_like_svg(bytes) {
+    if !fm_content::svg::looks_like_svg(bytes) {
         return None;
     }
     let limits = Limits {
         image_pixels: MAX_PIXELS,
         ..Limits::default()
     };
-    let (thumb, _) = fm_preview::svg::rasterize_scaled(bytes, 1.0, &limits).ok()?;
+    let (thumb, _) = fm_content::svg::rasterize_scaled(bytes, 1.0, &limits).ok()?;
     Some((
         Picture {
             width: thumb.width,

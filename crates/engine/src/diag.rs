@@ -232,7 +232,7 @@ pub fn session_sample(s: &crate::Session, frame: FrameStats) -> UiSample {
     if let Some(f) = s.media.video.as_ref().and_then(|v| v.frame.as_ref()) {
         videos.push((f.width, f.height));
     }
-    let (live_frames, live_frame_bytes) = fm_preview::player::live_frames();
+    let (live_frames, live_frame_bytes) = fm_content::player::live_frames();
     UiSample {
         frame,
         panes: s.layout.panes().len(),
@@ -240,12 +240,12 @@ pub fn session_sample(s: &crate::Session, frame: FrameStats) -> UiSample {
         previews: s.previews.slots.len(),
         terminals: s.terminals.len(),
         thumb_bytes: s.thumbs.memory_bytes() as u64,
-        live_players: fm_preview::player::live_players(),
+        live_players: fm_content::player::live_players(),
         videos,
         live_frames,
         live_frame_bytes: live_frame_bytes as u64,
         thumbs_pending: s.thumbs.pending(),
-        running_tools: fm_preview::video::running_tools(),
+        running_tools: fm_content::video::running_tools(),
         media_hidden_playing: s.media.playing
             && s.media.video.is_some()
             && s.media_pane().is_none(),
@@ -396,7 +396,7 @@ pub fn header(prefs: &crate::prefs::Prefs) -> Vec<String> {
         format!(
             "settings: hardware_decoding={} ({}) zoom={}",
             prefs.media_hardware_decoding,
-            fm_preview::player::HwAccel::for_platform().label(),
+            fm_content::player::HwAccel::for_platform().label(),
             prefs.zoom_factor(),
         ),
     ];

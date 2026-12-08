@@ -583,12 +583,12 @@ pub fn specs() -> Vec<CommandSpec> {
                             s.previews.slot(pane).map(|sl| &sl.body)
                             && (matches!(
                                 &**doc,
-                                fm_preview::Preview::Image(_)
-                                    | fm_preview::Preview::Pdf(_)
-                                    | fm_preview::Preview::Dir(_)
-                                    | fm_preview::Preview::Hex(_)
-                                    | fm_preview::Preview::Meta(_)
-                            ) || matches!(&**doc, fm_preview::Preview::Markdown(m) if m.source.lang == "rtf"))
+                                fm_content::Preview::Image(_)
+                                    | fm_content::Preview::Pdf(_)
+                                    | fm_content::Preview::Dir(_)
+                                    | fm_content::Preview::Hex(_)
+                                    | fm_content::Preview::Meta(_)
+                            ) || matches!(&**doc, fm_content::Preview::Markdown(m) if m.source.lang == "rtf"))
                         {
                             return Err(bad("this type of file cannot be edited"));
                         }

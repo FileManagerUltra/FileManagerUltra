@@ -141,7 +141,7 @@ mod tests {
             .expect("enqueue");
         s.media.queue.select(0).expect("current");
         s.media.video = Some(VideoState::new(
-            fm_preview::VideoInfo {
+            fm_content::VideoInfo {
                 path: "/video/movie.mkv".into(),
                 range: None,
                 width: 320,

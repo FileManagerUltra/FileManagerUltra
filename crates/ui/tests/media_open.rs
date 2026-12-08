@@ -259,11 +259,11 @@ fn a_short_preview_keeps_the_whole_player_in_view() {
         s.poll();
         let (w, h) = (160u32, 90u32);
         s.previews.slots.get_mut(&pane).expect("slot").body = fm_engine::preview_cmds::Body::Static(
-            std::sync::Arc::new(fm_preview::Preview::Meta(fm_preview::MetaDoc {
+            std::sync::Arc::new(fm_content::Preview::Meta(fm_content::MetaDoc {
                 rows: vec![("Duration".into(), "3:35".into())],
                 hint: None,
                 poster: poster.then(|| {
-                    Box::new(fm_preview::ImageDoc {
+                    Box::new(fm_content::ImageDoc {
                         width: w,
                         height: h,
                         frames: vec![(vec![128; (w * h * 4) as usize], 0)],
@@ -271,7 +271,7 @@ fn a_short_preview_keeps_the_whole_player_in_view() {
                         format: "JPEG",
                     })
                 }),
-                video: Some(fm_preview::VideoInfo {
+                video: Some(fm_content::VideoInfo {
                     path: "/sample/movie.mkv".into(),
                     range: None,
                     width: 1280,
@@ -307,17 +307,17 @@ fn a_short_preview_keeps_the_whole_player_in_view() {
 
 fn video_meta(path: &str, poster: bool, audio_tracks: usize) -> fm_engine::preview_cmds::Body {
     let (w, h) = (160u32, 90u32);
-    let track = |n: usize| fm_preview::AudioTrack {
+    let track = |n: usize| fm_content::AudioTrack {
         label: format!("Track {n}"),
         format: None,
         delay: 0.0,
     };
-    fm_engine::preview_cmds::Body::Static(std::sync::Arc::new(fm_preview::Preview::Meta(
-        fm_preview::MetaDoc {
+    fm_engine::preview_cmds::Body::Static(std::sync::Arc::new(fm_content::Preview::Meta(
+        fm_content::MetaDoc {
             rows: vec![("Duration".into(), "3:35".into())],
             hint: None,
             poster: poster.then(|| {
-                Box::new(fm_preview::ImageDoc {
+                Box::new(fm_content::ImageDoc {
                     width: w,
                     height: h,
                     frames: vec![(vec![128; (w * h * 4) as usize], 0)],
@@ -325,7 +325,7 @@ fn video_meta(path: &str, poster: bool, audio_tracks: usize) -> fm_engine::previ
                     format: "JPEG",
                 })
             }),
-            video: Some(fm_preview::VideoInfo {
+            video: Some(fm_content::VideoInfo {
                 path: path.into(),
                 range: None,
                 width: 1280,
@@ -334,7 +334,7 @@ fn video_meta(path: &str, poster: bool, audio_tracks: usize) -> fm_engine::previ
                 duration: 215.0,
                 audio: None,
                 audio_delay: 0.0,
-                tracks: fm_preview::Tracks {
+                tracks: fm_content::Tracks {
                     audio: (0..audio_tracks).map(track).collect(),
                     ..Default::default()
                 },
@@ -465,8 +465,8 @@ fn the_poster_shows_only_for_a_paused_video() {
 }
 
 fn image_body(width: u32, height: u32, shade: u8) -> fm_engine::preview_cmds::Body {
-    fm_engine::preview_cmds::Body::Static(std::sync::Arc::new(fm_preview::Preview::Image(
-        fm_preview::ImageDoc {
+    fm_engine::preview_cmds::Body::Static(std::sync::Arc::new(fm_content::Preview::Image(
+        fm_content::ImageDoc {
             width,
             height,
             frames: vec![(vec![shade; (width * height * 4) as usize], 0)],

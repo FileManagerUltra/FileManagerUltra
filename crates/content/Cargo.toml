@@ -1,5 +1,5 @@
 [package]
-name = "fm-preview"
+name = "fm-content"
 description = "Content sniffing and decoding of files into a plain preview model (no UI, no egui)"
 version.workspace = true
 edition.workspace = true

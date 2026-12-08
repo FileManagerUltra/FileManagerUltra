@@ -16,8 +16,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 use crossbeam_channel::{Receiver, Sender};
-use fm_preview::thumbs::Thumb;
-use fm_preview::{Limits, Preview, image_prev};
+use fm_content::thumbs::Thumb;
+use fm_content::{Limits, Preview, image_prev};
 use fm_vfs::{Entry, EntryKind, FmError, Vfs, VfsUri};
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 
@@ -96,7 +96,7 @@ enum Target {
     Embedded(Embedded),
 }
 
-/// `embedded:{kind}:{hex|bin}:{offset}:{len}`, as `fm_preview::rtf` writes it.
+/// `embedded:{kind}:{hex|bin}:{offset}:{len}`, as `fm_content::rtf` writes it.
 struct Embedded {
     document: VfsUri,
     kind: String,
@@ -387,8 +387,8 @@ fn limits() -> Limits {
 }
 
 fn decode(bytes: &[u8]) -> Result<Thumb, String> {
-    if fm_preview::svg::looks_like_svg(bytes) {
-        return fm_preview::svg::rasterize(bytes, limits().image_edge);
+    if fm_content::svg::looks_like_svg(bytes) {
+        return fm_content::svg::rasterize(bytes, limits().image_edge);
     }
     let entry = Entry::new(
         VfsUri::parse("/image").map_err(|e| e.to_string())?,
@@ -443,7 +443,7 @@ fn load_embedded(vfs: &dyn Vfs, picture: &Embedded) -> Result<Thumb, String> {
     let document = vfs.stat(&picture.document).map_err(|e| e.to_string())?;
     let end = picture.offset.checked_add(picture.len);
     if document.size.zip(end).is_some_and(|(size, end)| end > size) {
-        return Err(fm_preview::rtf::pict::DAMAGED.into());
+        return Err(fm_content::rtf::pict::DAMAGED.into());
     }
     let mut stored = Vec::new();
     vfs.open_read_at(&picture.document, picture.offset)
@@ -451,8 +451,8 @@ fn load_embedded(vfs: &dyn Vfs, picture: &Embedded) -> Result<Thumb, String> {
         .take(picture.len)
         .read_to_end(&mut stored)
         .map_err(|e| FmError::from(e).to_string())?;
-    let data = fm_preview::rtf::pict::decode_data(&stored, picture.hex, MAX_BYTES)?;
-    let file = fm_preview::rtf::pict::to_image(&picture.kind, data)?;
+    let data = fm_content::rtf::pict::decode_data(&stored, picture.hex, MAX_BYTES)?;
+    let file = fm_content::rtf::pict::to_image(&picture.kind, data)?;
     decode(&file)
 }
 
@@ -813,7 +813,7 @@ mod tests {
     fn pictures_inside_an_rtf_load_from_its_own_bytes_or_say_why_not() {
         let dir = tempfile::tempdir().expect("tmp");
         let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../preview/tests/fixtures/rtf/picture.rtf");
+            .join("../content/tests/fixtures/rtf/picture.rtf");
         let bytes = std::fs::read(&fixture).expect("fixture");
         let path = dir.path().join("picture.rtf");
         std::fs::write(&path, &bytes).expect("copy");
@@ -822,12 +822,12 @@ mod tests {
             EntryKind::File,
         );
         doc.size = Some(bytes.len() as u64);
-        let parsed = fm_preview::rtf::parse(&bytes, &Limits::default(), bytes.len() as u64, false);
+        let parsed = fm_content::rtf::parse(&bytes, &Limits::default(), bytes.len() as u64, false);
         let urls: Vec<String> = parsed
             .blocks
             .iter()
             .flat_map(|b| match b {
-                fm_preview::markdown::MdBlock::Images(i) => i.clone(),
+                fm_content::markdown::MdBlock::Images(i) => i.clone(),
                 _ => Vec::new(),
             })
             .map(|i| i.url)
@@ -850,12 +850,12 @@ mod tests {
             Some(MdImageState::Failed(why)) => why,
             other => panic!("{url}: {other:?}"),
         };
-        assert_eq!(failed(&urls[1]), fm_preview::rtf::pict::VECTOR_ONLY);
+        assert_eq!(failed(&urls[1]), fm_content::rtf::pict::VECTOR_ONLY);
         assert!(matches!(
             svc.state(&doc, &urls[2], false),
             Some(MdImageState::Ready(_))
         ));
-        assert_eq!(failed(&past_end), fm_preview::rtf::pict::DAMAGED);
+        assert_eq!(failed(&past_end), fm_content::rtf::pict::DAMAGED);
         assert!(failed("embedded:png:hex:x:1").contains("not valid"));
         assert!(failed("embedded:png:hex:0:999999999").contains("8 MiB"));
     }

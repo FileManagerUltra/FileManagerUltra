@@ -1,6 +1,6 @@
 //! `preview.video.*`: play a local video inside a Preview pane.
 //!
-//! `fm-preview::player` owns the ffmpeg child; this module owns the per-pane state
+//! `fm-content::player` owns the ffmpeg child; this module owns the per-pane state
 //! (playing, position, decode width) and the commands. The UI shows [`VideoState::frame`] and
 //! sends `fit` (the width it can use), `play` and `seek`. At most one decoder runs per pane;
 //! it is dropped (killed) when the pane shows something else or is closed.
@@ -8,12 +8,12 @@
 use std::sync::Arc;
 
 use crate::audio_owner::AudioOwner;
-use fm_layout::PaneId;
-use fm_media::Gain;
-use fm_preview::player::{
+use fm_content::player::{
     Decoding, Frame, HwAccel, MAX_WIDTH, MIN_WIDTH, Overlay, PlaySpec, Player,
 };
-use fm_preview::{Preview, VideoInfo};
+use fm_content::{Preview, VideoInfo};
+use fm_layout::PaneId;
+use fm_media::Gain;
 
 use crate::file_cmds::object;
 use crate::preview_cmds::{Body, PreviewSlot};
@@ -28,12 +28,12 @@ const END_SLACK: f64 = 0.25;
 
 /// Call `waker` (from decoder threads) whenever a video frame is ready to be drawn.
 pub fn set_frame_waker(waker: impl Fn() + Send + Sync + 'static) {
-    fm_preview::player::set_frame_waker(waker);
+    fm_content::player::set_frame_waker(waker);
 }
 
 /// Wait for decoder cleanup only after the UI event loop is leaving.
 pub fn shutdown_players() -> Result<(), FmError> {
-    fm_preview::player::shutdown()
+    fm_content::player::shutdown()
 }
 
 #[derive(Debug)]
@@ -579,7 +579,7 @@ mod tests {
             .expect("kind");
         let pane = s.layout.focused();
         let mut slot = PreviewSlot::new();
-        slot.body = Body::Static(Arc::new(Preview::Meta(fm_preview::MetaDoc {
+        slot.body = Body::Static(Arc::new(Preview::Meta(fm_content::MetaDoc {
             rows: vec![],
             hint: None,
             poster: None,
@@ -614,7 +614,7 @@ mod tests {
                 .slots
                 .entry(pane)
                 .or_insert_with(PreviewSlot::new);
-            slot.body = Body::Static(Arc::new(Preview::Meta(fm_preview::MetaDoc {
+            slot.body = Body::Static(Arc::new(Preview::Meta(fm_content::MetaDoc {
                 rows: vec![],
                 hint: None,
                 poster: None,
