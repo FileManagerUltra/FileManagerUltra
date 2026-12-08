@@ -146,16 +146,20 @@ Reading and rendering SHALL happen off the UI thread, debounced while the cursor
 - **THEN** no frame waits on I/O and only the final entry's preview is shown
 
 ### Requirement: Content is identified by sniffing
-The renderer SHALL use the first matching configured filename association, with text validity protecting text-based renderers from binary input. Unmatched files SHALL use magic bytes and content detection without restoring removed filename associations; unknown binary content SHALL fall back to a hex dump with a metadata card.
+The renderer SHALL use the first matching configured filename association, with text validity protecting text-based renderers from binary input. Unmatched files SHALL use magic bytes and content detection (including the `{\rtf` header of Rich Text Format, see `rtf-preview`) without restoring removed filename associations; unknown binary content SHALL fall back to a hex dump with a metadata card.
 
 #### Scenario: Misleading extension
 - **WHEN** a PNG file is named `notes.txt`
 - **THEN** it is previewed as an image
 
-### Requirement: Configurable preview filename filters
-Preferences > Preview SHALL show, for each of Logs, Images, Video, Audio, PDF, Markdown, SVG, JSON, YAML, TOML, XML, HTML, CSV and Text, an entry in a type list (with its pattern count) beside a list of the selected type's persisted filename patterns, each list with an icon toolbar (types: move up/down; patterns: add, remove, edit). Each pattern is one case-insensitive full-filename glob (`*`, `?`, character classes or an exact name); a pattern is edited in place (toolbar, a second click or F2; Enter or leaving the field saves, Escape cancels without closing Preferences), Delete removes the focused one, Up and Down move the selection in either list while it has keyboard focus, Tab, Shift+Tab, Left and Right move the keyboard between the two lists (Tab continues to the next control when the selected type has no patterns), and clicking a row gives it keyboard focus. While Preferences (or another dialog that owns the keyboard) is open, arrow keys SHALL NOT move the cursor of the Files listing, thumbnail grid, preview or playlist behind it. A short explanation of the pattern syntax is shown below the lists. Groups SHALL be checked from top to bottom and the first match SHALL win; users SHALL be able to move types up and down to change priority. A group with no rows disables filename matching for that type, not content detection. HTML SHALL use existing text rendering and never execute markup; CSV SHALL open in the table view (see `table-preview`).
+#### Scenario: RTF recognised by content
+- **WHEN** a file named `letter.doc` starts with `{\rtf1`
+- **THEN** it is previewed as an RTF document
 
-Defaults SHALL cover supported extensions and common system logs (`syslog`, `messages`, `secure`, `maillog`, `cron`, `debug`, `dmesg`), including gzip and numeric/date rotations. Rotation patterns SHALL match a numeric-starting suffix using globs, not an exact rotation-name parser. SVG defaults to `*.svg` and `*.svgz` and comes before XML. Settings are stored as an ordered list of `{type, patterns}` groups; the older one-string-per-type form SHALL migrate automatically and missing or unreadable groups SHALL use defaults. Stored settings without an SVG group SHALL gain one directly above XML, and the default `*.svg` pattern SHALL be removed from XML; other user patterns SHALL be kept. A restore action SHALL reset all groups and order.
+### Requirement: Configurable preview filename filters
+Preferences > Preview SHALL show, for each of Logs, Images, Video, Audio, PDF, Markdown, RTF, SVG, JSON, YAML, TOML, XML, HTML, CSV and Text, an entry in a type list (with its pattern count) beside a list of the selected type's persisted filename patterns, each list with an icon toolbar (types: move up/down; patterns: add, remove, edit). Each pattern is one case-insensitive full-filename glob (`*`, `?`, character classes or an exact name); a pattern is edited in place (toolbar, a second click or F2; Enter or leaving the field saves, Escape cancels without closing Preferences), Delete removes the focused one, Up and Down move the selection in either list while it has keyboard focus, Tab, Shift+Tab, Left and Right move the keyboard between the two lists (Tab continues to the next control when the selected type has no patterns), and clicking a row gives it keyboard focus. While Preferences (or another dialog that owns the keyboard) is open, arrow keys SHALL NOT move the cursor of the Files listing, thumbnail grid, preview or playlist behind it. A short explanation of the pattern syntax is shown below the lists. Groups SHALL be checked from top to bottom and the first match SHALL win; users SHALL be able to move types up and down to change priority. A group with no rows disables filename matching for that type, not content detection. HTML SHALL use existing text rendering and never execute markup; CSV SHALL open in the table view (see `table-preview`).
+
+Defaults SHALL cover supported extensions and common system logs (`syslog`, `messages`, `secure`, `maillog`, `cron`, `debug`, `dmesg`), including gzip and numeric/date rotations. Rotation patterns SHALL match a numeric-starting suffix using globs, not an exact rotation-name parser. SVG defaults to `*.svg` and `*.svgz` and comes before XML. RTF defaults to `*.rtf` and comes after Markdown. Settings are stored as an ordered list of `{type, patterns}` groups; the older one-string-per-type form SHALL migrate automatically and missing or unreadable groups SHALL use defaults. Stored settings without an SVG group SHALL gain one directly above XML, and the default `*.svg` pattern SHALL be removed from XML; other user patterns SHALL be kept. Stored settings without an RTF group SHALL gain one directly below Markdown (or above Text when there is no Markdown group). A restore action SHALL reset all groups and order.
 
 #### Scenario: Custom associations apply immediately
 - **WHEN** the user removes the Logs rows and adds `*.trace` and `server-output`
@@ -175,8 +179,12 @@ Defaults SHALL cover supported extensions and common system logs (`syslog`, `mes
 - **WHEN** preferences saved before the SVG type existed are loaded
 - **THEN** SVG appears directly above XML with `*.svg`, XML no longer lists `*.svg`, and every other pattern and the order of the other types are unchanged
 
+#### Scenario: Older settings gain the RTF type
+- **WHEN** preferences saved before the RTF type existed are loaded
+- **THEN** RTF appears directly below Markdown with `*.rtf`, and every other pattern and the order of the other types are unchanged
+
 ### Requirement: Supported previews
-The preview SHALL render: text and source with syntax highlighting; JSON, YAML, TOML and XML as raw highlighted text with an optional pretty-printed view; Markdown; png, jpeg, gif (animated), webp, bmp and ico images; SVG drawings rendered as a picture with a switch to their source; PDF documents as rendered pages (see `pdf-view`), with form filling and signing (see `pdf-forms`, `pdf-signing`); CSV and TSV files as a sortable, filterable table (see `table-preview`); audio metadata; video with playback; a directory summary; and a hex dump for everything else.
+The preview SHALL render: text and source with syntax highlighting; JSON, YAML, TOML and XML as raw highlighted text with an optional pretty-printed view; Markdown; Rich Text Format documents as formatted text with their pictures (see `rtf-preview`); png, jpeg, gif (animated), webp, bmp and ico images; SVG drawings rendered as a picture with a switch to their source; PDF documents as rendered pages (see `pdf-view`), with form filling and signing (see `pdf-forms`, `pdf-signing`); CSV and TSV files as a sortable, filterable table (see `table-preview`); audio metadata; video with playback; a directory summary; and a hex dump for everything else.
 
 Directory and file-information summaries SHALL use the dialog style guide's
 proportional text, neutral section headings, muted labels, aligned wrapping values
@@ -220,6 +228,10 @@ truncated folder names and full-name hover text.
 #### Scenario: Delimited text opens as a table
 - **WHEN** a `.csv` or `.tsv` file is previewed
 - **THEN** it is shown as a table with a header row and row numbers, and its raw text is one toggle away
+
+#### Scenario: RTF opens formatted
+- **WHEN** an `.rtf` file is previewed
+- **THEN** it is shown as formatted text, not as a hex dump or raw control words, and its RTF text is one toggle away
 
 ### Requirement: Native document-quality Markdown
 Markdown SHALL be rendered natively, without a webview or editor, using a bounded

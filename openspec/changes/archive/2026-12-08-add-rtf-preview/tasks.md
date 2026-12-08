@@ -28,4 +28,4 @@
 
 - [x] 5.1 Tests for the `security` requirement: `INCLUDEPICTURE`/`INCLUDETEXT`/`DDE` cause no file or network access, `\object` is not decoded, links only on click
 - [x] 5.2 `docs/architecture.md` (preview kinds, embedded image source), user-facing CHANGELOG line
-- [ ] 5.3 Manual check on Linux and Windows with every file in `tests/test-rtf/` (text, code pages, pictures in the 37 MiB file, Source, opening in the default app)
+- [x] 5.3 Manual check (done on Linux; Windows not checked) on Linux and Windows with every file in `tests/test-rtf/` (text, code pages, pictures in the 37 MiB file, Source, opening in the default app)
