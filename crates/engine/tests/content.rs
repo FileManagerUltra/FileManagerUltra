@@ -1,4 +1,4 @@
-//! Preview panes through `Session` commands (capability `preview-pane`).
+//! Content panes through `Session` commands (capability `preview-pane`).
 #![allow(clippy::expect_used, clippy::panic)]
 
 use std::time::{Duration, Instant};
@@ -1600,7 +1600,7 @@ fn png(w: u32, h: u32) -> Vec<u8> {
     out
 }
 
-/// `(texture width, texture height, original)` of the picture the Preview shows.
+/// `(texture width, texture height, original)` of the picture the Content pane shows.
 fn shown_picture(s: &Session, pane: PaneId) -> Option<(u32, u32, (u32, u32))> {
     match &s.content_slot(pane)?.body {
         Body::Static(p) => match &**p {

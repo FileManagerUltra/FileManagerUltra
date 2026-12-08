@@ -1,4 +1,4 @@
-//! Session-wide output ownership shared by Preview and Media playback.
+//! Session-wide output ownership shared by Content and Media playback.
 
 use fm_layout::PaneId;
 
@@ -45,7 +45,7 @@ impl Session {
         }
     }
 
-    /// Clear a Preview lease as soon as its item, pane or playback ends.
+    /// Clear a Content lease as soon as its item, pane or playback ends.
     pub(crate) fn reconcile_audio_owner(&mut self) {
         let owner_alive = match self.audio_owner {
             AudioOwner::None => true,

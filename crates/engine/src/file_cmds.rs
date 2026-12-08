@@ -90,7 +90,7 @@ pub fn validate_new_name(
     Ok(())
 }
 
-/// What the thumbnail grid of a focused Preview pane has selected, so the Files pane's
+/// What the thumbnail grid of a focused Content pane has selected, so the Files pane's
 /// file commands work on it too.
 #[derive(Debug, Clone)]
 pub struct GridSelection {

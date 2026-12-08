@@ -21,7 +21,7 @@ pub enum ThemePreference {
     Light,
 }
 
-/// What is drawn behind an SVG picture in Preview.
+/// What is drawn behind an SVG picture in the Content pane.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SvgBackground {
@@ -252,7 +252,7 @@ pub struct Prefs {
     /// original.
     #[serde(default = "default_true")]
     pub retarget_links: bool,
-    /// A folder in the preview pane counts (and thumbnails) every file below it.
+    /// A folder in the Content pane counts (and thumbnails) every file below it.
     #[serde(default, alias = "recursive_preview")]
     pub recursive_content: bool,
     /// Thumbnail tiles cut long file names to one line (default: the whole name is shown).
@@ -299,7 +299,7 @@ pub struct Prefs {
     /// Seconds the audiobook skip-back and skip-forward buttons jump.
     #[serde(default = "default_skip_back")]
     pub media_skip_back_secs: u64,
-    /// Mouse-wheel speed in the Preview pane and its editor, in percent (50-300).
+    /// Mouse-wheel speed in the Content pane and its editor, in percent (50-300).
     #[serde(default = "default_scroll_speed")]
     pub scroll_speed_pct: u64,
     #[serde(default = "default_skip_forward")]
@@ -402,10 +402,10 @@ pub struct Prefs {
     /// Longest a preview may take to render.
     #[serde(default = "default_content_secs", alias = "preview_time_secs")]
     pub content_time_secs: u64,
-    /// Behind SVG pictures in Preview.
+    /// Behind SVG pictures in the Content pane.
     #[serde(default)]
     pub svg_background: SvgBackground,
-    /// How PDF pages are sized in Preview.
+    /// How PDF pages are sized in the Content pane.
     #[serde(default)]
     pub pdf_fit: crate::pdf_view::PdfFit,
     /// PDF page colours (original, dark, high contrast).
@@ -492,7 +492,7 @@ fn default_log_poll_ms() -> u64 {
 }
 
 pub const SKIP_RANGE: std::ops::RangeInclusive<u64> = 5..=300;
-/// Allowed mouse-wheel speeds for the Preview pane and editor, in percent.
+/// Allowed mouse-wheel speeds for the Content pane and editor, in percent.
 pub const SCROLL_SPEED_RANGE: std::ops::RangeInclusive<u64> = 50..=300;
 
 fn default_scroll_speed() -> u64 {
@@ -533,7 +533,7 @@ impl Prefs {
         )
     }
 
-    /// Wheel speed factor for the Preview pane and editor (1.0 = 100 %), clamped.
+    /// Wheel speed factor for the Content pane and editor (1.0 = 100 %), clamped.
     pub fn scroll_speed(&self) -> f32 {
         let pct = self
             .scroll_speed_pct

@@ -1,4 +1,4 @@
-//! Edit mode of a Preview pane (capability `text-editor`): a virtualized text view over
+//! Edit mode of a Content pane (capability `text-editor`): a virtualized text view over
 //! the engine's rope buffer. Only the visible lines are laid out; scrolling is anchored to
 //! a line number (never a pixel height), so a 1 GiB file scrolls like a small one. Every
 //! change goes through `editor.*` commands; the widget only draws and translates input.
@@ -100,7 +100,7 @@ fn run(s: &mut Session, actions: Vec<Action>) {
     }
 }
 
-/// Draws the editor of Preview pane `pane`. Returns false when the pane is not editing.
+/// Draws the editor of Content pane `pane`. Returns false when the pane is not editing.
 pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> bool {
     if s.editor(pane).is_none() {
         return false;

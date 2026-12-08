@@ -1,4 +1,4 @@
-//! Edit mode of the Preview pane (capability `text-editor`): snapshots in dark and light
+//! Edit mode of the Content pane (capability `text-editor`): snapshots in dark and light
 //! (coloured code, find bar, unsaved-changes warning) and a scroll soak over a large
 //! buffer. Snapshots skip when no GPU adapter is available.
 //!

@@ -1,5 +1,5 @@
-//! Live preview (change `add-editor-folding-live-preview`): an ordinary Preview pane
-//! whose source is a Preview pane in Edit mode renders that editor's unsaved text. The
+//! Live preview (change `add-editor-folding-live-preview`): an ordinary Content pane
+//! whose source is a Content pane in Edit mode renders that editor's unsaved text. The
 //! editor's buffer is snapshotted after a short pause in typing and rendered through
 //! the usual preview pipeline off the UI thread; links and images resolve against the
 //! file's folder because the snapshot keeps the file's uri.
@@ -57,7 +57,7 @@ fn debounce(bytes: usize) -> Duration {
 }
 
 impl Session {
-    /// Whether `src` can be followed live by `follower`: another Preview pane, in Edit
+    /// Whether `src` can be followed live by `follower`: another Content pane, in Edit
     /// mode, that is not itself a live follower (no chains).
     fn live_source_ok(&self, follower: PaneId, src: PaneId) -> bool {
         src != follower
@@ -194,7 +194,7 @@ impl Session {
         true
     }
 
-    /// Opens (or reuses) a Preview pane that follows editor `src` live; focus stays in
+    /// Opens (or reuses) a Content pane that follows editor `src` live; focus stays in
     /// the editor.
     pub(crate) fn open_live_preview(&mut self, src: PaneId) -> Result<PaneId, FmError> {
         let panes = self.layout.panes();

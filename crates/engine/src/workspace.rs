@@ -31,7 +31,7 @@ const FORMAT_VERSION: u32 = 1;
 /// Pane ids each tab may use before the next range starts.
 const PANE_RANGE: PaneId = 1 << 20;
 
-/// What a Preview pane remembers about its view (the content itself is re-rendered).
+/// What a Content pane remembers about its view (the content itself is re-rendered).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ContentSettings {
     #[serde(default)]

@@ -41,8 +41,8 @@ pub struct ViewIndex {
 pub struct Session {
     /// Session-wide lease for the single active audio output.
     pub audio_owner: crate::audio_owner::AudioOwner,
-    /// A file just opened in another player: its Preview must not autoplay while it is
-    /// still loading (see `Session::pause_previews_of`).
+    /// A file just opened in another player: its Content pane must not autoplay while it is
+    /// still loading (see `Session::pause_contents_of`).
     pub(crate) opened_elsewhere: Option<(VfsUri, std::time::Instant)>,
     pub media: crate::media_cmds::MediaSession,
     /// Set while the Media pane fills the window (Media > Fullscreen).
@@ -102,9 +102,9 @@ pub struct Session {
     pub terminals: HashMap<PaneId, fm_term::TermSession>,
     /// Current terminal text selection; cleared on scroll/resize.
     pub terminal_selection: Option<crate::term_cmds::TermSelection>,
-    /// Preview pane contents and their background jobs (capability `preview-pane`).
+    /// Content pane contents and their background jobs (capability `preview-pane`).
     pub contents: crate::content_cmds::ContentHub,
-    /// Preview panes in Edit mode: their documents and jobs (capability `text-editor`).
+    /// Content panes in Edit mode: their documents and jobs (capability `text-editor`).
     pub editors: crate::editor_hub::EditorHub,
     pub content_text_selection: Option<crate::content_text_cmds::TextSelection>,
     /// Thumbnails for directory previews (own worker pool, memory + disk cache).
@@ -144,7 +144,7 @@ pub struct Session {
     pub watch: crate::watch::Watcher,
     /// Git status per repository (capability `git-status`).
     pub git: crate::git::GitState,
-    /// Diff state and loaded comparisons of Preview panes (capability `git-diff`).
+    /// Diff state and loaded comparisons of Content panes (capability `git-diff`).
     pub diffs: crate::diff_cmds::DiffHub,
     /// Scheme → backend; local disk is always registered.
     pub backends: VfsRegistry,

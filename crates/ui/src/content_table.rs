@@ -1,7 +1,7 @@
 //! Table view of delimited text (change `add-table-preview`): the toolbar choices, the
 //! filter bar, a virtualized grid with its own vertical scrolling (design D9, so any row
 //! count stays exact) and the Record panel. The UI only draws and dispatches
-//! `preview.table.*` commands; rows come from the engine's [`TableView`].
+//! `content.table.*` commands; rows come from the engine's [`TableView`].
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -605,7 +605,7 @@ fn grid(
     st.top = st.top.min(max_top);
     st.x = st.x.clamp(0.0, (content_w - data_w).max(0.0));
 
-    // Keyboard: the preview pane has focus and no text field does.
+    // Keyboard: the Content pane has focus and no text field does.
     let can_key = ui
         .data(|d| d.get_temp::<bool>(Id::NULL.with("pv-can-page")))
         .unwrap_or(false);

@@ -1823,7 +1823,7 @@ fn player_drawn_id() -> Id {
     Id::NULL.with("fm-playing-player-drawn")
 }
 
-/// Called each frame a playing player (Media pane or Preview) is drawn.
+/// Called each frame a playing player (Media pane or Content) is drawn.
 pub(crate) fn keep_playing(ctx: &egui::Context) {
     let frame = ctx.cumulative_frame_nr();
     ctx.data_mut(|d| d.insert_temp(player_drawn_id(), frame));

@@ -1,8 +1,8 @@
 //! Contextual playback keys (YouTube-style) for a focused Media pane, plus the
-//! transport subset for a focused Preview pane.
+//! transport subset for a focused Content pane.
 //!
 //! These are bare keys, so they are not in the global shortcut table: they are
-//! consumed here only when the focused pane is Media/Preview and nothing else
+//! consumed here only when the focused pane is Media/Content and nothing else
 //! (dialog, text field, terminal, focused slider) owns the keyboard. Every key
 //! maps to one engine command; nothing here touches playback directly.
 

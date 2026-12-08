@@ -1,6 +1,6 @@
 //! Per-pane PDF view state (change `add-pdf-preview`): fit and colour modes, the current
 //! page and navigation requests, the unlocked document, text selection, and the fill &
-//! sign session. The view follows the slot's `Preview::Pdf`; a session with unsaved
+//! sign session. The view follows the slot's `Content::Pdf`; a session with unsaved
 //! changes holds the pane on its document (design D12).
 
 use std::sync::{Arc, Mutex};
@@ -109,7 +109,7 @@ pub struct Shown {
 
 #[derive(Debug)]
 pub struct PdfView {
-    /// Id of the `Preview::Pdf` this view belongs to.
+    /// Id of the `Content::Pdf` this view belongs to.
     pub source_id: u64,
     pub fit: PdfFit,
     pub colors: PdfColors,
@@ -202,7 +202,7 @@ pub(crate) fn push(inbox: &PdfInbox, msg: PdfMsg) {
 }
 
 impl Session {
-    /// The `Preview::Pdf` a Preview pane shows, if any.
+    /// The `Content::Pdf` a Content pane shows, if any.
     pub fn pdf_doc(&self, pane: PaneId) -> Option<&PdfDoc> {
         match &self.content_slot(pane)?.body {
             Body::Static(p) => match &**p {

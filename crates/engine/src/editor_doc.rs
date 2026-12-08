@@ -1,4 +1,4 @@
-//! One document open in the Edit mode of a Preview pane: text, undo history, caret,
+//! One document open in the Edit mode of a Content pane: text, undo history, caret,
 //! encoding and the bookkeeping that keeps it safe to save (capability `text-editor`).
 //!
 //! Pure data and pure edits: no I/O happens here. Loading and saving are jobs in
@@ -161,7 +161,7 @@ pub struct EditorDoc {
     pub reveal: bool,
     /// Take keyboard focus on the next frame.
     pub want_focus: bool,
-    /// The Preview subject this pane last followed; a different one moves a clean editor.
+    /// The Content subject this pane last followed; a different one moves a clean editor.
     pub(crate) followed: Option<VfsUri>,
     /// Caret to restore once a reload finishes.
     pub(crate) restore: Option<fm_editor::Pos>,
@@ -175,7 +175,7 @@ pub struct EditorDoc {
     /// Opened by Enter or double-click (`editor.open {activate: true}`): a file that
     /// turns out to be binary goes to its default application instead of a blocked card.
     pub activated: bool,
-    /// The pane the user double-clicked in, when this editor's Preview pane was created
+    /// The pane the user double-clicked in, when this editor's Content pane was created
     /// for that open: a hand-off to the default application closes it again.
     pub made_for: Option<fm_layout::PaneId>,
     /// What to do once the buffer is saved or its edits are discarded.

@@ -66,7 +66,7 @@ pub enum Counter {
     ThumbsMade,
     /// Thumbnails loaded from the disk cache.
     ThumbsFromDisk,
-    /// Preview renders started.
+    /// Content renders started.
     ContentRenders,
 }
 

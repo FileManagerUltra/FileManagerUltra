@@ -84,7 +84,7 @@ impl std::fmt::Debug for Device {
     }
 }
 
-/// A volume's details for Preview and Properties: a listed device or any local volume.
+/// A volume's details for the Content pane and Properties: a listed device or any local volume.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Volume {
     pub name: String,

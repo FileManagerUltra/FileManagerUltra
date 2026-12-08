@@ -1,4 +1,4 @@
-//! Painted toolbar icons for the Preview pane and its Edit mode: the bars above previews,
+//! Painted toolbar icons for the Content pane and its Edit mode: the bars above previews,
 //! the editor's toolbar, find bar and go-to bar. The bundled fonts have no symbol glyphs,
 //! so every icon is drawn with the painter on a 16-unit grid, in theme colours, and grows
 //! with the pane's zoom like the Media pane's buttons.

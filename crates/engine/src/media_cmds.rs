@@ -572,7 +572,7 @@ impl Session {
             }
             return changed;
         }
-        // A paused owner's final status must not restart playback after Preview took over.
+        // A paused owner's final status must not restart playback after the Content pane took over.
         let was_playing = self.media.playing;
         self.media.player = None;
         if let Some(video) = &mut self.media.video {

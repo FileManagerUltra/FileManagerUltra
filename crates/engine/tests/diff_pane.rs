@@ -1,5 +1,5 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
-//! The Preview pane's diff: default view, navigation commands, hostile params.
+//! The Content pane's diff: default view, navigation commands, hostile params.
 
 use std::path::Path;
 use std::process::Command;

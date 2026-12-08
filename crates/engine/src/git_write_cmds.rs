@@ -130,7 +130,7 @@ pub fn check() -> CommandSpec {
     }
 }
 
-/// `git.select {group, path, repo?}` — the row whose diff the Preview shows; no `path`
+/// `git.select {group, path, repo?}` — the row whose diff the Content shows; no `path`
 /// clears it.
 pub fn select() -> CommandSpec {
     CommandSpec {

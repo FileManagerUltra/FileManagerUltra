@@ -1,7 +1,7 @@
-//! PDF pages in Preview (change `add-pdf-preview`): a virtualized column of pages drawn
+//! PDF pages in the Content pane (change `add-pdf-preview`): a virtualized column of pages drawn
 //! from the engine's render cache, with links, Find highlights, text selection, the
 //! bookmarks and signatures panels and the Fill & Sign overlays. Everything the user does
-//! becomes a `preview.pdf.*` / `pdf.*` command; nothing here reads files or renders.
+//! becomes a `content.pdf.*` / `pdf.*` command; nothing here reads files or renders.
 
 use std::collections::HashMap;
 use std::sync::Arc;

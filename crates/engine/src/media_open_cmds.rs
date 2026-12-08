@@ -19,7 +19,7 @@ fn hint_text() -> String {
         fm_brand::APP_NAME
     )
 }
-/// How long a file opened elsewhere keeps its (still loading) Preview from autoplaying.
+/// How long a file opened elsewhere keeps its (still loading) Content pane from autoplaying.
 const HOLD_AUTOPLAY: std::time::Duration = std::time::Duration::from_secs(30);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,7 +57,7 @@ pub fn media_open_kind(uri: &VfsUri) -> Option<MediaKind> {
 }
 
 impl Session {
-    /// `uri` was just opened elsewhere (default app or Media pane): pause any Preview
+    /// `uri` was just opened elsewhere (default app or Media pane): pause any Content pane
     /// pane playing it, so the two players never run at once.
     pub fn pause_contents_of(&mut self, uri: &VfsUri) {
         use crate::audio_owner::AudioOwner;
@@ -84,7 +84,7 @@ impl Session {
         }
     }
 
-    /// Whether a Preview of `uri` may start playing by itself: not right after the file was
+    /// Whether a Content pane showing `uri` may start playing by itself: not right after the file was
     /// opened in another player.
     pub(crate) fn content_may_autoplay(&self, uri: Option<&VfsUri>) -> bool {
         !self

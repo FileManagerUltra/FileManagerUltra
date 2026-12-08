@@ -130,7 +130,7 @@ pub fn terminal_shell() -> CommandSpec {
     }
 }
 
-/// `prefs.preview.remote_images` — whether Markdown previews may fetch `http`/`https`
+/// `prefs.content.remote_images` — whether Markdown previews may fetch `http`/`https`
 /// images. Off by default; without `value` the setting is toggled.
 pub fn remote_images() -> CommandSpec {
     CommandSpec {
@@ -153,7 +153,7 @@ pub fn remote_images() -> CommandSpec {
     }
 }
 
-/// `prefs.preview.compact_names` — thumbnail tiles cut long file names to one line. Off by
+/// `prefs.content.compact_names` — thumbnail tiles cut long file names to one line. Off by
 /// default (the whole name is shown); without `value` the setting is toggled.
 pub fn compact_thumb_names() -> CommandSpec {
     CommandSpec {
@@ -175,7 +175,7 @@ pub fn compact_thumb_names() -> CommandSpec {
     }
 }
 
-/// `prefs.preview.mermaid` — whether Markdown previews draw Mermaid code blocks as
+/// `prefs.content.mermaid` — whether Markdown previews draw Mermaid code blocks as
 /// diagrams. On by default; without `value` the setting is toggled.
 pub fn mermaid() -> CommandSpec {
     CommandSpec {
@@ -197,7 +197,7 @@ pub fn mermaid() -> CommandSpec {
     }
 }
 
-/// `prefs.preview.wrap` — whether text previews wrap long lines by default (the Wrap button
+/// `prefs.content.wrap` — whether text previews wrap long lines by default (the Wrap button
 /// of a pane overrides it for that pane). Without `value` the setting is toggled.
 pub fn content_wrap() -> CommandSpec {
     CommandSpec {
@@ -219,7 +219,7 @@ pub fn content_wrap() -> CommandSpec {
     }
 }
 
-/// `prefs.preview.recursive` — whether a folder in the preview pane counts and thumbnails
+/// `prefs.content.recursive` — whether a folder in the Content pane counts and thumbnails
 /// every file below it. Without `value` the setting is toggled.
 pub fn recursive_content() -> CommandSpec {
     CommandSpec {

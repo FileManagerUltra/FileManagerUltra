@@ -1,9 +1,9 @@
 //! Images of the Markdown preview (capability `preview-pane`, `security`).
 //!
 //! The UI never loads anything: it asks [`MdImageService::state`] what it may draw and the
-//! `preview.md_images.want` command queues what is missing. Relative images are read through
+//! `content.md_images.want` command queues what is missing. Relative images are read through
 //! the document's own backend on a local pool; `http`/`https` images (only with the
-//! `preview_remote_images` preference) are fetched on a separate network pool so a slow
+//! `content_remote_images` preference) are fetched on a separate network pool so a slow
 //! server never delays local files. Everything is bounded: source size, decoded size,
 //! redirects, time, count and cache bytes. Remote hosts must resolve to public addresses.
 

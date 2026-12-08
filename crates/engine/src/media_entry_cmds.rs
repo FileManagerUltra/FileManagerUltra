@@ -1,4 +1,4 @@
-//! Shared Files/Preview entry points for the non-destructive Media queue actions.
+//! Shared Files/Content entry points for the non-destructive Media queue actions.
 
 use fm_layout::PaneKind;
 use fm_vfs::{FmError, VfsUri};

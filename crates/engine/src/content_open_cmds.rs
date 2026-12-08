@@ -1,4 +1,4 @@
-//! Open a pointed item in a preview without toggling an existing preview closed.
+//! Open a pointed item in a Content pane without toggling an existing one closed.
 
 use fm_layout::{Axis, ContentSource, PaneKind};
 use fm_vfs::FmError;

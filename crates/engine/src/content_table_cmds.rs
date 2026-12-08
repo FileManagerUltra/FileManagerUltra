@@ -1,4 +1,4 @@
-//! `preview.table.*` commands (change `add-table-preview`): sorting, filtering, dialect
+//! `content.table.*` commands (change `add-table-preview`): sorting, filtering, dialect
 //! overrides, selection, copying, Go to row, hidden columns and the Record panel. Every
 //! parameter is checked before the view changes.
 

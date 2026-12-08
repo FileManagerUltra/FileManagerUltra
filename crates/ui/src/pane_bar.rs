@@ -1,4 +1,4 @@
-//! The bar above a Preview pane's content, the same for every kind of preview and for Edit
+//! The bar above a Content pane's content, the same for every kind of preview and for Edit
 //! mode: what is shown on the left, then on the right the tools of this view and, at fixed
 //! spots from the right edge, the common three: Wrap, Find and the Edit/Preview switch.
 //! The common three are always drawn (greyed out where they do not apply) so they never

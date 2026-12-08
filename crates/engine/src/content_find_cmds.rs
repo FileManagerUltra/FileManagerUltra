@@ -109,7 +109,7 @@ fn can_close(s: &Session) -> bool {
                 .is_some_and(|slot| slot.find.open)
 }
 
-/// Code-block indices (as in `preview.code.copy`) the preview draws as diagrams rather than
+/// Code-block indices (as in `content.code.copy`) the preview draws as diagrams rather than
 /// text: Mermaid blocks while the preference is on, except those that failed to draw or that
 /// the user switched to their source. Find keeps their segment but reports no matches in them.
 fn diagram_blocks(s: &Session, p: &Content, pretty: bool, as_source: &[usize]) -> Vec<usize> {

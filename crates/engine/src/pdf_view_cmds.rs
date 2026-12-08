@@ -1,4 +1,4 @@
-//! `preview.pdf.*` commands (design D14): navigation, fit and colours, outline, links,
+//! `content.pdf.*` commands (design D14): navigation, fit and colours, outline, links,
 //! the visible window the view reports, passwords, the signatures panel and text
 //! selection. Every command rejects malformed or out-of-range parameters with an error
 //! and leaves the view unchanged.
@@ -19,7 +19,7 @@ use crate::pdf_view::{PdfColors, PdfFit, PdfMsg, PdfSelection, Shown, push};
 use crate::registry::{CommandSpec, Params};
 use crate::session::Session;
 
-/// Longest page label accepted by `preview.pdf.page`.
+/// Longest page label accepted by `content.pdf.page`.
 pub const MAX_LABEL: usize = 64;
 /// Longest password accepted.
 pub const MAX_PASSWORD: usize = 1024;
@@ -32,7 +32,7 @@ fn no_pdf() -> FmError {
     FmError::InvalidParams("the preview is not showing a PDF".into())
 }
 
-/// The focused (or named) Preview pane, which must show a PDF.
+/// The focused (or named) Content pane, which must show a PDF.
 pub(crate) fn pdf_pane(s: &Session, params: &Params) -> Result<PaneId, FmError> {
     let pane = s.content_pane(params)?;
     if s.pdf_view(pane).is_none() {
@@ -240,7 +240,7 @@ fn rgb(v: &Value) -> Option<[u8; 3]> {
     Some(out)
 }
 
-/// `preview.pdf.visible`: the pages on screen, the scale they are drawn at, tiles for
+/// `content.pdf.visible`: the pages on screen, the scale they are drawn at, tiles for
 /// pages above the pixel cap, and the theme's colours for High contrast.
 fn visible(s: &mut Session, params: &Params) -> Result<(), FmError> {
     let map = keys(params, &["pages", "scale", "current", "tiles", "contrast"])?
@@ -478,7 +478,7 @@ fn select(s: &mut Session, params: &Params) -> Result<(), FmError> {
     Ok(())
 }
 
-/// `preview.text.select_all` on a PDF: the whole document, text extracted off-thread.
+/// `content.text.select_all` on a PDF: the whole document, text extracted off-thread.
 pub(crate) fn select_all(s: &mut Session, pane: PaneId) -> Result<(), FmError> {
     let sh = shown(s, pane)?;
     let n = sh.doc.page_count();
@@ -493,7 +493,7 @@ pub(crate) fn select_all(s: &mut Session, pane: PaneId) -> Result<(), FmError> {
     Ok(())
 }
 
-/// `preview.text.copy` on a PDF: now when the text is there, else as soon as it is.
+/// `content.text.copy` on a PDF: now when the text is there, else as soon as it is.
 pub(crate) fn copy(s: &mut Session, pane: PaneId) -> Result<(), FmError> {
     let sh = shown(s, pane)?;
     let selection = s
@@ -555,7 +555,7 @@ fn floor_char(s: &str, mut i: usize) -> usize {
     i
 }
 
-/// Body of `Preview::Pdf` replaced by the unlocked document (used by `poll`).
+/// Body of `Content::Pdf` replaced by the unlocked document (used by `poll`).
 pub(crate) fn replace_body(s: &mut Session, pane: PaneId, doc: fm_content::pdf_prev::PdfDoc) {
     if let Some(slot) = s.contents.slots.get_mut(&pane) {
         let id = doc.id;
@@ -705,7 +705,7 @@ pub(crate) mod tests {
     use super::*;
     use serde_json::json;
 
-    /// A session whose focused pane is a Preview showing `bytes` as a PDF.
+    /// A session whose focused pane is a Content pane showing `bytes` as a PDF.
     pub(crate) fn pdf_session(bytes: Vec<u8>) -> (Session, PaneId) {
         let mut s = Session::new().expect("session");
         let pane = s.layout.focused();

@@ -1,5 +1,5 @@
-//! Diff view of a Preview pane (capability `git-diff`): the selected file's working copy against
-//! a committed revision, loaded on a worker, and the `preview.diff.*` commands. Blobs live only
+//! Diff view of a Content pane (capability `git-diff`): the selected file's working copy against
+//! a committed revision, loaded on a worker, and the `content.diff.*` commands. Blobs live only
 //! as long as the pane shows the diff.
 
 use std::collections::HashMap;
@@ -42,7 +42,7 @@ pub struct DiffView {
     pub images: Option<Arc<crate::diff_image_cmds::ImagePair>>,
 }
 
-/// What a Preview pane's diff is about: the single selected file inside a git repository, or
+/// What a Content pane's diff is about: the single selected file inside a git repository, or
 /// two files (any backend) compared with each other.
 #[derive(Debug, Clone)]
 pub struct PaneDiff {
@@ -104,7 +104,7 @@ struct Pin {
 /// How long a pin waits for the preview to reach its file before it is dropped.
 const PIN_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
-/// Diff state of every Preview pane plus the loaded results.
+/// Diff state of every Content pane plus the loaded results.
 #[derive(Default)]
 pub struct DiffHub {
     panes: HashMap<PaneId, PaneDiff>,
@@ -231,7 +231,7 @@ fn diffable_by_default(body: &Body) -> bool {
 }
 
 impl Session {
-    /// The diff state of a Preview pane whose selection can be compared (one file in a repo).
+    /// The diff state of a Content pane whose selection can be compared (one file in a repo).
     pub fn diffs_find(&self, pane: PaneId) -> Option<&crate::diff_find_cmds::DiffFind> {
         self.diffs.finds.get(&pane)
     }
@@ -257,7 +257,7 @@ impl Session {
         self.diffs.panes.get(&pane)
     }
 
-    /// The load state of a Preview pane's diff, starting the load when its inputs changed.
+    /// The load state of a Content pane's diff, starting the load when its inputs changed.
     pub fn diff_view(&mut self, pane: PaneId) -> Option<&DiffView> {
         let diff = self.diffs.panes.get(&pane).filter(|d| d.active)?;
         let key: Key = (
@@ -322,7 +322,7 @@ impl Session {
         Ok(Source::Remote(vfs, uri))
     }
 
-    /// Re-derive every Preview pane's diff target from its selection, apply finished
+    /// Re-derive every Content pane's diff target from its selection, apply finished
     /// comparisons and drop the data of panes that stopped showing one.
     pub(crate) fn pump_diffs(&mut self) -> bool {
         let mut changed = self.sync_pane_diffs();
@@ -651,7 +651,7 @@ fn locate(path: &str) -> Result<(String, String), FmError> {
     Ok((root.to_string_lossy().into_owned(), rel))
 }
 
-/// The Preview pane a command acts on has a comparable file.
+/// The Content pane a command acts on has a comparable file.
 fn has_target(s: &Session) -> bool {
     s.content_pane(&Params::Null)
         .is_ok_and(|pane| s.diffs.panes.contains_key(&pane))
@@ -693,7 +693,7 @@ fn toggle() -> CommandSpec {
     }
 }
 
-/// `preview.diff.picker {open?: boolean, pane?: number}`: the branch/tag picker. Lists the
+/// `content.diff.picker {open?: boolean, pane?: number}`: the branch/tag picker. Lists the
 /// repository's refs on a worker each time it opens.
 fn picker() -> CommandSpec {
     CommandSpec {
@@ -818,7 +818,7 @@ fn mode() -> CommandSpec {
     }
 }
 
-/// `preview.diff.swap {pane?}`: exchange the two files of a comparison, so the newer one can sit
+/// `content.diff.swap {pane?}`: exchange the two files of a comparison, so the newer one can sit
 /// on the right where additions show in green.
 fn swap() -> CommandSpec {
     CommandSpec {
@@ -881,7 +881,7 @@ fn reload() -> CommandSpec {
     }
 }
 
-/// `preview.diff.rev {rev, pane?}`: compare the working copy with another revision
+/// `content.diff.rev {rev, pane?}`: compare the working copy with another revision
 /// (branch, tag, commit or an expression such as `HEAD~3`).
 fn rev() -> CommandSpec {
     CommandSpec {

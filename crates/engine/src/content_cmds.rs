@@ -1,7 +1,7 @@
-//! Preview panes (capabilities `preview-pane`, `pane-types`): which file a preview shows,
-//! the off-thread rendering, log follow/filter jobs and the `preview.*` commands.
+//! Content panes (capabilities `preview-pane`, `pane-types`): which file a preview shows,
+//! the off-thread rendering, log follow/filter jobs and the `content.*` commands.
 //!
-//! The UI reads [`PreviewSlot`]s and dispatches commands; every read of file content runs
+//! The UI reads [`ContentSlot`]s and dispatches commands; every read of file content runs
 //! on a job lane and reports back through the hub's inbox, drained by `Session::poll`.
 
 use std::collections::{HashMap, HashSet};
@@ -141,7 +141,7 @@ pub struct ContentSlot {
     pub pretty: bool,
     /// Show a Markdown file's text instead of its rendered document.
     pub source: bool,
-    /// Wrapping set by hand for this pane; `None` follows `Prefs::preview_wrap`.
+    /// Wrapping set by hand for this pane; `None` follows `Prefs::content_wrap`.
     pub wrap: Option<bool>,
     pub zoom: Zoom,
     /// Magnification for this pane's content, separate from image fit mode and UI zoom.
@@ -391,7 +391,7 @@ impl Session {
     }
 
     /// The entry under the cursor of Files pane `pane` (`None` on `..` or when empty).
-    /// On `.` this is the pane's own folder, so a following Preview shows the folder.
+    /// On `.` this is the pane's own folder, so a following Content pane shows the folder.
     pub(crate) fn cursor_entry(&mut self, pane: PaneId) -> Option<Entry> {
         let (on_current, on_parent, row, location) = {
             let state = self.layout.state(pane)?;
@@ -502,7 +502,7 @@ impl Session {
         }
     }
 
-    /// The editor saved `uri`: Preview panes showing it render it again in place.
+    /// The editor saved `uri`: Content panes showing it render it again in place.
     pub(crate) fn invalidate_content_of(&mut self, uri: &VfsUri) {
         for slot in self.contents.slots.values_mut() {
             if slot.subjects.iter().any(|e| e.uri == *uri) {
@@ -1250,7 +1250,7 @@ impl Session {
         Ok(())
     }
 
-    /// The Preview pane a `preview.*` command acts on.
+    /// The Content pane a `content.*` command acts on.
     pub(crate) fn content_pane(&self, params: &Params) -> Result<PaneId, FmError> {
         let is_content = |id: PaneId| {
             self.layout
@@ -1376,7 +1376,7 @@ fn bool_param(params: &Params, key: &str) -> Option<bool> {
         .and_then(Params::as_bool)
 }
 
-/// `view.preview.toggle` — open a Preview pane to the right of the focused pane, or close it.
+/// `view.content.toggle` — open a Content pane to the right of the focused pane, or close it.
 pub fn toggle() -> CommandSpec {
     CommandSpec {
         id: "view.content.toggle",
@@ -1411,7 +1411,7 @@ pub fn toggle() -> CommandSpec {
     }
 }
 
-/// `pane.preview.source {pane: number|"focus", target?}`
+/// `pane.content.source {pane: number|"focus", target?}`
 pub fn source() -> CommandSpec {
     CommandSpec {
         id: "pane.content.source",
@@ -1430,7 +1430,7 @@ pub fn source() -> CommandSpec {
                 (Some(id), _) => {
                     let kind = s.layout.state(id).map(|st| st.kind);
                     if kind == Some(PaneKind::Content) && s.editors.docs.contains_key(&id) {
-                        // A Preview pane in Edit mode: show its unsaved text live.
+                        // A Content pane in Edit mode: show its unsaved text live.
                         if id == content
                             || s.editors.docs.contains_key(&content)
                             || s.layout.state(id).is_some_and(|st| {
@@ -1468,7 +1468,7 @@ pub fn source() -> CommandSpec {
     }
 }
 
-/// `preview.zoom {mode: "fit"|"actual"|"in"|"out"}`
+/// `content.zoom {mode: "fit"|"actual"|"in"|"out"}`
 pub fn zoom() -> CommandSpec {
     CommandSpec {
         id: "content.zoom",
@@ -1509,7 +1509,7 @@ pub fn zoom() -> CommandSpec {
     }
 }
 
-/// `preview.toggle_wrap`
+/// `content.toggle_wrap`
 pub fn toggle_wrap() -> CommandSpec {
     CommandSpec {
         id: "content.toggle_wrap",
@@ -1532,7 +1532,7 @@ pub fn toggle_wrap() -> CommandSpec {
     }
 }
 
-/// `preview.toggle_pretty` — JSON/YAML/TOML/XML re-indented; refused with the reason when invalid.
+/// `content.toggle_pretty` — JSON/YAML/TOML/XML re-indented; refused with the reason when invalid.
 pub fn toggle_pretty() -> CommandSpec {
     CommandSpec {
         id: "content.toggle_pretty",
@@ -1565,7 +1565,7 @@ pub fn toggle_pretty() -> CommandSpec {
     }
 }
 
-/// `preview.toggle_source` — show a Markdown or SVG file's text instead of the rendered view.
+/// `content.toggle_source` — show a Markdown or SVG file's text instead of the rendered view.
 pub fn toggle_source() -> CommandSpec {
     CommandSpec {
         id: "content.toggle_source",
@@ -1619,7 +1619,7 @@ pub(crate) fn log_cmd(
     Ok(())
 }
 
-/// `preview.log.level {level: "debug"|…|"critical"|null}`
+/// `content.log.level {level: "debug"|…|"critical"|null}`
 pub fn log_level() -> CommandSpec {
     CommandSpec {
         id: "content.log.level",
@@ -1647,7 +1647,7 @@ pub fn log_level() -> CommandSpec {
 
 const MAX_QUERY: usize = 512;
 
-/// `preview.log.search {query, regex?}`
+/// `content.log.search {query, regex?}`
 pub fn log_search() -> CommandSpec {
     CommandSpec {
         id: "content.log.search",
@@ -1675,7 +1675,7 @@ pub fn log_search() -> CommandSpec {
     }
 }
 
-/// `preview.log.time_range {from?: "YYYY-MM-DD[ HH:MM[:SS]]", to?: …}` (empty clears)
+/// `content.log.time_range {from?: "YYYY-MM-DD[ HH:MM[:SS]]", to?: …}` (empty clears)
 pub fn log_time_range() -> CommandSpec {
     CommandSpec {
         id: "content.log.time_range",
@@ -1708,7 +1708,7 @@ pub fn log_time_range() -> CommandSpec {
     }
 }
 
-/// `preview.log.follow {on?: bool}` — toggles when `on` is absent.
+/// `content.log.follow {on?: bool}` — toggles when `on` is absent.
 pub fn log_follow() -> CommandSpec {
     CommandSpec {
         id: "content.log.follow",
@@ -1735,7 +1735,7 @@ pub fn log_follow() -> CommandSpec {
     }
 }
 
-/// `preview.log.columns {on?: bool}` — table view for access logs.
+/// `content.log.columns {on?: bool}` — table view for access logs.
 pub fn log_columns() -> CommandSpec {
     CommandSpec {
         id: "content.log.columns",
@@ -1754,7 +1754,7 @@ pub fn log_columns() -> CommandSpec {
     }
 }
 
-/// `preview.log.fold {mode: "expand"|"collapse"}` or `{record: key}` to flip one record.
+/// `content.log.fold {mode: "expand"|"collapse"}` or `{record: key}` to flip one record.
 pub fn log_fold() -> CommandSpec {
     CommandSpec {
         id: "content.log.fold",
@@ -1788,7 +1788,7 @@ pub fn log_fold() -> CommandSpec {
     }
 }
 
-/// `preview.log.mark {clear?: bool}` — set a marker below the last loaded record, or
+/// `content.log.mark {clear?: bool}` — set a marker below the last loaded record, or
 /// remove every marker with `clear`.
 pub fn log_mark() -> CommandSpec {
     CommandSpec {
@@ -1814,7 +1814,7 @@ pub fn log_mark() -> CommandSpec {
     }
 }
 
-/// `preview.log.earlier` — load the chunk before the window.
+/// `content.log.earlier` — load the chunk before the window.
 pub fn log_earlier() -> CommandSpec {
     CommandSpec {
         id: "content.log.earlier",

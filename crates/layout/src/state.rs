@@ -623,7 +623,7 @@ impl PaneKind {
     }
 }
 
-/// Which Files pane a Preview pane shows the selection of.
+/// Which Files pane a Content pane shows the selection of.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ContentSource {
     /// The most recently focused Files pane.
@@ -655,7 +655,7 @@ pub struct PaneState {
     /// Preferred Size, Modified and Type widths in px; zero means fit to content.
     #[serde(default = "default_col_widths")]
     pub col_widths: [f32; 3],
-    /// Preview panes: which Files pane to show.
+    /// Content panes: which Files pane to show.
     #[serde(default, alias = "preview_source")]
     pub content_source: ContentSource,
     /// Which Places sections are collapsed (persisted per pane).
@@ -675,16 +675,16 @@ pub struct PaneState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub term_dir: Option<VfsUri>,
     /// Files, Trash, Network and Media panes: zoom of this pane's text, rows and spacing, on
-    /// top of the interface zoom. (Terminal and Preview panes keep their own zoom.)
+    /// top of the interface zoom. (Terminal and Content panes keep their own zoom.)
     #[serde(default = "default_term_scale")]
     pub view_scale: f32,
-    /// Preview panes in Edit mode: the edited file and where the caret was. Never the
+    /// Content panes in Edit mode: the edited file and where the caret was. Never the
     /// text itself; a restored pane reloads the file (capability `text-editor`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub edit: Option<EditViewState>,
 }
 
-/// Where a Preview pane in Edit mode was: file, caret and view. Absent means preview.
+/// Where a Content pane in Edit mode was: file, caret and view. Absent means preview.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct EditViewState {
     pub uri: VfsUri,
@@ -793,7 +793,7 @@ pub enum ImageCompare {
     Difference,
 }
 
-/// What a Preview pane's diff compares and how it is shown (session-only).
+/// What a Content pane's diff compares and how it is shown (session-only).
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct DiffState {
     pub left: DiffSide,
@@ -857,7 +857,7 @@ fn default_term_scale() -> f32 {
     1.0
 }
 
-/// Terminal text zoom bounds (same as Preview's).
+/// Terminal text zoom bounds (same as the Content pane's).
 pub const MIN_TERM_SCALE: f32 = 0.5;
 pub const MAX_TERM_SCALE: f32 = 4.0;
 
@@ -1098,10 +1098,10 @@ pub struct Focus {
     pub focused: PaneId,
     #[serde(default)]
     pub previous: Option<PaneId>,
-    /// The most recently focused Files pane (what a following Preview shows).
+    /// The most recently focused Files pane (what a following Content pane shows).
     #[serde(default)]
     pub last_files: Option<PaneId>,
-    /// The Git pane focused after the latest Files pane, if any: a following Preview shows
+    /// The Git pane focused after the latest Files pane, if any: a following Content pane shows
     /// its selected row instead.
     #[serde(default)]
     pub last_git: Option<PaneId>,
@@ -1890,7 +1890,7 @@ mod tests {
         assert!(!p.can_go_back(), "no duplicate history entry");
 
         // A real jump still resets selection, focus and scroll, and parks the cursor on `.`
-        // so the folder just opened is what a following Preview shows.
+        // so the folder just opened is what a following Content pane shows.
         p.navigate(uri("/elsewhere"));
         assert_eq!(p.listing.selected_count(), 0);
         assert_eq!(p.listing.focused_row, 0);

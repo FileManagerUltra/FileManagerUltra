@@ -1162,7 +1162,7 @@ const TINY_PNG: &[u8] = &[
     0, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
 ];
 
-/// Session with a Preview pane showing `name` (a MemFs file with `bytes`).
+/// Session with a Content pane showing `name` (a MemFs file with `bytes`).
 ///
 /// With `vanish`, the file is removed after the directory read: the preview job then
 /// fails and the pane renders its error card — a deterministic fixture for that state.
@@ -6089,7 +6089,7 @@ fn split_archive_parts_dark_light() {
     }
 }
 
-/// An encrypted zip selected in the Preview pane: the archive card (add-archive-vfs 7.5/7.7).
+/// An encrypted zip selected in the Content pane: the archive card (add-archive-vfs 7.5/7.7).
 #[test]
 fn archive_content_card_dark_light() {
     let _gpu = lock_gpu();

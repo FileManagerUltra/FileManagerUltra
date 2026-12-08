@@ -1,4 +1,4 @@
-//! `preview.diff.save_patch`: the shown comparison as a unified-diff `.patch` file.
+//! `content.diff.save_patch`: the shown comparison as a unified-diff `.patch` file.
 
 use std::io::Write;
 use std::sync::{Arc, Mutex};
@@ -51,7 +51,7 @@ impl PaneDiff {
     }
 }
 
-/// `preview.diff.save_patch {uri: string, overwrite?: bool, pane?: number}`
+/// `content.diff.save_patch {uri: string, overwrite?: bool, pane?: number}`
 pub(super) fn spec() -> CommandSpec {
     CommandSpec {
         id: "content.diff.save_patch",

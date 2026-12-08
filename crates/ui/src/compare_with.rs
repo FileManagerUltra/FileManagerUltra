@@ -1,6 +1,6 @@
 //! The "Compare With…" window: browse any folder (local or remote) and pick the file to compare
 //! the selected one with. Browsing and the final comparison are `file.compare_with.*` and
-//! `preview.diff.compare` commands.
+//! `content.diff.compare` commands.
 
 use egui::{Context, Id, RichText};
 use fm_engine::{DirState, Session};

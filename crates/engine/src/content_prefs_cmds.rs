@@ -11,7 +11,7 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![filters(), svg_background()]
 }
 
-/// `preview.svg.background` — what is drawn behind SVG pictures: `checkered` (default),
+/// `content.svg.background` — what is drawn behind SVG pictures: `checkered` (default),
 /// `white`, `black` or `grey` (50%). Without `value` it moves to the next one. Saved.
 fn svg_background() -> CommandSpec {
     CommandSpec {

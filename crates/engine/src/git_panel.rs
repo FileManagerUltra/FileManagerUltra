@@ -534,7 +534,7 @@ impl Session {
         }
     }
 
-    /// The row selected in a Git pane as the entry a following Preview shows, with whether
+    /// The row selected in a Git pane as the entry a following Content pane shows, with whether
     /// it is the staged side. A folder row (an untracked folder) is previewed as a folder.
     pub(crate) fn git_selected_entry(&mut self, pane: PaneId) -> Option<(Entry, bool)> {
         let Target::Repo(root) = self.git_panel_target(pane) else {
@@ -668,7 +668,7 @@ impl Session {
         }
     }
 
-    /// Make a row the one whose diff the Preview shows (`None` clears it).
+    /// Make a row the one whose diff the Content pane shows (`None` clears it).
     pub fn git_panel_select(&mut self, root: &Path, row: Option<RowKey>) {
         self.git_panel.entry(root).selected = row;
     }

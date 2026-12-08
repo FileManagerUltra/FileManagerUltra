@@ -5,7 +5,7 @@ use fm_vfs::{FmError, VfsUri};
 use crate::registry::{CommandSpec, Params};
 use crate::session::Session;
 
-/// The pane navigation acts on: the focused Files pane, or the one a focused Preview shows.
+/// The pane navigation acts on: the focused Files pane, or the one a focused Content pane shows.
 pub(crate) fn nav_pane(s: &Session) -> fm_layout::PaneId {
     let focused = s.layout.focused();
     s.layout
@@ -48,7 +48,7 @@ fn expand_unless_tree_driven(pane: &mut fm_layout::PaneState) {
     }
 }
 
-/// `nav.open` — navigate the focused pane (or the Files pane a focused Preview shows) to a uri.
+/// `nav.open` — navigate the focused pane (or the Files pane a focused Content pane shows) to a uri.
 pub fn open() -> CommandSpec {
     CommandSpec {
         id: "nav.open",
@@ -206,7 +206,7 @@ pub fn refresh() -> CommandSpec {
                 .and_then(|m| m.get("uri"))
                 .map(crate::file_cmds::parse_uri)
                 .transpose()?;
-            // A Preview pane has no folder of its own: refresh the Files pane it shows.
+            // A Content pane has no folder of its own: refresh the Files pane it shows.
             let pane = s.layout.focused();
             let pane = match s.layout.state(pane) {
                 Some(st) if st.kind == fm_layout::PaneKind::Content => {

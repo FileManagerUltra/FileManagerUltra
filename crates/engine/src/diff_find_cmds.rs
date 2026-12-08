@@ -1,4 +1,4 @@
-//! Find inside a Preview pane's Diff view. The `preview.find.*` commands (Ctrl+F, F3) act on the
+//! Find inside a Content pane's Diff view. The `content.find.*` commands (Ctrl+F, F3) act on the
 //! diff while it is shown; matches are plain-text, bounded in query length and count.
 
 use std::{ops::Range, sync::Arc};

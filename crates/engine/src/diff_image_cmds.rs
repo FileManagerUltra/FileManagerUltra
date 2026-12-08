@@ -1,6 +1,6 @@
 //! Picture comparison for the diff view (capability `git-diff`): decodes both sides of a
 //! comparison when they are pictures (any format the preview reads, or an SVG rendered), builds
-//! the pixel difference on the worker, and holds the `preview.diff.image` / `.source` commands.
+//! the pixel difference on the worker, and holds the `content.diff.image` / `.source` commands.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};

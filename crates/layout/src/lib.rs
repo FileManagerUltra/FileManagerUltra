@@ -299,8 +299,8 @@ impl Layout {
         }
     }
 
-    /// The Git pane a following Preview shows (the selected change), when a Git pane was
-    /// focused more recently than any Files pane and the Preview is not pinned elsewhere.
+    /// The Git pane a following Content pane shows (the selected change), when a Git pane was
+    /// focused more recently than any Files pane and the Content pane is not pinned elsewhere.
     pub fn content_git_source(&self, content: PaneId) -> Option<PaneId> {
         let follows = matches!(
             self.states.get(&content).map(|s| s.content_source),
@@ -321,7 +321,7 @@ impl Layout {
             .or_else(|| self.panes().into_iter().find(is_files))
     }
 
-    /// The Files pane a Preview pane shows, or `None` when the layout has no Files pane.
+    /// The Files pane a Content pane shows, or `None` when the layout has no Files pane.
     pub fn content_target(&self, content: PaneId) -> Option<PaneId> {
         let is_files =
             |id: &PaneId| *id != content && self.states.get(id).is_some_and(|s| s.kind.is_files());

@@ -1,4 +1,4 @@
-//! Thumbnail service for the preview pane's grid (capability `preview-pane`): a small worker
+//! Thumbnail service for the Content pane's grid (capability `preview-pane`): a small worker
 //! pool of its own (so decoding never blocks the file-job lanes), a byte-capped in-memory LRU
 //! and the owner-only PNG disk cache from `fm-content`.
 //!

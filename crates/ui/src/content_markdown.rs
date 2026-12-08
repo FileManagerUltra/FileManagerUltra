@@ -43,7 +43,7 @@ pub(super) struct MdWants {
     /// A drawn diagram to copy as an image.
     pub copy_image: Option<usize>,
     /// Not Markdown: the shown picture is drawn larger than it was decoded and wants a
-    /// sharper decode with this longest side (`preview.image.full`).
+    /// sharper decode with this longest side (`content.image.full`).
     pub full_image: Option<u32>,
 }
 

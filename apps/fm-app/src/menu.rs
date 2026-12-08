@@ -1370,7 +1370,7 @@ fn consume_shortcuts_inner(
         }
         let consumed = ctx.input_mut(|input| input.consume_shortcut(&shortcut));
         if consumed {
-            // In a Preview pane Ctrl+F searches the document, not the folder (the editor's
+            // In a Content pane Ctrl+F searches the document, not the folder (the editor's
             // own find in Edit mode).
             let id = if id == FIND_FILES
                 && session.focused_kind() == Some(PaneKind::Content)
@@ -1411,7 +1411,7 @@ fn consume_shortcuts_inner(
             }
         }
     }
-    // Preview, trash and other non-file panes leave Ctrl+C to egui so selected text is copied.
+    // Content, trash and other non-file panes leave Ctrl+C to egui so selected text is copied.
     // In a Files pane, selected text (the path bar) keeps Ctrl+C and Ctrl+X; Ctrl+V still
     // pastes files.
     if !terminal && !typing && files_focused {
@@ -1897,7 +1897,7 @@ mod tests {
             let state = s.layout.state(pane).expect("pane");
             assert_eq!(state.term_scale(), 1.0, "{kind:?}: terminal zoom untouched");
             if kind == PaneKind::Content {
-                // No slot means the Preview was never zoomed (100%).
+                // No slot means the Content pane was never zoomed (100%).
                 let scale = s.content_slot(pane).map_or(1.0, |p| p.scale);
                 assert_eq!(scale, 1.0, "the Preview's own zoom is untouched");
             }

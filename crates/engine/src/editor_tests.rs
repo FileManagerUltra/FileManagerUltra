@@ -29,7 +29,7 @@ fn settle(s: &mut Session, what: &str, until: impl Fn(&Session) -> bool) {
     }
 }
 
-/// A session with a Files pane (1) and a Preview pane beside it.
+/// A session with a Files pane (1) and a Content pane beside it.
 fn session(fs: Arc<dyn Vfs>, root: &VfsUri) -> (Session, PaneId, PaneId) {
     let mut s = Session::new().expect("session");
     if root.scheme() == Scheme::File {
@@ -552,7 +552,7 @@ fn legacy_code_page_html_and_php_open_with_their_language() {
 fn a_double_click_remembers_whether_the_editor_pane_was_made_for_it() {
     let mem = Arc::new(MemFs::new());
     mem.put_file(&uri("/w/notes.xyz"), b"plain\n").expect("put");
-    // No Preview pane yet: the editor makes one, and remembers where the click was.
+    // No Content pane yet: the editor makes one, and remembers where the click was.
     let mut s = Session::new().expect("session");
     s.backends.register(mem);
     let files = s.layout.focused();
@@ -564,7 +564,7 @@ fn a_double_click_remembers_whether_the_editor_pane_was_made_for_it() {
     let pane = s.layout.focused();
     assert_ne!(pane, files, "a Preview pane was made");
     assert_eq!(s.editor(pane).and_then(|d| d.made_for), Some(files));
-    // An existing Preview pane is reused and stays, whatever the file turns out to be.
+    // An existing Content pane is reused and stays, whatever the file turns out to be.
     s.layout.focus_pane(files).expect("files");
     s.dispatch(
         "editor.open",

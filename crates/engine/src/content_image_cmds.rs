@@ -1,6 +1,6 @@
 //! A sharper picture on demand: image previews are decoded with their longest side capped
 //! (`Limits::image_edge`, 2048 px) because Fit rarely needs more. Shown at 100% or zoomed
-//! in, that copy would be enlarged and blurry, so the Preview pane asks for the picture
+//! in, that copy would be enlarged and blurry, so the Content pane asks for the picture
 //! again at the size it needs, up to what the GPU can hold.
 
 use fm_vfs::FmError;

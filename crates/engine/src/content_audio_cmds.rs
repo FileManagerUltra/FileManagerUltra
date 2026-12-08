@@ -1,4 +1,4 @@
-//! Single-file audio in Preview. Files and devices are opened only by fm-media's worker.
+//! Single-file audio in the Content pane. Files and devices are opened only by fm-media's worker.
 
 use crate::audio_owner::AudioOwner;
 use fm_content::{Content, audio::AudioDoc};
@@ -70,7 +70,7 @@ impl Session {
         let mut changed = false;
         let mut autoplay = None;
         let mut notice = None;
-        // A file just opened in another player does not start here (see `pause_previews_of`).
+        // A file just opened in another player does not start here (see `pause_contents_of`).
         let held = self
             .opened_elsewhere
             .as_ref()

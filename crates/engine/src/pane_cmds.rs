@@ -36,7 +36,7 @@ fn split(s: &mut Session, axis: Axis) -> Result<(), FmError> {
     use fm_layout::PaneKind;
     let focused = s.layout.focused();
     let new_id = s.layout.split(focused, axis, 0.5)?;
-    // Splitting the Media or a Preview pane opens a Files pane beside it.
+    // Splitting the Media or a Content pane opens a Files pane beside it.
     let converted = s
         .layout
         .state(new_id)
@@ -203,7 +203,7 @@ mod tests {
     fn splitting_a_content_opens_a_files_pane_without_asking_to_log_in() {
         let mut s = Session::default();
         let pane = s.layout.focused();
-        // A pane that once showed an SFTP server, now a Preview; nothing is connected.
+        // A pane that once showed an SFTP server, now a Content pane; nothing is connected.
         let remote = fm_vfs::VfsUri::parse("sftp://alice@server.test/home/alice").expect("uri");
         {
             let state = s.layout.state_mut(pane).expect("pane");
@@ -226,7 +226,7 @@ mod tests {
             "the preview itself stays"
         );
 
-        // A Preview that last showed a local folder keeps it.
+        // A Content pane that last showed a local folder keeps it.
         let mut s = Session::default();
         let pane = s.layout.focused();
         let docs = fm_vfs::VfsUri::parse("/tmp").expect("uri");

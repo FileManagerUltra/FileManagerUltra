@@ -1,5 +1,5 @@
-//! Preview pane body: renders the engine's `Body` for the file under the cursor.
-//! The UI only draws; every action is dispatched as a command (`preview.*`).
+//! Content pane body: renders the engine's `Body` for the file under the cursor.
+//! The UI only draws; every action is dispatched as a command (`content.*`).
 
 use std::sync::Arc;
 
@@ -58,7 +58,7 @@ fn mono(tokens: &Tokens) -> FontId {
     FontId::monospace(tokens.font_size)
 }
 
-/// Preview content (thumbnails, pages) is much taller than a listing row, so egui's default
+/// What the Content pane shows (thumbnails, pages) is much taller than a listing row, so egui's default
 /// wheel step feels slow there; `speed` is the user's Scroll speed (1.0 = 100 %).
 fn boost_wheel(ui: &Ui, speed: f32) {
     let hovered = ui.rect_contains_pointer(ui.max_rect());
@@ -71,7 +71,7 @@ fn boost_wheel(ui: &Ui, speed: f32) {
     }
 }
 
-/// Render the preview pane body.
+/// Render the Content pane body.
 pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Option<fm_vfs::VfsUri> {
     // Edit mode replaces the rendered body (capability `text-editor`).
     if crate::editor::show(ui, s, pane, tokens) {
@@ -880,7 +880,7 @@ fn subject_label(entry: &fm_vfs::Entry) -> (String, String) {
 }
 
 /// The previewed file's name in the pane header, where a Files pane shows its path; the
-/// full path is in the tooltip. The pane-kind menu beside it already says "Preview".
+/// full path is in the tooltip. The pane-kind menu beside it already says "Content".
 pub fn header_title(ui: &mut Ui, s: &Session, pane: PaneId, tokens: &Tokens, focused: bool) {
     let label = s.content_slot(pane).and_then(|slot| {
         if slot.subjects.len() > 1 {
@@ -935,7 +935,7 @@ fn source_picker(ui: &mut Ui, s: &Session, pane: PaneId, actions: &mut Vec<Actio
     // Pane ids mean nothing to users: number the file panes; while the list is open each pane
     // shows the same number as an overlay.
     let number = |id: PaneId| files.iter().position(|p| *p == id).map_or(0, |i| i + 1);
-    // Preview panes in Edit mode can be followed live (their unsaved text).
+    // Content panes in Edit mode can be followed live (their unsaved text).
     let editors: Vec<(PaneId, String)> = s
         .layout
         .panes()
@@ -1929,7 +1929,7 @@ fn video_box(ui: &Ui, avail: egui::Vec2, info: &fm_content::VideoInfo) -> (egui:
     let height = video_box_height(ui, avail);
     let natural = vec2(info.width.max(1) as f32, info.height.max(1) as f32);
     let fit = (avail.x / natural.x).min(height / natural.y);
-    // The Preview zoom (Ctrl+Plus/Minus) scales the picture; zoomed past the box, it grows.
+    // The Content zoom (Ctrl+Plus/Minus) scales the picture; zoomed past the box, it grows.
     let picture = natural * fit * content_scale(ui);
     (vec2(avail.x.max(picture.x), height.max(picture.y)), picture)
 }
@@ -2514,7 +2514,7 @@ fn thumb_grid(
         ctx.data_mut(|dt| dt.insert_temp(want_id, true));
     }
     // Keep asking until egui reports the focus (the first pass of a window may be discarded).
-    // A preview following another pane's cursor (e.g. landing on a folder) must not steal the
+    // A Content pane following another pane's cursor (e.g. landing on a folder) must not steal the
     // keyboard from that pane, so the grid only claims focus when its own pane is focused.
     // A dialog such as Preferences owns the keyboard: the grid lets go until it closes.
     let pane_focused = s.layout.focused() == pane && !crate::dialogs::keyboard_taken(ui.ctx(), s);

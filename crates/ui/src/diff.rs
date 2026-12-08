@@ -15,7 +15,7 @@ use crate::theme::Tokens;
 const MIN_SPLIT: f32 = 480.0;
 const NUM_W: f32 = 44.0;
 
-/// Draw the diff of a Preview pane. The pane toolbar (Preview/Diff toggle) is the
+/// Draw the diff of a Content pane. The pane toolbar (Preview/Diff toggle) is the
 /// preview's; this draws the revision line, the status and the rows.
 pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) {
     let Some(diff) = s.pane_diff(pane).cloned() else {
@@ -336,7 +336,7 @@ fn column_headers(
     .inner
 }
 
-/// Find row under the diff bar (Ctrl+F). All changes go through the `preview.find.*` commands.
+/// Find row under the diff bar (Ctrl+F). All changes go through the `content.find.*` commands.
 fn find_bar(ui: &mut Ui, s: &mut Session, pane: PaneId) {
     let Some(find) = s.diffs_find(pane).filter(|f| f.open) else {
         return;

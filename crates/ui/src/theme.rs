@@ -41,7 +41,7 @@ pub struct Tokens {
     pub error: Color32,
     /// Warnings.
     pub warning: Color32,
-    /// Edit mode of the Preview pane: the frame around the editor and its badge, so
+    /// Edit mode of the Content pane: the frame around the editor and its badge, so
     /// editing is never mistaken for viewing (orange, distinct from `warning`).
     pub editing: Color32,
     /// Text and icons on an `editing` fill.
@@ -348,11 +348,11 @@ impl CodePalette {
     }
 }
 
-/// How far one wheel notch scrolls in the Preview pane and its editor, relative to egui's
+/// How far one wheel notch scrolls in the Content pane and its editor, relative to egui's
 /// default (before the user's Preferences › Preview › Scroll speed).
 pub const WHEEL_BOOST: f32 = 3.0;
 
-/// Scroll bars of the Preview pane and its editor: slim, rounded handles that stay faintly
+/// Scroll bars of the Content pane and its editor: slim, rounded handles that stay faintly
 /// visible (so the position is always readable) and widen under the pointer.
 pub fn scroll_style() -> egui::style::ScrollStyle {
     egui::style::ScrollStyle {

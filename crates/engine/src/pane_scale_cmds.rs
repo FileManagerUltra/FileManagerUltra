@@ -1,6 +1,6 @@
 //! Pane zoom (change `terminal-zoom`): every pane has its own zoom, shown as − 100% + in its
-//! header. Terminal and Preview panes keep the zoom they already had (`term.zoom.*`,
-//! `preview.scale.*`); the other kinds scale their text, rows and spacing with
+//! header. Terminal and Content panes keep the zoom they already had (`term.zoom.*`,
+//! `content.scale.*`); the other kinds scale their text, rows and spacing with
 //! `PaneState::view_scale`, which is stored with the pane.
 
 use fm_layout::{MAX_TERM_SCALE, MIN_TERM_SCALE, PaneId, PaneKind};

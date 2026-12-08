@@ -1,7 +1,7 @@
-//! `preview.thumbs.*`: thumbnail mode for directories shown in a Preview pane.
+//! `content.thumbs.*`: thumbnail mode for directories shown in a Content pane.
 //!
 //! The grid itself is drawn by `fm-ui`; it tells the engine which window of entries is on
-//! screen (`preview.thumbs.visible`) and the engine queues just those (plus a screenful on
+//! screen (`content.thumbs.visible`) and the engine queues just those (plus a screenful on
 //! each side) on the thumbnail workers.
 
 use std::sync::Arc;
@@ -78,7 +78,7 @@ pub(crate) fn request(
     Ok(())
 }
 
-/// `preview.thumbs.toggle {on?: bool, pane?: number}` — thumbnail grid for folders.
+/// `content.thumbs.toggle {on?: bool, pane?: number}` — thumbnail grid for folders.
 pub fn toggle() -> CommandSpec {
     CommandSpec {
         id: "content.thumbs.toggle",
@@ -107,7 +107,7 @@ pub fn toggle() -> CommandSpec {
     }
 }
 
-/// `preview.thumbs.size {size?: "small"|"medium"|"large", pane?: number}`; no size cycles.
+/// `content.thumbs.size {size?: "small"|"medium"|"large", pane?: number}`; no size cycles.
 pub fn size() -> CommandSpec {
     CommandSpec {
         id: "content.thumbs.size",
@@ -139,7 +139,7 @@ pub fn size() -> CommandSpec {
     }
 }
 
-/// `preview.thumbs.sort {by: "name"|"modified"|"type", pane?: number}`.
+/// `content.thumbs.sort {by: "name"|"modified"|"type", pane?: number}`.
 pub fn sort() -> CommandSpec {
     CommandSpec {
         id: "content.thumbs.sort",
@@ -164,7 +164,7 @@ pub fn sort() -> CommandSpec {
     }
 }
 
-/// `preview.thumbs.group {on?: bool, pane?: number}` — subfolder headings in recursive grids.
+/// `content.thumbs.group {on?: bool, pane?: number}` — subfolder headings in recursive grids.
 pub fn group() -> CommandSpec {
     CommandSpec {
         id: "content.thumbs.group",
@@ -200,7 +200,7 @@ fn rearranged(s: &mut Session, pane: PaneId) -> Result<(), FmError> {
     Ok(())
 }
 
-/// `preview.thumbs.visible {first, count, pane?}` — sent by the grid when its window changes.
+/// `content.thumbs.visible {first, count, pane?}` — sent by the grid when its window changes.
 pub fn visible() -> CommandSpec {
     CommandSpec {
         id: "content.thumbs.visible",
@@ -225,7 +225,7 @@ pub fn visible() -> CommandSpec {
     }
 }
 
-/// `preview.thumbs.clear_cache` — forget every thumbnail, in memory and on disk.
+/// `content.thumbs.clear_cache` — forget every thumbnail, in memory and on disk.
 pub fn clear_cache() -> CommandSpec {
     CommandSpec {
         id: "content.thumbs.clear_cache",

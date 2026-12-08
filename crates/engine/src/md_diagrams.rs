@@ -2,7 +2,7 @@
 //! `preview-pane` and `security`).
 //!
 //! Like [`crate::md_images`]: the UI never draws anything itself, it asks
-//! [`MdDiagramService::state`] what it may show, and `preview.md_diagrams.want` queues what
+//! [`MdDiagramService::state`] what it may show, and `content.md_diagrams.want` queues what
 //! is missing. One worker thread draws at most one diagram at a time with at most
 //! [`MAX_QUEUED`] waiting; work for a document a pane no longer shows is dropped (and a
 //! running render cancelled); drawn diagrams are cached within [`MEMORY_BYTES`]. A finished
@@ -495,7 +495,7 @@ fn shown_blocks(
     Ok((pane, blocks))
 }
 
-/// `preview.md_diagrams.toggle_source {pane?, block}`: show one diagram as its source code,
+/// `content.md_diagrams.toggle_source {pane?, block}`: show one diagram as its source code,
 /// or draw it again.
 fn toggle_source() -> CommandSpec {
     CommandSpec {
@@ -544,7 +544,7 @@ fn toggle_source() -> CommandSpec {
     }
 }
 
-/// `preview.md_diagrams.copy_image {pane?, block, palette, scale}`: put a drawn diagram on
+/// `content.md_diagrams.copy_image {pane?, block, palette, scale}`: put a drawn diagram on
 /// the clipboard as an opaque picture with a margin of its background colour.
 fn copy_image() -> CommandSpec {
     CommandSpec {
@@ -592,7 +592,7 @@ fn copy_image() -> CommandSpec {
     }
 }
 
-/// `preview.md_diagrams.clear_cache`: draw every Mermaid diagram again.
+/// `content.md_diagrams.clear_cache`: draw every Mermaid diagram again.
 fn clear_cache() -> CommandSpec {
     CommandSpec {
         id: "content.md_diagrams.clear_cache",

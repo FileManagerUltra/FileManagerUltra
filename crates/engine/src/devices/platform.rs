@@ -117,7 +117,7 @@ fn device(
     })
 }
 
-/// Every local volume the OS reports (system drive included), for drive details in Preview
+/// Every local volume the OS reports (system drive included), for drive details in the Content pane
 /// and Properties. Separate from the Devices scan, which lists removable and user-mounted
 /// volumes only. An unreadable disk list is just an empty one.
 pub(super) fn local_volumes() -> Vec<Volume> {

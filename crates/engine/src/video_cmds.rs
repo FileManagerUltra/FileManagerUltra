@@ -1,4 +1,4 @@
-//! `preview.video.*`: play a local video inside a Preview pane.
+//! `content.video.*`: play a local video inside a Content pane.
 //!
 //! `fm-content::player` owns the ffmpeg child; this module owns the per-pane state
 //! (playing, position, decode width) and the commands. The UI shows [`VideoState::frame`] and
@@ -187,7 +187,7 @@ impl Session {
     pub(crate) fn video_tick(&mut self) -> bool {
         let mut changed = false;
         let mut started = None;
-        // The OS path of a file just opened in another player (see `pause_previews_of`).
+        // The OS path of a file just opened in another player (see `pause_contents_of`).
         let held = self
             .opened_elsewhere
             .as_ref()
@@ -354,7 +354,7 @@ fn number(params: &Params, key: &str) -> Result<Option<f64>, FmError> {
         .transpose()
 }
 
-/// `preview.video.play {on?: bool, pane?: number}` — play or pause (toggles without `on`).
+/// `content.video.play {on?: bool, pane?: number}` — play or pause (toggles without `on`).
 pub fn play() -> CommandSpec {
     CommandSpec {
         id: "content.video.play",
@@ -397,7 +397,7 @@ pub fn play() -> CommandSpec {
     }
 }
 
-/// `preview.video.seek {to: number, pane?: number}` — jump to `to` seconds.
+/// `content.video.seek {to: number, pane?: number}` — jump to `to` seconds.
 pub fn seek() -> CommandSpec {
     CommandSpec {
         id: "content.video.seek",
@@ -419,7 +419,7 @@ pub fn seek() -> CommandSpec {
     }
 }
 
-/// `preview.video.fit {width: number, pane?: number}` — the width in pixels the pane can show;
+/// `content.video.fit {width: number, pane?: number}` — the width in pixels the pane can show;
 /// decoding happens at this width (rounded up to a step, clamped, never above the source).
 pub fn fit() -> CommandSpec {
     CommandSpec {

@@ -463,7 +463,7 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
                         }
                         if !arrow_clicked {
                             // Clicking the folder the pane is already in moves the cursor to
-                            // its `.` row, so the Preview shows the folder, not a file in it.
+                            // its `.` row, so the Content pane shows the folder, not a file in it.
                             if let Some(state) = s.layout.state_mut(pane)
                                 && state.location == row.uri
                             {

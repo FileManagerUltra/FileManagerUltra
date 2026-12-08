@@ -1,7 +1,7 @@
-//! `editor.*` commands: Edit mode of a Preview pane (capabilities `text-editor` and
+//! `editor.*` commands: Edit mode of a Content pane (capabilities `text-editor` and
 //! `editor-open-preference`). Every command but `editor.toggle`, `editor.open`,
 //! `editor.open_external`, `editor.window_blur` and `editor.resolve` acts on the focused
-//! Preview pane in Edit mode (or an explicit `pane`) and is disabled otherwise.
+//! Content pane in Edit mode (or an explicit `pane`) and is disabled otherwise.
 
 use std::time::{Duration, Instant};
 
@@ -99,7 +99,7 @@ fn edit_pane(s: &Session, map: Option<&Map<String, Value>>) -> Result<PaneId, Fm
     }
 }
 
-/// F4 has something to act on: a Preview pane, or a Files pane with a listed item
+/// F4 has something to act on: a Content pane, or a Files pane with a listed item
 /// under the cursor.
 fn toggle_enabled(s: &Session) -> bool {
     match s.focused_kind() {
@@ -144,8 +144,8 @@ fn with_doc(
 }
 
 impl Session {
-    /// The Preview pane that should edit a file chosen in `origin`: one following
-    /// `origin`, else any Preview pane, else a new one split off beside `origin`.
+    /// The Content pane that should edit a file chosen in `origin`: one following
+    /// `origin`, else any Content pane, else a new one split off beside `origin`.
     pub(crate) fn editor_pane_for(&mut self, origin: PaneId) -> Result<PaneId, FmError> {
         let panes = self.layout.panes();
         let is_content = |s: &Session, p: &PaneId| {

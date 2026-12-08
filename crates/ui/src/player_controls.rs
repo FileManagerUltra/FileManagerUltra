@@ -1,4 +1,4 @@
-//! Transport widgets shared by the Media pane and the Preview pane: the same icon buttons,
+//! Transport widgets shared by the Media pane and the Content pane: the same icon buttons,
 //! seek bar and volume control, driven by plain values and command ids.
 
 use egui::{Id, Ui};
@@ -93,7 +93,7 @@ pub(crate) fn seek(
     }
 }
 
-/// What a Preview player shows and which commands its controls dispatch.
+/// What a Content-pane player shows and which commands its controls dispatch.
 pub(crate) struct Player {
     pub playing: bool,
     pub position: f64,

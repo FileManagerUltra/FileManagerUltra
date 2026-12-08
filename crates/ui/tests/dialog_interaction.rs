@@ -2473,7 +2473,7 @@ fn run_question_offers_edit_for_scripts_and_edit_opens_the_editor_without_runnin
     assert!(!marker.exists(), "Edit never runs the program");
 }
 
-/// Two prompts for the same encrypted archive (two panes, or a Files and a Preview pane):
+/// Two prompts for the same encrypted archive (two panes, or a Files and a Content pane):
 /// the one the user clicks keeps the keyboard, and a paste lands in it.
 #[test]
 fn two_password_prompts_do_not_steal_focus_and_paste_reaches_the_clicked_one() {

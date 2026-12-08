@@ -1,4 +1,4 @@
-//! The Preview pane's card for an archive file (`archive-browsing` "Archive preview"):
+//! The Content pane's card for an archive file (`archive-browsing` "Archive preview"):
 //! format, methods, entry counts, packed and unpacked size, encryption, shadowed
 //! duplicates and the top-level entries. The archive is opened on its own, outside the
 //! session's mounts, so previewing never leaves anything mounted or asks for a password.

@@ -1,4 +1,4 @@
-//! Turns a file into a plain [`Preview`] model: content sniffing, decoding, highlighting,
+//! Turns a file into a plain [`Content`] model: content sniffing, decoding, highlighting,
 //! pretty-printing, images, hex and log parsing. No UI types and no threads of its own;
 //! the engine runs [`render`] on a job lane. Everything read from disk is hostile:
 //! sizes are capped, dimensions are checked from headers, and parsers are depth-limited.

@@ -43,7 +43,7 @@ pub fn prompt(ui: &mut Ui, s: &mut Session, location: &VfsUri, message: &str, to
             .widget_info(|| egui::WidgetInfo::labeled(egui::Role::PasswordInput, true, "Password"));
         // Take the keyboard once: when the prompt appears and after a wrong password, and
         // only if no other text field has it. Taking it every frame made two prompts for the same
-        // archive (two panes, or a Files and a Preview pane) steal it from each other, so
+        // archive (two panes, or a Files and a Content pane) steal it from each other, so
         // a click or a paste never reached the field the user chose.
         let frame = ui.ctx().cumulative_frame_nr();
         let seen_id = id.with("seen");

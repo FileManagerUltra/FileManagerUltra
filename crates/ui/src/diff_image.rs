@@ -51,7 +51,7 @@ const HEADER: f32 = 22.0;
 const GUTTER: f32 = 10.0;
 
 impl<'a> PictureCompare<'a> {
-    /// `id` must be unique per Preview pane: it keys the uploaded textures and the divider.
+    /// `id` must be unique per Content pane: it keys the uploaded textures and the divider.
     pub fn new(pair: &'a Arc<ImagePair>, mode: ImageCompare, id: Id, tokens: &'a Tokens) -> Self {
         Self {
             pair,

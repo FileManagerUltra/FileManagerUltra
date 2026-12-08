@@ -72,7 +72,7 @@ fn open(s: &mut Session, kind: PaneKind, axis: Axis) -> Result<(), FmError> {
     let new_id = s.layout.split(focused, axis, 0.5)?;
     // A local Files pane is copied as `pane.split` does (history, sort, tree); anything
     // else starts fresh, at the focused pane's local folder or at home, so the new pane
-    // never inherits a terminal, a remote connection or a preview.
+    // never inherits a terminal, a remote connection or a Content pane.
     let keep = matches!(&source, Some((PaneKind::Files, loc)) if loc.scheme() == Scheme::File);
     if !keep {
         let folder = source

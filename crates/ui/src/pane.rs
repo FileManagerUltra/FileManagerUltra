@@ -13,7 +13,7 @@ const BORDER_GRIP: f32 = 5.0;
 const MIN_TREE: f32 = 120.0;
 const MAX_TREE: f32 = 420.0;
 
-/// Set (to the pass number) while a Preview's source list is open; Files panes then show their number.
+/// Set (to the pass number) while a Content pane's source list is open; Files panes then show their number.
 pub(crate) fn source_open_id() -> egui::Id {
     egui::Id::NULL.with("pv-source-open")
 }
@@ -142,7 +142,7 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
             let body = ui.available_rect_before_wrap();
             crate::select_scope::limit(ui, body);
 
-            // Terminal and Preview panes scale their own content; the rest are drawn with
+            // Terminal and Content panes scale their own content; the rest are drawn with
             // text, rows and spacing scaled by the pane's zoom.
             let zoomed;
             let tokens = match s.layout.state(pane).map(|st| st.view_scale()) {
@@ -271,7 +271,7 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
 
 /// A magnifier with a plus, left of the pane type; it opens this pane's zoom controls stacked
 /// vertically (zoom in, the percentage which resets, zoom out). `pane.scale.*` routes Terminal
-/// and Preview panes to their own zoom.
+/// and Content panes to their own zoom.
 ///
 /// Accessibility (WCAG 2.2): a zoomed pane shows its percentage as text on the button, not only
 /// a colour (1.4.1); the button and the popup's buttons are at least 24×24 (2.5.8); outline and
@@ -668,7 +668,7 @@ fn border_grip(ui: &mut Ui, tokens: &Tokens, pane: PaneId, rect: egui::Rect) {
     }
 }
 
-/// Big number over a Files pane while a Preview's source list is open, like a monitor picker.
+/// Big number over a Files pane while a Content pane's source list is open, like a monitor picker.
 fn number_overlay(ui: &Ui, s: &Session, pane: PaneId, rect: egui::Rect, tokens: &Tokens) {
     let ctx = ui.ctx();
     let open = ctx

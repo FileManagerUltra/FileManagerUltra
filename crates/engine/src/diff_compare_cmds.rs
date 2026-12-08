@@ -1,5 +1,5 @@
 //! "Compare with…": pick a second file (any backend) for the selected one and show the two as
-//! a diff in a Preview pane (capability `git-diff`).
+//! a diff in a Content pane (capability `git-diff`).
 
 use fm_layout::PaneKind;
 use fm_vfs::{FmError, Scheme, VfsUri};

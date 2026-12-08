@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EditorTarget {
-    /// The built-in editor (Edit mode of a Preview pane).
+    /// The built-in editor (Edit mode of a Content pane).
     #[default]
     Internal,
     /// The system default application.

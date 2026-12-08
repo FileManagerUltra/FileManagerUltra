@@ -1,4 +1,4 @@
-//! The session side of the text editor (capability `text-editor`): which Preview panes
+//! The session side of the text editor (capability `text-editor`): which Content panes
 //! are in Edit mode, their load/save/parse jobs, autosave triggers, the leave warning,
 //! conflicts with the file on disk, and following the source Files pane while clean.
 
@@ -192,7 +192,7 @@ impl Session {
         self.editors.docs.get_mut(&pane)
     }
 
-    /// The single file a Preview pane shows, if it shows exactly one.
+    /// The single file a Content pane shows, if it shows exactly one.
     pub(crate) fn content_subject(&self, pane: PaneId) -> Option<Entry> {
         let slot = self.contents.slot(pane)?;
         match slot.subjects.as_slice() {
@@ -202,7 +202,7 @@ impl Session {
         }
     }
 
-    /// Opens `uri` in Edit mode in Preview pane `pane`, replacing whatever it edited.
+    /// Opens `uri` in Edit mode in Content pane `pane`, replacing whatever it edited.
     pub(crate) fn editor_load(
         &mut self,
         pane: PaneId,
@@ -522,7 +522,7 @@ impl Session {
         }
     }
 
-    /// Unsaved edits of Preview pane `pane` keep it on its file; `desired` is what the
+    /// Unsaved edits of Content pane `pane` keep it on its file; `desired` is what the
     /// source Files pane now points at. Called from `advance_slot`.
     pub(crate) fn editor_holds(&mut self, pane: PaneId, desired: &[Entry]) -> bool {
         let Some(doc) = self.editors.docs.get(&pane) else {
@@ -707,7 +707,7 @@ impl Session {
             }
             changed = true;
         }
-        // A pane that stopped being a Preview leaves Edit mode once nothing is lost.
+        // A pane that stopped being a Content pane leaves Edit mode once nothing is lost.
         let demoted: Vec<PaneId> = self
             .editors
             .docs
@@ -727,7 +727,7 @@ impl Session {
         changed
     }
 
-    /// A clean editor follows its source Files pane like a preview does: another text
+    /// A clean editor follows its source Files pane like a Content pane does: another text
     /// file opens in Edit mode, anything else ends Edit mode.
     fn editor_follow(&mut self) -> bool {
         let mut moves = Vec::new();
@@ -933,7 +933,7 @@ impl Session {
                 }
                 if let Some((uri, made_for)) = hand_off {
                     self.editor_close(pane);
-                    // The Preview pane made for this open goes again; the user is back
+                    // The Content pane made for this open goes again; the user is back
                     // where they double-clicked.
                     if let Some(origin) = made_for
                         && self.layout.state(origin).is_some()
