@@ -10,6 +10,7 @@
 
 - [ ] 2.1 `PaneKind::label` → "Content", `switcher_key` → `C`; layout tests
 - [ ] 2.2 Texts that name the pane: command labels, tooltips, errors, Preferences, shortcut list, menus; texts naming the read-only mode keep "Preview"
+- [ ] 2.3 `view.content.toggle` keeps `Ctrl+Shift+P`, menu entry View ▸ Content; test the shortcut table and that no other command uses it
 
 ## 3. Mode label
 

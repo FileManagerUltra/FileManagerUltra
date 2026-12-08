@@ -23,9 +23,21 @@ With nothing selected the label is absent and the title reads "Nothing selected"
 - **WHEN** the Diff view of `git_panel.rs` is shown
 - **THEN** the header reads *Compare* followed by `git_panel.rs`
 
-#### Scenario: Folder and selection
-- **WHEN** the subject is the folder `Photos` shown as a thumbnail grid, and then three files are selected
-- **THEN** the header reads *Folder* `Photos/`, then *3 files* with their names
+#### Scenario: Folder
+- **WHEN** the subject is the folder `Photos` shown as a thumbnail grid
+- **THEN** the header reads *Folder* followed by `Photos/`
+
+#### Scenario: Multiple selection
+- **WHEN** three files are selected
+- **THEN** the header reads *3 files* followed by their names
+
+#### Scenario: Selection wins over folder
+- **WHEN** three entries, one of them a folder, are selected
+- **THEN** the header reads *3 files*, not *Folder*
+
+#### Scenario: Read-only editor
+- **WHEN** the editor holds a file that cannot be changed and a diff exists for it
+- **THEN** the header reads *Read-only* in a muted chip, not *Compare*
 
 #### Scenario: Editing wins
 - **WHEN** a file with a diff is opened in Edit mode
