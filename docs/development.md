@@ -621,7 +621,11 @@ Windows releases are to be Authenticode-signed for free through the
 [SignPath Foundation](https://signpath.org/) open-source programme. The public policy
 is [code-signing-policy.md](code-signing-policy.md).
 
-**Status (2026-11-20): prepared, not yet applied for; workflow steps removed.** The
+**Status (2026-12-09): applied, waiting for SignPath's answer; workflow steps removed.**
+The application went in on 2026-12-09, with the policy also published on the website's
+[download page](https://filemanagerultra.com/download.html#signing), as SignPath
+requires (the site says Windows signing "is being set up" until the
+first signed release). The
 signing steps were written (commit `1052626`, job `package`, "SignPath enabled?" onward)
 but are not in `release.yml`: the repository's Actions allow-list does not include
 `signpath/github-action-submit-signing-request`, and GitHub refuses to start a workflow
@@ -638,9 +642,11 @@ stays unsigned. Manual `workflow_dispatch` builds are never signed.
 
 Remaining steps:
 
-1. Decide whether the update check stays on by default; the policy's privacy section
-   lists it as the one exception to "nothing is sent unless the user asks".
-2. Apply at signpath.org (OSI licence: Apache-2.0; public repo; builds on GitHub Actions).
+1. ~~Decide whether the update check stays on by default.~~ Done: it stays on, and the
+   policy's privacy section lists it as the one exception to "nothing is sent unless the
+   user asks".
+2. ~~Apply at signpath.org.~~ Done 2026-12-09. If SignPath turns the project down as too
+   new, ask when to reapply.
 3. After acceptance: enable MFA on the SignPath account; create the artifact
    configurations `exe` and `installer` from `packaging/signpath/*.xml`; check that the
    project slug (`FileManagerUltra`), policy slug (`release-signing`) and the action's
@@ -650,7 +656,8 @@ Remaining steps:
    repository secret and the `SIGNPATH_ORGANIZATION_ID` repository variable.
 5. Link the policy from the README, update `docs/install.md` (no more SmartScreen
    "Run anyway" for signed releases) and add a CHANGELOG line with the first signed
-   release.
+   release. On the website, remove the "being set up" notes from `download.html#windows`,
+   the `install.html` notice and the roadmap's signing card.
 
 ## Dev log
 
