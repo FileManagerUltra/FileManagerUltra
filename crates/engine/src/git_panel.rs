@@ -1469,6 +1469,9 @@ pub(crate) mod tests {
             ("user.name", "t"),
             ("user.email", "t@t"),
             ("commit.gpgsign", "false"),
+            // Windows runners set core.autocrlf=true globally: checkouts would then write
+            // CRLF and the tests compare file contents byte for byte.
+            ("core.autocrlf", "false"),
         ] {
             git(d, &["config", key, value]);
         }
