@@ -91,10 +91,25 @@ struct Dropped {
     bytes: Vec<u8>,
 }
 
-struct ActiveSource {
-    source: WlDataSource,
+/// A running drag-out. Its `wl_data_source` lives on its own event queue, served by a thread
+/// (`fm-wayland-source`), so a receiver that asks for the files while the window draws no
+/// frames (pointer elsewhere, nothing animating) gets them at once rather than on the next
+/// mouse move over the window.
+struct SourceRun {
+    /// Ask the thread to abandon the drag.
+    cancel: Arc<AtomicBool>,
+    /// Set by the thread when it is done (finished, cancelled or abandoned).
+    over: Arc<AtomicBool>,
+    ends: Receiver<DragEnd>,
+}
+
+/// The source thread's own state.
+struct SourceState {
     list: Arc<String>,
     performed: Option<Instant>,
+    done: bool,
+    ends: Sender<DragEnd>,
+    wake: Arc<dyn Fn() + Send + Sync>,
 }
 
 struct State {
@@ -102,7 +117,8 @@ struct State {
     surface: WlSurface,
     manager: WlDataDeviceManager,
     press_serial: Option<u32>,
-    source: Option<ActiveSource>,
+    /// A drag-out of ours is running (our own drag over the window is not an import).
+    dragging: bool,
     offers: HashMap<wayland_client::backend::ObjectId, Offer>,
     hover: Option<Hover>,
     events: Vec<Event>,
@@ -116,6 +132,8 @@ pub struct Dnd {
     device: WlDataDevice,
     _pointer: WlPointer,
     reads_rx: Receiver<Dropped>,
+    source: Option<SourceRun>,
+    wake: Arc<dyn Fn() + Send + Sync>,
     stop: Arc<AtomicBool>,
     /// A drag is running: the waker thread reads the socket itself and wakes quickly.
     live: Arc<AtomicBool>,
@@ -152,7 +170,7 @@ impl Dnd {
             surface,
             manager,
             press_serial: None,
-            source: None,
+            dragging: false,
             offers: HashMap::new(),
             hover: None,
             events: Vec::new(),
@@ -161,7 +179,7 @@ impl Dnd {
         queue.roundtrip(&mut state).map_err(err)?;
         let stop = Arc::new(AtomicBool::new(false));
         let live = Arc::new(AtomicBool::new(false));
-        spawn_waker(&conn, wake, stop.clone(), live.clone())?;
+        spawn_waker(&conn, wake.clone(), stop.clone(), live.clone())?;
         Ok(Self {
             conn,
             queue,
@@ -169,6 +187,8 @@ impl Dnd {
             device,
             _pointer: pointer,
             reads_rx,
+            source: None,
+            wake,
             stop,
             live,
         })
@@ -176,7 +196,7 @@ impl Dnd {
 
     /// Whether a drag started by [`Dnd::start_drag`] is still running.
     pub fn drag_active(&self) -> bool {
-        self.state.source.is_some()
+        self.source.is_some()
     }
 
     /// Begin dragging the files in `uri_list` (RFC 2483). Must be called while the button
@@ -190,8 +210,8 @@ impl Dnd {
             .press_serial
             .ok_or_else(|| Error("no mouse button press to start the drag from".into()))?;
         self.cancel();
-        let qh = self.queue.handle();
-        let source = self.state.manager.create_data_source(&qh, ());
+        let queue = self.conn.new_event_queue::<SourceState>();
+        let source = self.state.manager.create_data_source(&queue.handle(), ());
         source.offer(URI_LIST.to_string());
         if source.version() >= 3 {
             // Copy by default. Move only when asked: a receiving file manager performs the
@@ -205,21 +225,40 @@ impl Dnd {
         }
         self.device
             .start_drag(Some(&source), &self.state.surface, None, serial);
-        self.state.source = Some(ActiveSource {
-            source,
+        self.conn.flush().map_err(err)?;
+        let (tx, ends) = channel();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let over = Arc::new(AtomicBool::new(false));
+        let state = SourceState {
             list: Arc::new(uri_list),
             performed: None,
-        });
+            done: false,
+            ends: tx,
+            wake: self.wake.clone(),
+        };
+        let run = (
+            self.conn.clone(),
+            cancel.clone(),
+            over.clone(),
+            self.stop.clone(),
+        );
+        // The waker thread reads the socket while `live`; this one only dispatches.
         self.live.store(true, Ordering::Relaxed);
-        self.conn.flush().map_err(err)
+        std::thread::Builder::new()
+            .name("fm-wayland-source".into())
+            .spawn(move || serve_source(run, queue, source, state))
+            .map_err(err)?;
+        self.source = Some(SourceRun { cancel, over, ends });
+        self.state.dragging = true;
+        Ok(())
     }
 
     /// Abandon a running drag.
     pub fn cancel(&mut self) {
-        if let Some(active) = self.state.source.take() {
-            active.source.destroy();
-            let _ = self.conn.flush();
+        if let Some(run) = self.source.take() {
+            run.cancel.store(true, Ordering::Relaxed);
         }
+        self.state.dragging = false;
     }
 
     fn pump(&mut self) {
@@ -239,15 +278,15 @@ impl Dnd {
         for read in self.reads_rx.try_iter() {
             self.state.finish_read(read);
         }
-        if self
-            .state
-            .source
-            .as_ref()
-            .and_then(|s| s.performed)
-            .is_some_and(|t| t.elapsed() > SOURCE_LINGER)
-        {
-            self.cancel();
+        if let Some(run) = &self.source {
+            self.state
+                .events
+                .extend(run.ends.try_iter().map(Event::DragEnded));
+            if run.over.load(Ordering::Relaxed) {
+                self.source = None;
+            }
         }
+        self.state.dragging = self.source.is_some();
         let _ = self.conn.flush();
         self.live.store(self.busy(), Ordering::Relaxed);
         std::mem::take(&mut self.state.events)
@@ -255,7 +294,7 @@ impl Dnd {
 
     /// Something is in flight that needs frequent polling.
     pub fn busy(&self) -> bool {
-        self.state.source.is_some() || self.state.hover.is_some()
+        self.source.is_some() || self.state.hover.is_some()
     }
 }
 
@@ -459,7 +498,7 @@ impl Dispatch<WlDataDevice, ()> for State {
                 }
                 // Our own drag coming back over the window is not an import.
                 let wants = surface == state.surface
-                    && state.source.is_none()
+                    && !state.dragging
                     && state
                         .offers
                         .get(&offer.id())
@@ -497,7 +536,41 @@ impl Dispatch<WlDataDevice, ()> for State {
     }
 }
 
-impl Dispatch<WlDataSource, ()> for State {
+/// Serve a drag-out until the receiver finishes or cancels it, the app abandons it, or it
+/// lingers past [`SOURCE_LINGER`] after the drop. Dispatches every few milliseconds; the
+/// waker thread (or winit) reads the socket into this queue.
+fn serve_source(
+    (conn, cancel, over, stop): (
+        Connection,
+        Arc<AtomicBool>,
+        Arc<AtomicBool>,
+        Arc<AtomicBool>,
+    ),
+    mut queue: EventQueue<SourceState>,
+    source: WlDataSource,
+    mut state: SourceState,
+) {
+    while !state.done {
+        let abandoned = cancel.load(Ordering::Relaxed)
+            || stop.load(Ordering::Relaxed)
+            || state.performed.is_some_and(|t| t.elapsed() > SOURCE_LINGER);
+        if abandoned || queue.dispatch_pending(&mut state).is_err() {
+            if !state.done {
+                source.destroy();
+            }
+            break;
+        }
+        let _ = conn.flush();
+        if !state.done {
+            std::thread::sleep(Duration::from_millis(4));
+        }
+    }
+    let _ = conn.flush();
+    over.store(true, Ordering::Relaxed);
+    (state.wake)();
+}
+
+impl Dispatch<WlDataSource, ()> for SourceState {
     fn event(
         state: &mut Self,
         source: &WlDataSource,
@@ -506,34 +579,27 @@ impl Dispatch<WlDataSource, ()> for State {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        let Some(active) = state
-            .source
-            .as_mut()
-            .filter(|a| a.source.id() == source.id())
-        else {
-            return;
-        };
         match event {
             wl_data_source::Event::Send { mime_type, fd } => {
                 if mime_type == URI_LIST {
-                    send_list(active.list.clone(), fd);
+                    send_list(state.list.clone(), fd);
                 }
             }
             wl_data_source::Event::DndDropPerformed => {
-                active.performed = Some(Instant::now());
-                state.events.push(Event::DragEnded(DragEnd::Dropped));
+                state.performed = Some(Instant::now());
+                let _ = state.ends.send(DragEnd::Dropped);
+                (state.wake)();
             }
             wl_data_source::Event::Cancelled => {
-                let performed = active.performed.is_some();
                 source.destroy();
-                state.source = None;
-                if !performed {
-                    state.events.push(Event::DragEnded(DragEnd::Cancelled));
+                state.done = true;
+                if state.performed.is_none() {
+                    let _ = state.ends.send(DragEnd::Cancelled);
                 }
             }
             wl_data_source::Event::DndFinished => {
                 source.destroy();
-                state.source = None;
+                state.done = true;
             }
             _ => {}
         }
