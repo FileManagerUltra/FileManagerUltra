@@ -114,6 +114,22 @@ pub struct Workspaces {
     recent: Vec<u64>,
     /// A Ctrl+Tab walk in progress: the order it started from and where it is.
     walk: Option<Walk>,
+    /// Recently closed tabs, newest last, for `workspace.reopen` (memory only).
+    pub(crate) closed: Vec<ClosedTab>,
+}
+
+/// Closed tabs kept for reopening.
+pub const MAX_CLOSED_TABS: usize = 10;
+
+/// A closed tab as it was: its set-up, name, place in the tab row and saved state.
+#[derive(Debug)]
+pub(crate) struct ClosedTab {
+    value: Value,
+    name: String,
+    uid: u64,
+    index: usize,
+    baseline: String,
+    ephemeral: bool,
 }
 
 #[derive(Debug)]
@@ -191,6 +207,7 @@ impl Workspaces {
             changed: false,
             recent: vec![1],
             walk: None,
+            closed: Vec::new(),
         }
     }
 
@@ -853,6 +870,7 @@ impl Session {
         }
         self.workspace_walk_end();
         self.sync_autosaved();
+        self.remember_closed(ix);
         let active = self.workspaces.active;
         if self.workspaces.tabs.len() == 1 {
             let closing = self.workspaces.tabs.first().map(|t| t.uid);
@@ -894,6 +912,75 @@ impl Session {
         if let Some(a) = self.workspaces.tabs.iter().position(|t| t.layout.is_none()) {
             self.workspaces.active = a;
         }
+        Ok(())
+    }
+
+    /// Keep tab `ix` as it is now so `workspace.reopen` can bring it back. The untouched
+    /// built-in tab has nothing worth reopening.
+    fn remember_closed(&mut self, ix: usize) {
+        let Some(tab) = self.workspaces.tabs.get(ix) else {
+            return;
+        };
+        if tab.ephemeral && !self.compute_dirty(ix) {
+            return;
+        }
+        let Some(value) = self.tab_value(ix) else {
+            return;
+        };
+        let closed = ClosedTab {
+            value,
+            name: tab.name.clone(),
+            uid: tab.uid,
+            index: ix,
+            baseline: tab.baseline.clone(),
+            ephemeral: tab.ephemeral,
+        };
+        let list = &mut self.workspaces.closed;
+        list.push(closed);
+        if list.len() > MAX_CLOSED_TABS {
+            list.remove(0);
+        }
+    }
+
+    /// Closed tabs `workspace.reopen` can bring back.
+    pub fn workspace_closed_count(&self) -> usize {
+        self.workspaces.closed.len()
+    }
+
+    /// `workspace.reopen`: bring back the most recently closed tab where it was, with its
+    /// panes, name and unsaved state, and switch to it. Terminals start new shells.
+    pub fn workspace_reopen(&mut self) -> Result<(), FmError> {
+        let closed = self
+            .workspaces
+            .closed
+            .pop()
+            .ok_or_else(|| FmError::NotFound("a closed workspace tab".to_string()))?;
+        let layout = self.restore(&closed.value)?;
+        // Opened again meanwhile (from the saved list): this one gets its own identity.
+        let uid = (!self.workspaces.tabs.iter().any(|t| t.uid == closed.uid)).then_some(closed.uid);
+        let name = if self.workspaces.name_taken(&closed.name, None) {
+            None
+        } else {
+            Some(closed.name.clone())
+        };
+        let ix = self.push_tab(layout, uid, name);
+        if uid.is_some()
+            && let Some(tab) = self.workspaces.tabs.get_mut(ix)
+        {
+            tab.baseline = closed.baseline;
+            tab.ephemeral = closed.ephemeral;
+        }
+        // Back to its old place in the row.
+        let to = closed.index.min(ix);
+        if to != ix {
+            let tab = self.workspaces.tabs.remove(ix);
+            self.workspaces.tabs.insert(to, tab);
+            if self.workspaces.active >= to {
+                self.workspaces.active += 1;
+            }
+        }
+        self.activate(to)?;
+        self.workspaces.saved_follow_tab_order();
         Ok(())
     }
 
@@ -1196,6 +1283,7 @@ pub(crate) fn background_panes(ws: &Workspaces) -> BTreeSet<PaneId> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Params;
 
     #[test]
     fn an_unset_view_compares_equal_to_the_default_view() {
@@ -1223,6 +1311,50 @@ mod tests {
         );
         let details = |v| fingerprint(&snap(v), ListingView::Details);
         assert_eq!(details(None), details(Some(ListingView::Details)));
+    }
+
+    #[test]
+    fn a_closed_tab_reopens_where_it_was_with_its_panes() {
+        let mut s = Session::new().expect("session");
+        for name in ["Work", "Media", "Docs"] {
+            s.dispatch("workspace.new", &serde_json::json!({ "name": name }))
+                .expect("new");
+        }
+        // Make "Media" (tab 2) distinct: split it.
+        s.workspace_switch(2).expect("switch");
+        s.dispatch("pane.split.vertical", &Params::Null)
+            .expect("split");
+        let panes = s.layout.panes().len();
+        assert!(
+            s.dispatch("workspace.reopen", &Params::Null).is_err(),
+            "nothing closed yet"
+        );
+        s.workspace_close_now(2).expect("close");
+        assert_eq!(s.workspaces.tabs.len(), 3);
+        s.workspace_switch(0).expect("switch");
+
+        s.dispatch("workspace.reopen", &Params::Null)
+            .expect("reopen");
+        let names: Vec<_> = s.workspaces.tabs.iter().map(|t| t.name.as_str()).collect();
+        assert_eq!(names.get(2), Some(&"Media"));
+        assert_eq!(s.workspaces.active, 2);
+        assert_eq!(s.layout.panes().len(), panes);
+        assert!(s.workspaces.closed.is_empty());
+        assert!(s.dispatch("workspace.reopen", &Params::Null).is_err());
+    }
+
+    #[test]
+    fn closed_tabs_are_capped_and_the_untouched_built_in_tab_is_not_kept() {
+        let mut s = Session::new().expect("session");
+        // Closing the only, untouched tab: nothing to bring back.
+        s.workspace_close_now(0).expect("close");
+        assert!(s.workspaces.closed.is_empty());
+        for _ in 0..(MAX_CLOSED_TABS + 3) {
+            s.dispatch("workspace.new", &Params::Null).expect("new");
+            let last = s.workspaces.tabs.len() - 1;
+            s.workspace_close_now(last).expect("close");
+        }
+        assert_eq!(s.workspaces.closed.len(), MAX_CLOSED_TABS);
     }
 
     #[test]

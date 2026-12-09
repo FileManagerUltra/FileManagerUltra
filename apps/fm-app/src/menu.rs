@@ -126,6 +126,7 @@ pub const FILE_CLIP_CUT: &str = "file.clip_cut";
 pub const FILE_CLIP_PASTE: &str = "file.clip_paste";
 pub const WS_NEW: &str = "workspace.new";
 pub const WS_CLOSE: &str = "workspace.close";
+pub const WS_REOPEN: &str = "workspace.reopen";
 pub const WS_SAVE: &str = "workspace.save";
 pub const WS_RENAME: &str = "workspace.rename";
 pub const SELECT_ALL: &str = "edit.select_all";
@@ -275,6 +276,7 @@ pub fn all_ids() -> &'static [&'static str] {
         FILE_CLIP_PASTE,
         WS_NEW,
         WS_CLOSE,
+        WS_REOPEN,
         WS_SAVE,
         WS_RENAME,
         SELECT_ALL,
@@ -325,6 +327,10 @@ pub fn shortcuts() -> Vec<(&'static str, egui::KeyboardShortcut)> {
         (
             WS_CLOSE,
             egui::KeyboardShortcut::new(Modifiers::COMMAND, Key::W),
+        ),
+        (
+            WS_REOPEN,
+            egui::KeyboardShortcut::new(Modifiers::COMMAND.plus(Modifiers::ALT), Key::W),
         ),
         (
             QUIT,
@@ -1110,6 +1116,7 @@ pub fn menu_bar(ui: &mut egui::Ui, session: &mut Session, dialogs: &mut Dialogs)
                 item(ui, session, dialogs, WS_RENAME);
                 item(ui, session, dialogs, WS_SAVE);
                 item(ui, session, dialogs, WS_CLOSE);
+                item(ui, session, dialogs, WS_REOPEN);
                 workspace_lists(ui, session);
             },
         );

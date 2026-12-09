@@ -4,7 +4,7 @@
 TBD - created by archiving change workspaces. Update Purpose after archive.
 ## Requirements
 ### Requirement: Workspace tabs
-The window SHALL show a tab bar of open workspaces. Each workspace owns its full pane layout; switching tabs MUST NOT disturb the others, and background terminals keep running. Closing the last tab replaces it with a fresh default. Dragging a tab (`workspace.move {from, to}`) SHALL reorder the tabs and the saved workspaces that are open as tabs, so they open at the next start in the order last arranged; saved workspaces that are not open keep their place, and a reorder is not an unsaved change.
+The window SHALL show a tab bar of open workspaces. Each workspace owns its full pane layout; switching tabs MUST NOT disturb the others, and background terminals keep running. Closing the last tab replaces it with a fresh default. Dragging a tab (`workspace.move {from, to}`) SHALL reorder the tabs and the saved workspaces that are open as tabs, so they open at the next start in the order last arranged; saved workspaces that are not open keep their place, and a reorder is not an unsaved change. While a tab is dragged, a bar between the tabs SHALL show where it will land.
 
 #### Scenario: Terminals reopen where they were
 - **WHEN** a workspace with a Terminal pane whose shell was moved to `D:\work` is saved, closed and opened again
@@ -32,6 +32,13 @@ The window SHALL show a tab bar of open workspaces. Each workspace owns its full
 #### Scenario: Bad params
 - **WHEN** `workspace.switch {n: 0}` or an out-of-range tab runs
 - **THEN** the command returns an error and nothing changes
+
+### Requirement: Reopening a closed tab
+`workspace.reopen` (Ctrl+Alt+W, Workspace menu, and the context menus of the tabs and the `+` button) SHALL bring back the most recently closed workspace tab at its old place in the tab row, with its panes, locations, name and unsaved state, and make it active. The last ten closed tabs SHALL be kept, in memory only (not across restarts). Closing the untouched built-in tab keeps nothing. With nothing to reopen the command SHALL fail with a notice and change nothing.
+
+#### Scenario: Undo an accidental close
+- **WHEN** the user closes the tab "Media" (third of four) and then presses Ctrl+Alt+W
+- **THEN** "Media" is the third tab again, active, with the same panes as before it was closed
 
 ### Requirement: Saved workspaces
 At most 10 workspaces SHALL be saved, with unique case-insensitive names of 1–40 characters without control characters. Each has Auto-save, Open at startup and Default flags. Auto-save writes changes back continuously; otherwise only `workspace.save` writes.

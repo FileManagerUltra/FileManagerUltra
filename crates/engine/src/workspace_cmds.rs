@@ -153,6 +153,18 @@ pub fn specs() -> Vec<CommandSpec> {
             },
         },
         CommandSpec {
+            id: "workspace.reopen",
+            label: "Reopen Closed Workspace",
+            menu: &["Workspace", "Reopen closed"],
+            shortcut: Some("Ctrl+Alt+W"),
+            params: "none (reopens the most recently closed tab where it was)",
+            enabled: |s| !s.workspaces.closed.is_empty(),
+            run: |s, p| {
+                object(p)?;
+                s.workspace_reopen()
+            },
+        },
+        CommandSpec {
             id: "workspace.save",
             label: "Save Workspace",
             menu: &["Workspace", "Save"],

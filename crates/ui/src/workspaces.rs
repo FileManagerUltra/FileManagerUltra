@@ -36,7 +36,9 @@ fn flags_hint(s: &Session, uid: u64) -> String {
 pub fn tab_bar(ui: &mut Ui, s: &mut Session, tokens: &Tokens, dialogs: &mut Dialogs) {
     let mut actions: Vec<Action> = Vec::new();
     let mut rename: Option<usize> = None;
-    let mut rects: Vec<Rect> = Vec::new();
+    // Each tab's label and close button together: where a dragged tab can land.
+    let mut slots: Vec<Rect> = Vec::new();
+    let mut dragging: Option<usize> = None;
     let mut released: Option<usize> = None;
     let count = s.workspaces.tabs.len();
     egui::ScrollArea::horizontal()
@@ -63,9 +65,10 @@ pub fn tab_bar(ui: &mut Ui, s: &mut Session, tokens: &Tokens, dialogs: &mut Dial
                     let resp = ui
                         .add(egui::Button::selectable(active, label).sense(Sense::click_and_drag()))
                         .on_hover_text(hint);
-                    rects.push(resp.rect);
+                    let tab_rect = resp.rect;
                     if resp.dragged() {
                         ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+                        dragging = Some(ix);
                     }
                     if resp.drag_stopped() {
                         released = Some(ix);
@@ -137,6 +140,7 @@ pub fn tab_bar(ui: &mut Ui, s: &mut Session, tokens: &Tokens, dialogs: &mut Dial
                             actions.push(("workspace.close", json!({ "tab": ix })));
                             ui.close();
                         }
+                        reopen_item(ui, s, &mut actions);
                     });
                     let close = ui
                         .add(egui::Button::new(tokens.muted("×")).frame(false))
@@ -144,21 +148,39 @@ pub fn tab_bar(ui: &mut Ui, s: &mut Session, tokens: &Tokens, dialogs: &mut Dial
                     if close.clicked() {
                         actions.push(("workspace.close", json!({ "tab": ix })));
                     }
+                    slots.push(tab_rect.union(close.rect));
                 }
-                if ui
+                let plus = ui
                     .add(egui::Button::new("+"))
-                    .on_hover_text("New workspace (Ctrl+T)")
-                    .clicked()
-                {
+                    .on_hover_text("New workspace (Ctrl+T)");
+                if plus.clicked() {
                     actions.push(("workspace.new", json!({})));
                 }
+                plus.context_menu(|ui| reopen_item(ui, s, &mut actions));
             });
         });
+    let pointer_x = ui.input(|i| i.pointer.latest_pos()).map(|p| p.x);
+    // While a tab is dragged, a bar in the gap shows where it will land.
+    if let Some(from) = dragging
+        && let Some(x) = pointer_x
+        && let Some((gap, to)) = drop_slot(&slots, from, x)
+        && to != from
+        && let Some(line_x) = gap_x(&slots, gap, tokens.padding)
+        && let Some(first) = slots.first()
+    {
+        let layer = egui::LayerId::new(egui::Order::Foreground, egui::Id::NULL.with("fm-tab-drop"));
+        let w = tokens.border_width.max(2.0) + 1.0;
+        let bar = Rect::from_center_size(
+            egui::pos2(line_x, first.center().y),
+            egui::vec2(w, first.height() + 4.0),
+        );
+        ui.ctx()
+            .layer_painter(layer)
+            .rect_filled(bar, w / 2.0, tokens.accent);
+    }
     if let Some(from) = released
-        && let Some(pos) = ui.input(|i| i.pointer.latest_pos())
-        && let Some(to) = rects
-            .iter()
-            .position(|r| pos.x >= r.left() && pos.x <= r.right())
+        && let Some(x) = pointer_x
+        && let Some((_, to)) = drop_slot(&slots, from, x)
         && to != from
     {
         actions.push(("workspace.move", json!({ "from": from, "to": to })));
@@ -237,6 +259,38 @@ pub fn prefs_section(ui: &mut Ui, s: &mut Session, tokens: &Tokens) {
         s.dispatch_or_notice(id, &params);
     }
 }
+/// "Reopen closed tab", greyed out when none was closed.
+fn reopen_item(ui: &mut Ui, s: &Session, actions: &mut Vec<Action>) {
+    let any = s.workspace_closed_count() > 0;
+    if ui
+        .add_enabled(any, egui::Button::new("Reopen closed tab"))
+        .on_hover_text("Bring back the workspace tab closed last (Ctrl+Alt+W)")
+        .clicked()
+    {
+        actions.push(("workspace.reopen", json!({})));
+        ui.close();
+    }
+}
+
+/// Where tab `from`, dragged to `x`, lands: the gap (0 = before the first tab, n = after the
+/// last) and the index it gets once moved (what `workspace.move` takes as `to`). The gap is
+/// the one nearest to `x`: past the middle of a tab means after it.
+fn drop_slot(slots: &[Rect], from: usize, x: f32) -> Option<(usize, usize)> {
+    if from >= slots.len() {
+        return None;
+    }
+    let gap = slots.iter().filter(|r| r.center().x < x).count();
+    let to = if gap > from { gap - 1 } else { gap };
+    Some((gap, to))
+}
+
+/// The x of the bar for `gap`, half the spacing outside the neighbouring tab.
+fn gap_x(slots: &[Rect], gap: usize, spacing: f32) -> Option<f32> {
+    match gap.checked_sub(1) {
+        None => slots.first().map(|r| r.left() - spacing / 2.0),
+        Some(before) => slots.get(before).map(|r| r.right() + spacing / 2.0),
+    }
+}
 
 #[cfg(test)]
 #[allow(clippy::expect_used)]
@@ -269,6 +323,34 @@ mod tests {
             frame(&mut s, &tokens);
         }
         assert_eq!(s.workspaces.tabs.len(), 3);
+    }
+
+    /// Three tabs 100 px wide with 10 px between them.
+    fn three_slots() -> Vec<Rect> {
+        (0..3)
+            .map(|i| {
+                let left = i as f32 * 110.0;
+                Rect::from_min_max(egui::pos2(left, 0.0), egui::pos2(left + 100.0, 20.0))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_dragged_tab_lands_in_the_nearest_gap() {
+        let slots = three_slots();
+        // Tab 0 past the middle of tab 2: after it, the last place.
+        assert_eq!(drop_slot(&slots, 0, 280.0), Some((3, 2)));
+        // Tab 0 over the first half of tab 2 (or over tab 1's close button): between 1 and 2.
+        assert_eq!(drop_slot(&slots, 0, 230.0), Some((2, 1)));
+        // Tab 2 to the very front.
+        assert_eq!(drop_slot(&slots, 2, -40.0), Some((0, 0)));
+        // Around its own place: no move.
+        assert_eq!(drop_slot(&slots, 1, 120.0).map(|(_, to)| to), Some(1));
+        assert_eq!(drop_slot(&slots, 1, 200.0).map(|(_, to)| to), Some(1));
+        assert_eq!(drop_slot(&slots, 5, 10.0), None);
+        assert_eq!(gap_x(&slots, 0, 10.0), Some(-5.0));
+        assert_eq!(gap_x(&slots, 2, 10.0), Some(215.0));
+        assert_eq!(gap_x(&slots, 3, 10.0), Some(325.0));
     }
 
     #[test]
