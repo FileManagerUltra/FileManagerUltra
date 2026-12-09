@@ -57,7 +57,7 @@ The listing header SHALL be shown in every mode. Its right end SHALL hold one vi
 - **THEN** the pane switches to List
 
 ### Requirement: List view flows names in columns
-In List view the listing SHALL show each entry as an icon and its display name, without size, time or type. Entries SHALL fill a column top to bottom, then continue in the next column to the right; the number of rows per column SHALL be the number of whole rows that fit the pane's height (at least one). The `.` and `..` rows SHALL be the first two cells of the first column. All columns SHALL share one width: the widest display name in the folder plus icon and padding, measured once per directory revision and font scale (never per frame), clamped to 120..=360 logical pixels and never wider than the pane. Longer names SHALL be truncated with an ellipsis inside their cell and show the full name in a tooltip. Git marks, hidden and cut dimming, the selection and the focus SHALL look the same as in Regular.
+In List view the listing SHALL show each entry as an icon and its display name, without size, time or type. Entries SHALL fill a column top to bottom, then continue in the next column to the right; the number of rows per column SHALL be the number of whole rows that fit the pane's height (at least one). The `.` and `..` rows SHALL be the first two cells of the first column. All columns SHALL share one width: the widest display name in the folder plus icon and padding, measured once per directory revision and font scale (never per frame), clamped to 120..=360 logical pixels and never wider than the pane. Dragging the right edge of any column SHALL set that width for all columns (120..=900, never wider than the pane), for the folder shown: it is not saved, another folder fits its own names again, and double-clicking an edge fits the names at once. Longer names SHALL be truncated with an ellipsis inside their cell and show the full name in a tooltip. Git marks, hidden and cut dimming, the selection and the focus SHALL look the same as in Regular.
 
 #### Scenario: Column-major order
 - **WHEN** a folder holds 298 entries and 28 rows fit the pane
@@ -70,6 +70,10 @@ In List view the listing SHALL show each entry as an icon and its display name, 
 #### Scenario: Resizing the pane
 - **WHEN** the pane is made shorter so fewer rows fit
 - **THEN** the entries reflow into more columns and the focused entry stays visible
+
+#### Scenario: Resize the List columns once
+- **WHEN** the user drags the right edge of the first column in List view 120 px to the right
+- **THEN** every column becomes 120 px wider at once; after opening another folder the columns fit that folder's names again
 
 ### Requirement: List view scrolls horizontally and stays virtualized
 List view SHALL scroll horizontally only. The mouse wheel and vertical touchpad scrolling SHALL scroll it horizontally. Only the columns that intersect the visible area SHALL be laid out and painted, so a folder of 200 000 entries costs no more per frame than one screenful. The horizontal offset SHALL be saved with the pane like the vertical offset of Regular, and a refresh SHALL NOT move it. Keyboard moves that scroll SHALL scroll by whole columns, and the furthest scroll position SHALL be a whole number of columns, so the leftmost column is not cut in half (blank space may follow the last column instead).

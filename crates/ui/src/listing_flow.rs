@@ -16,6 +16,10 @@ use crate::theme::Tokens;
 /// Narrowest and widest List column, in logical px (never wider than the pane).
 pub(crate) const MIN_COL_W: f32 = 120.0;
 pub(crate) const MAX_COL_W: f32 = 360.0;
+/// Widest List column the user can drag to (the fitted width stops at [`MAX_COL_W`]).
+pub(crate) const MAX_DRAGGED_COL_W: f32 = 900.0;
+/// Width of the grab area on a column's right edge.
+const EDGE_GRAB_W: f32 = 6.0;
 /// Names measured to find the widest (by character count first, so measuring stays cheap).
 const MEASURED_NAMES: usize = 64;
 /// Height of the horizontal position bar under the cells.
@@ -152,6 +156,65 @@ pub(crate) fn column_width(widest_name: f32, chrome: f32, pane_w: f32) -> f32 {
         .min(pane_w.max(1.0))
 }
 
+/// Grab areas on the right edge of every visible column. Dragging one sets the width of all
+/// columns (the edge follows the pointer); double-clicking fits the names again.
+#[allow(clippy::too_many_arguments)]
+fn drag_column_edges(
+    ui: &mut Ui,
+    pane: PaneId,
+    location: &VfsUri,
+    flow: &Flow,
+    cells_rect: egui::Rect,
+    scroll_x: f32,
+    dragged_id: egui::Id,
+    tokens: &Tokens,
+) {
+    if flow.rows == 0 {
+        return;
+    }
+    for col in flow.visible_columns(scroll_x, cells_rect.width()) {
+        let x = cells_rect.left() + (col + 1) as f32 * flow.col_w - scroll_x;
+        if x <= cells_rect.left() || x > cells_rect.right() + EDGE_GRAB_W {
+            continue;
+        }
+        let grab = egui::Rect::from_x_y_ranges(
+            (x - EDGE_GRAB_W / 2.0)..=(x + EDGE_GRAB_W / 2.0),
+            cells_rect.y_range(),
+        )
+        .intersect(cells_rect);
+        let resp = ui
+            .interact(
+                grab,
+                egui::Id::NULL.with(("fm-list-edge", pane, col)),
+                egui::Sense::click_and_drag(),
+            )
+            .on_hover_text("Drag to resize all columns · double-click to fit the names");
+        if resp.hovered() || resp.dragged() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+            ui.painter().vline(
+                x,
+                cells_rect.y_range(),
+                egui::Stroke::new(tokens.border_width.max(1.0), tokens.border),
+            );
+        }
+        if resp.double_clicked() {
+            ui.ctx().data_mut(|d| d.remove::<(VfsUri, f32)>(dragged_id));
+        } else if resp.dragged()
+            && let Some(p) = resp.interact_pointer_pos()
+        {
+            let w = dragged_width(p.x - cells_rect.left() + scroll_x, col);
+            ui.ctx()
+                .data_mut(|d| d.insert_temp(dragged_id, (location.clone(), w)));
+        }
+    }
+}
+
+/// The shared width that puts the right edge of column `col` at `x` (from the left of the
+/// first column), within bounds.
+fn dragged_width(x: f32, col: usize) -> f32 {
+    (x / (col + 1) as f32).clamp(MIN_COL_W, MAX_DRAGGED_COL_W)
+}
+
 /// The cell the cursor is on.
 fn cursor_cell(listing: &ListingState, names: usize, specials: usize) -> usize {
     if listing.on_current {
@@ -283,11 +346,21 @@ pub(crate) fn show(
     let cells_rect = area.with_max_y((area.max.y - BAR_H).max(area.min.y));
     let pitch = tokens.row_height;
     let chrome = 2.0 * tokens.padding + crate::listing::ICON_GUTTER + tokens.padding;
-    let col_w = column_width(
-        widest_name(ui, pane, &location, &dir_state, tokens),
-        chrome,
-        cells_rect.width(),
-    );
+    // Fitted to the names, unless the user dragged a column edge in this folder (not saved:
+    // the next folder fits its own names again).
+    let dragged_id = egui::Id::NULL.with(("fm-list-dragged-width", pane));
+    let dragged = ui
+        .ctx()
+        .data(|d| d.get_temp::<(VfsUri, f32)>(dragged_id))
+        .filter(|(at, _)| *at == location)
+        .map(|(_, w)| w.min(cells_rect.width().max(1.0)));
+    let col_w = dragged.unwrap_or_else(|| {
+        column_width(
+            widest_name(ui, pane, &location, &dir_state, tokens),
+            chrome,
+            cells_rect.width(),
+        )
+    });
     let flow = Flow::new(total, cells_rect.height(), pitch, col_w);
     let view_w = cells_rect.width();
 
@@ -464,6 +537,9 @@ pub(crate) fn show(
             }
         }
     }
+    drag_column_edges(
+        ui, pane, &location, &flow, cells_rect, scroll_x, dragged_id, tokens,
+    );
     if let Some(state) = s.layout.state_mut(pane) {
         state.listing.scroll_x = scroll_x;
         if focus_parent {
@@ -660,6 +736,63 @@ mod tests {
             .map_or(usize::MAX, |p| p.listing.focused_row)
     }
 
+    /// Dragging the first column's edge widens every column; a new folder fits its names again.
+    #[test]
+    fn dragging_a_column_edge_resizes_all_columns_until_the_folder_changes() {
+        use egui_kittest::kittest::Queryable;
+        let mut h = harness(photo_session(fm_layout::ListingView::List));
+        h.run();
+        let first = h.get_by_label("P000.JPG").rect();
+        let edge = egui::pos2(first.right(), first.center().y);
+        let press = |pressed: bool, pos: egui::Pos2| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        h.event(egui::Event::PointerMoved(edge));
+        h.run();
+        h.event(press(true, edge));
+        h.run();
+        let to = edge + egui::vec2(120.0, 0.0);
+        h.event(egui::Event::PointerMoved(edge + egui::vec2(60.0, 0.0)));
+        h.run();
+        h.event(egui::Event::PointerMoved(to));
+        h.run();
+        h.event(press(false, to));
+        h.run();
+        let wider = h.get_by_label("P000.JPG").rect();
+        assert!(
+            (wider.width() - first.width() - 120.0).abs() < 3.0,
+            "{} -> {}",
+            first.width(),
+            wider.width()
+        );
+        // Another folder: fitted again.
+        let mem = MemFs::new();
+        mem.mkdirs_str("/e").expect("mkdirs");
+        mem.put_str("/e/P000.JPG", b"x").expect("put");
+        let e = VfsUri::parse("/e").expect("uri");
+        {
+            let s = h.state_mut();
+            s.backends.register(Arc::new(mem));
+            s.layout.state_mut(1).expect("pane").location = e.clone();
+            s.submit_read(e.clone()).expect("submit");
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while !s.dirs.state(&e).is_ready() {
+                s.poll();
+                assert!(Instant::now() < deadline, "read never ready");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+        h.run();
+        let fitted = h.get_by_label("P000.JPG").rect();
+        assert!(
+            (fitted.width() - first.width()).abs() < 1.0,
+            "fits the names again"
+        );
+    }
+
     #[test]
     fn list_keys_walk_rows_and_columns() {
         let mut s = photo_session(fm_layout::ListingView::List);
@@ -806,6 +939,16 @@ mod tests {
         assert_eq!(f.max_scroll(450.0), 600.0);
         assert_eq!(f.max_scroll(2000.0), 0.0);
         assert_eq!(f.snap(149.0), 100.0);
+    }
+
+    #[test]
+    fn a_dragged_edge_sets_the_width_of_every_column() {
+        // The first column's edge at 300 px: 300 wide.
+        assert_eq!(dragged_width(300.0, 0), 300.0);
+        // The third column's edge at 600 px: three columns of 200.
+        assert_eq!(dragged_width(600.0, 2), 200.0);
+        assert_eq!(dragged_width(10.0, 0), MIN_COL_W);
+        assert_eq!(dragged_width(5000.0, 0), MAX_DRAGGED_COL_W);
     }
 
     #[test]

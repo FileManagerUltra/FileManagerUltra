@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- In List view, drag a column edge to make all columns wider or narrower for the folder you are in; double-click the edge to fit the names again.
 - Reopen a workspace tab you closed by accident: Ctrl+Alt+W, Workspace › Reopen closed, or right-click a tab or the + button. The last ten closed tabs come back where they were.
 - While you drag a workspace tab, a bar shows where it will land.
 - Files panes have three views: List (names only, in columns you scroll sideways), Regular (as before) and Details (extra columns such as permissions, owner and group). Switch with View → View mode, with the button at the right of the column header, or with Ctrl+F1, Ctrl+F2 and Ctrl+F3. Each pane keeps its own view, also in saved workspaces; Preferences → Files sets the view new panes start in.
