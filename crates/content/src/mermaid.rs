@@ -581,6 +581,12 @@ mod tests {
         assert_eq!(draw(&huge).expect_err("size"), DiagramError::TooLarge);
     }
 
+    /// Margin over [`DEADLINE`] for the hostile graphs. They lay out in about half a second
+    /// on a desktop even without the deadline, so the check catches a runaway (a parser or
+    /// layout change that makes them blow up); the margin is for a loaded CI runner, which
+    /// is several times slower (Windows above all).
+    const SLACK: Duration = Duration::from_secs(if cfg!(windows) { 6 } else { 2 });
+
     #[test]
     fn hostile_graphs_stay_bounded() {
         let mut chain = String::from("flowchart LR\n");
@@ -589,7 +595,11 @@ mod tests {
         }
         let started = std::time::Instant::now();
         let result = draw(&chain);
-        assert!(started.elapsed() < DEADLINE + Duration::from_secs(1));
+        assert!(
+            started.elapsed() < DEADLINE + SLACK,
+            "{:?}",
+            started.elapsed()
+        );
         assert_eq!(
             result.expect_err("over the edge limit"),
             DiagramError::TooComplex
@@ -602,7 +612,11 @@ mod tests {
         deep.push_str(&"end\n".repeat(200));
         let started = std::time::Instant::now();
         let _ = draw(&deep);
-        assert!(started.elapsed() < DEADLINE + Duration::from_secs(1));
+        assert!(
+            started.elapsed() < DEADLINE + SLACK,
+            "{:?}",
+            started.elapsed()
+        );
     }
 
     /// Same shape as a real architecture document: TB, four subgraphs (two without outside

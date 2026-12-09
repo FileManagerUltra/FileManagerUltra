@@ -37,7 +37,10 @@ fn screen_rows(s: &Session, pane: u64) -> String {
 }
 
 fn wait_for(s: &mut Session, pane: u64, needle: &str) -> bool {
-    let deadline = Instant::now() + Duration::from_secs(10);
+    // PowerShell can take well over 10 s to start on a busy CI runner; the wait ends as soon
+    // as the text shows, so the margin costs nothing when it is fast.
+    let limit = if cfg!(windows) { 45 } else { 10 };
+    let deadline = Instant::now() + Duration::from_secs(limit);
     while Instant::now() < deadline {
         s.poll();
         if screen_text(s, pane).contains(needle) {
