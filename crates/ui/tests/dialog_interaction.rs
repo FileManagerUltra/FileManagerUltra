@@ -2125,11 +2125,19 @@ fn picker_hidden_button_lists_dot_folders() {
             },
             s,
         );
-    h.run_steps(8);
+    // The folder is read in the background: wait for it (a slow runner needs more frames).
+    let wait_for = |h: &mut Harness<'_, Session>, label: &str| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while h.query_by_label(label).is_none() {
+            assert!(std::time::Instant::now() < deadline, "{label} never listed");
+            h.run_steps(1);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    };
+    wait_for(&mut h, "plain");
     assert!(h.query_by_label(".secret").is_none());
     h.get_by_label("Show hidden files and folders").click();
-    h.run_steps(3);
-    assert!(h.query_by_label(".secret").is_some());
+    wait_for(&mut h, ".secret");
     assert!(h.query_by_label("plain").is_some());
 }
 
