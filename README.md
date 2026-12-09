@@ -22,7 +22,7 @@
   <img src="docs/screenshots/hero-light.webp" alt="FileManagerUltra with several panes: file trees, listings, a terminal and a Content pane">
 </picture>
 
-> **Status: beta.** Core features work, but expect rough edges and changes between releases. Installers are not signed yet, so your OS will warn on first start.
+> **Status: beta.** Core features work, but expect rough edges and changes between releases. The macOS download is signed and notarized. The Windows installer is not signed yet, so SmartScreen warns on first start; signing through the [SignPath Foundation](docs/code-signing-policy.md) is being set up.
 
 ## Highlights
 
