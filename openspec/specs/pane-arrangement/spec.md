@@ -30,13 +30,6 @@ TBD - created by archiving change pane-arrange. Update Purpose after archive.
 - **WHEN** three panes in a row with ratios 0.8/0.1 are equalised
 - **THEN** each takes one third of the width
 
-### Requirement: Zoom
-`pane.zoom` SHALL toggle showing only the focused pane at full size. Other panes keep their state and running terminals. Closing or moving the zoomed pane, or focusing another pane, ends zoom.
-
-#### Scenario: Zoom and restore
-- **WHEN** `pane.zoom` runs twice
-- **THEN** the layout is identical to before and no terminal was restarted
-
 ### Requirement: Rotate
 `pane.rotate` SHALL flip the axis of the focused pane's parent split; with a single pane it is a no-op.
 
@@ -61,4 +54,19 @@ For any sequence of `split`, `close`, `swap`, `move`, `rotate`, `equalize` and `
 #### Scenario: Randomised operations
 - **WHEN** a long random operation sequence runs on a layout
 - **THEN** the invariants hold after every step
+
+### Requirement: Maximize
+`pane.maximize {pane?}` SHALL toggle showing only one pane at full size: the given `pane`, which is focused first, or the focused pane. Other panes keep their state and running terminals. Closing or moving the maximized pane, or focusing another pane, ends it. Every pane header, whatever the pane type, SHALL show a maximize/restore button between the pane type picker and the close button that runs `pane.maximize` for its pane; it is hidden while there is only one pane, its icon changes while the pane is maximized, and it is a toggle button named "Maximize pane" whose pressed state says whether the pane is maximized. Sessions saved before the rename SHALL keep their maximized pane.
+
+#### Scenario: Maximize and restore
+- **WHEN** `pane.maximize` runs twice
+- **THEN** the layout is identical to before and no terminal was restarted
+
+#### Scenario: Header button on an unfocused pane
+- **WHEN** two panes are open, the left one is focused and the user clicks the right pane's maximize button
+- **THEN** the right pane is focused and shown alone, and its button shows as pressed with the restore icon
+
+#### Scenario: One pane
+- **WHEN** only one pane is open
+- **THEN** its header has no maximize button and `pane.maximize` returns an error
 

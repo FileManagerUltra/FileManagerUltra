@@ -34,9 +34,10 @@ pub struct Layout {
     pub root: PaneNode,
     pub states: BTreeMap<PaneId, PaneState>,
     pub focus: Focus,
-    /// When set, only this pane is shown (the others keep their state).
-    #[serde(default)]
-    pub zoomed: Option<PaneId>,
+    /// When set, only this pane is shown (the others keep their state). Read under its old
+    /// name too, so sessions saved before the rename keep their maximized pane.
+    #[serde(default, alias = "zoomed")]
+    pub maximized: Option<PaneId>,
     next_id: PaneId,
 }
 
@@ -62,7 +63,7 @@ impl Layout {
                 last_files: Some(1),
                 last_git: None,
             },
-            zoomed: None,
+            maximized: None,
             next_id: 2,
         }
     }
@@ -113,7 +114,7 @@ impl Layout {
         self.focus.previous = self.focus.previous.and_then(remap);
         self.focus.last_files = self.focus.last_files.and_then(remap);
         self.focus.last_git = self.focus.last_git.and_then(remap);
-        self.zoomed = self.zoomed.and_then(remap);
+        self.maximized = self.maximized.and_then(remap);
         self.next_id = first_id.saturating_add(map.len() as PaneId);
         map
     }
@@ -180,7 +181,7 @@ impl Layout {
         self.states.insert(new_id, state);
         self.root.split_leaf(target, axis, ratio, new_id);
         self.focus_new(new_id);
-        self.fix_zoom();
+        self.fix_maximize();
         Ok(new_id)
     }
 
@@ -222,7 +223,7 @@ impl Layout {
         self.focus.previous = old_previous
             .filter(|p| *p != target && *p != focused_after && survivors.contains(p))
             .or_else(|| survivors.iter().copied().find(|p| *p != focused_after));
-        self.fix_zoom();
+        self.fix_maximize();
         Ok(())
     }
 
@@ -253,7 +254,7 @@ impl Layout {
             return Err(FmError::Unsupported("pane could not be moved"));
         }
         self.focus_pane(pane)?;
-        self.zoomed = None;
+        self.maximized = None;
         Ok(())
     }
 
@@ -286,8 +287,8 @@ impl Layout {
     }
 
     /// Show only the focused pane, or restore the full layout.
-    pub fn toggle_zoom(&mut self) {
-        self.zoomed = match self.zoomed {
+    pub fn toggle_maximize(&mut self) {
+        self.maximized = match self.maximized {
             Some(_) => None,
             None if self.panes().len() > 1 => Some(self.focus.focused),
             None => None,
@@ -343,12 +344,12 @@ impl Layout {
             .or_else(|| self.panes().into_iter().find(is_files))
     }
 
-    fn fix_zoom(&mut self) {
+    fn fix_maximize(&mut self) {
         if self
-            .zoomed
+            .maximized
             .is_some_and(|z| z != self.focus.focused || !self.root.contains(z))
         {
-            self.zoomed = None;
+            self.maximized = None;
         }
     }
 
@@ -363,7 +364,7 @@ impl Layout {
     }
 
     /// The layout's set-up without navigation (see [`PaneState::setup_only`]): the pane tree,
-    /// split ratios and zoomed pane stay; every pane drops where it is, and which pane has
+    /// split ratios and maximized pane stay; every pane drops where it is, and which pane has
     /// focus is reset to the first.
     pub fn setup_only(&self) -> Self {
         let mut layout = self.clone();
@@ -419,7 +420,7 @@ impl Layout {
             self.focus.previous = Some(self.focus.focused);
             self.focus.focused = id;
         }
-        self.fix_zoom();
+        self.fix_maximize();
         Ok(())
     }
 
@@ -443,7 +444,7 @@ impl Layout {
         // focus_next cycles without stashing "previous" as the swap partner —
         // Tab-swap uses `swap_focused_with_previous`, not this.
         self.focus.focused = next;
-        self.fix_zoom();
+        self.fix_maximize();
     }
 
     /// Commander-style Tab: swap the focused pane with the previously focused
@@ -458,7 +459,7 @@ impl Layout {
         // After the exchange, follow the pane that used to be `prev`.
         self.focus.focused = prev;
         self.focus.previous = Some(cur);
-        self.fix_zoom();
+        self.fix_maximize();
         Ok(())
     }
 
@@ -731,7 +732,7 @@ mod tests {
         if let Some(p) = l.focus.previous {
             assert!(l.states.contains_key(&p));
         }
-        if let Some(z) = l.zoomed {
+        if let Some(z) = l.maximized {
             assert_eq!(z, l.focus.focused);
         }
     }
@@ -832,23 +833,38 @@ mod tests {
     }
 
     #[test]
-    fn zoom_toggles_and_ends_when_focus_leaves() {
+    fn sessions_saved_with_the_old_field_name_stay_maximized() {
+        let (mut l, _a, b, _c) = three_in_a_row();
+        l.focus_pane(b).expect("focus");
+        l.toggle_maximize();
+        let json = serde_json::to_string(&l)
+            .expect("save")
+            .replace("\"maximized\"", "\"zoomed\"");
+        let back: Layout = serde_json::from_str(&json).expect("load");
+        assert_eq!(back.maximized, Some(b));
+    }
+
+    #[test]
+    fn maximize_toggles_and_ends_when_focus_leaves() {
         let (mut l, a, b, _c) = three_in_a_row();
         l.focus_pane(b).expect("focus");
-        l.toggle_zoom();
-        assert_eq!(l.zoomed, Some(b));
-        l.toggle_zoom();
-        assert_eq!(l.zoomed, None);
-        l.toggle_zoom();
+        l.toggle_maximize();
+        assert_eq!(l.maximized, Some(b));
+        l.toggle_maximize();
+        assert_eq!(l.maximized, None);
+        l.toggle_maximize();
         l.focus_pane(a).expect("focus");
-        assert_eq!(l.zoomed, None);
-        l.toggle_zoom();
+        assert_eq!(l.maximized, None);
+        l.toggle_maximize();
         l.close(a).expect("close");
-        assert_eq!(l.zoomed, None);
-        assert!(layout().zoomed.is_none());
+        assert_eq!(l.maximized, None);
+        assert!(layout().maximized.is_none());
         let mut one = layout();
-        one.toggle_zoom();
-        assert_eq!(one.zoomed, None, "nothing to zoom with a single pane");
+        one.toggle_maximize();
+        assert_eq!(
+            one.maximized, None,
+            "nothing to maximize with a single pane"
+        );
     }
 
     #[test]
@@ -893,7 +909,7 @@ mod tests {
                 7 => {
                     let _ = l.focus_pane(q);
                 }
-                _ => l.toggle_zoom(),
+                _ => l.toggle_maximize(),
             }
             invariants(&l);
         }

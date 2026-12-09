@@ -78,6 +78,7 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
                             Layout::right_to_left(Align::Center),
                             |ui| {
                                 close_button(ui, s, pane);
+                                maximize_button(ui, s, pane, tokens);
                                 kind_menu(ui, s, pane, kind);
                                 zoom_control(ui, s, pane, kind, tokens);
                                 if kind == PaneKind::Sftp
@@ -579,6 +580,34 @@ fn history_button(
 }
 
 /// `×` in the header; dispatches `pane.close` for this pane. Hidden on the last pane.
+/// Maximize/restore beside the close button, on every pane type: dispatches `pane.maximize` for
+/// this pane. Hidden while there is only one pane (nothing to hide or bring back).
+///
+/// Accessibility (WCAG 2.2): a toggle with a stable name, "Maximize pane", whose pressed state
+/// says whether the pane is maximized (4.1.2); the icon changes too and the pressed state also
+/// shows as a selection fill, not only a colour (1.4.1); a 24×24 target (2.5.8).
+fn maximize_button(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) {
+    use crate::media_icons::{Icon, sized_button};
+    use crate::theme::MIN_TARGET;
+    let maximized = s.layout.maximized == Some(pane);
+    if !maximized && s.layout.panes().len() < 2 {
+        return;
+    }
+    let (icon, hint) = if maximized {
+        (Icon::Restore, "Restore panes (Ctrl+Shift+X)")
+    } else {
+        (Icon::Maximize, "Maximize pane (Ctrl+Shift+X)")
+    };
+    let size = egui::vec2(MIN_TARGET, ui.spacing().interact_size.y.max(MIN_TARGET));
+    let response = sized_button(ui, tokens, icon, hint, true, maximized, size);
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::Role::Button, true, maximized, "Maximize pane")
+    });
+    if response.clicked() {
+        s.dispatch_or_notice("pane.maximize", &serde_json::json!({ "pane": pane }));
+    }
+}
+
 fn close_button(ui: &mut Ui, s: &mut Session, pane: PaneId) {
     if s.layout.panes().len() < 2 {
         return;
@@ -894,6 +923,81 @@ mod tests {
                 assert_eq!(scale(&harness, 1), 1.0, "{kind:?}");
                 harness.get_by_label("Zoom");
             }
+        }
+    }
+
+    #[test]
+    fn the_header_maximize_button_toggles_its_own_pane_for_every_kind() {
+        use egui::accesskit::Toggled;
+        use egui_kittest::kittest::{NodeT, Queryable};
+        for tokens in [Tokens::dark(), Tokens::light()] {
+            for kind in PaneKind::ALL {
+                let mut s = ready_session();
+                s.registry = fm_engine::Registry::from_specs(fm_engine::commands::specs())
+                    .expect("registry");
+                let other = s
+                    .layout
+                    .split(1, fm_layout::Axis::Horizontal, 0.5)
+                    .expect("split");
+                s.layout.state_mut(1).expect("pane").kind = kind;
+                s.layout.focus_pane(other).expect("focus");
+                let mut harness = egui_kittest::Harness::builder()
+                    .with_size(egui::vec2(640.0, 480.0))
+                    .build_ui_state(
+                        move |ui, s: &mut Session| {
+                            crate::theme::apply_to(ui.ctx(), &tokens);
+                            let _ = show(ui, s, 1, &tokens);
+                        },
+                        s,
+                    );
+                harness.run_steps(2);
+                let button = harness.get_by_label("Maximize pane");
+                assert_eq!(button.accesskit_node().toggled(), Some(Toggled::False));
+                let rect = button.rect();
+                let picker = harness.get_by_label(&format!("{}   ", kind.label())).rect();
+                let close = harness.get_by_label("×").rect();
+                assert!(
+                    picker.right() <= rect.left() && rect.right() <= close.left(),
+                    "{kind:?}: between the pane type and the close button"
+                );
+                let min = crate::theme::MIN_TARGET;
+                assert!(
+                    rect.width() >= min && rect.height() >= min,
+                    "{kind:?}: {rect:?}"
+                );
+                harness.get_by_label("Maximize pane").click();
+                harness.run_steps(2);
+                assert_eq!(harness.state().layout.maximized, Some(1), "{kind:?}");
+                assert_eq!(harness.state().layout.focused(), 1, "{kind:?}");
+                assert_eq!(
+                    harness
+                        .get_by_label("Maximize pane")
+                        .accesskit_node()
+                        .toggled(),
+                    Some(Toggled::True),
+                    "{kind:?}: reports the pressed state"
+                );
+                assert_eq!(
+                    harness.get_by_label("Maximize pane").rect(),
+                    rect,
+                    "{kind:?}"
+                );
+                harness.get_by_label("Maximize pane").click();
+                harness.run_steps(2);
+                assert_eq!(harness.state().layout.maximized, None, "{kind:?}");
+            }
+            // A single pane has nothing to hide.
+            let mut harness = egui_kittest::Harness::builder()
+                .with_size(egui::vec2(640.0, 480.0))
+                .build_ui_state(
+                    move |ui, s: &mut Session| {
+                        crate::theme::apply_to(ui.ctx(), &tokens);
+                        let _ = show(ui, s, 1, &tokens);
+                    },
+                    ready_session(),
+                );
+            harness.run_steps(2);
+            assert!(harness.query_by_label("Maximize pane").is_none());
         }
     }
 

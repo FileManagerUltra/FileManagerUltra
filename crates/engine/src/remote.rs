@@ -1031,7 +1031,7 @@ impl Session {
     /// Keep OS watches on the visible local folders and re-read the ones that changed.
     /// Folders without a live watch (network mounts, watch limits) are polled every 2 s.
     fn local_tick(&mut self) {
-        let panes = match self.layout.zoomed {
+        let panes = match self.layout.maximized {
             Some(p) => vec![p],
             None => self.layout.panes(),
         };
@@ -1106,7 +1106,7 @@ impl Session {
 
     /// Whether a visible pane shows the Network folder (location or tree root).
     pub fn shows_network(&self) -> bool {
-        let panes = match self.layout.zoomed {
+        let panes = match self.layout.maximized {
             Some(p) => vec![p],
             None => self.layout.panes(),
         };
@@ -1119,9 +1119,9 @@ impl Session {
     }
 
     /// Re-read the locations of visible Files panes on connected remotes. Hidden panes
-    /// (other tabs, behind a zoomed pane) are skipped. Call on window focus regain.
+    /// (other tabs, behind a maximized pane) are skipped. Call on window focus regain.
     pub fn refresh_remote_panes(&mut self) {
-        let panes = match self.layout.zoomed {
+        let panes = match self.layout.maximized {
             Some(p) => vec![p],
             None => self.layout.panes(),
         };

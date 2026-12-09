@@ -1,4 +1,4 @@
-//! Pane arrangement: move, equalize, zoom, rotate, keyboard resize (capability `pane-arrangement`).
+//! Pane arrangement: move, equalize, maximize, rotate, keyboard resize (capability `pane-arrangement`).
 //! Pure layout surgery; per-pane state and terminals are keyed by `PaneId` and travel along.
 
 use fm_layout::{Axis, Edge, PaneId};
@@ -68,17 +68,32 @@ pub fn equalize() -> CommandSpec {
     }
 }
 
-/// `pane.zoom` — toggle showing only the focused pane.
-pub fn zoom() -> CommandSpec {
+/// `pane.maximize {pane?}` — show only one pane, or bring the others back. `pane` (default: the
+/// focused one) is focused first, so a header button maximizes its own pane.
+pub fn maximize() -> CommandSpec {
     CommandSpec {
-        id: "pane.zoom",
-        label: "Zoom Pane",
-        menu: &["Panes", "Zoom"],
+        id: "pane.maximize",
+        label: "Maximize Pane",
+        menu: &["Panes", "Maximize"],
         shortcut: Some("Ctrl+Shift+X"),
-        params: "none",
-        enabled: |s| many_panes(s) || s.layout.zoomed.is_some(),
-        run: |s, _p: &Params| {
-            s.layout.toggle_zoom();
+        params: "{pane?: number}",
+        enabled: |s| many_panes(s) || s.layout.maximized.is_some(),
+        run: |s, p: &Params| {
+            let pane = match object(p)? {
+                Some(map) if map.contains_key("pane") => Some(pane_param(map, "pane")?),
+                _ => None,
+            };
+            if s.layout.maximized.is_none() {
+                if let Some(pane) = pane {
+                    s.layout.focus_pane(pane)?;
+                }
+                if !many_panes(s) {
+                    return Err(FmError::InvalidParams("only one pane to show".into()));
+                }
+            } else if pane.is_some_and(|pane| s.layout.state(pane).is_none()) {
+                return Err(FmError::NotFound("pane".into()));
+            }
+            s.layout.toggle_maximize();
             Ok(())
         },
     }
@@ -178,7 +193,7 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         move_pane(),
         equalize(),
-        zoom(),
+        maximize(),
         rotate(),
         resize_left(),
         resize_right(),

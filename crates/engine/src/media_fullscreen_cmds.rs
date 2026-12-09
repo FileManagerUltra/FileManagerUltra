@@ -10,7 +10,7 @@ use crate::{Session, file_cmds::object, registry::CommandSpec};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MediaFullscreen {
     restore_focus: PaneId,
-    restore_zoom: Option<PaneId>,
+    restore_maximized: Option<PaneId>,
     /// Whether the window was already fullscreen (F11) before; it then stays so.
     restore_window: bool,
 }
@@ -54,7 +54,7 @@ impl Session {
             .ok_or_else(|| bad("there is no Media pane"))?;
         let restore = MediaFullscreen {
             restore_focus: self.layout.focused(),
-            restore_zoom: self.layout.zoomed,
+            restore_maximized: self.layout.maximized,
             restore_window: self.window_fullscreen,
         };
         self.layout.focus_pane(pane)?;
@@ -65,7 +65,7 @@ impl Session {
     }
 
     /// Leave fullscreen and put the window back as it was; `restore` also returns focus
-    /// (and a user zoom) to where they were.
+    /// (and a user-maximized pane) to where they were.
     pub(crate) fn media_fullscreen_leave(&mut self, restore: bool) {
         let Some(saved) = self.media_fullscreen.take() else {
             return;
@@ -75,10 +75,10 @@ impl Session {
             return;
         }
         if self.layout.focus_pane(saved.restore_focus).is_ok()
-            && saved.restore_zoom == Some(saved.restore_focus)
+            && saved.restore_maximized == Some(saved.restore_focus)
             && self.layout.panes().len() > 1
         {
-            self.layout.zoomed = saved.restore_zoom;
+            self.layout.maximized = saved.restore_maximized;
         }
     }
 

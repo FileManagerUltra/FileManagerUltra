@@ -328,7 +328,7 @@ pub fn clean_name(raw: &str) -> Result<String, FmError> {
 }
 
 /// What "unsaved changes" compares: the workspace's set-up, not where its panes are.
-/// Structure (panes, splits, zoomed pane, pane kinds) and settings (sort, widths, pane zoom,
+/// Structure (panes, splits, maximized pane, pane kinds) and settings (sort, widths, pane zoom,
 /// preview options, collapsed Places) count. Navigation and momentary state do not: the
 /// folder shown, history, tree expansion and focus, selection, cursor, focused pane,
 /// scrolling (see [`fm_layout::Layout::setup_only`]); keeping those is what Auto-save is for,

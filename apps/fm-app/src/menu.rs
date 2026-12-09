@@ -33,7 +33,7 @@ pub const PANE_SPLIT_V: &str = "pane.split.vertical";
 pub const PANE_CLOSE: &str = "pane.close";
 pub const PANE_SWAP: &str = "pane.swap";
 pub const PANE_EQUALIZE: &str = "pane.equalize";
-pub const PANE_ZOOM: &str = "pane.zoom";
+pub const PANE_MAXIMIZE: &str = "pane.maximize";
 pub const ZOOM_IN: &str = "view.zoom.in";
 pub const ZOOM_OUT: &str = "view.zoom.out";
 pub const ZOOM_RESET: &str = "view.zoom.reset";
@@ -179,7 +179,7 @@ pub fn all_ids() -> &'static [&'static str] {
         PANE_CLOSE,
         PANE_SWAP,
         PANE_EQUALIZE,
-        PANE_ZOOM,
+        PANE_MAXIMIZE,
         ZOOM_IN,
         ZOOM_OUT,
         ZOOM_RESET,
@@ -377,7 +377,7 @@ pub fn shortcuts() -> Vec<(&'static str, egui::KeyboardShortcut)> {
             egui::KeyboardShortcut::new(Modifiers::COMMAND | Modifiers::SHIFT, Key::M),
         ),
         (
-            PANE_ZOOM,
+            PANE_MAXIMIZE,
             egui::KeyboardShortcut::new(Modifiers::COMMAND | Modifiers::SHIFT, Key::X),
         ),
         (
@@ -1133,7 +1133,7 @@ pub fn menu_bar(ui: &mut egui::Ui, session: &mut Session, dialogs: &mut Dialogs)
                 item(ui, session, dialogs, PANE_SWAP);
                 item(ui, session, dialogs, PANE_FOCUS_NEXT);
                 ui.separator();
-                item(ui, session, dialogs, PANE_ZOOM);
+                item(ui, session, dialogs, PANE_MAXIMIZE);
                 item(ui, session, dialogs, PANE_EQUALIZE);
                 item(ui, session, dialogs, PANE_ROTATE);
                 submenu(ui, "Resize", "Move the focused pane's edges", |ui| {
@@ -2335,7 +2335,7 @@ mod tests {
             (Key::B, PANE_EQUALIZE),
             (Key::E, PANE_SPLIT_H),
             (Key::O, PANE_SPLIT_V),
-            (Key::X, PANE_ZOOM),
+            (Key::X, PANE_MAXIMIZE),
             (Key::R, PANE_ROTATE),
             (Key::ArrowLeft, PANE_RESIZE_LEFT),
             (Key::ArrowDown, PANE_RESIZE_DOWN),

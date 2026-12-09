@@ -215,9 +215,9 @@ fn render_pane_node(
 ) -> Option<VfsUri> {
     match node {
         PaneNode::Leaf(id) => fm_ui::pane::show(ui, session, *id, tokens),
-        PaneNode::Split { .. } if session.layout.zoomed.is_some() => {
-            let zoomed = session.layout.zoomed?;
-            fm_ui::pane::show(ui, session, zoomed, tokens)
+        PaneNode::Split { .. } if session.layout.maximized.is_some() => {
+            let maximized = session.layout.maximized?;
+            fm_ui::pane::show(ui, session, maximized, tokens)
         }
         PaneNode::Split { axis, ratio, a, b } => {
             let handle = a.panes().first().copied().zip(b.panes().first().copied());

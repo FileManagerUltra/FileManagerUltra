@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Every pane has a maximize button in its header, next to the close button: it shows that pane alone and brings the others back when you click it again (Ctrl+Shift+X does the same).
 - In List view, drag a column edge to make all columns wider or narrower for the folder you are in; double-click the edge to fit the names again.
 - Reopen a workspace tab you closed by accident: Ctrl+Alt+W, Workspace › Reopen closed, or right-click a tab or the + button. The last ten closed tabs come back where they were.
 - While you drag a workspace tab, a bar shows where it will land.
@@ -18,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- "Zoom Pane" in the Panes menu is now called "Maximize Pane", so it is no longer confused with zooming a pane's text. The shortcut is still Ctrl+Shift+X.
 - Files you drag from the app into another application are copied there; the receiving application no longer moves them by default. Hold Shift while dragging out of the window to move them instead (Linux on Wayland and Windows).
 - The Preview pane is now called the Content pane, and the Pane Switcher picks it with C. Ctrl+Shift+P still opens and closes it, and saved workspaces, settings and shortcuts keep working.
 - The Content pane's header starts with a label that says what the pane is doing (Editing, Read-only, Compare, Live log, a number of files, Folder or Preview), followed by the file or folder it shows.

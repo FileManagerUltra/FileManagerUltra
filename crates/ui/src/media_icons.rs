@@ -38,6 +38,10 @@ pub(crate) enum Icon {
     RotateRight,
     /// Pane header: a magnifier with a plus, opening the pane's zoom controls.
     Zoom,
+    /// Pane header: two arrows pointing out to opposite corners (show only this pane), and
+    /// pointing in (bring the other panes back). Unlike `Fullscreen`, the window is unchanged.
+    Maximize,
+    Restore,
 }
 
 pub(crate) const BUTTON: egui::Vec2 = vec2(28.0, 26.0);
@@ -231,6 +235,21 @@ fn arrow_head(painter: &Pen, tip: Pos2, dir: f32, color: Color32) {
     );
 }
 
+/// Two diagonal arrows towards the top-right and bottom-left corners (`out`), or from them
+/// towards the centre.
+fn corner_arrows(painter: &Pen, c: Pos2, out: bool, stroke: Stroke) {
+    let (near, far, head) = (1.5, 6.5, 3.5);
+    for (sx, sy) in [(1.0, -1.0), (-1.0, 1.0)] {
+        let inner = c + vec2(sx * near, sy * near);
+        let outer = c + vec2(sx * far, sy * far);
+        painter.line_segment([inner, outer], stroke);
+        // The head sits on the end the arrow points to, its two strokes along the axes.
+        let (tip, back) = if out { (outer, -1.0) } else { (inner, 1.0) };
+        painter.line_segment([tip, tip + vec2(back * sx * head, 0.0)], stroke);
+        painter.line_segment([tip, tip + vec2(0.0, back * sy * head)], stroke);
+    }
+}
+
 /// A circular arrow (three quarters of a circle open at the top) whose head points
 /// clockwise, or counter-clockwise when mirrored.
 fn turn_arrow(painter: &Pen, c: Pos2, clockwise: bool, stroke: Stroke) {
@@ -299,6 +318,7 @@ fn draw_on(painter: &Pen, icon: Icon, c: Pos2, color: Color32) {
                 Stroke::new(2.2, color),
             );
         }
+        Icon::Maximize | Icon::Restore => corner_arrows(painter, c, icon == Icon::Maximize, stroke),
         Icon::RotateLeft => turn_arrow(painter, c, false, stroke),
         Icon::RotateRight => turn_arrow(painter, c, true, stroke),
         Icon::Play => right_tri(painter, c.x - 4.0, c.y, 9.0, 11.0, color),

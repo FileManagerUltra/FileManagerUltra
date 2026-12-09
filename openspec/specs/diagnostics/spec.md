@@ -8,7 +8,7 @@ While the diagnostic log is on, each key press with Ctrl or Cmd held SHALL be lo
 
 #### Scenario: Finding a dead shortcut
 - **WHEN** the log is on and the user presses Ctrl+Shift+X
-- **THEN** the log shows `key: Ctrl+Shift+X -> pane.zoom` (or `unmatched`), so a shortcut that never reaches its command can be told apart from one that does
+- **THEN** the log shows `key: Ctrl+Shift+X -> pane.maximize` (or `unmatched`), so a shortcut that never reaches its command can be told apart from one that does
 
 #### Scenario: Typing stays private
 - **WHEN** the log is on and the user types a password or a file name, including characters typed with AltGr or Option

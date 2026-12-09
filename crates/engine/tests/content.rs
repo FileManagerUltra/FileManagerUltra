@@ -55,10 +55,10 @@ fn open_in_content_creates_once_then_reuses_and_retargets_existing_content() {
         |slot| slot.subject.as_ref().is_some_and(|e| e.uri == uri)
             && matches!(slot.body, Body::Static(_))
     )));
-    r.s.layout.zoomed = Some(r.files);
+    r.s.layout.maximized = Some(r.files);
     r.s.dispatch("content.open", &json!({"uri": uri.to_string()}))
         .expect("reuse");
-    assert_eq!(r.s.layout.zoomed, None);
+    assert_eq!(r.s.layout.maximized, None);
     assert_eq!(r.s.layout.panes().len(), 2);
     assert_eq!(r.s.pane_kind(content), Some(PaneKind::Content));
     let other =

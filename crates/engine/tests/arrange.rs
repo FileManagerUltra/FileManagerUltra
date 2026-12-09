@@ -52,7 +52,7 @@ fn move_rejects_bad_params_and_changes_nothing() {
 }
 
 #[test]
-fn zoom_rotate_equalize_and_resize_commands() {
+fn maximize_rotate_equalize_and_resize_commands() {
     let (mut s, a, _b, _c) = three();
     s.layout.focus_pane(a).expect("focus");
     s.dispatch("pane.resize.right", &json!({"amount": 0.1}))
@@ -74,11 +74,46 @@ fn zoom_rotate_equalize_and_resize_commands() {
     }
     s.dispatch("pane.equalize", &json!(null)).expect("equalize");
     s.dispatch("pane.rotate", &json!(null)).expect("rotate");
-    s.dispatch("pane.zoom", &json!(null)).expect("zoom");
-    assert_eq!(s.layout.zoomed, Some(a));
-    s.dispatch("pane.zoom", &json!(null)).expect("unzoom");
-    assert_eq!(s.layout.zoomed, None);
+    s.dispatch("pane.maximize", &json!(null)).expect("maximize");
+    assert_eq!(s.layout.maximized, Some(a));
+    s.dispatch("pane.maximize", &json!(null)).expect("restore");
+    assert_eq!(s.layout.maximized, None);
     let _ = Axis::Horizontal;
+}
+
+#[test]
+fn maximize_a_given_pane_focuses_it_first() {
+    let (mut s, a, b, _c) = three();
+    s.layout.focus_pane(a).expect("focus");
+    s.dispatch("pane.maximize", &json!({"pane": b}))
+        .expect("maximize b");
+    assert_eq!(s.layout.focused(), b);
+    assert_eq!(s.layout.maximized, Some(b));
+    s.dispatch("pane.maximize", &json!({"pane": b}))
+        .expect("restore");
+    assert_eq!(s.layout.maximized, None);
+    for bad in [
+        json!({"pane": "x"}),
+        json!({"pane": null}),
+        json!({"pane": 999_999}),
+        json!("b"),
+        json!(7),
+    ] {
+        assert!(s.dispatch("pane.maximize", &bad).is_err(), "{bad}");
+        assert_eq!(s.layout.maximized, None, "{bad}");
+    }
+}
+
+#[test]
+fn maximize_needs_a_second_pane() {
+    let mut s = Session::new().expect("session");
+    while s.layout.panes().len() > 1 {
+        let pane = s.layout.focused();
+        s.dispatch("pane.close", &json!({ "pane": pane }))
+            .expect("close");
+    }
+    assert!(s.dispatch("pane.maximize", &json!(null)).is_err());
+    assert_eq!(s.layout.maximized, None);
 }
 
 #[test]

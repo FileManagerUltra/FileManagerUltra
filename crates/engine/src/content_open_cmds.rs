@@ -100,7 +100,7 @@ pub fn specs() -> Vec<CommandSpec> {
                 state.listing.select_only(Some(name), row);
             }
             s.layout.focus_pane(origin)?;
-            s.layout.zoomed = None;
+            s.layout.maximized = None;
             s.layout.touch_files_focus();
             s.ensure_read(parent)?;
             Ok(())
