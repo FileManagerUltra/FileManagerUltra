@@ -36,7 +36,17 @@ The catalogue SHALL contain at least these columns:
 - Audio: Title, Artist, Album, Album artist, Track, Disc, Year, Genre, Duration, Bitrate, Sample rate, Channels
 - Document (PDF): Pages, Title, Author, Subject, Producer
 
-Values SHALL be formatted with the app's size, date and time settings; numbers SHALL use units (`1/250 s`, `f/2.8`, `35 mm`, `3:42`, `320 kbit/s`, `44.1 kHz`).
+Values SHALL be formatted with the app's size, date and time settings; numbers SHALL use units (`1/250 s`, `f/2.8`, `35 mm`, `3:42`, `320 kbit/s`, `44.1 kHz`). Coded EXIF fields SHALL read as plain words: Orientation (`Normal`, `Rotated 90° right`, `Mirrored`, …), Flash (`Off`, `Fired`, `Fired, auto`, `No flash`, with `red-eye reduction`), Exposure program (`Manual`, `Program`, `Aperture priority`, …), White balance (`Auto`, `Manual`) and Metering mode (`Average`, `Center-weighted`, `Spot`, `Multi-spot`, `Matrix`, `Partial`, `Other`); an undefined or reserved code SHALL leave the cell empty. Implausible values SHALL leave the cell empty instead of being shown: a date that is not a real calendar date and clock time, a year outside 1000–9999, an exposure outside 1 µs–100 000 s, an f-number below 0.5, ISO 0, a latitude beyond 90° or a longitude beyond 180°.
+
+Bit depth SHALL be the bits per pixel the file stores (a palette PNG, GIF or BMP reports its palette depth, not the expanded colour). Dimensions SHALL be read from the image header for JPEG, PNG, GIF, WebP, BMP, ICO and TIFF, from the largest `ispe` box for HEIC/HEIF/AVIF/CR3, and from EXIF PixelXDimension/PixelYDimension for camera raw files (their first image is a preview, so it is never used).
+
+#### Scenario: Coded EXIF values in words
+- **WHEN** a photo with Orientation 6 and Flash 0x19 is shown with those columns
+- **THEN** the cells read `Rotated 90° right` and `Fired, auto`
+
+#### Scenario: Impossible values stay empty
+- **WHEN** a photo's EXIF holds the date `2024:13:45 25:61:61`, GPS latitude 170° and an f-number of 1/4294967295
+- **THEN** the Date taken, GPS latitude and F-number cells are empty
 
 #### Scenario: EXIF values formatted
 - **WHEN** a JPEG with exposure 0.004 s, f-number 2.8 and focal length 35 mm is shown with those columns
@@ -88,7 +98,11 @@ Clicking any Details header SHALL sort by that column (the four existing `view.s
 - **THEN** the order stays and the sort dropdown reads "Date taken"
 
 ### Requirement: Details columns resize and scroll horizontally
-Details columns SHALL start content-fitted (measured once per directory revision, column set and font, from a bounded set of values). Dragging a column's left edge SHALL resize that column (40..=600 px) without moving the others' widths; double-clicking the edge SHALL return it to content fitting. Widths SHALL persist through `view.details.columns`. When the chosen columns do not fit beside a Name column of at least 160 logical pixels, the columns after Name SHALL scroll horizontally while Name stays pinned on the left; the header SHALL scroll with them.
+Details columns SHALL start content-fitted (measured once per directory revision, column set and font, from a bounded set of values). Columns read from file contents SHALL fit the values read so far (the first 5 000 entries, at most 256 distinct values) and SHALL be re-measured as values arrive, at most every 250 ms; a fitted width SHALL never be narrower than its header nor wider than 360 px. A value cut off in its cell SHALL show in full (`Column: value`) in the row's tooltip when the pointer is over that cell; a cut-off name SHALL show in full in every mode. Dragging a column's left edge SHALL resize that column (40..=600 px) without moving the others' widths; double-clicking the edge SHALL return it to content fitting. Widths SHALL persist through `view.details.columns`. When the chosen columns do not fit beside a Name column of at least 35 % of the pane's width (at least 160 and at most 420 logical pixels), the columns after Name SHALL scroll horizontally while Name stays pinned on the left; the header SHALL scroll with them.
+
+#### Scenario: A long value is readable
+- **WHEN** a Lens value is wider than 360 px and the pointer rests on its cell
+- **THEN** the cell ends with an ellipsis and the tooltip begins with `Lens:` and the whole value
 
 #### Scenario: Many columns in a narrow pane
 - **WHEN** fifteen columns are chosen in a 700 px wide pane

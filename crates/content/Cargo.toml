@@ -24,7 +24,7 @@ toml = { workspace = true, features = ["preserve_order"] }
 serde_yaml_ng.workspace = true
 quick-xml.workspace = true
 flate2 = { workspace = true, features = ["rust_backend"] }
-image = { workspace = true, features = ["png", "jpeg", "gif", "webp", "bmp", "ico"] }
+image = { workspace = true, features = ["png", "jpeg", "gif", "webp", "bmp", "ico", "tiff"] }
 exif.workspace = true
 syntect = { workspace = true, features = ["default-fancy"] }
 pulldown-cmark.workspace = true

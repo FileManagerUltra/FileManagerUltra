@@ -70,3 +70,16 @@
 - [x] 9.4 `CHANGELOG.md` `[Unreleased]` → Added: List and Details views, column chooser with photo/audio/PDF properties
 - [x] 9.5 `cargo test` for touched crates, `cargo clippy --all-targets --all-features -- -D warnings`, `cargo xtask layers`, `cargo xtask brand-check`, `cargo fmt --all -- --check`, `cargo deny check`
 - [x] 9.6 Append the `log/devlog.md` entry (what landed, test counts, frame cost at 200 000 entries in List view, open items)
+
+## 10. Fixes from the visual test (2026-12-09)
+
+- [x] 10.1 Content columns fit their values (re-measured as values arrive, ≤ 250 ms, header ≤ width ≤ 360 px); Name keeps 35 % of the pane (160–420 px)
+- [x] 10.2 Cut-off Details cells show `Column: value` in the row tooltip; cut names show in full in every mode
+- [x] 10.3 Orientation, Flash, Exposure program, White balance, Metering mode in plain words; reserved codes empty
+- [x] 10.4 Ranges: latitude ≤ 90°, real calendar dates, exposure ≥ 1 µs, f-number ≥ 0.5, ISO ≥ 1, audio year 1000–9999
+- [x] 10.5 TIFF dimensions (`image` `tiff` feature), HEIC/HEIF/AVIF/CR3 from `ispe`, raws from EXIF pixel size
+- [x] 10.6 Stored bit depth for PNG, GIF and BMP
+- [x] 10.7 A symlink to a folder gets an Items count
+- [x] 10.8 List view scrolls by whole columns; End leaves no half column at the left
+- [x] 10.9 Listing rows carry their name for screen readers (all modes)
+- [x] 10.10 Re-run the visual harness on `tests/listing-columns` and `tests/exif-hostile`

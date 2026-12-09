@@ -240,7 +240,17 @@ names from a cached `/etc/passwd`/`/etc/group`; Windows and SMB: times and attri
 accessed, ids and names from the long listing). Names pass `fm_vfs::display_text` (control and
 bidi characters dropped, capped).
 
-Names come from the remote/local filesystem verbatim (invalid UTF-8 becomes `OsString`-lossy for display with the raw bytes preserved for operations — see `Entry::raw_name`).
+Names come from the filesystem verbatim when a `VfsUri` can carry them. A local name with a
+control character, or one that is not valid UTF-8, cannot: `fs-local` still lists it (nothing
+may hide from the listing) with `EntryMeta::unusable` set and an escaped label
+(`fm_vfs::escaped_name`: `\n`, `\e`, `\u{…}`, `\xNN`). Such a row's uri only identifies it:
+`file_cmds::selection_uris` leaves it out of every command and drag, property reads and the
+Content preview skip it, and the listing gives it no context menu, drag, drop or open.
+
+Fonts: egui's faces plus the document reading faces are built in `fm_ui::markdown_fonts`.
+`fm_engine::system_fonts` reads at most one installed broad, CJK and symbol face on a
+background thread at startup; `fm-app` hands them to `set_system_fallbacks`, which appends
+them to every family. Widget tests never load them.
 
 ### 4.3 The `Vfs` trait
 

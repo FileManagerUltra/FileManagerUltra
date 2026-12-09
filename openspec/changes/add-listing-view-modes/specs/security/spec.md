@@ -11,6 +11,10 @@ Reading properties for Details columns (EXIF, image dimensions, audio tags and d
 - **WHEN** a photo's Model tag holds 10 000 characters including a right-to-left override and newlines
 - **THEN** the cell shows at most 256 characters without the control or override characters
 
+#### Scenario: Hostile EXIF and image headers
+- **WHEN** a folder holds files whose EXIF loops back on itself, nests 4 000 pointers, overflows count × size, or whose PNG/GIF/TIFF/HEIF headers claim gigapixel sizes or 4 GiB boxes
+- **THEN** every reader returns within its budget without panicking, unreadable values stay empty, and no pixels are decoded
+
 #### Scenario: A huge folder for Items
 - **WHEN** the Items column is shown for a folder containing 2 million entries
 - **THEN** counting stops at 100 000 and the cell reads `100 000+`

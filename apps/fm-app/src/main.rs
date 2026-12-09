@@ -51,6 +51,8 @@ struct App {
     media_controls: media_controls::MediaControls,
     /// Why frames were drawn since the last diagnostic sample.
     diag_frames: DiagFrames,
+    /// The operating system's fallback fonts, read off the UI thread at startup.
+    system_fonts: Option<std::sync::mpsc::Receiver<Vec<fm_engine::system_fonts::FallbackFont>>>,
 }
 
 /// Per-second tally of why frames were drawn (diagnostic log only).
@@ -451,6 +453,7 @@ impl eframe::App for App {
             import_paths(&ctx, &mut self.session, paths, Some(drop.pos));
         }
         self.sync_theme(&ctx);
+        self.take_system_fonts(&ctx);
         let _ = self.session.poll();
         let events_ctx = ctx.clone();
         self.media_controls.tick(&mut self.session, &mut |events| {
@@ -1009,6 +1012,24 @@ impl App {
             pointer_hold: pointer_hold::PointerHold::default(),
             media_controls: media_controls::MediaControls::new(),
             diag_frames: DiagFrames::default(),
+            system_fonts: Some(fm_engine::system_fonts::spawn_loader()),
+        }
+    }
+
+    /// Hand the fallback fonts to egui once the loader thread has read them.
+    fn take_system_fonts(&mut self, ctx: &egui::Context) {
+        let Some(rx) = &self.system_fonts else {
+            return;
+        };
+        match rx.try_recv() {
+            Ok(fonts) => {
+                fm_ui::markdown_fonts::set_system_fallbacks(ctx, fonts);
+                self.system_fonts = None;
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => {
+                ctx.request_repaint_after(std::time::Duration::from_millis(100));
+            }
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => self.system_fonts = None,
         }
     }
 }

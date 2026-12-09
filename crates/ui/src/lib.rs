@@ -36,7 +36,7 @@ pub mod listing;
 mod listing_details;
 mod listing_flow;
 pub mod locationbar;
-mod markdown_fonts;
+pub mod markdown_fonts;
 pub mod media;
 pub mod media_audio;
 mod media_book;

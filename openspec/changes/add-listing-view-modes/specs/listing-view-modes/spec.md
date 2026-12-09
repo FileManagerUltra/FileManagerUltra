@@ -72,7 +72,7 @@ In List view the listing SHALL show each entry as an icon and its display name, 
 - **THEN** the entries reflow into more columns and the focused entry stays visible
 
 ### Requirement: List view scrolls horizontally and stays virtualized
-List view SHALL scroll horizontally only. The mouse wheel and vertical touchpad scrolling SHALL scroll it horizontally. Only the columns that intersect the visible area SHALL be laid out and painted, so a folder of 200 000 entries costs no more per frame than one screenful. The horizontal offset SHALL be saved with the pane like the vertical offset of Regular, and a refresh SHALL NOT move it.
+List view SHALL scroll horizontally only. The mouse wheel and vertical touchpad scrolling SHALL scroll it horizontally. Only the columns that intersect the visible area SHALL be laid out and painted, so a folder of 200 000 entries costs no more per frame than one screenful. The horizontal offset SHALL be saved with the pane like the vertical offset of Regular, and a refresh SHALL NOT move it. Keyboard moves that scroll SHALL scroll by whole columns, and the furthest scroll position SHALL be a whole number of columns, so the leftmost column is not cut in half (blank space may follow the last column instead).
 
 #### Scenario: 200 000 entries
 - **WHEN** a folder of 200 000 entries is shown in List view
@@ -81,6 +81,10 @@ List view SHALL scroll horizontally only. The mouse wheel and vertical touchpad 
 #### Scenario: Wheel scrolls sideways
 - **WHEN** the user turns the mouse wheel down over a List view
 - **THEN** the listing scrolls to the right
+
+#### Scenario: End shows whole columns
+- **WHEN** the user presses End in a List view wider than the pane
+- **THEN** the last entry is in view and the leftmost visible column starts at its left edge
 
 #### Scenario: Refresh keeps the position
 - **WHEN** the folder is refreshed while scrolled to the tenth column

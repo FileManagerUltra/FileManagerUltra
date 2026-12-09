@@ -16,7 +16,10 @@ pub use attrs::{
     Acl, AttrCaps, AttrFailKind, AttrFailure, AttrGroup, AttrReport, AttrSet, Attrs, MAX_ACL_BYTES,
     MAX_OWNER_NAME, MAX_XATTR_NAME, MAX_XATTR_VALUE, MAX_XATTRS,
 };
-pub use entry::{Entry, EntryKind, EntryMeta, MAX_PRINCIPAL_LEN, display_text, is_bidi_control};
+pub use entry::{
+    Entry, EntryKind, EntryMeta, MAX_PRINCIPAL_LEN, Unusable, display_text, escaped_name,
+    is_bidi_control,
+};
 pub use error::FmError;
 pub use uri::{
     ARCHIVE_HANDLE_LEN, Authority, Scheme, VfsUri, display_form, is_archive_handle, native_path,

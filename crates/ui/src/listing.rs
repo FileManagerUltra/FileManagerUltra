@@ -968,7 +968,7 @@ fn ready_rows(
         if let Some(name) = name
             && let Some(entry) = entries.iter().find(|e| e.name == name)
         {
-            open = Some(entry.uri.clone());
+            open = open_target(s, entry);
         }
     }
 
@@ -1344,12 +1344,13 @@ pub(crate) fn entry_row_ui(
         ui.make_persistent_id(("listing-entry", pane, &entry.name)),
         egui::Sense::click_and_drag(),
     );
-    if response.drag_started() {
+    let usable = entry.meta.unusable.is_none();
+    if response.drag_started() && usable {
         let payload = crate::dnd::payload_for(s, pane, &entry.name, &entry.uri);
         response.dnd_set_drag_payload(payload);
     }
     // A folder takes the drop into it; a writable archive file has the items added to it.
-    if entry.is_dir() || (entry.is_file() && s.is_archive_drop_target(&entry.uri)) {
+    if usable && (entry.is_dir() || (entry.is_file() && s.is_archive_drop_target(&entry.uri))) {
         crate::dnd::register_zone(ui.ctx(), rect, entry.uri.clone(), crate::dnd::ZONE_ROW);
     }
 
@@ -1398,11 +1399,17 @@ pub(crate) fn entry_row_ui(
     }
     let plain_click = response.clicked() && ui.input(|i| i.modifiers.is_none());
     let mut open = if response.double_clicked() || (s.prefs.single_click_open && plain_click) {
-        Some(entry.uri.clone())
+        open_target(s, entry)
     } else {
         None
     };
-    if s.layout
+    if entry.meta.unusable.is_some() {
+        // No context menu: every item in it would act on a path that is not this file.
+        if response.secondary_clicked() {
+            let _ = open_target(s, entry);
+        }
+    } else if s
+        .layout
         .state(pane)
         .is_some_and(|st| st.location.scheme() == fm_vfs::Scheme::Servers)
     {
@@ -1457,6 +1464,8 @@ pub(crate) fn entry_row_ui(
     }
     let text_color = if selected {
         tokens.selection_text
+    } else if entry.meta.unusable.is_some() {
+        tokens.text_muted
     } else if unsaved.is_some() {
         tokens.editing
     } else if let Some(tint) = marks.tint_of(mark, tokens) {
@@ -1472,10 +1481,11 @@ pub(crate) fn entry_row_ui(
     };
     let display_name = if let EntryKind::Symlink { target } = &entry.kind {
         let slash = if entry.link_to_dir { "/" } else { "" };
+        let target = fm_vfs::escaped_name(target.as_bytes(), 300);
         if s.show_link_targets {
-            format!("{}{slash} -> {target}", entry.name)
+            format!("{}{slash} -> {target}", entry.display_name())
         } else {
-            format!("{}{slash}", entry.name)
+            format!("{}{slash}", entry.display_name())
         }
     } else if entry.is_dir() && !entry.uri.is_drive_root() {
         format!("{}/", entry.display_name())
@@ -1523,23 +1533,41 @@ pub(crate) fn entry_row_ui(
             text_color,
             false,
         );
-        // List cells are narrow: a cut name shows in full on hover (with the path below).
-        if truncated && matches!(layout, RowLayout::List) {
-            name_tip = Some(display_name);
+        // A cut name shows in full on hover (with the path below).
+        if truncated {
+            name_tip = Some(display_name.clone());
         }
     }
+    let mut cell_tip = None;
     match layout {
         RowLayout::Regular(widths) => {
             paint_regular_details(ui, entry, rect, widths, archive_file, tokens);
         }
         RowLayout::Details(geo) => {
-            crate::listing_details::paint_cells(ui, s, entry, rect, geo, selected, tokens);
+            let pointer = response.hover_pos();
+            cell_tip = crate::listing_details::paint_cells(
+                ui, s, entry, rect, geo, selected, pointer, tokens,
+            );
         }
         RowLayout::List => {}
     }
+    // Screen readers (and UI tests) find a row by its name.
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::Role::ListItem, true, selected, &display_name)
+    });
     let mut hover = fm_engine::item_cmds::display_path(&entry.uri);
     if let Some(name) = name_tip {
         hover = format!("{name}\n{hover}");
+    }
+    if let Some(cell) = cell_tip {
+        hover = format!("{cell}\n{hover}");
+    }
+    if let Some(reason) = entry.meta.unusable {
+        hover = format!(
+            "{}\nCannot be opened, copied or changed here: {}.\nRename it from a terminal.",
+            entry.display_name(),
+            reason.explain()
+        );
     }
     if let Some(m) = mark {
         hover = format!("{hover}\nGit: {}", crate::git_marks::describe(m));
@@ -1611,6 +1639,23 @@ fn display_names(s: &mut Session, pane: PaneId) -> Vec<String> {
         .iter()
         .filter_map(|i| entries.get(*i as usize).map(|e| e.name.clone()))
         .collect()
+}
+
+/// What opening `entry` opens: its uri, or nothing (with a notice) when its name cannot be
+/// used as a path here.
+pub(crate) fn open_target(s: &mut Session, entry: &Entry) -> Option<VfsUri> {
+    match entry.meta.unusable {
+        None => Some(entry.uri.clone()),
+        Some(reason) => {
+            s.notice = Some(format!(
+                "\u{201c}{}\u{201d} cannot be opened, copied or changed here: {}. Rename it \
+                 from a terminal.",
+                entry.display_name(),
+                reason.explain()
+            ));
+            None
+        }
+    }
 }
 
 /// Paint one line of text into `rect`, cut with an ellipsis when too wide. Returns whether it

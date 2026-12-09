@@ -41,6 +41,11 @@ fn text(value: &str) -> Option<String> {
     fm_vfs::display_text(value, MAX_PROP_CHARS)
 }
 
+/// A tag's year when it is a real one (a `0000` date reads as no year).
+fn plausible_year(y: u16) -> Option<u16> {
+    (1000..=9999).contains(&y).then_some(y)
+}
+
 /// The leading year of a date tag (`2019-04-01`, `2019`).
 fn year_of(date: &str) -> Option<u16> {
     let digits: String = date
@@ -99,7 +104,7 @@ pub fn audio_props(path: &Path) -> Option<AudioProps> {
                         Some(StandardTag::TrackNumber(n)) => out.track = Some(*n),
                         Some(StandardTag::DiscNumber(n)) => out.disc = Some(*n),
                         Some(StandardTag::ReleaseYear(y) | StandardTag::RecordingYear(y)) => {
-                            out.year = Some(*y);
+                            out.year = plausible_year(*y).or(out.year);
                         }
                         Some(StandardTag::ReleaseDate(d) | StandardTag::RecordingDate(d)) => {
                             out.year = out.year.or_else(|| year_of(d));
@@ -141,6 +146,13 @@ fn seconds(tb: TimeBase, ticks: u64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn implausible_tag_years_are_dropped() {
+        assert_eq!(plausible_year(0), None);
+        assert_eq!(plausible_year(999), None);
+        assert_eq!(plausible_year(2019), Some(2019));
+    }
 
     #[test]
     fn years_from_dates() {

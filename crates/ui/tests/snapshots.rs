@@ -7513,3 +7513,26 @@ fn pane_header_titles_dark_light() {
         }
     }
 }
+
+/// Every listing row carries its name for screen readers (and UI tests), in every mode.
+#[test]
+fn listing_rows_have_accessible_names() {
+    for view in [
+        fm_layout::ListingView::List,
+        fm_layout::ListingView::Regular,
+        fm_layout::ListingView::Details,
+    ] {
+        let mut session = photo_dump_session();
+        session.layout.state_mut(1).expect("pane").view = Some(view);
+        let tokens = Tokens::dark();
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(900.0, 400.0))
+            .build_ui(move |ui| {
+                theme::apply_to(ui.ctx(), &tokens);
+                let _ = pane::show(ui, &mut session, 1, &tokens);
+            });
+        harness.run();
+        harness.get_by_label("P1140301.JPG");
+        harness.get_by_label("raw/");
+    }
+}

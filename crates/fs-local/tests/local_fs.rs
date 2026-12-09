@@ -395,3 +395,56 @@ fn set_permissions_changes_the_mode_but_refuses_symlinks() {
         Err(FmError::NotFound(_))
     ));
 }
+
+/// Names no path can carry (a line break, an escape, bytes that are not UTF-8) are listed,
+/// flagged and shown escaped, never dropped: a planted file must not hide from the listing.
+#[cfg(unix)]
+#[test]
+fn unusable_names_are_listed_and_flagged() {
+    use std::os::unix::ffi::OsStrExt;
+    let tmp = tempdir();
+    let root = tmp.path();
+    fs::write(root.join("a\nb.txt"), b"x").expect("newline name");
+    fs::write(root.join("esc\x1b[31m.txt"), b"x").expect("escape name");
+    fs::write(
+        root.join(std::ffi::OsStr::from_bytes(b"bad-\xff.jpg")),
+        b"xyz",
+    )
+    .expect("bytes");
+    fs::write(root.join("fine.txt"), b"x").expect("plain");
+    let entries = LocalFs::new().read_dir(&uri(root)).expect("read");
+    assert_eq!(entries.len(), 4);
+    let mut shown: Vec<_> = entries
+        .iter()
+        .filter(|e| e.meta.unusable.is_some())
+        .map(|e| (e.display_name().to_string(), e.meta.unusable))
+        .collect();
+    shown.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(
+        shown,
+        vec![
+            (
+                "a\\nb.txt".to_string(),
+                Some(fm_vfs::Unusable::ControlCharacter)
+            ),
+            ("bad-\\xFF.jpg".to_string(), Some(fm_vfs::Unusable::NotUtf8)),
+            (
+                "esc\\e[31m.txt".to_string(),
+                Some(fm_vfs::Unusable::ControlCharacter)
+            ),
+        ]
+    );
+    let bad = entries
+        .iter()
+        .find(|e| e.meta.unusable == Some(fm_vfs::Unusable::NotUtf8))
+        .expect("bad");
+    assert_eq!(bad.size, Some(3), "metadata comes from the real file");
+    // The row's uri never names the real file (nor a plausible other one).
+    assert!(
+        bad.uri
+            .file_name()
+            .is_some_and(|n| n.starts_with('\u{fffd}'))
+    );
+    let fine = entries.iter().find(|e| e.name == "fine.txt").expect("fine");
+    assert!(fine.meta.unusable.is_none() && fine.label.is_none());
+}

@@ -96,12 +96,7 @@ pub fn payload_for(s: &Session, pane: PaneId, name: &str, uri: &VfsUri) -> DragP
         .layout
         .state(pane)
         .filter(|st| st.listing.is_selected(name))
-        .map(|st| {
-            st.listing
-                .selection()
-                .filter_map(|n| st.location.join(n).ok())
-                .collect::<Vec<_>>()
-        })
+        .map(|st| fm_engine::file_cmds::selection_uris(s, st))
         .filter(|v| !v.is_empty())
         .unwrap_or_else(|| vec![uri.clone()]);
     DragPayload {

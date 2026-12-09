@@ -412,7 +412,11 @@ impl Session {
         }
         let (entries, ix) = self.pane_view(pane)?;
         let i = *ix.order.get(row)?;
-        entries.get(i as usize).cloned()
+        // A name no path can carry is never previewed (its uri does not name the file).
+        entries
+            .get(i as usize)
+            .filter(|e| e.meta.unusable.is_none())
+            .cloned()
     }
 
     /// Follow selections, drop slots of vanished panes, and start due jobs. Called from

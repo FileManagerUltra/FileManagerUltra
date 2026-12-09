@@ -185,10 +185,57 @@ fn kind_of(meta: &fs::Metadata, path: &Path) -> EntryKind {
     }
 }
 
+/// Longest escaped form shown for a name that cannot be used.
+const MAX_ESCAPED_NAME: usize = 300;
+
+/// A row for a name no path can carry here (a control character, or bytes that are not
+/// UTF-8): listed so nothing is hidden, flagged so no action runs on it. Its label is the
+/// escaped name; its uri only identifies the row and must never be opened.
+fn unusable_entry(parent_uri: &VfsUri, path: &Path, raw: &std::ffi::OsStr) -> Option<Entry> {
+    let (bytes, reason) = name_bytes(raw);
+    let escaped = fm_vfs::escaped_name(&bytes, MAX_ESCAPED_NAME);
+    let marker = format!("\u{fffd}unusable-{escaped}");
+    let uri = parent_uri
+        .join(&marker)
+        .or_else(|_| parent_uri.join("\u{fffd}unusable"))
+        .ok()?;
+    let mut entry = entry_for_uri(uri, path, raw.to_string_lossy().into_owned())?;
+    entry.label = Some(escaped);
+    entry.meta.unusable = Some(reason);
+    Some(entry)
+}
+
+#[cfg(unix)]
+fn name_bytes(raw: &std::ffi::OsStr) -> (Vec<u8>, fm_vfs::Unusable) {
+    use std::os::unix::ffi::OsStrExt;
+    let bytes = raw.as_bytes().to_vec();
+    let reason = if std::str::from_utf8(&bytes).is_ok() {
+        fm_vfs::Unusable::ControlCharacter
+    } else {
+        fm_vfs::Unusable::NotUtf8
+    };
+    (bytes, reason)
+}
+
+#[cfg(not(unix))]
+fn name_bytes(raw: &std::ffi::OsStr) -> (Vec<u8>, fm_vfs::Unusable) {
+    match raw.to_str() {
+        Some(s) => (s.as_bytes().to_vec(), fm_vfs::Unusable::ControlCharacter),
+        None => (
+            raw.to_string_lossy().as_bytes().to_vec(),
+            fm_vfs::Unusable::NotUtf8,
+        ),
+    }
+}
+
 /// One listing row for `path`. `None` when the entry cannot be represented
 /// (vanished between listing and stat, or its name cannot form a child URI).
 fn entry_for(parent_uri: &VfsUri, path: &Path, name: String) -> Option<Entry> {
     let child_uri = parent_uri.join(&name).ok()?;
+    entry_for_uri(child_uri, path, name)
+}
+
+fn entry_for_uri(child_uri: VfsUri, path: &Path, name: String) -> Option<Entry> {
     let link_meta = fs::symlink_metadata(path).ok()?;
     let kind = kind_of(&link_meta, path);
     // Size/mtime follow the symlink so a link to a file shows the file's data.
@@ -271,9 +318,15 @@ impl Vfs for LocalFs {
         let mut out = Vec::new();
         for item in rd {
             let item = item.map_err(|e| map_io(e, display))?;
-            let name = item.file_name().to_string_lossy().into_owned();
+            let raw = item.file_name();
             let child = item.path();
-            if let Some(entry) = entry_for(uri, &child, name) {
+            let entry = match raw.to_str() {
+                Some(name) if !name.chars().any(char::is_control) => {
+                    entry_for(uri, &child, name.to_string())
+                }
+                _ => unusable_entry(uri, &child, &raw),
+            };
+            if let Some(entry) = entry {
                 out.push(entry);
             }
             if out.len() > self.max_entries {

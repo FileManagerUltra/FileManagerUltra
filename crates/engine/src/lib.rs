@@ -132,6 +132,7 @@ pub mod subtitle_style;
 pub mod sync_cmds;
 pub mod sync_hub;
 pub mod sync_wizard_cmds;
+pub mod system_fonts;
 pub mod table_copy;
 pub mod term_cmds;
 pub mod term_link_cmds;

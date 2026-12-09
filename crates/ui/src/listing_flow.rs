@@ -69,8 +69,20 @@ impl Flow {
         ((view_w / self.col_w).floor() as usize).max(1)
     }
 
+    /// Furthest scroll: a whole number of columns, so the leftmost column at the end is
+    /// never cut in half (blank space may follow the last column instead).
     pub fn max_scroll(&self, view_w: f32) -> f32 {
-        (self.content_width() - view_w).max(0.0)
+        self.snap_up((self.content_width() - view_w).max(0.0))
+    }
+
+    /// `x` rounded up to a column boundary.
+    fn snap_up(&self, x: f32) -> f32 {
+        (x / self.col_w).ceil() * self.col_w
+    }
+
+    /// `x` rounded to the nearest column boundary.
+    pub fn snap(&self, x: f32) -> f32 {
+        (x / self.col_w).round() * self.col_w
     }
 
     /// The smallest scroll change that shows cell `i`'s column completely.
@@ -81,7 +93,8 @@ impl Flow {
         let scroll = if left < scroll_x {
             left
         } else if right > scroll_x + view_w {
-            right - view_w
+            // Scroll by whole columns so the leftmost visible column starts on its edge.
+            self.snap_up(right - view_w)
         } else {
             scroll_x
         };
@@ -350,7 +363,7 @@ pub(crate) fn show(
         let cell = cursor_cell(&state.listing, names.len(), specials);
         scroll_x = if revealed {
             let (col, _) = flow.cell(cell);
-            (col as f32 * flow.col_w + flow.col_w / 2.0 - view_w / 2.0)
+            flow.snap(col as f32 * flow.col_w + flow.col_w / 2.0 - view_w / 2.0)
                 .clamp(0.0, flow.max_scroll(view_w))
         } else {
             flow.scroll_to_show(cell, scroll_x, view_w)
@@ -381,7 +394,7 @@ pub(crate) fn show(
         if let Some(name) = focus.and_then(|row| names.get(row))
             && let Some(entry) = entries.iter().find(|e| e.name == *name)
         {
-            open = Some(entry.uri.clone());
+            open = crate::listing::open_target(s, entry);
         }
     }
 
@@ -785,10 +798,14 @@ mod tests {
     #[test]
     fn scrolls_just_enough() {
         let f = Flow::new(100, 200.0, 20.0, 100.0);
-        assert_eq!(f.scroll_to_show(55, 0.0, 450.0), 150.0);
+        // Column 5 (500..600) in a 450 px view: scroll two whole columns, not 150 px.
+        assert_eq!(f.scroll_to_show(55, 0.0, 450.0), 200.0);
         assert_eq!(f.scroll_to_show(5, 300.0, 450.0), 0.0);
-        assert_eq!(f.scroll_to_show(25, 150.0, 450.0), 150.0);
-        assert_eq!(f.max_scroll(450.0), 550.0);
+        assert_eq!(f.scroll_to_show(25, 200.0, 450.0), 200.0);
+        // The end is a column boundary too: 600, with blank space after the last column.
+        assert_eq!(f.max_scroll(450.0), 600.0);
+        assert_eq!(f.max_scroll(2000.0), 0.0);
+        assert_eq!(f.snap(149.0), 100.0);
     }
 
     #[test]

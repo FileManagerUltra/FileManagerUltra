@@ -15,8 +15,18 @@ use crate::theme::Tokens;
 
 /// Name keeps at least this much room before the columns start scrolling.
 pub(crate) const MIN_NAME_W: f32 = 160.0;
-/// Distinct owner, group or extension values measured for content fitting.
+/// In a wide pane Name keeps this share of the width (up to [`MAX_NAME_FLOOR`]), so wide
+/// value columns scroll instead of squeezing the names.
+const NAME_SHARE: f32 = 0.35;
+const MAX_NAME_FLOOR: f32 = 420.0;
+/// Distinct values measured per column for content fitting.
 const MEASURED_VALUES: usize = 256;
+/// Entries looked at per column for property values (the start of the folder).
+const MEASURED_ENTRIES: usize = 5_000;
+/// Widest a column fits itself to its values; longer values are cut and show in a tooltip.
+const MAX_FIT_W: f32 = 360.0;
+/// While property values are still arriving, widths are re-measured at most this often.
+const REFIT_EVERY: std::time::Duration = std::time::Duration::from_millis(250);
 
 /// Where everything is in one frame (shared by header and rows).
 #[derive(Clone, Debug)]
@@ -56,7 +66,8 @@ impl Geometry {
 /// Pure layout of Name and the columns in `width` (unit-tested).
 pub(crate) fn layout(width: f32, preferred: &[f32]) -> (f32, f32) {
     let sum: f32 = preferred.iter().sum();
-    let name = (width - sum).max(MIN_NAME_W.min(width)).max(0.0);
+    let floor = (width * NAME_SHARE).clamp(MIN_NAME_W, MAX_NAME_FLOOR);
+    let name = (width - sum).max(floor.min(width)).max(0.0);
     let area = (width - name).max(0.0);
     (name, (sum - area).max(0.0))
 }
@@ -152,13 +163,18 @@ struct ContentCache {
     ids: Vec<ColumnId>,
     font: egui::FontId,
     pixels_per_point: f32,
+    /// Property generation the widths were measured at (`None`: no property columns).
+    props: Option<u64>,
+    measured_at: std::time::Instant,
     widths: Vec<f32>,
 }
 
 /// Content-fitted width of each chosen column, measured once per directory revision, column
 /// set, font and scale. Only a bounded set of distinct values is shaped.
+#[allow(clippy::too_many_arguments)]
 fn content_widths(
     ui: &Ui,
+    s: &Session,
     pane: PaneId,
     location: &VfsUri,
     state: &DirState,
@@ -168,6 +184,10 @@ fn content_widths(
 ) -> Vec<f32> {
     let id = egui::Id::NULL.with(("fm-details-content", pane));
     let pixels_per_point = ui.ctx().pixels_per_point();
+    let props = ids
+        .iter()
+        .any(|c| c.source() == ColumnSource::Content)
+        .then(|| s.props.generation());
     if let Some(cache) = ui.ctx().data_mut(|d| d.get_temp::<ContentCache>(id))
         && cache.location == *location
         && cache.ids == ids
@@ -175,7 +195,15 @@ fn content_widths(
         && cache.pixels_per_point == pixels_per_point
         && (cache.revision == state.revision() || matches!(state, DirState::Loading { .. }))
     {
-        return cache.widths;
+        if cache.props == props {
+            return cache.widths;
+        }
+        // New values arrived: re-measure, but not on every frame of a long fill.
+        let wait = REFIT_EVERY.saturating_sub(cache.measured_at.elapsed());
+        if !wait.is_zero() {
+            ui.ctx().request_repaint_after(wait);
+            return cache.widths;
+        }
     }
     let measure = |text: &str| {
         ui.painter()
@@ -233,8 +261,23 @@ fn content_widths(
                         .flatten()
                 }),
                 ColumnId::LinkTarget => 200.0,
-                c if c.right_aligned() => measure("0000000"),
-                _ => 120.0,
+                // Read from the files: fit the values known so far (re-measured as more
+                // arrive); a column with none yet is as wide as its header.
+                c => {
+                    let mut seen = std::collections::BTreeSet::new();
+                    for e in entries.iter().take(MEASURED_ENTRIES) {
+                        if seen.len() >= MEASURED_VALUES {
+                            break;
+                        }
+                        if let Some(v) = fm_engine::props::cached_text(s, e, *c) {
+                            seen.insert(v);
+                        }
+                    }
+                    seen.iter()
+                        .map(|v| measure(v))
+                        .fold(0.0, f32::max)
+                        .min(MAX_FIT_W)
+                }
             };
             (header.max(content) + 2.0 * tokens.padding)
                 .ceil()
@@ -250,6 +293,8 @@ fn content_widths(
                 ids: ids.to_vec(),
                 font: tokens.font(),
                 pixels_per_point,
+                props,
+                measured_at: std::time::Instant::now(),
                 widths: widths.clone(),
             },
         )
@@ -281,7 +326,7 @@ pub(crate) fn header(
     let sort = state.listing.sort.clone();
     let saved_scroll = state.listing.scroll_x;
     let ids: Vec<ColumnId> = set.columns().iter().map(|c| c.id).collect();
-    let content = content_widths(ui, pane, location, dir_state, &ids, regular, tokens);
+    let content = content_widths(ui, s, pane, location, dir_state, &ids, regular, tokens);
     let mut widths: Vec<f32> = set
         .columns()
         .iter()
@@ -554,7 +599,9 @@ fn column_chooser(ui: &mut Ui, s: &mut Session, pane: PaneId, set: &DetailsColum
     }
 }
 
-/// Paint the chosen columns of one row (Name is painted by the shared row code).
+/// Paint the chosen columns of one row (Name is painted by the shared row code). Returns
+/// `Column: value` for a cut-off cell under `pointer`, for the row's tooltip.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn paint_cells(
     ui: &Ui,
     s: &Session,
@@ -562,8 +609,10 @@ pub(crate) fn paint_cells(
     row: egui::Rect,
     geo: &Geometry,
     selected: bool,
+    pointer: Option<egui::Pos2>,
     tokens: &Tokens,
-) {
+) -> Option<String> {
+    let mut tip = None;
     let row = crate::listing::columns_rect(row);
     let area = geo.area(row);
     let color = if selected {
@@ -579,7 +628,7 @@ pub(crate) fn paint_cells(
         let painter = ui.painter().with_clip_rect(clip);
         let text = cell_text(s, entry, id);
         if !text.is_empty() {
-            paint_cell(
+            let cut = paint_cell(
                 &painter,
                 cell.shrink2(egui::vec2(tokens.padding, 0.0)),
                 &text,
@@ -587,6 +636,9 @@ pub(crate) fn paint_cells(
                 color,
                 id.right_aligned(),
             );
+            if cut && pointer.is_some_and(|p| clip.contains(p)) {
+                tip = Some(format!("{}: {text}", id.label()));
+            }
         } else if fm_engine::props::pending(s, entry, id) {
             painter.text(
                 cell.center(),
@@ -606,6 +658,7 @@ pub(crate) fn paint_cells(
             );
         }
     }
+    tip
 }
 
 #[cfg(test)]
@@ -619,6 +672,9 @@ mod tests {
         assert_eq!(name, MIN_NAME_W);
         assert_eq!(scroll, 300.0 - (400.0 - MIN_NAME_W));
         assert_eq!(layout(100.0, &[50.0]).0, 100.0);
+        // A wide pane keeps 35 % for Name (at most 420 px); the rest scrolls.
+        assert_eq!(layout(1000.0, &[900.0]), (350.0, 250.0));
+        assert_eq!(layout(2400.0, &[2300.0]).0, 420.0);
         assert_eq!(layout(0.0, &[]), (0.0, 0.0));
     }
 

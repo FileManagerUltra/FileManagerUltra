@@ -143,8 +143,29 @@ pub fn focused_selection(s: &Session) -> Vec<VfsUri> {
             Vec::new()
         };
     }
+    selection_uris(s, pane)
+}
+
+/// Uris of `pane`'s selected rows, leaving out rows whose name cannot be used as a path
+/// (they are listed, but nothing may act on them: see `EntryMeta::unusable`).
+pub fn selection_uris(s: &Session, pane: &fm_layout::PaneState) -> Vec<VfsUri> {
+    if pane.listing.selected_count() == 0 {
+        return Vec::new();
+    }
+    let unusable: std::collections::HashSet<String> = s
+        .dirs
+        .entries(&pane.location)
+        .map(|entries| {
+            entries
+                .iter()
+                .filter(|e| e.meta.unusable.is_some())
+                .map(|e| e.name.clone())
+                .collect()
+        })
+        .unwrap_or_default();
     pane.listing
         .selection()
+        .filter(|name| !unusable.contains(name.as_str()))
         .filter_map(|name| pane.location.join(name).ok())
         .collect()
 }
@@ -412,4 +433,46 @@ pub fn specs() -> Vec<CommandSpec> {
         delete_permanent(),
         undo(),
     ]
+}
+
+#[cfg(all(test, unix))]
+mod unusable_tests {
+    use super::*;
+
+    /// A row whose name no path can carry is listed but never becomes a command target
+    /// (its uri does not name the file), and is never previewed.
+    #[test]
+    fn unusable_rows_are_left_out_of_the_selection() {
+        let dir = std::env::temp_dir().join(format!("fm-unusable-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        std::fs::write(dir.join("a\nb"), b"x").expect("newline");
+        std::fs::write(dir.join("ok.txt"), b"x").expect("ok");
+        let mut s = Session::default();
+        let uri = VfsUri::parse(dir.to_str().expect("utf8")).expect("uri");
+        s.layout.state_mut(1).expect("pane").location = uri.clone();
+        s.submit_read(uri.clone()).expect("read");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !s.dirs.state(&uri).is_ready() {
+            assert!(std::time::Instant::now() < deadline, "read never settled");
+            s.poll();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let entries = s.dirs.entries(&uri).expect("entries");
+        let bad = entries
+            .iter()
+            .find(|e| e.meta.unusable.is_some())
+            .expect("listed")
+            .name
+            .clone();
+        {
+            let st = s.layout.state_mut(1).expect("pane");
+            st.listing.select_only(Some(&bad), 0);
+            st.listing.toggle("ok.txt", 1);
+        }
+        let picked = focused_selection(&s);
+        assert_eq!(picked.len(), 1);
+        assert_eq!(picked.first().and_then(|u| u.file_name()), Some("ok.txt"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

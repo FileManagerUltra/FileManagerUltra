@@ -117,6 +117,8 @@ pub struct PropStore {
     sender: Mutex<Option<Sender<(Key, Kind, FileProps)>>>,
     started: std::sync::atomic::AtomicBool,
     fills: Mutex<Vec<Fill>>,
+    /// Bumped whenever cached values change (widths fitted to values re-measure on it).
+    generation: std::sync::atomic::AtomicU64,
 }
 
 impl Default for PropStore {
@@ -128,6 +130,7 @@ impl Default for PropStore {
             sender: Mutex::new(Some(tx)),
             started: std::sync::atomic::AtomicBool::new(false),
             fills: Mutex::new(Vec::new()),
+            generation: std::sync::atomic::AtomicU64::new(0),
         }
     }
 }
@@ -192,6 +195,16 @@ impl PropStore {
                 .name(format!("fm-columns-{n}"))
                 .spawn(move || worker(&inner, &tx));
         }
+    }
+
+    /// Changes whenever cached values change.
+    pub fn generation(&self) -> u64 {
+        self.generation.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    fn bump(&self) {
+        self.generation
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// Requests waiting (for tests and the header's progress).
@@ -294,9 +307,14 @@ fn read(job: &Job) -> FileProps {
     let mut out = FileProps::default();
     match job.kind {
         Kind::Image => {
+            let ext = job
+                .path
+                .extension()
+                .and_then(|e| e.to_str())
+                .unwrap_or_default();
             out.image = std::fs::File::open(&job.path)
                 .ok()
-                .and_then(fm_content::props::image_props);
+                .and_then(|f| fm_content::props::image_props(f, ext));
         }
         Kind::Audio => out.audio = fm_media::probe::audio_props(&job.path),
         Kind::Pdf => out.pdf = pdf_props(&job.path),
@@ -376,7 +394,7 @@ fn kind_for(entry: &Entry, id: ColumnId) -> Option<Kind> {
         ColumnId::Owner | ColumnId::Group => {
             (cfg!(windows) && entry.meta.owner.is_none()).then_some(Kind::Owner)
         }
-        ColumnId::Items => entry.is_dir().then_some(Kind::Folder),
+        ColumnId::Items => entry.is_dir_like().then_some(Kind::Folder),
         _ if entry.is_dir_like() => None,
         ColumnId::DateTaken => IMAGE_EXT.contains(&ext).then_some(Kind::Image),
         id => match id.group() {
@@ -392,7 +410,7 @@ fn kind_for(entry: &Entry, id: ColumnId) -> Option<Kind> {
 
 /// A queued read for `entry`, when the column applies and the file is local.
 fn job_for(entry: &Entry, id: ColumnId) -> Option<(Key, Kind, PathBuf)> {
-    if entry.uri.scheme() != Scheme::File {
+    if entry.uri.scheme() != Scheme::File || entry.meta.unusable.is_some() {
         return None;
     }
     let kind = kind_for(entry, id)?;
@@ -416,6 +434,7 @@ pub fn seed_image(s: &Session, entry: &Entry, image: ImageProps) {
             }),
         );
     }
+    s.props.bump();
 }
 
 /// The formatted value of a content column (or a lazily read Windows owner) for `entry`.
@@ -429,6 +448,13 @@ pub fn text(s: &Session, entry: &Entry, id: ColumnId) -> Option<String> {
             None
         }
     }
+}
+
+/// The formatted value when it is already known, without queueing a read (column fitting).
+pub fn cached_text(s: &Session, entry: &Entry, id: ColumnId) -> Option<String> {
+    let (key, _, _) = job_for(entry, id)?;
+    let props = s.props.cached(&key)?;
+    format(&props, id)
 }
 
 /// Whether the value is still being read (the cell shows a placeholder).
@@ -650,6 +676,9 @@ pub(crate) fn pump(s: &mut Session) -> bool {
         .collect();
     s.props.retain_folders(&shown);
     let done = s.props.apply_results();
+    if !done.is_empty() {
+        s.props.bump();
+    }
     let mut finished = Vec::new();
     if let Ok(mut fills) = s.props.fills.lock() {
         for key in &done {
@@ -720,6 +749,38 @@ mod tests {
         );
         assert_eq!(kind_for(&dir, ColumnId::Items), Some(Kind::Folder));
         assert_eq!(kind_for(&dir, ColumnId::Width), None);
+    }
+
+    #[test]
+    fn a_link_to_a_folder_gets_an_item_count() {
+        let mut link = Entry::new(
+            VfsUri::parse("/tmp/x/l").expect("uri"),
+            fm_vfs::EntryKind::Symlink { target: "d".into() },
+        );
+        link.link_to_dir = true;
+        assert_eq!(kind_for(&link, ColumnId::Items), Some(Kind::Folder));
+        assert_eq!(kind_for(&link, ColumnId::Width), None);
+        link.link_to_dir = false;
+        assert_eq!(kind_for(&link, ColumnId::Items), None);
+    }
+
+    #[test]
+    fn seeded_values_bump_the_generation_and_read_without_queueing() {
+        let s = Session::default();
+        let e = file("a.jpg");
+        let before = s.props.generation();
+        assert_eq!(cached_text(&s, &e, ColumnId::Width), None);
+        assert_eq!(s.props.queued(), 0, "cached_text never queues");
+        seed_image(
+            &s,
+            &e,
+            ImageProps {
+                width: Some(640),
+                ..ImageProps::default()
+            },
+        );
+        assert!(s.props.generation() > before);
+        assert_eq!(cached_text(&s, &e, ColumnId::Width).as_deref(), Some("640"));
     }
 
     #[test]

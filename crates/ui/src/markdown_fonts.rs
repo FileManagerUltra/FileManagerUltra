@@ -1,4 +1,8 @@
-//! Document-only reading faces; the application's fonts are left unchanged.
+//! The font set: egui's faces, the document-only reading faces (the application's own
+//! families are left unchanged) and, once the app has loaded them, the operating system's
+//! fallback faces (CJK, symbols) after every family's own faces.
+
+use std::sync::Arc;
 
 use egui::{Context, FontData, FontFamily, FontId};
 
@@ -9,12 +13,49 @@ pub fn ready(ctx: &Context) -> bool {
     ctx.fonts(|f| f.definitions().font_data.contains_key(BOLD))
 }
 
+/// The system fallback faces, by name, in fallback order.
+type Faces = Arc<Vec<(String, Arc<FontData>)>>;
+
+fn installed_id() -> egui::Id {
+    egui::Id::NULL.with("markdown-fonts-installed")
+}
+
+fn fallbacks_id() -> egui::Id {
+    egui::Id::NULL.with("system-fallback-fonts")
+}
+
+/// Add the operating system's fallback faces (from `fm_engine::system_fonts`) to every
+/// family; they apply from the next frame.
+pub fn set_system_fallbacks(ctx: &Context, fonts: Vec<fm_engine::system_fonts::FallbackFont>) {
+    if fonts.is_empty() {
+        return;
+    }
+    let faces: Faces = Arc::new(
+        fonts
+            .into_iter()
+            .map(|f| (f.name, Arc::new(FontData::from_owned(f.bytes))))
+            .collect(),
+    );
+    ctx.data_mut(|d| {
+        d.insert_temp(fallbacks_id(), faces);
+        d.insert_temp(installed_id(), false);
+    });
+    install(ctx);
+}
+
 pub fn install(ctx: &Context) {
-    let id = egui::Id::NULL.with("markdown-fonts-installed");
+    let id = installed_id();
     if ctx.data(|d| d.get_temp::<bool>(id)).unwrap_or(false) {
         return;
     }
     let mut fonts = egui::FontDefinitions::default();
+    let system: Option<Faces> = ctx.data(|d| d.get_temp(fallbacks_id()));
+    for (name, data) in system.iter().flat_map(|v| v.iter()) {
+        fonts.font_data.insert(name.clone(), data.clone());
+        for family in [FontFamily::Proportional, FontFamily::Monospace] {
+            fonts.families.entry(family).or_default().push(name.clone());
+        }
+    }
     let fallbacks = fonts
         .families
         .get(&FontFamily::Proportional)

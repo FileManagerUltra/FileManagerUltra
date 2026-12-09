@@ -69,6 +69,75 @@ pub struct EntryMeta {
     /// archive 0x20).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attributes: Option<u32>,
+    /// Set when the name cannot be used as a path here (it is listed so nothing hides, but
+    /// no action may run on it): the row shows an escaped form in `Entry::label`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unusable: Option<Unusable>,
+}
+
+/// Why a listed name cannot be acted on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum Unusable {
+    /// It contains a control character (line break, escape, …).
+    ControlCharacter,
+    /// It is not valid UTF-8.
+    NotUtf8,
+}
+
+impl Unusable {
+    /// Plain words for a tooltip or notice.
+    pub fn explain(self) -> &'static str {
+        match self {
+            Self::ControlCharacter => {
+                "its name contains a control character (shown as \\n, \\e or \\u{…})"
+            }
+            Self::NotUtf8 => "its name is not valid text (bytes shown as \\xNN)",
+        }
+    }
+}
+
+/// A name's bytes as one printable line: control characters as `\n`, `\t`, `\r`, `\e`
+/// or `\u{NN}` (bidi overrides too), bytes that are not UTF-8 as `\xNN`, and a backslash
+/// as `\\` (so the escaped form is unambiguous). At most `max_chars` characters, then `…`.
+pub fn escaped_name(bytes: &[u8], max_chars: usize) -> String {
+    let mut out = String::new();
+    let mut rest = bytes;
+    while !rest.is_empty() {
+        let (valid, bad) = match std::str::from_utf8(rest) {
+            Ok(v) => (v, &[][..]),
+            Err(e) => {
+                let (v, tail) = rest.split_at(e.valid_up_to());
+                let n = e.error_len().unwrap_or(tail.len()).max(1).min(tail.len());
+                (
+                    std::str::from_utf8(v).unwrap_or_default(),
+                    tail.get(..n).unwrap_or(tail),
+                )
+            }
+        };
+        for c in valid.chars() {
+            match c {
+                '\n' => out.push_str("\\n"),
+                '\t' => out.push_str("\\t"),
+                '\r' => out.push_str("\\r"),
+                '\u{1b}' => out.push_str("\\e"),
+                '\\' => out.push_str("\\\\"),
+                c if c.is_control() || is_bidi_control(c) => {
+                    out.push_str(&format!("\\u{{{:x}}}", u32::from(c)));
+                }
+                c => out.push(c),
+            }
+        }
+        for b in bad {
+            out.push_str(&format!("\\x{b:02X}"));
+        }
+        rest = rest.get(valid.len() + bad.len()..).unwrap_or_default();
+    }
+    if out.chars().count() > max_chars {
+        let mut cut: String = out.chars().take(max_chars).collect();
+        cut.push('…');
+        return cut;
+    }
+    out
 }
 
 impl EntryMeta {
@@ -163,6 +232,25 @@ impl Entry {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn escaped_names_are_printable_and_unambiguous() {
+        assert_eq!(escaped_name(b"a\nb", 100), "a\\nb");
+        assert_eq!(escaped_name(b"x\x1b[31m", 100), "x\\e[31m");
+        assert_eq!(escaped_name(b"bad-\xff\xfe.jpg", 100), "bad-\\xFF\\xFE.jpg");
+        assert_eq!(escaped_name(b"back\\slash", 100), "back\\\\slash");
+        assert_eq!(
+            escaped_name("spoof\u{202e}gpj".as_bytes(), 100),
+            "spoof\\u{202e}gpj"
+        );
+        assert_eq!(escaped_name("\u{85}".as_bytes(), 100), "\\u{85}");
+        assert_eq!(escaped_name("Ünï 日本".as_bytes(), 100), "Ünï 日本");
+        assert_eq!(escaped_name(b"abcdef", 3), "abc…");
+        assert_eq!(escaped_name(b"\xe2\x82", 100), "\\xE2\\x82");
+        let out = escaped_name(&[0xffu8; 10_000], 50);
+        assert!(out.chars().all(|c| !c.is_control()) && out.chars().count() == 51);
+    }
+
     use super::*;
 
     #[test]
