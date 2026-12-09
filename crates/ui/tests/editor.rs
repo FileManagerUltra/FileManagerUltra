@@ -3,6 +3,9 @@
 //! buffer. Snapshots skip when no GPU adapter is available.
 //!
 //! Update with `UPDATE_SNAPSHOTS=1 cargo test -p fm-ui --test editor`.
+//!
+//! Pixel-snapshot tests end in `_dark_light` or `_snapshot`: the Windows workflow runs them
+//! only in its informational snapshot step (baselines are rendered on Linux).
 #![allow(clippy::expect_used)]
 
 use std::sync::Arc;
@@ -341,7 +344,7 @@ fn preferences_choose_the_editor_per_kind() {
 
 /// The pane's zoom scales the editor's text (not its toolbar), like the rendered preview.
 #[test]
-fn pane_zoom_scales_the_text() {
+fn pane_zoom_scales_the_text_snapshot() {
     let _gpu = GPU.lock().unwrap_or_else(|p| p.into_inner());
     let mut results = SnapshotResults::new();
     let (mut s, pane) = editing("main.rs", RUST);

@@ -71,12 +71,12 @@ jobs:
       # One workspace build serves both test steps. Selecting a single package
       # (`-p fm-ui`) resolves features differently and rebuilt ~350 crates.
       - name: Tests (UI included, without pixel snapshots)
-        run: cargo nextest run --workspace --locked --no-fail-fast -E "not binary_id(fm-ui::snapshots)"
+        run: cargo nextest run --workspace --locked --no-fail-fast -E "not binary_id(fm-ui::snapshots) and not (binary_id(fm-ui::editor) and test(/_dark_light$|_snapshot$/))"
       # Baselines are rendered on Linux; a different GPU/font rasterizer may differ by a
       # few pixels, so this step reports without failing the run.
       - name: UI pixel snapshots (informational)
         continue-on-error: true
-        run: cargo test --workspace --locked --test snapshots
+        run: cargo test --workspace --locked --test snapshots --test editor
       - name: Upload snapshot diffs
         if: always()
         uses: actions/upload-artifact@v7
