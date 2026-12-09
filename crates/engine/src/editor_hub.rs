@@ -194,12 +194,7 @@ impl Session {
 
     /// The single file a Content pane shows, if it shows exactly one.
     pub(crate) fn content_subject(&self, pane: PaneId) -> Option<Entry> {
-        let slot = self.contents.slot(pane)?;
-        match slot.subjects.as_slice() {
-            [one] => Some(one.clone()),
-            [] => slot.subject.clone(),
-            _ => None,
-        }
+        self.contents.slot(pane)?.single_subject().cloned()
     }
 
     /// Opens `uri` in Edit mode in Content pane `pane`, replacing whatever it edited.
@@ -218,6 +213,7 @@ impl Session {
         doc.line_numbers = self.prefs.editor.line_numbers;
         doc.restore = caret;
         doc.scroll_line = top;
+        doc.restore_top = Some(top);
         doc.reveal = true;
         doc.want_focus = true;
         doc.followed = self.content_subject(pane).map(|e| e.uri);
@@ -277,10 +273,17 @@ impl Session {
     /// Back to the rendered preview; the document is dropped (its edits are saved or
     /// discarded by then).
     pub(crate) fn editor_close(&mut self, pane: PaneId) {
-        if let Some(doc) = self.editors.docs.remove(&pane)
-            && let Some(job) = doc.load_job
-        {
-            self.jobs.cancel(job);
+        if let Some(doc) = self.editors.docs.remove(&pane) {
+            if let Some(job) = doc.load_job {
+                self.jobs.cancel(job);
+            }
+            // The preview opens where the editor was (capability `text-editor`).
+            if doc.phase != Phase::Loading
+                && let Some(slot) = self.contents.slots.get_mut(&pane)
+            {
+                let lines = doc.buffer.len_lines().max(1);
+                slot.reveal = Some((doc.uri.clone(), doc.scroll_line.min(lines - 1), lines));
+            }
         }
         if let Some(state) = self.layout.state_mut(pane) {
             state.edit = None;
@@ -1167,13 +1170,21 @@ fn finish_load(doc: &mut EditorDoc, syntax_on: bool, syntax_max: usize) {
     doc.undo.clear();
     doc.clean_version = doc.buffer.version();
     set_syntax(doc, syntax_on, syntax_max);
+    if let Some(fraction) = doc.restore_fraction.take() {
+        let last = doc.buffer.len_lines().saturating_sub(1);
+        let line = ((fraction.clamp(0.0, 1.0) * doc.buffer.len_lines() as f32) as usize).min(last);
+        doc.restore = Some(Pos { line, col: 0 });
+        doc.restore_top = Some(line);
+    }
     if let Some(pos) = doc.restore.take() {
         let last = doc.buffer.len_lines().saturating_sub(1);
         let line = pos.line.min(last);
         let col = pos.col.min(doc.buffer.line_len(line).unwrap_or(0));
         doc.caret = doc.buffer.pos_to_char(Pos { line, col }).unwrap_or(0);
         doc.anchor = doc.caret;
-        doc.scroll_line = doc.scroll_line.min(last);
+    }
+    if let Some(top) = doc.restore_top.take() {
+        doc.scroll_line = top.min(doc.buffer.len_lines().saturating_sub(1));
     }
     doc.clamp_cursor();
     if doc.syntax.is_none() {

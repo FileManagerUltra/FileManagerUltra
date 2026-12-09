@@ -7,7 +7,7 @@ use serde_json::json;
 
 use fm_content::Content;
 use fm_engine::Session;
-use fm_engine::content_cmds::Body;
+use fm_engine::content_cmds::{Body, PreviewTop};
 use fm_layout::{ContentSource, PaneId, PaneKind};
 use fm_vfs::VfsUri;
 
@@ -1789,4 +1789,99 @@ fn the_mode_label_follows_what_the_pane_shows() {
         .listing
         .on_parent = true;
     assert!(pump(&mut r.s, |s| s.content_mode(p).is_none()));
+}
+
+/// Rig with a 200-line `long.txt` previewed in the Content pane.
+fn long_text_preview() -> (Rig, VfsUri) {
+    let text: String = (1..=200).map(|n| format!("line {n}\n")).collect();
+    let mut r = rig(&[("long.txt", text.as_bytes()), ("other.txt", b"x\n")]);
+    r.cursor("long.txt");
+    r.wait_static();
+    let file =
+        r.s.content_slot(r.content)
+            .and_then(|slot| slot.subject.as_ref())
+            .map(|e| e.uri.clone())
+            .expect("subject");
+    (r, file)
+}
+
+/// F4 in the Content pane, then the editor's (top line, caret line) once loaded.
+fn edit_and_report(r: &mut Rig) -> (usize, usize) {
+    let pane = r.content;
+    r.s.dispatch("editor.toggle", &json!({ "pane": pane }))
+        .expect("edit");
+    assert!(pump(&mut r.s, |s| {
+        s.editor(pane)
+            .is_some_and(|d| d.phase == fm_engine::editor_doc::Phase::Ready)
+    }));
+    let doc = r.s.editor(pane).expect("editor");
+    let caret = doc.buffer.char_to_pos(doc.caret).expect("caret").line;
+    (doc.scroll_line, caret)
+}
+
+fn leave_edit(r: &mut Rig) {
+    let pane = r.content;
+    r.s.dispatch("editor.toggle", &json!({ "pane": pane }))
+        .expect("leave");
+    assert!(pump(&mut r.s, |s| s.editor(pane).is_none()));
+}
+
+fn set_view_top(r: &mut Rig, uri: &VfsUri, top: PreviewTop) {
+    let pane = r.content;
+    r.s.contents.slots.get_mut(&pane).expect("slot").view_top = Some((uri.clone(), top));
+}
+
+/// Capability `text-editor`: F4 keeps the scroll position, caret on the first visible line.
+#[test]
+fn edit_mode_opens_where_the_preview_was_scrolled() {
+    let (mut r, file) = long_text_preview();
+    set_view_top(&mut r, &file, PreviewTop::Line(120));
+    assert_eq!(edit_and_report(&mut r), (120, 120));
+}
+
+#[test]
+fn a_rendered_preview_opens_at_the_same_fraction_and_a_stale_position_is_ignored() {
+    let (mut r, file) = long_text_preview();
+    set_view_top(&mut r, &file, PreviewTop::Fraction(0.5));
+    // 201 lines (the last is empty after the final newline): half way is line 100.
+    assert_eq!(edit_and_report(&mut r), (100, 100));
+    leave_edit(&mut r);
+    let other = file
+        .parent()
+        .expect("dir")
+        .join("other.txt")
+        .expect("other");
+    set_view_top(&mut r, &other, PreviewTop::Line(150));
+    assert_eq!(edit_and_report(&mut r), (0, 0));
+}
+
+#[test]
+fn leaving_edit_mode_asks_the_preview_to_show_the_editors_top_line() {
+    let (mut r, file) = long_text_preview();
+    set_view_top(&mut r, &file, PreviewTop::Line(80));
+    edit_and_report(&mut r);
+    leave_edit(&mut r);
+    let reveal =
+        r.s.content_slot(r.content)
+            .and_then(|slot| slot.reveal.clone());
+    assert_eq!(reveal, Some((file, 80, 201)));
+}
+
+/// Double-clicking the previewed file (`editor.open` without a line) also keeps the place.
+#[test]
+fn opening_the_previewed_file_in_the_editor_keeps_the_preview_position() {
+    let (mut r, file) = long_text_preview();
+    set_view_top(&mut r, &file, PreviewTop::Line(90));
+    let pane = r.content;
+    r.s.dispatch(
+        "editor.open",
+        &json!({ "uri": file.as_str(), "pane": pane, "activate": true }),
+    )
+    .expect("open");
+    assert!(pump(&mut r.s, |s| {
+        s.editor(pane)
+            .is_some_and(|d| d.phase == fm_engine::editor_doc::Phase::Ready)
+    }));
+    let doc = r.s.editor(pane).expect("editor");
+    assert_eq!(doc.scroll_line, 90);
 }

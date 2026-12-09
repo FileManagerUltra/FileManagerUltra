@@ -169,6 +169,12 @@ pub struct EditorDoc {
     pub(crate) followed: Option<VfsUri>,
     /// Caret to restore once a reload finishes.
     pub(crate) restore: Option<fm_editor::Pos>,
+    /// How far down (0.0–1.0) to open once loaded, when the preview's lines did not match
+    /// the file's (rendered Markdown, pretty-printed data).
+    pub(crate) restore_fraction: Option<f32>,
+    /// First visible line to show once loaded. Kept apart from `scroll_line`, which the
+    /// view rewrites every frame and clamps to the empty buffer while it loads.
+    pub(crate) restore_top: Option<usize>,
     pub(crate) save_gen: u64,
     /// The load stopped early (binary files show only their start).
     pub truncated: bool,
@@ -284,6 +290,8 @@ impl EditorDoc {
             folds: fm_editor::FoldIndex::default(),
             fold_ranges: fm_editor::FoldRanges::default(),
             fold_restore: None,
+            restore_fraction: None,
+            restore_top: None,
         }
     }
 

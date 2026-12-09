@@ -10,6 +10,7 @@ use fm_layout::{Axis, ContentSource, PaneId, PaneKind};
 use fm_vfs::{Entry, EntryKind, FmError, VfsUri};
 use serde_json::{Map, Value};
 
+use crate::content_cmds::PreviewTop;
 use crate::editor_doc::{Move, Pending, Phase};
 use crate::editor_hub::check_editable;
 use crate::editor_io::{self, EdMsg};
@@ -255,13 +256,46 @@ impl Session {
             line: l.saturating_sub(1),
             col: 0,
         });
-        self.editor_load(pane, uri, caret, 0)?;
+        match caret {
+            Some(_) => self.editor_load(pane, uri, caret, 0)?,
+            None => self.editor_load_at_preview(pane, uri)?,
+        }
         let made_here = !before.contains(&pane);
         if let Some(doc) = self.editor_mut(pane) {
             doc.activated = activate;
             doc.made_for = (activate && made_here).then_some(origin);
         }
         Ok(())
+    }
+
+    /// Opens `uri` in Edit mode where the pane's preview of it is scrolled to: on the same
+    /// line, or the same fraction of the file when the preview's lines are not the file's
+    /// (capability `text-editor`). A pane previewing something else opens at the top.
+    pub(crate) fn editor_load_at_preview(
+        &mut self,
+        pane: PaneId,
+        uri: VfsUri,
+    ) -> Result<(), FmError> {
+        let top = self
+            .contents
+            .slots
+            .get(&pane)
+            .and_then(|slot| slot.view_top.as_ref())
+            .filter(|(shown, _)| *shown == uri)
+            .map(|(_, top)| *top);
+        match top {
+            Some(PreviewTop::Line(line)) => {
+                self.editor_load(pane, uri, Some(Pos { line, col: 0 }), line)
+            }
+            Some(PreviewTop::Fraction(fraction)) => {
+                self.editor_load(pane, uri, None, 0)?;
+                if let Some(doc) = self.editors.docs.get_mut(&pane) {
+                    doc.restore_fraction = Some(fraction);
+                }
+                Ok(())
+            }
+            None => self.editor_load(pane, uri, None, 0),
+        }
     }
 
     /// Records that focus is on `pane` now, so moving it there is not a focus loss.
@@ -592,7 +626,7 @@ pub fn specs() -> Vec<CommandSpec> {
                         {
                             return Err(bad("this type of file cannot be edited"));
                         }
-                        s.editor_load(pane, entry.uri, None, 0)
+                        s.editor_load_at_preview(pane, entry.uri)
                     }
                     Some(kind) if kind.is_files() => {
                         let entry = s.cursor_file()?;

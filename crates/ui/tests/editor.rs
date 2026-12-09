@@ -509,3 +509,133 @@ fn toggling_wrap_keeps_the_middle_line_in_view() {
         "unwrapped top {unwrapped}"
     );
 }
+
+/// Capability `text-editor`: scroll the preview of an HTML page half way down, switch to
+/// Edit mode as the pen button does, and the editor keeps that place on screen.
+#[test]
+fn edit_mode_opens_where_the_preview_was_scrolled() {
+    let html: String = (1..=160)
+        .map(|n| format!("<p>Paragraph {n} of the page</p>\n"))
+        .collect();
+    // As in the app: the Files pane's cursor is on the page, the Content pane previews it.
+    let dir = tempfile::tempdir().expect("tmp");
+    std::fs::write(dir.path().join("page.html"), &html).expect("write");
+    let mut s = Session::new().expect("session");
+    let folder = VfsUri::parse(&dir.path().to_string_lossy()).expect("uri");
+    let files = s.layout.focused();
+    s.layout
+        .state_mut(files)
+        .expect("pane")
+        .navigate(folder.clone());
+    s.ensure_read(folder).expect("read");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !s.pane_view_ready(files) {
+        s.poll();
+        assert!(Instant::now() < deadline, "listing never loaded");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let row = {
+        let (entries, ix) = s.pane_view(files).expect("view");
+        ix.order
+            .iter()
+            .position(|i| {
+                entries
+                    .get(*i as usize)
+                    .is_some_and(|e| e.name == "page.html")
+            })
+            .expect("row")
+    };
+    {
+        let st = s.layout.state_mut(files).expect("pane");
+        st.listing.on_current = false;
+        st.listing.on_parent = false;
+        st.listing.focused_row = row;
+    }
+    s.dispatch("view.content.toggle", &json!({}))
+        .expect("Content pane");
+    let pane = s
+        .layout
+        .panes()
+        .into_iter()
+        .find(|p| s.pane_kind(*p) == Some(fm_layout::PaneKind::Content))
+        .expect("Content pane");
+    while !matches!(
+        s.content_slot(pane).map(|slot| &slot.body),
+        Some(fm_engine::content_cmds::Body::Static(c)) if matches!(&**c, fm_content::Content::Text(_))
+    ) {
+        s.poll();
+        assert!(Instant::now() < deadline, "preview never showed the page");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let tokens = Tokens::dark();
+    let session = std::rc::Rc::new(std::cell::RefCell::new(s));
+    let shared = session.clone();
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(700.0, 500.0))
+        .build_ui(move |ui| {
+            let mut s = shared.borrow_mut();
+            s.poll();
+            let _ = fm_ui::content::show(ui, &mut s, pane, &tokens);
+        });
+    h.run_steps(3);
+    h.hover_at(egui::pos2(350.0, 250.0));
+    for _ in 0..12 {
+        h.event(egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, -200.0),
+            modifiers: egui::Modifiers::NONE,
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
+        });
+        h.run_steps(2);
+    }
+    h.run_steps(30);
+    let top = match session
+        .borrow()
+        .content_slot(pane)
+        .and_then(|slot| slot.view_top.clone())
+    {
+        Some((_, fm_engine::content_cmds::PreviewTop::Line(line))) => line,
+        other => panic!("preview recorded no top line: {other:?}"),
+    };
+    assert!(top > 20, "the preview did not scroll: top {top}");
+    session
+        .borrow_mut()
+        .dispatch("editor.toggle", &json!({ "pane": pane }))
+        .expect("to editor");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !session
+        .borrow()
+        .editor(pane)
+        .is_some_and(|d| d.phase == Phase::Ready)
+    {
+        h.run_steps(1);
+        assert!(Instant::now() < deadline, "editor never loaded");
+    }
+    h.run_steps(5);
+    let shown = session.borrow().editor(pane).expect("editor").scroll_line;
+    assert!(
+        shown.abs_diff(top) <= 1,
+        "editor shows line {shown}, the preview showed {top}"
+    );
+
+    // And back: the preview comes back at the editor's line.
+    session
+        .borrow_mut()
+        .dispatch("editor.toggle", &json!({ "pane": pane }))
+        .expect("to preview");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while session.borrow().editor(pane).is_some() {
+        h.run_steps(1);
+        assert!(Instant::now() < deadline, "editor never closed");
+    }
+    h.run_steps(10);
+    let back = session
+        .borrow()
+        .content_slot(pane)
+        .and_then(|slot| slot.view_top.clone());
+    assert!(
+        matches!(back, Some((_, fm_engine::content_cmds::PreviewTop::Line(l))) if l.abs_diff(shown) <= 1),
+        "preview came back at {back:?}, the editor showed {shown}"
+    );
+}

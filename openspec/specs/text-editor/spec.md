@@ -10,6 +10,14 @@ A Content pane SHALL have an Edit mode in which the previewed text file is shown
 - **WHEN** a Content pane shows `notes.md` and the user presses F4
 - **THEN** the pane shows the editable Markdown text with the caret at the first visible line, framed in the editing colour, and the header's mode label reads *Editing*
 
+#### Scenario: Edit mode opens where the preview was
+- **WHEN** the preview of a text file is scrolled so that line 120 is the first visible line and the user presses F4
+- **THEN** the editor shows line 120 as its first visible line with the caret at its start; a preview whose lines are not the file's (rendered Markdown, pretty-printed data) opens the editor at the same fraction of the file instead
+
+#### Scenario: The preview opens where the editor was
+- **WHEN** the editor's first visible line is line 80 and the user leaves Edit mode
+- **THEN** the preview of the file shows line 80 as its first visible line (rendered views: the same fraction of the document)
+
 #### Scenario: Back to preview saves first
 - **WHEN** the user edits in Edit mode with autosave on and toggles back to the rendered view
 - **THEN** the file is saved and the preview shows the saved text

@@ -132,6 +132,17 @@ fn key_of(e: &Entry, recursive: bool, show_hidden: bool) -> Key {
     (e.uri.clone(), e.modified, e.size, recursive, show_hidden)
 }
 
+/// Where a text preview is scrolled to, so Edit mode can open at the same place.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PreviewTop {
+    /// The first visible line, 0-based, when the preview shows the file's own lines
+    /// (text, source views, raw structured data).
+    Line(usize),
+    /// How far down the view is, 0.0–1.0, when lines do not match the file (rendered
+    /// Markdown, pretty-printed data).
+    Fraction(f32),
+}
+
 #[derive(Debug)]
 pub struct ContentSlot {
     /// What the body is about.
@@ -173,6 +184,11 @@ pub struct ContentSlot {
     pub stale: bool,
     /// Multi-file content changed; keep the loaded view until the user reloads.
     pub updates_available: bool,
+    /// Where the preview of which file is scrolled to; the UI writes it every frame.
+    pub view_top: Option<(VfsUri, PreviewTop)>,
+    /// A line (0-based) out of a number of lines the preview of the file should scroll to
+    /// once; set when Edit mode closes so the preview opens where the editor was.
+    pub reveal: Option<(VfsUri, usize, usize)>,
     pub(crate) token: u64,
     /// The render (token) a sharper decode of its downscaled picture was asked for; one
     /// request per picture.
@@ -189,6 +205,16 @@ pub struct ContentSlot {
 }
 
 impl ContentSlot {
+    /// The one file this pane shows: the only selected item, else the subject. `None`
+    /// for several files at once.
+    pub fn single_subject(&self) -> Option<&Entry> {
+        match self.subjects.as_slice() {
+            [one] => Some(one),
+            [] => self.subject.as_ref(),
+            _ => None,
+        }
+    }
+
     /// Whether long lines wrap: this pane's own choice, else the preference `default`.
     pub fn wraps(&self, default: bool) -> bool {
         self.wrap.unwrap_or(default)
@@ -202,6 +228,8 @@ impl ContentSlot {
         Self {
             subject: None,
             subjects: Vec::new(),
+            view_top: None,
+            reveal: None,
             body: Body::Empty,
             pretty: false,
             source: false,

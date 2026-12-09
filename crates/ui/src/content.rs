@@ -9,7 +9,7 @@ use fm_content::arrange::ThumbSort;
 use fm_content::log::{Level, LogDoc, LogRecord};
 use fm_content::{Content, DirDoc, HexDoc, ImageDoc, MetaDoc, Span, StructDoc, SvgDoc, TextDoc};
 use fm_engine::Session;
-use fm_engine::content_cmds::{Body, LogView, Zoom};
+use fm_engine::content_cmds::{Body, LogView, PreviewTop, Zoom};
 use fm_engine::content_mode::ContentMode;
 use fm_engine::prefs::SvgBackground;
 use fm_layout::{ContentSource, PaneId};
@@ -78,6 +78,7 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
     if crate::editor::show(ui, s, pane, tokens) {
         return None;
     }
+    take_reveal(ui, s, pane);
     boost_wheel(ui, s.prefs.scroll_speed());
     ui.style_mut().spacing.scroll = crate::theme::scroll_style();
     fm_engine::content_find_cmds::prepare(s, pane);
@@ -478,6 +479,7 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_millis(30));
     }
+    publish_top(ui, s, pane);
     ui.data_mut(|d| d.insert_temp(Id::NULL.with("pv-content-scale"), 1.0_f32));
     ui.data_mut(|d| d.insert_temp(Id::NULL.with("pv-can-page"), false));
     ui.data_mut(|d| d.insert_temp(Id::NULL.with("pv-all-selected"), false));
@@ -497,6 +499,50 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
         None => {}
     }
     open
+}
+
+pub(super) fn top_id(pane: PaneId) -> Id {
+    Id::NULL.with(("pv-top", pane))
+}
+
+pub(super) fn reveal_id(pane: PaneId) -> Id {
+    Id::NULL.with(("pv-reveal", pane))
+}
+
+/// Edit mode just closed: hand the line it was scrolled to to the view that shows the file,
+/// once that file's text is on screen (capability `text-editor`).
+fn take_reveal(ui: &Ui, s: &mut Session, pane: PaneId) {
+    ui.data_mut(|d| d.remove::<PreviewTop>(top_id(pane)));
+    let Some(slot) = s.contents.slots.get_mut(&pane) else {
+        return;
+    };
+    let Some((uri, _, _)) = &slot.reveal else {
+        return;
+    };
+    if slot.single_subject().map(|e| &e.uri) != Some(uri) {
+        slot.reveal = None;
+        return;
+    }
+    let shown = match &slot.body {
+        Body::Static(p) => matches!(
+            &**p,
+            Content::Text(_) | Content::Structured(_) | Content::Markdown(_) | Content::Table(_)
+        ),
+        Body::Table(_) => slot.source,
+        _ => false,
+    };
+    if shown && let Some((_, line, lines)) = slot.reveal.take() {
+        ui.data_mut(|d| d.insert_temp(reveal_id(pane), (line, lines)));
+    }
+}
+
+/// Tell the engine where this frame's text view is scrolled to, so Edit mode opens there.
+fn publish_top(ui: &Ui, s: &mut Session, pane: PaneId) {
+    let top = ui.data(|d| d.get_temp::<PreviewTop>(top_id(pane)));
+    if let Some(slot) = s.contents.slots.get_mut(&pane) {
+        let uri = slot.single_subject().map(|e| e.uri.clone());
+        slot.view_top = uri.zip(top);
+    }
 }
 
 fn centered(ui: &mut Ui, tokens: &Tokens, msg: &str) {
@@ -1372,7 +1418,13 @@ fn text_view(ui: &mut Ui, pane: PaneId, tokens: &Tokens, d: &TextDoc, wrap: bool
         ScrollArea::both()
     };
     let area = paged_scroll(ui, area, ("pv-text", pane)).auto_shrink(false);
-    let area = if !wrap && let Some(line) = find::target_line(ui) {
+    // Edit mode closed at this line: open the preview there, as its top line.
+    let reveal = ui
+        .data_mut(|d| d.remove_temp::<(usize, usize)>(reveal_id(pane)))
+        .map(|(line, _)| line.min(d.lines.len().saturating_sub(1)));
+    let area = if !wrap && let Some(line) = reveal {
+        area.vertical_scroll_offset(line as f32 * stride)
+    } else if !wrap && let Some(line) = find::target_line(ui) {
         area.vertical_scroll_offset(line as f32 * row_h)
     } else if !wrap && let Some(line) = rewrap {
         area.vertical_scroll_offset(unwrapped_offset(line, stride, view_h))
@@ -1380,11 +1432,13 @@ fn text_view(ui: &mut Ui, pane: PaneId, tokens: &Tokens, d: &TextDoc, wrap: bool
         area
     };
     let mut mid = None;
+    let mut top = None;
     let output = if wrap {
         area.show(ui, |ui| {
             tight_rows(ui);
             select_edge_scroll(ui, egui::Vec2b::new(false, true));
             let mid_y = ui.clip_rect().center().y;
+            let top_y = ui.clip_rect().top();
             for (i, line) in d.lines.iter().enumerate() {
                 find::set_segment(ui, i);
                 let row = ui.horizontal_top(|ui| {
@@ -1410,6 +1464,16 @@ fn text_view(ui: &mut Ui, pane: PaneId, tokens: &Tokens, d: &TextDoc, wrap: bool
                         Some(egui::Align::Center),
                         egui::style::ScrollAnimation::none(),
                     );
+                }
+                if reveal == Some(i) {
+                    ui.scroll_to_rect_animation(
+                        row.response.rect,
+                        Some(egui::Align::TOP),
+                        egui::style::ScrollAnimation::none(),
+                    );
+                }
+                if top.is_none() && row.response.rect.bottom() > top_y + 1.0 {
+                    top = Some(i);
                 }
                 if row.response.rect.top() <= mid_y {
                     mid = Some(i);
@@ -1450,8 +1514,14 @@ fn text_view(ui: &mut Ui, pane: PaneId, tokens: &Tokens, d: &TextDoc, wrap: bool
         })
     };
     if !wrap {
-        let centre = output.state.clamped_offset().y + output.inner_rect.height() / 2.0;
+        let offset = output.state.clamped_offset().y;
+        let centre = offset + output.inner_rect.height() / 2.0;
         mid = Some((centre / stride.max(1.0)) as usize);
+        top = Some(((offset + 1.0) / stride.max(1.0)) as usize);
+    }
+    if let Some(line) = top {
+        let line = line.min(d.lines.len().saturating_sub(1));
+        ui.data_mut(|data| data.insert_temp(top_id(pane), PreviewTop::Line(line)));
     }
     if let Some(line) = mid {
         let line = line.min(d.lines.len().saturating_sub(1));
@@ -1469,11 +1539,29 @@ fn structured(ui: &mut Ui, pane: PaneId, tokens: &Tokens, d: &StructDoc, pretty:
     if pretty && let Some(n) = &d.pretty_note {
         ui.label(tokens.muted(n));
     }
-    let doc = match (&d.pretty, pretty) {
-        (Ok(p), true) => p,
-        _ => &d.raw,
+    let (doc, reformatted) = match (&d.pretty, pretty) {
+        (Ok(p), true) => (p, true),
+        _ => (&d.raw, false),
     };
+    // Pretty lines are not the file's lines: carry the position over as a fraction.
+    let len = doc.lines.len().max(1);
+    if reformatted {
+        ui.data_mut(|data| {
+            if let Some((line, lines)) = data.get_temp::<(usize, usize)>(reveal_id(pane)) {
+                let mapped = line * len / lines.max(1);
+                data.insert_temp(reveal_id(pane), (mapped, len));
+            }
+        });
+    }
     text_view(ui, pane, tokens, doc, wrap);
+    if reformatted {
+        ui.data_mut(|data| {
+            if let Some(PreviewTop::Line(line)) = data.get_temp::<PreviewTop>(top_id(pane)) {
+                let fraction = line as f32 / len as f32;
+                data.insert_temp(top_id(pane), PreviewTop::Fraction(fraction));
+            }
+        });
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -3526,6 +3614,48 @@ pub fn grid_has_keyboard(ctx: &egui::Context) -> bool {
 mod tests {
     use super::*;
     use fm_layout::PaneKind;
+
+    /// Capability `text-editor`: the preview opens at the line Edit mode closed at, and
+    /// reports its top line so Edit mode opens there, with and without wrapping.
+    #[test]
+    fn the_text_preview_opens_at_a_revealed_line_and_reports_its_top_line() {
+        let doc = TextDoc {
+            lines: (0..300)
+                .map(|n| {
+                    vec![Span {
+                        text: format!("line {n}"),
+                        class: fm_content::highlight::Class::Plain,
+                    }]
+                })
+                .collect(),
+            lang: "text".into(),
+            truncated: false,
+            total_bytes: 0,
+        };
+        let tokens = Tokens::dark();
+        for wrap in [false, true] {
+            let mut harness = egui_kittest::Harness::builder()
+                .with_size(vec2(500.0, 300.0))
+                .build_ui(|ui| text_view(ui, 1, &tokens, &doc, wrap));
+            harness.run();
+            let top =
+                |h: &egui_kittest::Harness| h.ctx.data(|d| d.get_temp::<PreviewTop>(top_id(1)));
+            assert_eq!(top(&harness), Some(PreviewTop::Line(0)), "wrap {wrap}");
+            harness
+                .ctx
+                .data_mut(|d| d.insert_temp(reveal_id(1), (150usize, 300usize)));
+            harness.run();
+            harness.run();
+            assert_eq!(top(&harness), Some(PreviewTop::Line(150)), "wrap {wrap}");
+            assert!(
+                harness
+                    .ctx
+                    .data(|d| d.get_temp::<(usize, usize)>(reveal_id(1)))
+                    .is_none(),
+                "a reveal is used once"
+            );
+        }
+    }
 
     #[test]
     fn toggling_wrap_keeps_the_middle_line_in_the_middle() {

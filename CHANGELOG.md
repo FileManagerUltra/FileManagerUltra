@@ -24,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Files whose names contain a line break or other control character no longer go missing from the listing, and names that are not valid text no longer point at the wrong file. Such files are shown with the odd characters written out (like `\n`), and the app refuses to act on them, explaining that you can rename them from a terminal.
 - A file you do not have permission to change (a read-only file, someone else's file, a read-only drive) now opens in the editor as Read-only. Before, it could be edited and saving silently replaced it.
+- Switching a file between preview and Edit mode (F4) keeps your place: the editor opens at the line the preview was scrolled to, and the preview comes back where the editor was.
 
 ## [0.4.6] - 2026-12-08
 

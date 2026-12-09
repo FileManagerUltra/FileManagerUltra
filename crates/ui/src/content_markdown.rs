@@ -15,6 +15,7 @@ use fm_layout::PaneId;
 use super::mermaid_ui::{self, DiagramStates};
 use super::{find, paged_scroll, remember_scroll, select_edge_scroll, selection_job};
 use crate::{markdown_fonts, theme::Tokens};
+use fm_engine::content_cmds::PreviewTop;
 
 /// What the engine knows about each image URL of the document; `None` = not requested yet.
 pub(super) type ImageStates = HashMap<String, Option<MdImageState>>;
@@ -1194,37 +1195,58 @@ pub(super) fn show(
     let mut document_tokens = *tokens;
     document_tokens.font_size *= 1.14;
     let tokens = &document_tokens;
-    let output = paged_scroll(ui, ScrollArea::vertical(), ("pv-md", pane))
-        .auto_shrink(false)
-        .show(ui, |ui| {
-            select_edge_scroll(ui, egui::Vec2b::new(false, true));
-            let padding = (tokens.font_size * 1.2).min(ui.available_width() * 0.06);
-            egui::Frame::NONE.inner_margin(padding).show(ui, |ui| {
-                let width = ui.available_width().min(tokens.font_size * 52.0).max(1.0);
-                ui.with_layout(Layout::top_down(Align::Center), |ui| {
-                    ui.allocate_ui_with_layout(
-                        vec2(width, 0.0),
-                        Layout::top_down(Align::LEFT),
-                        |ui| {
-                            ui.set_width(width);
-                            ui.spacing_mut().item_spacing.y = 2.0;
-                            blocks(
-                                ui,
-                                tokens,
-                                &doc.blocks,
-                                wrap,
-                                ui.make_persistent_id(("md-doc", pane)),
-                                &mut actions,
-                            );
-                            if doc.truncated {
-                                ui.label(tokens.muted("… truncated"));
-                            }
-                        },
+    // Edit mode closed at a line: scroll to the same fraction of the document once its
+    // height is known (from the previous frame).
+    let goal_id = Id::NULL.with(("pv-md-goal", pane));
+    let height_id = Id::NULL.with(("pv-md-height", pane));
+    if let Some((line, lines)) =
+        ui.data_mut(|d| d.remove_temp::<(usize, usize)>(super::reveal_id(pane)))
+    {
+        let fraction = line as f32 / lines.max(1) as f32;
+        ui.data_mut(|d| d.insert_temp(goal_id, fraction));
+    }
+    let goal = ui.data(|d| d.get_temp::<f32>(goal_id));
+    let known = ui.data(|d| d.get_temp::<f32>(height_id));
+    let mut area = paged_scroll(ui, ScrollArea::vertical(), ("pv-md", pane));
+    if let (Some(fraction), Some(height)) = (goal, known) {
+        area = area.vertical_scroll_offset(fraction * height);
+        ui.data_mut(|d| d.remove::<f32>(goal_id));
+    } else if goal.is_some() {
+        ui.ctx().request_repaint();
+    }
+    let output = area.auto_shrink(false).show(ui, |ui| {
+        select_edge_scroll(ui, egui::Vec2b::new(false, true));
+        let padding = (tokens.font_size * 1.2).min(ui.available_width() * 0.06);
+        egui::Frame::NONE.inner_margin(padding).show(ui, |ui| {
+            let width = ui.available_width().min(tokens.font_size * 52.0).max(1.0);
+            ui.with_layout(Layout::top_down(Align::Center), |ui| {
+                ui.allocate_ui_with_layout(vec2(width, 0.0), Layout::top_down(Align::LEFT), |ui| {
+                    ui.set_width(width);
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    blocks(
+                        ui,
+                        tokens,
+                        &doc.blocks,
+                        wrap,
+                        ui.make_persistent_id(("md-doc", pane)),
+                        &mut actions,
                     );
+                    if doc.truncated {
+                        ui.label(tokens.muted("… truncated"));
+                    }
                 });
             });
         });
+    });
     remember_scroll(ui, &output);
+    // The rendered blocks are not the file's lines: keep the position as a fraction of the
+    // document, both ways (capability `text-editor`).
+    let height = output.content_size.y.max(1.0);
+    ui.data_mut(|d| d.insert_temp(height_id, height));
+    if goal.is_none() {
+        let fraction = (output.state.clamped_offset().y / height).clamp(0.0, 1.0);
+        ui.data_mut(|d| d.insert_temp(super::top_id(pane), PreviewTop::Fraction(fraction)));
+    }
     *link = actions.link;
     want.images = std::mem::take(&mut actions.want);
     want.diagrams = std::mem::take(&mut actions.want_diagrams);
