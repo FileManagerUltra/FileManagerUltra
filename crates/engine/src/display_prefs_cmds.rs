@@ -14,7 +14,7 @@ use crate::session::Session;
 
 const KEYS: &str = "accent (\"default\"|\"#rrggbb\"), density (compact|normal|comfortable), \
     font_size 9-24, terminal_font_size 9-24, terminal_scrollback_rows 5000-1000000, size_units (binary|decimal|bytes), \
-    date_format (iso|isoseconds|us|eu), show_hidden, single_click_open, confirm_delete, \
+    date_format (iso|isoseconds|us|eu), show_hidden, single_click_open, minimal_pane_headers, confirm_delete, \
     confirm_run (bool), git_enabled, git_gutter, git_tint, preview_audio_autoplay, preview_video_autoplay, media_background_audio, media_gapless (bool), media_hardware_decoding (bool), media_autoplay_on_add (bool), diagnostics_log (bool), windows_renderer (direct3d|opengl), workspace_tab_order (recent|cycle), unsaved_workspaces (ask|save|discard), media_skip_back_secs 5-300, media_skip_forward_secs 5-300, thumb_memory_mib 32-2048, thumb_disk_mib 32-8192, thumb_cache_dir (\"default\"|absolute path), preview_time_secs 2-120, archives_rar_tool (\"\"|absolute path of 7-Zip or unrar), archives_patterns (\"cbz=zip, epub=zip\"), archives_spool_gib 1-1024";
 
 fn bad(key: &str, expect: &str) -> FmError {
@@ -98,6 +98,7 @@ pub fn set(s: &mut Session, key: &str, value: &Value) -> Result<(), FmError> {
         "git_gutter" => s.prefs.git_gutter = boolean(key, value)?,
         "git_tint" => s.prefs.git_tint = boolean(key, value)?,
         "single_click_open" => s.prefs.single_click_open = boolean(key, value)?,
+        "minimal_pane_headers" => s.prefs.minimal_pane_headers = boolean(key, value)?,
         "confirm_delete" => s.prefs.confirm_delete = boolean(key, value)?,
         "confirm_run" => s.prefs.confirm_run = boolean(key, value)?,
         "content_audio_autoplay" => s.prefs.content_audio_autoplay = boolean(key, value)?,
@@ -320,6 +321,9 @@ mod tests {
         set_via(&mut s, "size_units", json!("decimal")).expect("units");
         set_via(&mut s, "date_format", json!("eu")).expect("date");
         set_via(&mut s, "single_click_open", json!(true)).expect("click");
+        set_via(&mut s, "minimal_pane_headers", json!(true)).expect("minimal");
+        assert!(s.prefs.minimal_pane_headers);
+        assert!(set_via(&mut s, "minimal_pane_headers", json!("yes")).is_err());
         set_via(&mut s, "confirm_delete", json!(false)).expect("confirm");
         set_via(&mut s, "thumb_memory_mib", json!(64)).expect("memory");
         set_via(&mut s, "content_time_secs", json!(30)).expect("time");

@@ -184,6 +184,12 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
                         .max_height(height - 48.0)
                         .auto_shrink([false, false])
                         .show(ui, |ui| {
+                            // Keep text out from under the vertical scrollbar, which floats
+                            // over the content: wrapped hints stay readable when it shows.
+                            let bar = ui.spacing().scroll;
+                            let gutter =
+                                bar.bar_inner_margin + bar.bar_width + bar.bar_outer_margin;
+                            ui.set_max_width((ui.available_width() - gutter).max(0.0));
                             settings(ui, s, tokens, topic);
                             focus_nav::scroll_to_focus(ui);
                         });
@@ -489,6 +495,23 @@ fn settings(ui: &mut egui::Ui, s: &mut Session, tokens: &Tokens, topic: Topic) {
                 };
                 set(s, "density", json!(value));
             }
+            ui.add_space(8.0);
+            if let Some(minimal) = choose(
+                ui,
+                tokens,
+                "pane_headers",
+                "Pane headers",
+                &[("Full", false), ("Minimal", true)],
+                s.prefs.minimal_pane_headers,
+            ) {
+                set(s, "minimal_pane_headers", json!(minimal));
+            }
+            hint(
+                ui,
+                tokens,
+                "Minimal leaves out zoom, maximize, close and back/forward; their keys and menus \
+                 keep working.",
+            );
             ui.add_space(8.0);
             size_row(ui, s, "Text size", "font_size", s.prefs.ui_font_size());
             hint(
@@ -2210,6 +2233,11 @@ mod tests {
         h.get_by_label("Default").click();
         h.run();
         assert!(h.state().prefs.accent.is_none());
+        h.get_by_label("Minimal").scroll_to_me();
+        h.run();
+        h.get_by_label("Minimal").click();
+        h.run();
+        assert!(h.state().prefs.minimal_pane_headers);
         crate::listing::set_display(SizeUnits::Binary, DateFormat::Iso);
     }
 

@@ -38,10 +38,12 @@ pub(crate) enum Icon {
     RotateRight,
     /// Pane header: a magnifier with a plus, opening the pane's zoom controls.
     Zoom,
-    /// Pane header: two arrows pointing out to opposite corners (show only this pane), and
-    /// pointing in (bring the other panes back). Unlike `Fullscreen`, the window is unchanged.
+    /// Pane header: corner brackets opening out (show only this pane, drawn like `Fullscreen`)
+    /// and turned in (bring the other panes back).
     Maximize,
     Restore,
+    /// Pane header: close the pane; an X as tall as the maximize brackets.
+    Close,
 }
 
 pub(crate) const BUTTON: egui::Vec2 = vec2(28.0, 26.0);
@@ -235,18 +237,20 @@ fn arrow_head(painter: &Pen, tip: Pos2, dir: f32, color: Color32) {
     );
 }
 
-/// Two diagonal arrows towards the top-right and bottom-left corners (`out`), or from them
-/// towards the centre.
-fn corner_arrows(painter: &Pen, c: Pos2, out: bool, stroke: Stroke) {
-    let (near, far, head) = (1.5, 6.5, 3.5);
-    for (sx, sy) in [(1.0, -1.0), (-1.0, 1.0)] {
-        let inner = c + vec2(sx * near, sy * near);
-        let outer = c + vec2(sx * far, sy * far);
-        painter.line_segment([inner, outer], stroke);
-        // The head sits on the end the arrow points to, its two strokes along the axes.
-        let (tip, back) = if out { (outer, -1.0) } else { (inner, 1.0) };
-        painter.line_segment([tip, tip + vec2(back * sx * head, 0.0)], stroke);
-        painter.line_segment([tip, tip + vec2(0.0, back * sy * head)], stroke);
+/// Four corner brackets: opening outwards (`out`, the same shape as `Fullscreen`), or with
+/// their corners turned in towards the centre.
+fn corner_brackets(painter: &Pen, c: Pos2, out: bool, stroke: Stroke) {
+    let (a, b) = (6.0, 3.5);
+    for (sx, sy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+        // Outward: the corner sits on the square's corner, arms running back along its edges.
+        // Inward: the corner sits `b` inside, arms running out to the square's edges.
+        let (corner, dir) = if out {
+            (c + vec2(sx * a, sy * a), -1.0)
+        } else {
+            (c + vec2(sx * (a - b), sy * (a - b)), 1.0)
+        };
+        painter.line_segment([corner, corner + vec2(dir * sx * b, 0.0)], stroke);
+        painter.line_segment([corner, corner + vec2(0.0, dir * sy * b)], stroke);
     }
 }
 
@@ -318,7 +322,13 @@ fn draw_on(painter: &Pen, icon: Icon, c: Pos2, color: Color32) {
                 Stroke::new(2.2, color),
             );
         }
-        Icon::Maximize | Icon::Restore => corner_arrows(painter, c, icon == Icon::Maximize, stroke),
+        Icon::Fullscreen | Icon::Maximize => corner_brackets(painter, c, true, stroke),
+        Icon::Restore => corner_brackets(painter, c, false, stroke),
+        Icon::Close => {
+            let r = 5.0;
+            painter.line_segment([c + vec2(-r, -r), c + vec2(r, r)], stroke);
+            painter.line_segment([c + vec2(r, -r), c + vec2(-r, r)], stroke);
+        }
         Icon::RotateLeft => turn_arrow(painter, c, false, stroke),
         Icon::RotateRight => turn_arrow(painter, c, true, stroke),
         Icon::Play => right_tri(painter, c.x - 4.0, c.y, 9.0, 11.0, color),
@@ -362,14 +372,6 @@ fn draw_on(painter: &Pen, icon: Icon, c: Pos2, color: Color32) {
             right_tri(painter, c.x - 1.0, c.y, 7.0, 9.0, color);
             bar_rect(painter, c.x - 5.0, c.y - 4.5, 2.0, 9.0, color);
             bar_rect(painter, c.x + 5.5, c.y - 4.5, 1.5, 9.0, color);
-        }
-        Icon::Fullscreen => {
-            let (a, b) = (6.0, 3.5);
-            for (sx, sy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
-                let corner = c + vec2(sx * a, sy * a);
-                painter.line_segment([corner, corner + vec2(-sx * b, 0.0)], stroke);
-                painter.line_segment([corner, corner + vec2(0.0, -sy * b)], stroke);
-            }
         }
         Icon::Shuffle => {
             let (l, r) = (c.x - 6.5, c.x + 5.0);

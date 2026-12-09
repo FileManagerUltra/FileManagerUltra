@@ -77,10 +77,16 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
                             row,
                             Layout::right_to_left(Align::Center),
                             |ui| {
-                                close_button(ui, s, pane);
-                                maximize_button(ui, s, pane, tokens);
+                                // Minimal headers leave out what a shortcut or menu also does.
+                                let full = !s.prefs.minimal_pane_headers;
+                                if full {
+                                    close_button(ui, s, pane, tokens);
+                                    maximize_button(ui, s, pane, tokens);
+                                }
                                 kind_menu(ui, s, pane, kind);
-                                zoom_control(ui, s, pane, kind, tokens);
+                                if full {
+                                    zoom_control(ui, s, pane, kind, tokens);
+                                }
                                 if kind == PaneKind::Sftp
                                     && crate::kit::button(
                                         ui,
@@ -114,7 +120,9 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
                                 }
                                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                                     if kind.is_files() {
-                                        history_buttons(ui, s, pane, tokens);
+                                        if full {
+                                            history_buttons(ui, s, pane, tokens);
+                                        }
                                         crate::locationbar::show_label(
                                             ui, s, pane, tokens, focused,
                                         );
@@ -416,11 +424,13 @@ fn zoom_button(ui: &mut Ui, tokens: &Tokens, percent: &str, zoomed: bool) -> egu
         // The icon keeps its place at the right, next to the pane type; the percentage is
         // right-aligned against it, so only its digits change.
         let icon_center = egui::pos2(rect.right() - pad - ICON / 2.0, rect.center().y);
+        // Quiet at rest like the other header icons; full colour when zoomed, hovered or focused.
+        let lit = zoomed || response.hovered() || response.has_focus();
         crate::media_icons::draw(
             painter,
             crate::media_icons::Icon::Zoom,
             icon_center,
-            tokens.text,
+            if lit { tokens.text } else { tokens.text_muted },
         );
         if let Some(galley) = galley {
             let pos = egui::pos2(
@@ -587,8 +597,7 @@ fn history_button(
 /// says whether the pane is maximized (4.1.2); the icon changes too and the pressed state also
 /// shows as a selection fill, not only a colour (1.4.1); a 24×24 target (2.5.8).
 fn maximize_button(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) {
-    use crate::media_icons::{Icon, sized_button};
-    use crate::theme::MIN_TARGET;
+    use crate::media_icons::Icon;
     let maximized = s.layout.maximized == Some(pane);
     if !maximized && s.layout.panes().len() < 2 {
         return;
@@ -598,8 +607,7 @@ fn maximize_button(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) 
     } else {
         (Icon::Maximize, "Maximize pane (Ctrl+Shift+X)")
     };
-    let size = egui::vec2(MIN_TARGET, ui.spacing().interact_size.y.max(MIN_TARGET));
-    let response = sized_button(ui, tokens, icon, hint, true, maximized, size);
+    let response = header_icon(ui, tokens, icon, hint, maximized);
     response.widget_info(|| {
         egui::WidgetInfo::selected(egui::Role::Button, true, maximized, "Maximize pane")
     });
@@ -608,17 +616,58 @@ fn maximize_button(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) 
     }
 }
 
-fn close_button(ui: &mut Ui, s: &mut Session, pane: PaneId) {
+/// Close, drawn like the maximize button beside it (same size, target and stroke).
+fn close_button(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) {
     if s.layout.panes().len() < 2 {
         return;
     }
-    if ui
-        .add(egui::Button::new("×").frame(false))
-        .on_hover_text("Close pane")
-        .clicked()
-    {
+    let icon = crate::media_icons::Icon::Close;
+    let response = header_icon(ui, tokens, icon, "Close pane (Ctrl+Shift+W)", false);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Close pane"));
+    if response.clicked() {
         s.dispatch_or_notice("pane.close", &serde_json::json!({ "pane": pane }));
     }
+}
+
+/// A quiet 24×24 header icon (WCAG 2.5.8): `text_muted` at rest so the header stays calm, full
+/// `text` while hovered or focused, `accent_text` on a selection fill while `pressed`. The
+/// caller sets the accessible name.
+fn header_icon(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    icon: crate::media_icons::Icon,
+    hint: &str,
+    pressed: bool,
+) -> egui::Response {
+    use crate::theme::MIN_TARGET;
+    let size = egui::vec2(MIN_TARGET, ui.spacing().interact_size.y.max(MIN_TARGET));
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    if ui.is_rect_visible(rect) {
+        let painter = ui.painter();
+        let lit = response.hovered() || response.has_focus();
+        if response.hovered() {
+            painter.rect_filled(rect, tokens.corner_radius, tokens.hover_bg);
+        } else if pressed {
+            painter.rect_filled(rect, tokens.corner_radius, tokens.selection_bg);
+        }
+        if response.has_focus() {
+            painter.rect_stroke(
+                rect,
+                tokens.corner_radius,
+                egui::Stroke::new(2.0, tokens.accent_text),
+                egui::StrokeKind::Inside,
+            );
+        }
+        let color = if pressed {
+            tokens.accent_text
+        } else if lit {
+            tokens.text
+        } else {
+            tokens.text_muted
+        };
+        crate::media_icons::draw(painter, icon, rect.center(), color);
+    }
+    response.on_hover_text(hint)
 }
 
 /// Pane-type switcher; dispatches `pane.kind.set`. Unsupported kinds are greyed out.
@@ -812,7 +861,7 @@ mod tests {
                 );
             harness.run_steps(2);
             harness.state_mut().notice = None;
-            harness.get_by_label("×").click();
+            harness.get_by_label("Close pane").click();
             harness.run_steps(2);
             let s = harness.state();
             assert!(s.layout.state(1).is_none());
@@ -955,7 +1004,7 @@ mod tests {
                 assert_eq!(button.accesskit_node().toggled(), Some(Toggled::False));
                 let rect = button.rect();
                 let picker = harness.get_by_label(&format!("{}   ", kind.label())).rect();
-                let close = harness.get_by_label("×").rect();
+                let close = harness.get_by_label("Close pane").rect();
                 assert!(
                     picker.right() <= rect.left() && rect.right() <= close.left(),
                     "{kind:?}: between the pane type and the close button"
@@ -998,6 +1047,40 @@ mod tests {
                 );
             harness.run_steps(2);
             assert!(harness.query_by_label("Maximize pane").is_none());
+        }
+    }
+
+    #[test]
+    fn minimal_headers_keep_only_the_pane_type() {
+        use egui_kittest::kittest::Queryable;
+        for tokens in [Tokens::dark(), Tokens::light()] {
+            // Quiet icons keep the 4.5:1 the header zoom promises (WCAG 1.4.3, 1.4.11).
+            assert!(crate::theme::contrast(tokens.text_muted, tokens.panel) >= 4.5);
+            for minimal in [false, true] {
+                let mut s = ready_session();
+                s.layout
+                    .split(1, fm_layout::Axis::Horizontal, 0.5)
+                    .expect("split");
+                s.prefs.minimal_pane_headers = minimal;
+                let mut harness = egui_kittest::Harness::builder()
+                    .with_size(egui::vec2(640.0, 480.0))
+                    .build_ui_state(
+                        move |ui, s: &mut Session| {
+                            crate::theme::apply_to(ui.ctx(), &tokens);
+                            let _ = show(ui, s, 1, &tokens);
+                        },
+                        s,
+                    );
+                harness.run_steps(2);
+                for name in ["Close pane", "Maximize pane", "Zoom", "Back", "Forward"] {
+                    assert_eq!(
+                        harness.query_by_label(name).is_some(),
+                        !minimal,
+                        "{name}, minimal {minimal}"
+                    );
+                }
+                harness.get_by_label("Files   ");
+            }
         }
     }
 

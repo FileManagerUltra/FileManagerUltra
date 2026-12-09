@@ -381,6 +381,10 @@ pub fn shortcuts() -> Vec<(&'static str, egui::KeyboardShortcut)> {
             egui::KeyboardShortcut::new(Modifiers::COMMAND | Modifiers::SHIFT, Key::X),
         ),
         (
+            PANE_CLOSE,
+            egui::KeyboardShortcut::new(Modifiers::COMMAND | Modifiers::SHIFT, Key::W),
+        ),
+        (
             ZOOM_IN,
             egui::KeyboardShortcut::new(Modifiers::COMMAND | Modifiers::SHIFT, Key::Plus),
         ),
@@ -2342,6 +2346,11 @@ mod tests {
         ] {
             assert_eq!(chord(&ctx, &mut session, key, cs), vec![id], "{id}");
         }
+        // Last: it closes the focused pane, not the workspace tab (Ctrl+W).
+        let panes = session.layout.panes().len();
+        assert_eq!(chord(&ctx, &mut session, Key::W, cs), vec![PANE_CLOSE]);
+        assert_eq!(session.layout.panes().len(), panes - 1);
+        assert_eq!(session.workspaces.tabs.len(), 1);
     }
 
     #[test]

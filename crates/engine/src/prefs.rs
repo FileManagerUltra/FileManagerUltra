@@ -390,6 +390,10 @@ pub struct Prefs {
     /// A single click opens a file or folder.
     #[serde(default)]
     pub single_click_open: bool,
+    /// Pane headers leave out the buttons that have a shortcut or menu entry (zoom, maximize,
+    /// close, back and forward).
+    #[serde(default)]
+    pub minimal_pane_headers: bool,
     /// Ask before a permanent delete.
     #[serde(default = "default_true")]
     pub confirm_delete: bool,
@@ -740,6 +744,7 @@ impl Default for Prefs {
             date_format: DateFormat::default(),
             show_hidden: false,
             single_click_open: false,
+            minimal_pane_headers: false,
             confirm_delete: true,
             confirm_run: true,
             thumb_memory_mib: default_thumb_memory(),
@@ -1234,6 +1239,7 @@ mod tests {
                 "media_open_video",
                 "media_skip_back_secs",
                 "media_skip_forward_secs",
+                "minimal_pane_headers",
                 "pdf_colors",
                 "pdf_fit",
                 "profiles",

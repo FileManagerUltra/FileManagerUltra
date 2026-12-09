@@ -80,7 +80,7 @@ pub fn close() -> CommandSpec {
         id: "pane.close",
         label: "Close Pane",
         menu: &["Panes", "Close"],
-        shortcut: None,
+        shortcut: Some("Ctrl+Shift+W"),
         params: "pane?: id",
         enabled: |s| s.layout.panes().len() > 1,
         run: |s, params: &Params| {
