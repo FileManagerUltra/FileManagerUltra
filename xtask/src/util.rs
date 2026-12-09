@@ -30,8 +30,13 @@ pub fn walk_files(root: &Path, skip_extra: &[&str], exts: &[&str]) -> Result<Vec
     let mut found = Vec::new();
     let mut stack = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {
-        let entries =
-            fs::read_dir(&dir).map_err(|e| format!("cannot read {}: {e}", dir.display()))?;
+        let entries = match fs::read_dir(&dir) {
+            Ok(entries) => entries,
+            // An unreadable folder below the root (a test fixture without permissions,
+            // another user's folder) holds nothing we can check: skip it.
+            Err(_) if dir != root => continue,
+            Err(e) => return Err(format!("cannot read {}: {e}", dir.display())),
+        };
         for entry in entries {
             let entry = entry.map_err(|e| format!("cannot read {}: {e}", dir.display()))?;
             let path = entry.path();
