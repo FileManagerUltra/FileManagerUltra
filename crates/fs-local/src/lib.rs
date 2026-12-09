@@ -379,6 +379,26 @@ impl Vfs for LocalFs {
     #[cfg(unix)]
     fn set_permissions(&self, uri: &VfsUri, mode: u32) -> Result<(), FmError> {
         use std::os::unix::fs::PermissionsExt;
+    /// Asks the platform: opens the file for writing without creating or truncating it,
+    /// so ownership, ACLs, the Windows read-only attribute and read-only mounts all count.
+    /// Only regular files are probed (opening a FIFO for writing could block).
+    fn writable(&self, uri: &VfsUri) -> Option<bool> {
+        let path = self.path(uri).ok()?;
+        if !fs::metadata(&path).ok()?.is_file() {
+            return None;
+        }
+        match fs::OpenOptions::new().write(true).open(&path) {
+            Ok(_) => Some(true),
+            Err(e)
+                if e.kind() == std::io::ErrorKind::PermissionDenied
+                    || e.kind() == std::io::ErrorKind::ReadOnlyFilesystem =>
+            {
+                Some(false)
+            }
+            Err(_) => None,
+        }
+    }
+
         let path = self.path(uri)?;
         let display = &shown(uri);
         // Symlinks have no mode of their own on Linux; refuse instead of changing the target.

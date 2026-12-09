@@ -162,7 +162,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec {
             id: "content.audio.play",
             label: "Play / Pause Audio",
-            menu: &["View", "Content", "Play / pause audio"],
+            menu: &["View", "Content Controls", "Play / pause audio"],
             shortcut: None,
             params: "{on?: bool, pane?: number}: toggle or set playback",
             enabled: |s| s.contents.slots.values().any(|slot| slot.audio.is_some()),
@@ -189,7 +189,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec {
             id: "content.audio.seek",
             label: "Seek Audio",
-            menu: &["View", "Content", "Seek audio"],
+            menu: &["View", "Content Controls", "Seek audio"],
             shortcut: None,
             params: "{to: number, pane?: number}: absolute position in seconds",
             enabled: |s| s.contents.slots.values().any(|slot| slot.audio.is_some()),
@@ -216,7 +216,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec {
             id: "content.audio.volume",
             label: "Audio Volume",
-            menu: &["View", "Content", "Audio volume"],
+            menu: &["View", "Content Controls", "Audio volume"],
             shortcut: None,
             params: "{value: number, pane?: number}: volume from 0 to 100",
             enabled: |s| s.contents.slots.values().any(|slot| slot.audio.is_some()),
@@ -235,7 +235,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec {
             id: "content.audio.mute",
             label: "Mute Audio",
-            menu: &["View", "Content", "Mute audio"],
+            menu: &["View", "Content Controls", "Mute audio"],
             shortcut: None,
             params: "{on?: bool, pane?: number}: toggle or set mute",
             enabled: |s| s.contents.slots.values().any(|slot| slot.audio.is_some()),

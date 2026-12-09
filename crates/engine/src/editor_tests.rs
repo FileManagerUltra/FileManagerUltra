@@ -288,6 +288,38 @@ fn a_clean_buffer_reloads_when_the_file_changes() {
 }
 
 #[test]
+fn a_file_the_user_may_not_write_opens_read_only_and_is_never_saved() {
+    let fault = FaultFs::new(MemFs::new());
+    let file = uri("/w/locked.txt");
+    fault.inner().put_file(&file, b"original").expect("put");
+    fault.faults().read_only.push(file.clone());
+    let (mut s, _, _) = session(Arc::new(fault.clone()), &uri("/w"));
+    let pane = open(&mut s, &file);
+    let doc = s.editor(pane).expect("doc");
+    assert_eq!(
+        doc.read_only.as_deref(),
+        Some(crate::editor_doc::READ_ONLY_PERMISSION)
+    );
+    assert!(!doc.savable());
+    assert_eq!(
+        s.content_mode(pane),
+        Some(crate::content_mode::ContentMode::ReadOnly)
+    );
+    let typed = s.dispatch(
+        "editor.input",
+        &json!({"op": "insert", "text": "x", "pane": pane}),
+    );
+    assert!(
+        typed
+            .as_ref()
+            .is_err_and(|e| e.to_string().contains("permission")),
+        "{typed:?}"
+    );
+    assert!(s.dispatch("editor.save", &json!({ "pane": pane })).is_err());
+    assert_eq!(fault.inner().get_file(&file).expect("get"), b"original");
+}
+
+#[test]
 fn binary_files_and_archives_are_not_edited() {
     let mem = Arc::new(MemFs::new());
     mem.put_file(&uri("/w/blob.dat"), b"ab\0cd").expect("put");

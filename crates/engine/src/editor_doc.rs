@@ -15,6 +15,9 @@ use fm_vfs::{Entry, FmError, VfsUri};
 pub const MAX_EDIT_BYTES: u64 = 1 << 30;
 /// Largest text one `edit.input` (paste) may insert.
 pub const MAX_INPUT_BYTES: usize = 64 << 20;
+/// [`EditorDoc::read_only`] reason: the user may not write the file (mode bits, ACL,
+/// Windows read-only attribute, read-only mount).
+pub const READ_ONLY_PERMISSION: &str = "permission";
 
 /// What was known about the file when it was loaded or last saved.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -124,7 +127,8 @@ pub struct EditorDoc {
     pub mixed_eol: bool,
     pub indent: IndentStyle,
     pub phase: Phase,
-    /// Why the buffer cannot be changed (binary file, archive member, …).
+    /// Why the buffer cannot be changed: `"binary"`, `"archive"` (a member of an archive)
+    /// or [`READ_ONLY_PERMISSION`] (the user may not write the file).
     pub read_only: Option<String>,
     /// Why the file is shown without colouring.
     pub plain_reason: Option<String>,
@@ -326,6 +330,7 @@ impl EditorDoc {
             return Err(FmError::Unsupported(match why.as_str() {
                 "binary" => "this looks like a binary file; it is opened read-only",
                 "archive" => "files inside an archive are read-only",
+                READ_ONLY_PERMISSION => "you do not have permission to change this file",
                 _ => "this file is read-only",
             }));
         }

@@ -258,9 +258,13 @@ pub trait Vfs: Send + Sync {
 - **Copy across backends** lives in `ops`: stream `open_read` → `open_write` in chunks with progress ticks. Same-scheme moves call `rename` (fast path); cross-scheme moves stream then delete.
 
   Move eligibility compares the source device with the existing destination
+    fn writable(&self, uri: &VfsUri) -> Option<bool>;   // default: mode bits from stat
+    // … plus defaulted extras: open_read_at, create_symlink, set_permissions, stat_full, set_attrs, attr_caps
   parent, since the destination name may not exist yet. Eligible directory
   moves use a shallow plan and rename without scanning descendants. If rename
   fails, the bounded recursive copy plan is expanded before copying that tree;
+- **`writable`** says whether this user may change an existing file. `fs-local` asks the platform (opens a regular file for writing without creating or truncating it, so ownership, ACLs, the Windows read-only attribute and read-only mounts count); other backends use the mode bits. The editor opens a non-writable file read-only, and `ops::replace_contents` refuses it, since its temp-file-and-rename save would otherwise replace a file the user may not write.
+
   progress totals grow accordingly. A renamed tree counts as one item and keeps
   its symlink targets unchanged. Existing destinations retain conflict/merge
   handling, and cross-device moves retain copy/verify/delete behavior.

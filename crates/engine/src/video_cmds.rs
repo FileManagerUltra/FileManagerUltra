@@ -361,7 +361,7 @@ pub fn play() -> CommandSpec {
     CommandSpec {
         id: "content.video.play",
         label: "Play / Pause Video",
-        menu: &["View", "Content", "Play / pause video"],
+        menu: &["View", "Content Controls", "Play / pause video"],
         shortcut: None,
         params: "{on?: bool, pane?: number}",
         enabled: has_video,
@@ -404,7 +404,7 @@ pub fn seek() -> CommandSpec {
     CommandSpec {
         id: "content.video.seek",
         label: "Seek Video",
-        menu: &["View", "Content", "Seek video"],
+        menu: &["View", "Content Controls", "Seek video"],
         shortcut: None,
         params: "{to: number, pane?: number}",
         enabled: has_video,
@@ -427,7 +427,7 @@ pub fn fit() -> CommandSpec {
     CommandSpec {
         id: "content.video.fit",
         label: "Fit Video Decode Size",
-        menu: &["View", "Content", "Fit video size"],
+        menu: &["View", "Content Controls", "Fit video size"],
         shortcut: None,
         params: "{width: number, pane?: number}",
         enabled: has_video,
@@ -456,7 +456,7 @@ fn volume() -> CommandSpec {
     CommandSpec {
         id: "content.video.volume",
         label: "Video Volume",
-        menu: &["View", "Content", "Video volume"],
+        menu: &["View", "Content Controls", "Video volume"],
         shortcut: None,
         params: "{value: number, pane?: number}: volume from 0 to 100",
         enabled: has_video,
@@ -476,7 +476,7 @@ fn mute() -> CommandSpec {
     CommandSpec {
         id: "content.video.mute",
         label: "Mute Video",
-        menu: &["View", "Content", "Mute video"],
+        menu: &["View", "Content Controls", "Mute video"],
         shortcut: None,
         params: "{on?: bool, pane?: number}: toggle or set mute",
         enabled: has_video,

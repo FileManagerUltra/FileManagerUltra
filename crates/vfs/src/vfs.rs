@@ -95,6 +95,16 @@ pub trait Vfs: Send + Sync {
         ))
     }
 
+    /// May this user change the contents of the existing file at `uri`? `None` when the
+    /// backend cannot tell. The default reads the mode bits from `stat`: a file without
+    /// any write bit is read-only. Backends that can ask the platform override it.
+    fn writable(&self, uri: &VfsUri) -> Option<bool> {
+        self.stat(uri)
+            .ok()?
+            .permissions
+            .map(|mode| mode & 0o222 != 0)
+    }
+
     /// Every attribute the backend can read for one item (a final symlink is not followed).
     /// Backends without attribute support keep this default.
     fn stat_full(&self, uri: &VfsUri) -> Result<Attrs, FmError> {

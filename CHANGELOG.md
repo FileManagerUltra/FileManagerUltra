@@ -17,6 +17,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- View menu: the submenu with the Content pane's zoom, find, thumbnail, video and log controls is now called "Content Controls", so it is no longer confused with the "Content" entry that opens and closes the pane.
+
+### Fixed
+
+- A file you do not have permission to change (a read-only file, someone else's file, a read-only drive) now opens in the editor as Read-only. Before, it could be edited and saving silently replaced it.
 - Preferences → Text: "Wrap long lines" sets the default for previews, like the editor's setting. A pane's own Word Wrap toggle still overrides it.
 - Git pane: a file moved or renamed outside git now shows as one renamed row with the path it came from, instead of a deleted file plus a new one. Stage records the move in git, Roll Back moves the file back, and its diff shows only what changed in the move.
 - RTF documents preview as formatted documents: headings, bold and italic text, lists, tables laid out as in the document (column widths, merged cells, borders), the letterhead and footer of the first page, links and pictures, in any code page. Pictures load as you scroll to them, and a picture that cannot be shown says why. Source shows the RTF itself. Nothing in a document (objects, linked pictures, field codes) is ever opened or fetched.

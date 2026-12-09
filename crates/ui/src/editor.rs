@@ -468,6 +468,9 @@ fn bars(
     if let Some(why) = &doc.read_only {
         let text = match why.as_str() {
             "archive" => "Files inside an archive are read-only; extract the file to edit it.",
+            fm_engine::editor_doc::READ_ONLY_PERMISSION => {
+                "You do not have permission to change this file."
+            }
             _ => "This file is read-only.",
         };
         ui.label(tokens.muted(text));

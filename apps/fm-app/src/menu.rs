@@ -1143,54 +1143,59 @@ pub fn menu_bar(ui: &mut egui::Ui, session: &mut Session, dialogs: &mut Dialogs)
                     }
                     item(ui, session, dialogs, "git.refresh");
                 });
-                submenu(ui, "Content", "Controls for the Content pane", |ui| {
-                    item(ui, session, dialogs, CONTENT_SELECT_ALL);
-                    item(ui, session, dialogs, CONTENT_COPY_TEXT);
-                    item(ui, session, dialogs, CONTENT_SCALE_IN);
-                    item(ui, session, dialogs, CONTENT_SCALE_OUT);
-                    item(ui, session, dialogs, CONTENT_SCALE_RESET);
-                    item(ui, session, dialogs, CONTENT_PRETTY);
-                    item(ui, session, dialogs, CONTENT_SOURCE);
-                    item(ui, session, dialogs, CONTENT_WRAP);
-                    item(ui, session, dialogs, CONTENT_FIND);
-                    submenu(
-                        ui,
-                        "PDF",
-                        "Page navigation, forms and signatures of a PDF",
-                        |ui| {
-                            for id in [
-                                PDF_FIRST,
-                                PDF_PREV,
-                                PDF_NEXT,
-                                PDF_LAST,
-                                PDF_FIT,
-                                PDF_COLORS,
-                                PDF_OUTLINE,
-                                PDF_SIGNATURES,
-                            ] {
-                                item(ui, session, dialogs, id);
-                            }
-                            ui.separator();
-                            item(ui, session, dialogs, PDF_FILL);
-                            item(ui, session, dialogs, PDF_SAVE);
-                            item(ui, session, dialogs, PDF_DISCARD);
-                        },
-                    );
-                    ui.separator();
-                    item(ui, session, dialogs, THUMBS_TOGGLE);
-                    item(ui, session, dialogs, THUMBS_SIZE);
-                    item(ui, session, dialogs, THUMBS_CLEAR);
-                    item(ui, session, dialogs, DIAGRAMS_CLEAR);
-                    item(ui, session, dialogs, VIDEO_PLAY);
-                    item(ui, session, dialogs, VIDEO_MUTE);
-                    item(ui, session, dialogs, AUDIO_PLAY);
-                    item(ui, session, dialogs, AUDIO_MUTE);
-                    ui.separator();
-                    item(ui, session, dialogs, LOG_FOLLOW);
-                    item(ui, session, dialogs, LOG_COLUMNS);
-                    item(ui, session, dialogs, LOG_MARK);
-                    item(ui, session, dialogs, LOG_EARLIER);
-                });
+                submenu(
+                    ui,
+                    "Content Controls",
+                    "Controls for the Content pane",
+                    |ui| {
+                        item(ui, session, dialogs, CONTENT_SELECT_ALL);
+                        item(ui, session, dialogs, CONTENT_COPY_TEXT);
+                        item(ui, session, dialogs, CONTENT_SCALE_IN);
+                        item(ui, session, dialogs, CONTENT_SCALE_OUT);
+                        item(ui, session, dialogs, CONTENT_SCALE_RESET);
+                        item(ui, session, dialogs, CONTENT_PRETTY);
+                        item(ui, session, dialogs, CONTENT_SOURCE);
+                        item(ui, session, dialogs, CONTENT_WRAP);
+                        item(ui, session, dialogs, CONTENT_FIND);
+                        submenu(
+                            ui,
+                            "PDF",
+                            "Page navigation, forms and signatures of a PDF",
+                            |ui| {
+                                for id in [
+                                    PDF_FIRST,
+                                    PDF_PREV,
+                                    PDF_NEXT,
+                                    PDF_LAST,
+                                    PDF_FIT,
+                                    PDF_COLORS,
+                                    PDF_OUTLINE,
+                                    PDF_SIGNATURES,
+                                ] {
+                                    item(ui, session, dialogs, id);
+                                }
+                                ui.separator();
+                                item(ui, session, dialogs, PDF_FILL);
+                                item(ui, session, dialogs, PDF_SAVE);
+                                item(ui, session, dialogs, PDF_DISCARD);
+                            },
+                        );
+                        ui.separator();
+                        item(ui, session, dialogs, THUMBS_TOGGLE);
+                        item(ui, session, dialogs, THUMBS_SIZE);
+                        item(ui, session, dialogs, THUMBS_CLEAR);
+                        item(ui, session, dialogs, DIAGRAMS_CLEAR);
+                        item(ui, session, dialogs, VIDEO_PLAY);
+                        item(ui, session, dialogs, VIDEO_MUTE);
+                        item(ui, session, dialogs, AUDIO_PLAY);
+                        item(ui, session, dialogs, AUDIO_MUTE);
+                        ui.separator();
+                        item(ui, session, dialogs, LOG_FOLLOW);
+                        item(ui, session, dialogs, LOG_COLUMNS);
+                        item(ui, session, dialogs, LOG_MARK);
+                        item(ui, session, dialogs, LOG_EARLIER);
+                    },
+                );
                 ui.separator();
                 submenu(ui, "Theme", "Choose the light or dark colour theme", |ui| {
                     theme_radio(ui, session, dialogs, THEME_SYSTEM, ThemePreference::System);
@@ -1580,6 +1585,31 @@ mod tests {
             FolderAction {
                 id: "file.copy_name",
                 folder,
+    /// The View menu once held a "Content" item (open/close the pane) right above a
+    /// "Content ▸" submenu. No submenu may share its title with another submenu or with
+    /// the toggle's label.
+    #[test]
+    fn submenu_titles_never_repeat_an_item_label() {
+        let src = include_str!("./menu.rs");
+        let titles: Vec<&str> = src
+            .split("submenu(")
+            .skip(1)
+            .filter_map(|rest| rest.trim_start().strip_prefix("ui,"))
+            .filter_map(|rest| rest.trim_start().strip_prefix('"'))
+            .filter_map(|rest| rest.split_once('"').map(|(title, _)| title))
+            .collect();
+        assert!(titles.contains(&"Content Controls"), "{titles:?}");
+        let s = Session::new().expect("session");
+        let toggle = s.registry.get(VIEW_CONTENT).expect("toggle").label;
+        for (i, t) in titles.iter().enumerate() {
+            assert_ne!(*t, toggle, "submenu named like the {VIEW_CONTENT} item");
+            assert!(
+                !titles.iter().skip(i + 1).any(|u| u == t),
+                "two submenus: {t}"
+            );
+        }
+    }
+
             },
         );
         assert_eq!(s.clipboard_out.as_deref(), Some("subfolder"));

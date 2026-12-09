@@ -56,7 +56,7 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![CommandSpec {
         id: "content.image.rotate",
         label: "Rotate Content Picture",
-        menu: &["View", "Content", "Rotate Picture"],
+        menu: &["View", "Content Controls", "Rotate Picture"],
         shortcut: None,
         params: "{direction: \"left\"|\"right\", pane?: number}: turn the shown picture a quarter turn; the file is not changed",
         enabled: any_picture,

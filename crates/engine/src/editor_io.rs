@@ -60,6 +60,8 @@ pub(crate) enum EdMsg {
         real: VfsUri,
         encoding: Encoding,
         baseline: Baseline,
+        /// `Some(false)`: the user may not change the file, so it opens read-only.
+        writable: Option<bool>,
     },
     Blocked {
         pane: PaneId,
@@ -218,6 +220,7 @@ fn load_inner(
             real: real.clone(),
             encoding: detected.encoding,
             baseline: Baseline::of(&entry),
+            writable: vfs.writable(&real),
         },
     );
     let mut stream = Stream {

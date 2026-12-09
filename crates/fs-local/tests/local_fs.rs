@@ -195,6 +195,40 @@ fn permission_denied_is_typed_when_not_root() {
     let _ = fs::set_permissions(&locked, fs::Permissions::from_mode(0o755));
 }
 
+#[test]
+fn writable_asks_the_platform_and_leaves_the_file_alone() {
+    let tmp = tempdir();
+    let file = tmp.path().join("notes.txt");
+    fs::write(&file, b"keep").expect("write");
+    let fs_ = LocalFs::new();
+    assert_eq!(fs_.writable(&uri(&file)), Some(true));
+    assert_eq!(
+        fs::read(&file).expect("read"),
+        b"keep",
+        "probe never truncates"
+    );
+    assert_eq!(fs_.writable(&uri(&tmp.path().join("gone"))), None);
+    assert_eq!(
+        fs_.writable(&uri(tmp.path())),
+        None,
+        "folders are not probed"
+    );
+
+    let mut perms = fs::metadata(&file).expect("meta").permissions();
+    perms.set_readonly(true);
+    fs::set_permissions(&file, perms.clone()).expect("read-only");
+    let got = fs_.writable(&uri(&file));
+    #[allow(clippy::permissions_set_readonly_false)]
+    perms.set_readonly(false);
+    let _ = fs::set_permissions(&file, perms);
+    // Root bypasses mode bits; the assertion only holds for a real user.
+    if got == Some(true) && cfg!(unix) {
+        eprintln!("skipping: running with privileges that ignore mode bits");
+        return;
+    }
+    assert_eq!(got, Some(false));
+}
+
 #[cfg(unix)]
 #[test]
 fn special_files_report_other_and_are_never_regular() {

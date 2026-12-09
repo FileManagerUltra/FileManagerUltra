@@ -35,6 +35,9 @@ pub struct Faults {
     pub fail_renames: Option<std::ops::RangeInclusive<usize>>,
     /// How many `rename` calls were made so far.
     pub renames: usize,
+    /// Files this user may read but not write: `writable` answers `Some(false)` and
+    /// `open_write` on them is refused.
+    pub read_only: Vec<VfsUri>,
 }
 
 /// Fault-injecting wrapper around another [`Vfs`].
@@ -151,6 +154,9 @@ impl<V: Vfs> Vfs for FaultFs<V> {
     }
 
     fn open_write(&self, uri: &VfsUri, opts: WriteOpts) -> Result<Box<dyn Write + Send>, FmError> {
+        if self.faults().read_only.contains(uri) {
+            return Err(FmError::PermissionDenied(uri.to_string()));
+        }
         let inner = self.inner.open_write(uri, opts)?;
         let fail_after = self.faults().fail_write_after;
         Ok(Box::new(FaultWriter {
@@ -158,6 +164,13 @@ impl<V: Vfs> Vfs for FaultFs<V> {
             written: 0,
             fail_after,
         }))
+    }
+
+    fn writable(&self, uri: &VfsUri) -> Option<bool> {
+        if self.faults().read_only.contains(uri) {
+            return Some(false);
+        }
+        self.inner.writable(uri)
     }
 
     fn create_dir(&self, uri: &VfsUri) -> Result<(), FmError> {

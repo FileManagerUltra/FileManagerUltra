@@ -1,7 +1,8 @@
 //! Replacing the contents of an existing file the user edited (the text editor's save):
 //! write a temporary sibling that only the owner can read, give it the original's
 //! permissions and rename it over the target. Backends without rename write in place.
-//! A failed save removes the temporary file and leaves the original as it was.
+//! A failed save removes the temporary file and leaves the original as it was. A file
+//! the user may not write is refused before anything is written.
 
 use std::io::Write;
 
@@ -32,6 +33,11 @@ pub fn replace_contents(
         Err(FmError::NotFound(_)) => false,
         Err(e) => return Err(e),
     };
+    // A rename replaces the directory entry, so it would get past a file the user may not
+    // write (mode bits, Windows read-only attribute). Refuse what the platform refuses.
+    if exists && vfs.writable(dest) == Some(false) {
+        return Err(FmError::PermissionDenied(dest.to_string()));
+    }
     let tmp = parent.join(&temp_name(".fmsave"))?;
     let staged = write_all(vfs, &tmp, bytes, cancelled, true).and_then(|()| {
         if let Some(mode) = mode {
@@ -142,6 +148,38 @@ mod tests {
         assert!(matches!(err, Err(FmError::Cancelled)));
         assert_eq!(mem.get_file(&uri("/d/a.txt")).expect("get"), b"original");
         assert_eq!(mem.read_dir(&uri("/d")).expect("list").len(), 1);
+    }
+
+    #[test]
+    fn a_file_the_user_may_not_write_is_refused_untouched() {
+        let fs = FaultFs::new(MemFs::new());
+        let file = uri("/d/a.txt");
+        fs.inner().put_file(&file, b"original").expect("put");
+        fs.faults().read_only.push(file.clone());
+        let err = replace_contents(&fs, &file, b"new", None, &|| false);
+        assert!(matches!(err, Err(FmError::PermissionDenied(_))), "{err:?}");
+        assert_eq!(fs.inner().get_file(&file).expect("get"), b"original");
+        assert_eq!(fs.inner().read_dir(&uri("/d")).expect("list").len(), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn local_read_only_file_is_not_replaced() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().expect("tmp");
+        let path = tmp.path().join("locked.txt");
+        std::fs::write(&path, b"keep").expect("write");
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o444)).expect("chmod");
+        if std::fs::OpenOptions::new().write(true).open(&path).is_ok() {
+            eprintln!("skipping: running with privileges that ignore mode bits");
+            return;
+        }
+        let vfs = fm_fs_local::LocalFs::new();
+        let dest = uri(&path.to_string_lossy());
+        let err = replace_contents(&vfs, &dest, b"changed", Some(0o444), &|| false);
+        assert!(matches!(err, Err(FmError::PermissionDenied(_))), "{err:?}");
+        assert_eq!(std::fs::read(&path).expect("read"), b"keep");
+        assert_eq!(std::fs::read_dir(tmp.path()).expect("list").count(), 1);
     }
 
     #[cfg(unix)]

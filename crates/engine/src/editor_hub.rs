@@ -10,7 +10,7 @@ use fm_editor::{Buffer, Lang, Pos, Syntax, SyntaxError};
 use fm_layout::{EditViewState, PaneId, PaneKind};
 use fm_vfs::{Entry, FmError, Scheme, VfsUri};
 
-use crate::editor_doc::{EditorDoc, Pending, Phase};
+use crate::editor_doc::{EditorDoc, Pending, Phase, READ_ONLY_PERMISSION};
 use crate::editor_io::{self, EdMsg, Inbox, SaveFail, SaveJob};
 use crate::session::Session;
 
@@ -911,8 +911,12 @@ impl Session {
                 real,
                 encoding,
                 baseline,
+                writable,
             } => {
                 if let Some(doc) = self.live_doc(pane, token) {
+                    if writable == Some(false) && doc.read_only.is_none() {
+                        doc.read_only = Some(READ_ONLY_PERMISSION.into());
+                    }
                     doc.real = Some(real);
                     doc.encoding = encoding;
                     doc.total = baseline.size;

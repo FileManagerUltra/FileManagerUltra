@@ -42,7 +42,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec {
             id: "content.scale.in",
             label: "Zoom Content In",
-            menu: &["View", "Content", "Zoom In"],
+            menu: &["View", "Content Controls", "Zoom In"],
             shortcut: Some("Ctrl+="),
             params: "{pane?: number}",
             enabled: has_content,
@@ -51,7 +51,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec {
             id: "content.scale.out",
             label: "Zoom Content Out",
-            menu: &["View", "Content", "Zoom Out"],
+            menu: &["View", "Content Controls", "Zoom Out"],
             shortcut: Some("Ctrl+-"),
             params: "{pane?: number}",
             enabled: has_content,
@@ -60,7 +60,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec {
             id: "content.scale.reset",
             label: "Reset Content Zoom",
-            menu: &["View", "Content", "Reset Zoom"],
+            menu: &["View", "Content Controls", "Reset Zoom"],
             shortcut: Some("Ctrl+0"),
             params: "{pane?: number}",
             enabled: has_content,

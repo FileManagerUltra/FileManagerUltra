@@ -135,7 +135,7 @@ On load the editor SHALL detect UTF-8 (with or without BOM), UTF-16 LE/BE (with 
 - **THEN** it is not editable and a message offers the external editor
 
 ### Requirement: Local and remote files are edited identically
-Edit mode SHALL load and save through `Vfs`, so local, SMB, SFTP and archive-free remote files behave the same. Load and save SHALL run as jobs on the file's lane with progress and cancel, never on the UI thread. Save SHALL write a temporary sibling and rename it over the target when the backend supports rename-over, and write in place otherwise; permissions SHALL be preserved on local files. A save failure (permission, full disk, dead share) SHALL keep the buffer dirty and report an actionable error. Files inside archives SHALL open read-only.
+Edit mode SHALL load and save through `Vfs`, so local, SMB, SFTP and archive-free remote files behave the same. Load and save SHALL run as jobs on the file's lane with progress and cancel, never on the UI thread. Save SHALL write a temporary sibling and rename it over the target when the backend supports rename-over, and write in place otherwise; permissions SHALL be preserved on local files. The rename SHALL NOT get past a file the user may not write: when the backend reports the target as not writable (`Vfs::writable`: the local platform's answer, otherwise the mode bits), the save SHALL fail before anything is written. A file the user may not write SHALL open read-only, with a note saying so. A save failure (permission, full disk, dead share) SHALL keep the buffer dirty and report an actionable error. Files inside archives SHALL open read-only.
 
 #### Scenario: Save to SFTP
 - **WHEN** a file on an SFTP pane is edited and saved
@@ -144,6 +144,10 @@ Edit mode SHALL load and save through `Vfs`, so local, SMB, SFTP and archive-fre
 #### Scenario: Full disk
 - **WHEN** a save fails because the volume is full
 - **THEN** the buffer stays dirty, the original file is intact and an error explains what failed
+
+#### Scenario: No permission to write
+- **WHEN** F4 is pressed on a local file with mode `0444` in a folder the user may write
+- **THEN** it opens read-only with a note that the user may not change it, typing is refused, and the file on disk is never replaced
 
 #### Scenario: Archive member
 - **WHEN** F4 is pressed on a file inside a zip
