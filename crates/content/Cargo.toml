@@ -25,7 +25,7 @@ serde_yaml_ng.workspace = true
 quick-xml.workspace = true
 flate2 = { workspace = true, features = ["rust_backend"] }
 image = { workspace = true, features = ["png", "jpeg", "gif", "webp", "bmp", "ico"] }
-kamadak-exif.workspace = true
+exif.workspace = true
 syntect = { workspace = true, features = ["default-fancy"] }
 pulldown-cmark.workspace = true
 fast_image_resize.workspace = true

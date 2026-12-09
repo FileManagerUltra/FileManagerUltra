@@ -97,7 +97,7 @@ raw-window-handle = "0.6"
 # Members add the features they need.
 image = { version = "0.25", default-features = false }
 # EXIF fields for Details columns (fm-content::props); pure Rust, BSD-2-Clause.
-kamadak-exif = "0.6"
+exif = { package = "kamadak-exif", version = "0.6" }
 flate2 = { version = "1", default-features = false }
 serde_yaml_ng = "0.10"
 quick-xml = "0.42"
