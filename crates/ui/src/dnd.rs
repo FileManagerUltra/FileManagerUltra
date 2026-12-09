@@ -37,6 +37,7 @@ fn zones_id() -> Id {
 
 /// Declare `rect` as a drop target for `dest` for this frame.
 pub fn register_zone(ctx: &Context, rect: Rect, dest: VfsUri, priority: u8) {
+    note_os_zone(ctx, rect, &dest, priority);
     if !DragAndDrop::has_payload_of_type::<DragPayload>(ctx) {
         return;
     }
@@ -62,6 +63,58 @@ pub fn note_pane(ctx: &Context, pane: PaneId, rect: Rect) {
         rects.retain(|(p, _)| *p != pane);
         rects.push((pane, rect));
     });
+}
+
+/// Drop zones of the frame being drawn and of the one before. Files dropped from another
+/// application arrive before the panes draw, so they are matched against the last complete
+/// frame: a folder row (or tree node, place) under the pointer takes them, like an in-app
+/// drop.
+#[derive(Clone, Default)]
+struct OsZones {
+    pass: u64,
+    current: Vec<Zone>,
+    last: Vec<Zone>,
+}
+
+/// Rows drawn per frame are bounded by the screen; this caps a runaway caller.
+const MAX_OS_ZONES: usize = 4096;
+
+fn os_zones_id() -> Id {
+    Id::NULL.with("fm-os-drop-zones")
+}
+
+fn note_os_zone(ctx: &Context, rect: Rect, dest: &VfsUri, priority: u8) {
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data_mut(|d| {
+        let zones = d.get_temp_mut_or_default::<OsZones>(os_zones_id());
+        if zones.pass != pass {
+            zones.last = std::mem::take(&mut zones.current);
+            zones.pass = pass;
+        }
+        if zones.current.len() < MAX_OS_ZONES {
+            zones.current.push(Zone {
+                rect,
+                dest: dest.clone(),
+                priority,
+            });
+        }
+    });
+}
+
+/// Where files dropped from another application at `pos` go: the folder (or archive) row,
+/// tree node or place under it, else the folder the pane shows. `None` outside every zone.
+pub fn os_drop_dest(ctx: &Context, pos: Pos2) -> Option<VfsUri> {
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data(|d| {
+        let zones = d.get_temp::<OsZones>(os_zones_id())?;
+        // Still in the frame that drew `current`: the complete one is `last`.
+        let complete = if zones.pass == pass {
+            &zones.last
+        } else {
+            &zones.current
+        };
+        pick_zone(complete, pos).map(|z| z.dest.clone())
+    })
 }
 
 /// The pane drawn under `pos` last frame.
@@ -322,6 +375,37 @@ mod tests {
             dest: u(dest),
             priority,
         }
+    }
+
+    /// Files from another application land in the folder row under the pointer, matched
+    /// against the last complete frame; outside every zone nothing is chosen.
+    #[test]
+    fn os_drops_pick_the_folder_row_of_the_last_frame() {
+        let ctx = Context::default();
+        let uri = |p: &str| VfsUri::parse(p).expect("uri");
+        let frame = |ctx: &Context| {
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                let ctx = ui.ctx();
+                let pane = Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(400.0, 300.0));
+                register_zone(ctx, pane, uri("/home/u"), ZONE_BACKGROUND);
+                let row = Rect::from_min_max(egui::pos2(0.0, 40.0), egui::pos2(400.0, 60.0));
+                register_zone(ctx, row, uri("/home/u/photos"), ZONE_ROW);
+            });
+            // No renderer here: drop the font-atlas delta on purpose.
+            out.textures_delta.clear();
+        };
+        frame(&ctx);
+        frame(&ctx);
+        // Between frames (as when the app handles a drop before drawing).
+        assert_eq!(
+            os_drop_dest(&ctx, egui::pos2(10.0, 50.0)),
+            Some(uri("/home/u/photos"))
+        );
+        assert_eq!(
+            os_drop_dest(&ctx, egui::pos2(10.0, 200.0)),
+            Some(uri("/home/u"))
+        );
+        assert_eq!(os_drop_dest(&ctx, egui::pos2(900.0, 900.0)), None);
     }
 
     #[test]

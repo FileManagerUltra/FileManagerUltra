@@ -19,19 +19,21 @@ mod paths;
 pub use paths::{dropfiles, wide_paths};
 
 /// Drag `paths` (absolute local paths) from the current pointer position and wait for the
-/// result. The primary mouse button must be held.
-pub fn drag(paths: Vec<PathBuf>) -> Result<Outcome, DragError> {
+/// result. The primary mouse button must be held. The receiver may only copy, unless
+/// `allow_move` (the user held Shift): Explorer moves a file on the same drive when a
+/// source allows it.
+pub fn drag(paths: Vec<PathBuf>, allow_move: bool) -> Result<Outcome, DragError> {
     let blob = dropfiles(&wide_paths(&paths)?)?;
-    run(blob)
+    run(blob, allow_move)
 }
 
 #[cfg(windows)]
-fn run(blob: Vec<u8>) -> Result<Outcome, DragError> {
-    ole::run(blob)
+fn run(blob: Vec<u8>, allow_move: bool) -> Result<Outcome, DragError> {
+    ole::run(blob, allow_move)
 }
 
 #[cfg(not(windows))]
-fn run(_blob: Vec<u8>) -> Result<Outcome, DragError> {
+fn run(_blob: Vec<u8>, _allow_move: bool) -> Result<Outcome, DragError> {
     Err(DragError::Unsupported("only Windows is implemented"))
 }
 
@@ -42,9 +44,12 @@ mod tests {
     #[test]
     fn other_platforms_report_unsupported_after_validating() {
         assert!(matches!(
-            drag(vec![PathBuf::from("/a")]),
+            drag(vec![PathBuf::from("/a")], false),
             Err(DragError::Unsupported(_))
         ));
-        assert!(matches!(drag(Vec::new()), Err(DragError::BadPayload(_))));
+        assert!(matches!(
+            drag(Vec::new(), false),
+            Err(DragError::BadPayload(_))
+        ));
     }
 }

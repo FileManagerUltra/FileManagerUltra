@@ -148,6 +148,8 @@ impl OutDrag {
             ctx.input(|i| i.pointer.latest_pos())
                 .unwrap_or(egui::pos2(-1.0e5, -1.0e5)),
         );
+        // Other applications copy; Shift held as the drag leaves the window allows a move.
+        let allow_move = ctx.input(|i| i.modifiers.shift);
         let paths = local_paths(&payload);
         if paths.is_empty() {
             session.notice = Some(
@@ -157,20 +159,22 @@ impl OutDrag {
         }
         #[cfg(target_os = "linux")]
         if let Some(wl) = self.wl.as_mut() {
-            let started = fm_dragout::uri_list(&paths)
-                .and_then(|list| wl.start_drag(list).map_err(|e| DragError::System(e.0)));
+            let started = fm_dragout::uri_list(&paths).and_then(|list| {
+                wl.start_drag(list, allow_move)
+                    .map_err(|e| DragError::System(e.0))
+            });
             if let Err(err) = started {
                 session.notice = Some(err.to_string());
             }
             return;
         }
-        self.start_native(paths, session);
+        self.start_native(paths, allow_move, session);
     }
 
     /// Blocks until the drag ends: OLE runs its modal loop on this (the window's) thread.
     #[cfg(windows)]
-    fn start_native(&mut self, paths: Vec<PathBuf>, session: &mut Session) {
-        match fm_winout::drag(paths) {
+    fn start_native(&mut self, paths: Vec<PathBuf>, allow_move: bool, session: &mut Session) {
+        match fm_winout::drag(paths, allow_move) {
             Ok(Outcome::Dropped) => {
                 session.info = Some((
                     "Dropped files into another application".to_string(),
@@ -183,8 +187,9 @@ impl OutDrag {
     }
 
     /// A still-running earlier drag is replaced (dropping it cancels it).
+    /// X11 offers only Copy (XDND), so `allow_move` does not apply.
     #[cfg(not(windows))]
-    fn start_native(&mut self, paths: Vec<PathBuf>, session: &mut Session) {
+    fn start_native(&mut self, paths: Vec<PathBuf>, _allow_move: bool, session: &mut Session) {
         match DragOut::start(paths) {
             Ok(drag) => self.active = Some(drag),
             Err(err) => session.notice = Some(err.to_string()),

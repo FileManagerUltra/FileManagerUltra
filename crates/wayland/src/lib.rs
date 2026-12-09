@@ -180,8 +180,10 @@ impl Dnd {
     }
 
     /// Begin dragging the files in `uri_list` (RFC 2483). Must be called while the button
-    /// that started the in-app drag is still held.
-    pub fn start_drag(&mut self, uri_list: String) -> Result<(), Error> {
+    /// that started the in-app drag is still held. The receiver may only copy, unless
+    /// `allow_move` (the user held Shift): many file managers move a file that stays on the
+    /// same disk when a source allows it.
+    pub fn start_drag(&mut self, uri_list: String, allow_move: bool) -> Result<(), Error> {
         self.pump();
         let serial = self
             .state
@@ -192,9 +194,14 @@ impl Dnd {
         let source = self.state.manager.create_data_source(&qh, ());
         source.offer(URI_LIST.to_string());
         if source.version() >= 3 {
-            // Like other file managers: pages that insist on a "move" effect reject copy-only
-            // sources. We never delete the originals, so a move degrades to a copy.
-            source.set_actions(DndAction::Copy | DndAction::Move);
+            // Copy by default. Move only when asked: a receiving file manager performs the
+            // move itself (we never delete the originals), so offering it would make Move
+            // the default there.
+            source.set_actions(if allow_move {
+                DndAction::Copy | DndAction::Move
+            } else {
+                DndAction::Copy
+            });
         }
         self.device
             .start_drag(Some(&source), &self.state.surface, None, serial);

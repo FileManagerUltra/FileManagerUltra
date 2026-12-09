@@ -319,8 +319,8 @@ fn import_paths(
     if paths.is_empty() {
         return;
     }
-    let pane = at
-        .or_else(|| ctx.input(|i| i.pointer.latest_pos()))
+    let pos = at.or_else(|| ctx.input(|i| i.pointer.latest_pos()));
+    let pane = pos
         .and_then(|pos| fm_ui::dnd::pane_at(ctx, pos))
         .unwrap_or_else(|| session.layout.focused());
     let _ = session.layout.focus_pane(pane);
@@ -345,7 +345,13 @@ fn import_paths(
         session.dispatch_or_notice("media.drop", &params);
         return;
     }
-    let Some(dest) = session.layout.state(pane).map(|p| p.location.to_string()) else {
+    // A folder row (tree node, place) under the pointer takes the files, like an in-app drop;
+    // anywhere else in a Files pane they go to the folder it shows.
+    let Some(dest) = pos
+        .and_then(|pos| fm_ui::dnd::os_drop_dest(ctx, pos))
+        .or_else(|| session.layout.state(pane).map(|p| p.location.clone()))
+        .map(|uri| uri.to_string())
+    else {
         return;
     };
     session.dispatch_or_notice(
@@ -1095,6 +1101,90 @@ mod tests {
         );
         assert!(!session.command_enabled("media.drop"), "import submitted");
         assert!(session.fileops.jobs().is_empty(), "never submit a copy job");
+    }
+
+    /// Files dropped from another application onto a folder in a Files pane land in that
+    /// folder, in every view mode; elsewhere in the pane they land in the shown folder.
+    #[test]
+    fn os_drops_on_a_folder_go_into_it_in_every_view() {
+        for view in fm_layout::ListingView::ALL {
+            let dir = tempfile::tempdir().expect("tmp");
+            std::fs::create_dir(dir.path().join("sub")).expect("sub");
+            std::fs::write(dir.path().join("a.txt"), b"a").expect("a");
+            let outside = tempfile::tempdir().expect("tmp");
+            let source = outside.path().join("photo.jpg");
+            std::fs::write(&source, b"jpg").expect("source");
+
+            let mut session = Session::new().expect("session");
+            let folder = VfsUri::parse(&dir.path().to_string_lossy()).expect("uri");
+            let pane = session.layout.focused();
+            {
+                let st = session.layout.state_mut(pane).expect("pane");
+                st.navigate(folder.clone());
+                st.view = Some(view);
+            }
+            session.ensure_read(folder).expect("read");
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            while !session.pane_view_ready(pane) {
+                session.poll();
+                assert!(std::time::Instant::now() < deadline, "listing");
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            let tokens = theme::Tokens::resolve(ThemePreference::Dark, true);
+            let ctx = egui::Context::default();
+            for _ in 0..3 {
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(900.0, 600.0),
+                        )),
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        egui::CentralPanel::default()
+                            .frame(egui::Frame::NONE)
+                            .show(ctx, |ui| {
+                                let root = session.layout.root.clone();
+                                let _ = render_pane_node(ui, &mut session, &root, &tokens);
+                            });
+                    },
+                );
+                output.textures_delta.clear();
+            }
+            let sub = dir.path().join("sub");
+            let sub_uri = VfsUri::parse(&sub.to_string_lossy()).expect("uri");
+            let mut at = None;
+            'scan: for y in (0..600).step_by(4) {
+                for x in (300..900).step_by(8) {
+                    let pos = egui::pos2(x as f32, y as f32);
+                    if fm_ui::dnd::os_drop_dest(&ctx, pos).as_ref() == Some(&sub_uri)
+                        && fm_ui::dnd::pane_at(&ctx, pos) == Some(pane)
+                    {
+                        at = Some(pos);
+                        break 'scan;
+                    }
+                }
+            }
+            let at = at.unwrap_or_else(|| panic!("{view:?}: no drop target for the folder row"));
+            import_paths(
+                &ctx,
+                &mut session,
+                vec![source.to_string_lossy().into_owned()],
+                Some(at),
+            );
+            let landed = sub.join("photo.jpg");
+            while !landed.exists() {
+                session.poll();
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "{view:?}: the file did not land in the folder"
+                );
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            assert!(source.exists(), "a drop from outside copies");
+            assert!(!dir.path().join("photo.jpg").exists());
+        }
     }
 
     /// Render the pane tree headlessly and return the solid fill rects that

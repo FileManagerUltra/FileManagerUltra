@@ -160,12 +160,12 @@ impl IDataObject_Impl for Files_Impl {
 /// thread that owns the window the button was pressed in: OLE reads the button state and
 /// takes the mouse capture from the calling thread. `blob` is the `CF_HDROP` payload from
 /// `paths::dropfiles`.
-pub fn run(blob: Vec<u8>) -> Result2 {
+pub fn run(blob: Vec<u8>, allow_move: bool) -> Result2 {
     // SAFETY: OLE is initialised on this thread before any COM call and uninitialised after
     // the last COM object created here is released (`drag` returns before it).
     unsafe {
         OleInitialize(None).map_err(|e| system("OLE initialisation failed", e))?;
-        let result = drag(blob);
+        let result = drag(blob, allow_move);
         // The window system's own capture (taken on button press) never sees the button
         // release that ended the drag; drop it so other windows get the mouse back.
         let _ = ReleaseCapture();
@@ -178,19 +178,18 @@ type Result2 = std::result::Result<Outcome, DragError>;
 
 /// # Safety
 /// OLE must be initialised on the calling thread.
-unsafe fn drag(blob: Vec<u8>) -> Result2 {
+unsafe fn drag(blob: Vec<u8>, allow_move: bool) -> Result2 {
     let data: IDataObject = Files { blob }.into();
     let source: IDropSource = Source.into();
     let mut effect = DROPEFFECT_NONE;
-    // SAFETY: `data` and `source` are live COM objects and `effect` is a valid out pointer.
-    let hr = unsafe {
-        DoDragDrop(
-            &data,
-            &source,
-            DROPEFFECT_COPY | DROPEFFECT_MOVE,
-            &mut effect,
-        )
+    // Copy by default; Move only when the user asked for it (Shift).
+    let allowed = if allow_move {
+        DROPEFFECT_COPY | DROPEFFECT_MOVE
+    } else {
+        DROPEFFECT_COPY
     };
+    // SAFETY: `data` and `source` are live COM objects and `effect` is a valid out pointer.
+    let hr = unsafe { DoDragDrop(&data, &source, allowed, &mut effect) };
     if hr == DRAGDROP_S_DROP {
         Ok(if effect == DROPEFFECT_NONE {
             Outcome::NoTarget

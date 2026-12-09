@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Files you drag from the app into another application are copied there; the receiving application no longer moves them by default. Hold Shift while dragging out of the window to move them instead (Linux on Wayland and Windows).
 - The Preview pane is now called the Content pane, and the Pane Switcher picks it with C. Ctrl+Shift+P still opens and closes it, and saved workspaces, settings and shortcuts keep working.
 - The Content pane's header starts with a label that says what the pane is doing (Editing, Read-only, Compare, Live log, a number of files, Folder or Preview), followed by the file or folder it shows.
 - Pane headers name what the pane holds instead of repeating the pane type: a terminal shows its current folder, the Git pane its repository and the Media pane the current track.
@@ -22,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Files dragged in from another application onto a folder now land in that folder, in every view. Before, they always went into the folder the pane showed.
 - Files whose names contain a line break or other control character no longer go missing from the listing, and names that are not valid text no longer point at the wrong file. Such files are shown with the odd characters written out (like `\n`), and the app refuses to act on them, explaining that you can rename them from a terminal.
 - A file you do not have permission to change (a read-only file, someone else's file, a read-only drive) now opens in the editor as Read-only. Before, it could be edited and saving silently replaced it.
 - Switching a file between preview and Edit mode (F4) keeps your place: the editor opens at the line the preview was scrolled to, and the preview comes back where the editor was.

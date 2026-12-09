@@ -51,7 +51,11 @@ The hovered valid target SHALL get an accent outline and a badge with the resolv
 - **THEN** the badge reads `Move 3 items`
 
 ### Requirement: External drops
-Files dropped from the OS SHALL be imported by copy into the hovered pane's directory via `dnd.drop` with an external origin; payload paths are untrusted and validated as `VfsUri`s.
+Files dropped from the OS SHALL be imported by copy via `dnd.drop` with an external origin into the drop target under the pointer, with the same targets as an in-app drop (requirement "Drop targets"): a folder row, tree folder or place takes them into that folder, in every view mode of the listing; anywhere else in a Files pane they go into the folder the pane shows. Payload paths are untrusted and validated as `VfsUri`s.
+
+#### Scenario: Drop from the desktop onto a folder
+- **WHEN** the user drags a file from the desktop onto the folder row `photos` in a Files pane (List, Regular or Details view)
+- **THEN** the file is copied into `photos`, and the original stays where it was
 
 #### Scenario: OS drop
 - **WHEN** two files are dropped from the desktop onto a pane
@@ -62,7 +66,7 @@ Files dropped from the OS SHALL be imported by copy into the hovered pane's dire
 - **THEN** that path is rejected with an error and the rest still import
 
 ### Requirement: Dragging local files out to other applications
-When an in-app drag of local files leaves the window with the primary button held, the application SHALL continue it as a native OS drag carrying those files, on Linux (X11 and native Wayland) and on Windows, so other applications can receive them. Remote items cannot be dragged out and SHALL produce a notice instead. The payload SHALL contain only absolute local paths, capped in count, and SHALL NOT stage, copy or delete any file. A failure SHALL surface as a notice and never as a crash. On platforms without a drag source (macOS) the application SHALL report that dragging out is not supported.
+When an in-app drag of local files leaves the window with the primary button held, the application SHALL continue it as a native OS drag carrying those files, on Linux (X11 and native Wayland) and on Windows, so other applications can receive them. Remote items cannot be dragged out and SHALL produce a notice instead. The payload SHALL contain only absolute local paths, capped in count, and SHALL NOT stage, copy or delete any file. The drag SHALL offer the receiver only Copy, so the files stay where they are by default; when Shift is held as the drag leaves the window it SHALL also offer Move (where the platform's drag source supports it: native Wayland and Windows), and a receiver that moves the files does so itself. A failure SHALL surface as a notice and never as a crash. On platforms without a drag source (macOS) the application SHALL report that dragging out is not supported.
 
 #### Scenario: Drop files into another Windows application
 - **WHEN** the user drags selected local files out of a pane on Windows and releases over a window that accepts file drops

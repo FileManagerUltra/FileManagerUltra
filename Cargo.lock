@@ -2331,6 +2331,7 @@ dependencies = [
  "raw-window-handle",
  "serde_json",
  "souvlaki",
+ "tempfile",
  "winit",
  "winresource",
 ]
