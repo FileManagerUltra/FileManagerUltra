@@ -718,6 +718,45 @@ fn listing_details_menus_dark_light() {
     }
 }
 
+/// The column chooser stays open while columns are ticked, so several can be added in one go.
+#[test]
+fn the_column_chooser_stays_open_for_several_columns() {
+    use fm_layout::ColumnId;
+    let mut session = photo_dump_session();
+    // The snapshot session has no commands; ticking a column dispatches one.
+    session.registry = Session::new().expect("session").registry;
+    session.layout.state_mut(1).expect("pane").view = Some(fm_layout::ListingView::Details);
+    let tokens = Tokens::dark();
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1000.0, 420.0))
+        .build_ui_state(
+            move |ui, s: &mut Session| {
+                theme::apply_to(ui.ctx(), &tokens);
+                let _ = pane::show(ui, s, 1, &tokens);
+            },
+            session,
+        );
+    harness.run();
+    harness.get_by_label("Column headers").click_secondary();
+    harness.run();
+    harness.get_by_label("Times").hover();
+    harness.run();
+    harness.get_by_label("Created").hover();
+    harness.run();
+    harness.get_by_label("Created").click();
+    harness.run();
+    harness.get_by_label("Accessed").hover();
+    harness.run();
+    harness.get_by_label("Accessed").click();
+    harness.run();
+    let set = &harness.state().layout.state(1).expect("pane").details;
+    assert!(set.contains(ColumnId::Created), "first tick");
+    assert!(
+        set.contains(ColumnId::Accessed),
+        "second tick, menu still open"
+    );
+}
+
 #[test]
 fn tree_expanded_dark_light() {
     let _gpu = lock_gpu();

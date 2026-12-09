@@ -112,6 +112,13 @@ pub(crate) fn cell_text(s: &Session, entry: &Entry, id: ColumnId) -> String {
             .permissions
             .map(|p| format!("{:04o}", p & 0o7777))
             .unwrap_or_default(),
+        // On Windows the names are read after the listing (security descriptors).
+        ColumnId::Owner if entry.meta.owner.is_none() && entry.meta.uid.is_none() => {
+            fm_engine::props::text(s, entry, id).unwrap_or_default()
+        }
+        ColumnId::Group if entry.meta.group.is_none() && entry.meta.gid.is_none() => {
+            fm_engine::props::text(s, entry, id).unwrap_or_default()
+        }
         ColumnId::Owner => principal(&entry.meta.owner, entry.meta.uid),
         ColumnId::Group => principal(&entry.meta.group, entry.meta.gid),
         ColumnId::Attributes => entry
@@ -186,7 +193,7 @@ fn content_widths(
     let pixels_per_point = ui.ctx().pixels_per_point();
     let props = ids
         .iter()
-        .any(|c| c.source() == ColumnSource::Content)
+        .any(|c| fm_engine::props::filled_later(*c))
         .then(|| s.props.generation());
     if let Some(cache) = ui.ctx().data_mut(|d| d.get_temp::<ContentCache>(id))
         && cache.location == *location
@@ -247,6 +254,7 @@ fn content_widths(
                         .as_deref()
                         .map(str::to_string)
                         .or(e.meta.uid.map(|u| u.to_string()))
+                        .or_else(|| fm_engine::props::cached_text(s, e, ColumnId::Owner))
                 }),
                 ColumnId::Group => distinct(&|e| {
                     e.meta
@@ -254,6 +262,7 @@ fn content_widths(
                         .as_deref()
                         .map(str::to_string)
                         .or(e.meta.gid.map(|u| u.to_string()))
+                        .or_else(|| fm_engine::props::cached_text(s, e, ColumnId::Group))
                 }),
                 ColumnId::Extension => distinct(&|e| {
                     (!e.is_dir_like())
@@ -514,9 +523,12 @@ pub(crate) fn header(
             .map(|(id, _)| *id)
     });
     let tip = header_tip(hovered, location, sort.key.column(), progress);
-    response
-        .on_hover_text(tip)
-        .context_menu(|ui| column_chooser(ui, s, pane, &set));
+    let response = response.on_hover_text(tip);
+    // Stays open while columns are ticked (people usually pick several); a click outside,
+    // Escape or a click on the header closes it.
+    egui::Popup::context_menu(&response)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .show(|ui| column_chooser(ui, s, pane, &set));
     Some(geo)
 }
 

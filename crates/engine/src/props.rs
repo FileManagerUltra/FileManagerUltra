@@ -437,6 +437,13 @@ pub fn seed_image(s: &Session, entry: &Entry, image: ImageProps) {
     s.props.bump();
 }
 
+/// Whether column `id` is filled by this pool after the listing: the content columns, and on
+/// Windows owner and group (read from each file's security descriptor).
+pub fn filled_later(id: ColumnId) -> bool {
+    id.source() == ColumnSource::Content
+        || (cfg!(windows) && matches!(id, ColumnId::Owner | ColumnId::Group))
+}
+
 /// The formatted value of a content column (or a lazily read Windows owner) for `entry`.
 /// A missing value is queued for reading.
 pub fn text(s: &Session, entry: &Entry, id: ColumnId) -> Option<String> {
@@ -592,7 +599,7 @@ pub(crate) fn sort_by_content(
     let SortKey::Column(id) = sort.key else {
         return;
     };
-    if id.source() != ColumnSource::Content || location.scheme() != Scheme::File {
+    if !filled_later(id) || location.scheme() != Scheme::File {
         return;
     }
     let mut waiting = HashSet::new();
@@ -944,5 +951,41 @@ mod tests {
         let ps = store.cached(&Key::of(&sub)).expect("sub");
         assert_eq!(format(&ps, ColumnId::Items).as_deref(), Some("0"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn owner_and_group_are_filled_later_only_on_windows() {
+        assert!(filled_later(ColumnId::Width));
+        assert_eq!(filled_later(ColumnId::Owner), cfg!(windows));
+        assert_eq!(filled_later(ColumnId::Group), cfg!(windows));
+        assert!(!filled_later(ColumnId::Size));
+        let f = file("a.txt");
+        let want = cfg!(windows).then_some(Kind::Owner);
+        assert_eq!(kind_for(&f, ColumnId::Owner), want);
+        assert_eq!(kind_for(&f, ColumnId::Group), want);
+    }
+
+    /// A real file on Windows: the worker reads its security descriptor and the names arrive.
+    #[cfg(windows)]
+    #[test]
+    fn windows_owner_and_group_are_read_from_the_file() {
+        let dir = tempfile::tempdir().expect("tmp");
+        let path = dir.path().join("a.txt");
+        std::fs::write(&path, b"a").expect("write");
+        let uri = VfsUri::parse(&path.to_string_lossy()).expect("uri");
+        let e = Entry::new(uri, fm_vfs::EntryKind::File);
+        let store = PropStore::default();
+        let (key, kind, path) = job_for(&e, ColumnId::Owner).expect("job");
+        store.request(key, kind, path);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while store.apply_results().is_empty() {
+            assert!(std::time::Instant::now() < deadline, "never read");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let p = store.cached(&Key::of(&e)).expect("cached");
+        assert!(
+            format(&p, ColumnId::Owner).is_some_and(|o| !o.is_empty()),
+            "owner"
+        );
     }
 }
