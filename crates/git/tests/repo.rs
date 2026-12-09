@@ -363,9 +363,11 @@ fn exec_stages_hostile_names_literally_and_commits_from_stdin() {
     let d = t.path();
     let hostile = "--force; rm -rf ~";
     std::fs::write(d.join(hostile), "x").unwrap();
-    std::fs::write(d.join("*.rs"), "x").unwrap();
+    // A glob that would match `other.rs`; `*` cannot be in a Windows file name, brackets can.
+    let glob = "[o]ther.rs";
+    std::fs::write(d.join(glob), "x").unwrap();
     std::fs::write(d.join("other.rs"), "x").unwrap();
-    let paths = vec![hostile.to_string(), "*.rs".to_string()];
+    let paths = vec![hostile.to_string(), glob.to_string()];
     let args = fm_git::exec::with_paths(&["add"], &paths).unwrap();
     let out = fm_git::exec::run(&fm_git::exec::Run {
         root: d,
@@ -380,7 +382,7 @@ fn exec_stages_hostile_names_literally_and_commits_from_stdin() {
     let s = status_of(d);
     assert_eq!(change(&s, hostile).staged, Some(Mark::Added));
     assert_eq!(
-        change(&s, "*.rs").staged,
+        change(&s, glob).staged,
         Some(Mark::Added),
         "no glob expansion"
     );

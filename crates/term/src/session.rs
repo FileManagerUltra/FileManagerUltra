@@ -482,12 +482,22 @@ mod windows_tests {
     use super::*;
     use std::time::{Duration, Instant};
 
-    /// Pump until the shell's folder is `want` (case-insensitive, as Windows paths are).
+    /// The same folder: case-insensitive, and an 8.3 short path (`RUNNER~1`, as the
+    /// temp folder can be) equals its long form, which is what the shells report.
+    fn same_dir(a: &str, b: &str) -> bool {
+        a.eq_ignore_ascii_case(b)
+            || matches!(
+                (std::fs::canonicalize(a), std::fs::canonicalize(b)),
+                (Ok(x), Ok(y)) if x == y
+            )
+    }
+
+    /// Pump until the shell's folder is `want`.
     fn wait_cwd(s: &mut TermSession, want: &str) -> Option<String> {
         let deadline = Instant::now() + Duration::from_secs(30);
         while Instant::now() < deadline {
             s.pump();
-            if s.cwd().is_some_and(|d| d.eq_ignore_ascii_case(want)) {
+            if s.cwd().is_some_and(|d| same_dir(&d, want)) {
                 return s.cwd();
             }
             std::thread::sleep(Duration::from_millis(20));
@@ -511,8 +521,7 @@ mod windows_tests {
             .expect("write");
         let seen = wait_cwd(&mut s, &target);
         assert!(
-            seen.as_deref()
-                .is_some_and(|d| d.eq_ignore_ascii_case(&target)),
+            seen.as_deref().is_some_and(|d| same_dir(d, &target)),
             "{shell:?}: the terminal still thinks it is in {seen:?}, not {target}"
         );
     }

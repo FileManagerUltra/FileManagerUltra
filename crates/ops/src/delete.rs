@@ -168,7 +168,14 @@ mod tests {
         std::fs::create_dir_all(dir.join("a/b")).expect("mkdir");
         std::fs::write(dir.join("a/one.txt"), b"1").expect("write");
         std::fs::write(dir.join("a/b/two.txt"), b"2").expect("write");
-        let root = uri(&format!("file://{}", dir.display()));
+        // `C:\Users\…` on Windows becomes `/C:/Users/…`.
+        let path = dir.to_string_lossy().replace('\\', "/");
+        let path = if path.starts_with('/') {
+            path
+        } else {
+            format!("/{path}")
+        };
+        let root = uri(&format!("file://{path}"));
         let mut names: Vec<String> = list_local_tree(&root)
             .into_iter()
             .map(|(u, note)| {

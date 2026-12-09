@@ -376,8 +376,17 @@ mod tests {
             e.text
         );
         let detail = e.detail.as_deref().expect("detail");
-        assert!(detail.contains("from /a/x") && detail.contains("to /tmp/out"));
-        assert!(!detail.contains("from /tmp/out"), "{detail}");
+        // Paths read as the platform shows them (`\a\x` on Windows).
+        let shown = |p: &str| display_path(&uri(p));
+        assert!(
+            detail.contains(&format!("from {}", shown("/a/x")))
+                && detail.contains(&format!("to {}", shown("/tmp/out"))),
+            "{detail}"
+        );
+        assert!(
+            !detail.contains(&format!("from {}", shown("/tmp/out"))),
+            "{detail}"
+        );
         assert!(detail.contains("already exists, waiting"));
         assert!(detail.contains("answer: replace") && detail.contains("all remaining"));
         assert!(detail.contains("copied → ") && detail.contains("1.txt"));
