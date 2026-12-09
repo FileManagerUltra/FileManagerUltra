@@ -101,6 +101,10 @@ pub const SORT_TYPE: &str = "view.sort.type";
 pub const VIEW_HIDDEN: &str = "view.hidden.toggle";
 pub const VIEW_LINKS: &str = "view.links.toggle";
 pub const SORT_DIRS_FIRST: &str = "view.sort.dirs_first";
+pub const VIEW_MODE_LIST: &str = "view.mode.list";
+pub const VIEW_MODE_REGULAR: &str = "view.mode.regular";
+pub const VIEW_MODE_DETAILS: &str = "view.mode.details";
+pub const VIEW_MODE_CYCLE: &str = "view.mode.cycle";
 pub const FILE_COPY: &str = "file.copy";
 pub const FILE_MOVE: &str = "file.move";
 pub const FILE_MKDIR: &str = "file.mkdir";
@@ -333,6 +337,18 @@ pub fn shortcuts() -> Vec<(&'static str, egui::KeyboardShortcut)> {
         (
             WINDOW_FULLSCREEN,
             egui::KeyboardShortcut::new(Modifiers::NONE, Key::F11),
+        ),
+        (
+            VIEW_MODE_LIST,
+            egui::KeyboardShortcut::new(Modifiers::COMMAND, Key::F1),
+        ),
+        (
+            VIEW_MODE_REGULAR,
+            egui::KeyboardShortcut::new(Modifiers::COMMAND, Key::F2),
+        ),
+        (
+            VIEW_MODE_DETAILS,
+            egui::KeyboardShortcut::new(Modifiers::COMMAND, Key::F3),
         ),
         (
             PANE_SWAP,
@@ -880,6 +896,43 @@ fn theme_radio(
     }
 }
 
+/// View → View mode: List, Regular and Details as a radio group for the focused Files pane,
+/// then Next view mode. Disabled when the focused pane is not a Files pane.
+fn view_mode_menu(ui: &mut egui::Ui, session: &mut Session, dialogs: &mut Dialogs) {
+    let files = session.focused_is_files();
+    let current = fm_engine::view_mode_cmds::view_of(session, session.layout.focused());
+    ui.add_enabled_ui(files, |ui| {
+        submenu(
+            ui,
+            "View mode",
+            "Lay out the focused Files pane as a list of names, regular rows or detailed columns",
+            |ui| {
+                for (id, view) in [
+                    (VIEW_MODE_LIST, fm_layout::ListingView::List),
+                    (VIEW_MODE_REGULAR, fm_layout::ListingView::Regular),
+                    (VIEW_MODE_DETAILS, fm_layout::ListingView::Details),
+                ] {
+                    let shortcut = session.registry.get(id).and_then(|spec| spec.shortcut);
+                    let mut button = egui::Button::selectable(current == view, view.label());
+                    if let Some(sc) = shortcut {
+                        button = button.shortcut_text(sc);
+                    }
+                    if ui
+                        .add(button)
+                        .on_hover_text(format!("Show the focused pane as {}", view.label()))
+                        .clicked()
+                    {
+                        dispatch(session, dialogs, id);
+                        ui.close();
+                    }
+                }
+                ui.separator();
+                item(ui, session, dialogs, VIEW_MODE_CYCLE);
+            },
+        );
+    });
+}
+
 /// Go → Places: the standard folders and bookmarks, opened in the focused pane.
 fn places_menu(ui: &mut egui::Ui, session: &mut Session) {
     let places = session.places();
@@ -1204,6 +1257,7 @@ pub fn menu_bar(ui: &mut egui::Ui, session: &mut Session, dialogs: &mut Dialogs)
                     ui.separator();
                     item(ui, session, dialogs, THEME_TOGGLE);
                 });
+                view_mode_menu(ui, session, dialogs);
                 submenu(
                     ui,
                     "Sort",
@@ -1531,6 +1585,31 @@ mod tests {
         assert_eq!(s.layout.panes().len(), 2);
     }
 
+    /// The View menu once held a "Content" item (open/close the pane) right above a
+    /// "Content ▸" submenu. No submenu may share its title with another submenu or with
+    /// the toggle's label.
+    #[test]
+    fn submenu_titles_never_repeat_an_item_label() {
+        let src = include_str!("./menu.rs");
+        let titles: Vec<&str> = src
+            .split("submenu(")
+            .skip(1)
+            .filter_map(|rest| rest.trim_start().strip_prefix("ui,"))
+            .filter_map(|rest| rest.trim_start().strip_prefix('"'))
+            .filter_map(|rest| rest.split_once('"').map(|(title, _)| title))
+            .collect();
+        assert!(titles.contains(&"Content Controls"), "{titles:?}");
+        let s = Session::new().expect("session");
+        let toggle = s.registry.get(VIEW_CONTENT).expect("toggle").label;
+        for (i, t) in titles.iter().enumerate() {
+            assert_ne!(*t, toggle, "submenu named like the {VIEW_CONTENT} item");
+            assert!(
+                !titles.iter().skip(i + 1).any(|u| u == t),
+                "two submenus: {t}"
+            );
+        }
+    }
+
     #[test]
     fn folder_context_commands_keep_the_explicit_folder_target() {
         use fm_ui::{context_menu::FolderAction, dialogs::Dialog};
@@ -1585,31 +1664,6 @@ mod tests {
             FolderAction {
                 id: "file.copy_name",
                 folder,
-    /// The View menu once held a "Content" item (open/close the pane) right above a
-    /// "Content ▸" submenu. No submenu may share its title with another submenu or with
-    /// the toggle's label.
-    #[test]
-    fn submenu_titles_never_repeat_an_item_label() {
-        let src = include_str!("./menu.rs");
-        let titles: Vec<&str> = src
-            .split("submenu(")
-            .skip(1)
-            .filter_map(|rest| rest.trim_start().strip_prefix("ui,"))
-            .filter_map(|rest| rest.trim_start().strip_prefix('"'))
-            .filter_map(|rest| rest.split_once('"').map(|(title, _)| title))
-            .collect();
-        assert!(titles.contains(&"Content Controls"), "{titles:?}");
-        let s = Session::new().expect("session");
-        let toggle = s.registry.get(VIEW_CONTENT).expect("toggle").label;
-        for (i, t) in titles.iter().enumerate() {
-            assert_ne!(*t, toggle, "submenu named like the {VIEW_CONTENT} item");
-            assert!(
-                !titles.iter().skip(i + 1).any(|u| u == t),
-                "two submenus: {t}"
-            );
-        }
-    }
-
             },
         );
         assert_eq!(s.clipboard_out.as_deref(), Some("subfolder"));
@@ -1757,7 +1811,9 @@ mod tests {
             Key::R => "R",
             Key::L => "L",
             Key::Z => "Z",
+            Key::F1 => "F1",
             Key::F2 => "F2",
+            Key::F3 => "F3",
             Key::F4 => "F4",
             Key::G => "G",
             Key::F11 => "F11",

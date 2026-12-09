@@ -549,6 +549,26 @@ fn settings(ui: &mut egui::Ui, s: &mut Session, tokens: &Tokens, topic: Topic) {
                 spool_row(ui, s, tokens);
             });
             section(ui, tokens, "Display", None, |ui| {
+                let views = [
+                    ("List", fm_layout::ListingView::List),
+                    ("Regular", fm_layout::ListingView::Regular),
+                    ("Details", fm_layout::ListingView::Details),
+                ];
+                if let Some(view) = choose(
+                    ui,
+                    tokens,
+                    "default-view",
+                    "Default view",
+                    &views,
+                    s.prefs.default_view,
+                ) {
+                    s.dispatch_or_notice("prefs.listing.view", &json!({"mode": view.as_str()}));
+                }
+                hint(
+                    ui,
+                    tokens,
+                    "New Files panes start in this view. Each pane keeps its own view, also in saved workspaces.",
+                );
                 let units = [
                     ("KiB (1024)", SizeUnits::Binary),
                     ("kB (1000)", SizeUnits::Decimal),
@@ -2169,6 +2189,14 @@ mod tests {
         h.run();
         h.get_by_label("Bytes").click();
         h.run();
+        h.get_by_label("Details").scroll_to_me();
+        h.run();
+        h.get_by_label("Details").click();
+        h.run();
+        assert_eq!(
+            h.state().prefs.default_view,
+            fm_layout::ListingView::Details
+        );
         assert!(h.state().prefs.single_click_open);
         assert!(!h.state().prefs.confirm_delete);
         assert_eq!(h.state().prefs.size_units, SizeUnits::Bytes);

@@ -231,8 +231,14 @@ pub struct Entry {
     pub size: Option<u64>,      // None when the backend cannot answer cheaply
     pub modified: Option<SystemTime>,
     pub permissions: Option<Permissions>,
+    pub meta: EntryMeta,        // created, accessed, uid/gid, owner/group, attributes
 }
 ```
+
+`EntryMeta` carries what a backend learns for free while listing (local Unix: times, uid/gid and
+names from a cached `/etc/passwd`/`/etc/group`; Windows and SMB: times and attribute bits; SFTP:
+accessed, ids and names from the long listing). Names pass `fm_vfs::display_text` (control and
+bidi characters dropped, capped).
 
 Names come from the remote/local filesystem verbatim (invalid UTF-8 becomes `OsString`-lossy for display with the raw bytes preserved for operations — see `Entry::raw_name`).
 
@@ -252,19 +258,19 @@ pub trait Vfs: Send + Sync {
     fn rename(&self, from: &VfsUri, to: &VfsUri) -> Result<(), FmError>;   // same-backend move
     fn same_device(&self, a: &VfsUri, b: &VfsUri) -> bool;                  // drives move-vs-copy default
     fn space(&self, uri: &VfsUri) -> Result<Option<SpaceInfo>, FmError>;
+    fn writable(&self, uri: &VfsUri) -> Option<bool>;   // default: mode bits from stat
+    // … plus defaulted extras: open_read_at, create_symlink, set_permissions, stat_full, set_attrs, attr_caps
 }
 ```
+
+- **`writable`** says whether this user may change an existing file. `fs-local` asks the platform (opens a regular file for writing without creating or truncating it, so ownership, ACLs, the Windows read-only attribute and read-only mounts count); other backends use the mode bits. The editor opens a non-writable file read-only, and `ops::replace_contents` refuses it, since its temp-file-and-rename save would otherwise replace a file the user may not write.
 
 - **Copy across backends** lives in `ops`: stream `open_read` → `open_write` in chunks with progress ticks. Same-scheme moves call `rename` (fast path); cross-scheme moves stream then delete.
 
   Move eligibility compares the source device with the existing destination
-    fn writable(&self, uri: &VfsUri) -> Option<bool>;   // default: mode bits from stat
-    // … plus defaulted extras: open_read_at, create_symlink, set_permissions, stat_full, set_attrs, attr_caps
   parent, since the destination name may not exist yet. Eligible directory
   moves use a shallow plan and rename without scanning descendants. If rename
   fails, the bounded recursive copy plan is expanded before copying that tree;
-- **`writable`** says whether this user may change an existing file. `fs-local` asks the platform (opens a regular file for writing without creating or truncating it, so ownership, ACLs, the Windows read-only attribute and read-only mounts count); other backends use the mode bits. The editor opens a non-writable file read-only, and `ops::replace_contents` refuses it, since its temp-file-and-rename save would otherwise replace a file the user may not write.
-
   progress totals grow accordingly. A renamed tree counts as one item and keeps
   its symlink targets unchanged. Existing destinations retain conflict/merge
   handling, and cross-device moves retain copy/verify/delete behavior.
@@ -443,6 +449,7 @@ UI thread (eframe)                 engine workers                backends
 - **Undo/trash:** delete (F8) moves local entries to the platform trash and records an `UndoRecord` (created / moved / trashed / renamed); `edit.undo` replays it with an actionable error when stale. Remote URIs never fall back to a permanent delete; `file.delete_permanent` needs `confirm: true`. macOS cannot restore from trash (documented).
 - **UI contract:** dialogs and the Activity panel (`fm-ui::dialogs`, `fm-ui::jobs`) only dispatch command ids; dispatch failures set `Session::notice`, which `fm-ui::jobs::show` moves into the bounded `Session::messages` log (`engine::messages`, command `messages.clear`). A new message opens the Activity panel for 5 seconds (kept open while hovered); the status-bar icon (`jobs::icon_button`) reopens it. Short confirmations still use `Session::info` in the status bar.
 - **Thumbnails (`thumbnails-and-open`):** `engine::thumbs::ThumbService` owns its own pool (≤ 4 workers, *not* a job lane — a folder of images must not queue behind file copies) and a per-pane generation counter. The grid reports the visible window (`content.thumbs.visible`); the engine queues visible entries, then one screenful after and one before, and drops results whose generation is stale. Decoded RGBA lives in a 128 MiB LRU (configurable, `thumb_memory_mib`); PNGs go to `<cache>/thumbs` (cache parent configurable via `thumb_cache_dir`; 256 MiB default cap, configurable; `0600`/`0700`, temp + rename). Only `file://` entries are thumbnailed.
+- **Details column properties (`listing-columns`):** `engine::props::PropStore` (field `Session::props`) reads what a Details column needs from file contents: image size and EXIF (`fm_content::props`, first 512 KiB, `kamadak-exif`), audio tags and stream facts (`fm_media::probe`, Symphonia probe only, no decoding, no ffmpeg), PDF info (`fm-pdf`, files ≤ 32 MiB), folder item counts (capped at 100 000) and, on Windows, owner/group via `stat_full`. Two `fm-columns-*` threads (not job lanes) take requests from a queue of ≤ 256, newest first; painting a visible cell queues what is missing, and each `poll()` drops requests for folders no pane shows and applies results into a cache keyed by (uri, size, mtime), ≤ 50 000 files. Only `file://` entries are read. Sorting by a content column (`view_index` → `props::sort_by_content`) queues the whole folder (≤ 20 000), keeps the current order while values arrive (the header shows progress) and re-sorts once.
 - **Markdown images (`markdown-images`):** `engine::md_images::MdImageService` has two small pools (local, net; 2 workers each, not job lanes) and a 256 MiB / 256-entry LRU keyed by (document, mtime, url). The Markdown preview reports the image URLs it needs (`content.md_images.want`); relative paths resolve like `content.open_link` and load through the document's `Vfs`. Remote http(s) loads only with `content_remote_images` and uses a DNS guard that refuses non-public addresses, ≤ 3 revalidated redirects, a 10 s timeout and an 8 MiB cap. SVG is rasterized by `fm-content::svg` (resvg, no text, no external resources). The view asks for an image only when its place comes near the visible area.
 - **RTF (`rtf-preview`):** `fm_content::rtf` reads RTF (≤ 64 MiB, depth 64, `encoding_rs` code pages per font) into the Markdown document model, so the RTF view is the Markdown view; the source is the RTF with picture data collapsed. Pictures are not decoded while reading: each `\pict` becomes an image with url `embedded:{kind}:{hex|bin}:{offset}:{len}` and its goal size. `md_images` reads that byte range from the document through its own `Vfs` (`open_read_at`), decodes hex/`\bin` within 8 MiB and turns it into an image with `fm_content::rtf::pict` (PNG/JPEG as stored, the bitmap out of a WMF/EMF, DIB → BMP); vector-only and unknown pictures fail with a reason the view shows in place. Field codes other than `HYPERLINK`, linked pictures and OLE objects are never loaded.
 - **Mermaid diagrams (`markdown-mermaid`):** `engine::md_diagrams::MdDiagramService` has one worker thread (not a job lane), at most 32 queued jobs and a 64 MiB / 256-entry LRU keyed by (source hash, palette hash, scale step of 0.25). The Markdown preview reports the Mermaid code blocks it shows (`content.md_diagrams.want {blocks, palette, scale}`); a pane that moves to another document drops its queued jobs and cancels a running one. `fm_content::mermaid::render` runs `merman` (resvg-safe SVG, palette as Mermaid `base` theme variables, document theme keys locked, 64 KiB source, 2 s deadline, 8 MiB SVG, panics caught) and rasterizes through `svg::rasterize_scaled`; labels are measured and drawn with the bundled Atkinson Hyperlegible, whose files live in `crates/content/assets/fonts`. The palette comes from `fm-ui` `Tokens` as validated `#rrggbb` strings. A finished diagram wakes the UI through the service's waker.
@@ -547,6 +554,7 @@ off-thread. Remote media remains unsupported until the spool slice.
 ## 9. UI architecture (`fm-ui` + `fm-app`)
 
 - **Pane chrome (`fm-ui::pane`):** location bar with focus marker, focus ring (accent stroke on the focused pane), tree/listing split with a drag handle that writes `PaneState::tree_width`; a click inside the pane focuses it. Returns an "open" request; the shell dispatches `nav.open`.
+- **View modes (`listing-view-modes`):** `PaneState::view` (`fm_layout::ListingView`: List, Regular, Details; `None` follows `Prefs::default_view`, filled in by `poll()`) and `PaneState::details` (the chosen Details columns with widths). `fm-ui::listing` draws the header and rows for all three: Regular as before, `listing_flow` the List view (names flowing top to bottom, then into columns scrolled sideways, its own key handling and a sort dropdown), `listing_details` the Details table (column catalogue `fm_layout::ColumnId`, chooser on header right-click, resize grips, sort by any column through `SortKey::Column`). Commands live in `engine::view_mode_cmds`.
 - **Listing (`fm-ui::listing`):** fixed row height + `ScrollArea::show_rows` (virtualized) so 200 000 rows cost one screenful of widgets; columns name/size/mtime/type with header-click sort (dispatched into the engine's per-pane view index, never a re-read); `.` (the pane's own folder) and `..` rows, with navigation leaving the cursor on `.`; click/ctrl/shift selection; keyboard (arrows/Home/End/Ctrl+A/Enter) on the focused pane; loading / empty / failed (+Ctrl+R hint) states.
 - **Tree (`fm-ui::tree`):** lazy — rows are flattened from `DirCache` for expanded nodes only (row cap 10 000); expand on click/Right, collapse Left, Enter opens; loading/error affordances inline; long names ellipsize with a full-path tooltip.
 - **Shell (`fm-app`):** recursive `render_pane_node` walks `PaneNode`; splits lay out two children with a drag handle writing `Layout::set_ratio` (clamped); the status bar shows the focused pane's location, item count, selection count and theme; `Session::poll()` runs once per frame and the startup read is submitted before the first paint.

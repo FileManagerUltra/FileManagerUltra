@@ -5,16 +5,21 @@ use std::collections::BTreeMap;
 
 use fm_vfs::{FmError, VfsUri};
 
+pub mod columns;
 mod node;
 pub mod selection;
 mod state;
 
+pub use columns::{
+    ColumnGroup, ColumnId, ColumnPref, ColumnSource, ColumnsError, DEFAULT_DETAILS, DetailsColumns,
+    ListingView, MAX_DETAILS_COLUMNS, MAX_DETAILS_WIDTH, MIN_DETAILS_WIDTH,
+};
 pub use node::{Axis, Edge, MAX_RATIO, MIN_RATIO, PaneNode};
 pub use state::{
     ContentSource, DEFAULT_COL_WIDTHS, DEFAULT_TREE_WIDTH, DiffMode, DiffSide, DiffState,
     EditViewState, Focus, GitPaneState, History, ImageCompare, ListingState, MAX_COL_WIDTH,
     MAX_TERM_SCALE, MIN_COL_WIDTH, MIN_TERM_SCALE, MediaPaneState, PaneKind, PaneState,
-    PlacesState, SortDir, SortKey, SortSpec, TreeState, zoom_step,
+    PlacesState, SortDir, SortKey, SortSpec, TreeState, extension_of, zoom_step,
 };
 
 /// Stable id of a pane (leaf). Never reused within a layout.
@@ -157,7 +162,8 @@ impl Layout {
     }
 
     /// Split the pane `target`, returning the new pane's id. The new pane
-    /// inherits a copy of the target's state and becomes focused.
+    /// inherits a copy of the target's state and becomes focused; its view mode is left
+    /// unset so the engine gives it the default view preference.
     pub fn split(&mut self, target: PaneId, axis: Axis, ratio: f32) -> Result<PaneId, FmError> {
         if !self.root.contains(target) {
             return Err(FmError::NotFound(format!("pane {target}")));
@@ -167,6 +173,8 @@ impl Layout {
             .get(&target)
             .cloned()
             .ok_or_else(|| FmError::NotFound(format!("pane state {target}")))?;
+        let mut state = state;
+        state.view = None;
         let new_id = self.next_id;
         self.next_id += 1;
         self.states.insert(new_id, state);

@@ -343,6 +343,7 @@ impl SmbFs {
                     hidden: false,
                     link_to_dir: false,
                     label: None,
+                    meta: Default::default(),
                 })
             })
             .collect()
@@ -396,7 +397,11 @@ impl SmbFs {
                 name,
                 info.file_attributes,
                 info.end_of_file,
-                *info.last_write_time,
+                [
+                    *info.last_write_time,
+                    *info.creation_time,
+                    *info.last_access_time,
+                ],
             ));
             if out.len() > self.inner.max_entries.min(MAX_DIR_ENTRIES) {
                 return Err(FmError::backend(
@@ -414,7 +419,8 @@ impl SmbFs {
         name: String,
         attrs: FileAttributes,
         size: u64,
-        ft: u64,
+        // Last write, creation and last access, as Windows FILETIMEs.
+        [ft, created, accessed]: [u64; 3],
     ) -> Entry {
         let kind = if attrs.reparse_point() {
             EntryKind::Symlink {
@@ -434,6 +440,12 @@ impl SmbFs {
             permissions: None,
             hidden: attrs.hidden(),
             link_to_dir: attrs.reparse_point() && attrs.directory(),
+            meta: fm_vfs::EntryMeta {
+                created: filetime_to_system(created),
+                accessed: filetime_to_system(accessed),
+                attributes: Some(dos_bits(&attrs)),
+                ..Default::default()
+            },
             kind,
             label: None,
         }
@@ -469,6 +481,7 @@ impl Vfs for SmbFs {
                 hidden: false,
                 link_to_dir: false,
                 label: None,
+                meta: Default::default(),
             });
         };
         let display = uri.path_str();
@@ -492,7 +505,11 @@ impl Vfs for SmbFs {
             name,
             info.file_attributes,
             info.end_of_file,
-            *info.last_write_time,
+            [
+                *info.last_write_time,
+                *info.creation_time,
+                *info.last_access_time,
+            ],
         ))
     }
 

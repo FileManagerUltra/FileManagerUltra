@@ -240,6 +240,7 @@ mod tests {
             hidden: false,
             link_to_dir: false,
             label: None,
+            meta: Default::default(),
         }
     }
 

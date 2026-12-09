@@ -173,7 +173,7 @@ impl Workspaces {
             layout: first.clone(),
             contents: BTreeMap::new(),
         })
-        .map(|v| fingerprint(&v))
+        .map(|v| fingerprint(&v, fm_layout::ListingView::default()))
         .unwrap_or_default();
         Self {
             tabs: vec![Tab {
@@ -317,21 +317,32 @@ pub fn clean_name(raw: &str) -> Result<String, FmError> {
 /// scrolling (see [`fm_layout::Layout::setup_only`]); keeping those is what Auto-save is for,
 /// and a workspace without it reopens where it was explicitly saved. Pane ids are renumbered
 /// from 1 first: every restore moves a workspace to a fresh id range, which is not a change.
-fn fingerprint(value: &Value) -> String {
-    fn strip(v: &mut Value) {
+/// `default_view` is the preferred view mode: a Files pane that has not picked one yet
+/// (`view` unset, as in workspaces saved before view modes) shows the default, so the two
+/// compare equal.
+fn fingerprint(value: &Value, default_view: fm_layout::ListingView) -> String {
+    fn strip(v: &mut Value, default_view: &str) {
         match v {
             Value::Object(map) => {
                 for key in ["scroll", "reveal", "scroll_focus", "queue_scroll"] {
                     map.remove(key);
                 }
-                map.values_mut().for_each(strip);
+                // A pane's state is the object that holds both `view` and `details`.
+                if map.contains_key("details")
+                    && map
+                        .get("view")
+                        .is_some_and(|v| v.is_null() || v.as_str() == Some(default_view))
+                {
+                    map.remove("view");
+                }
+                map.values_mut().for_each(|v| strip(v, default_view));
             }
-            Value::Array(items) => items.iter_mut().for_each(strip),
+            Value::Array(items) => items.iter_mut().for_each(|v| strip(v, default_view)),
             _ => {}
         }
     }
     let mut v = comparable(value).unwrap_or_else(|| value.clone());
-    strip(&mut v);
+    strip(&mut v, default_view.as_str());
     v.to_string()
 }
 
@@ -497,7 +508,7 @@ impl Session {
             return false;
         }
         self.tab_value(ix)
-            .is_some_and(|v| fingerprint(&v) != tab.baseline)
+            .is_some_and(|v| fingerprint(&v, self.prefs.default_view) != tab.baseline)
     }
 
     /// Write the live state of auto-save tabs back into the saved set.
@@ -686,7 +697,7 @@ impl Session {
         // snapshot (fresh pane ids, tree roots, folded panes), and none of that is an edit.
         let baseline = serde_json::to_value(self.capture(&layout))
             .ok()
-            .map(|v| fingerprint(&v))
+            .map(|v| fingerprint(&v, self.prefs.default_view))
             .unwrap_or_default();
         self.workspaces.tabs.push(Tab {
             uid,
@@ -853,7 +864,7 @@ impl Session {
             let new_uid = uid.unwrap_or_else(|| self.workspaces.alloc_uid());
             let baseline = self
                 .tab_value_of_active()
-                .map(|v| fingerprint(&v))
+                .map(|v| fingerprint(&v, self.prefs.default_view))
                 .unwrap_or_default();
             if let Some(tab) = self.workspaces.tabs.get_mut(0) {
                 *tab = Tab {
@@ -974,7 +985,7 @@ impl Session {
             }
         }
         if let Some(tab) = self.workspaces.tabs.get_mut(ix) {
-            tab.baseline = fingerprint(&value);
+            tab.baseline = fingerprint(&value, self.prefs.default_view);
             tab.ephemeral = false;
             tab.dirty = false;
         }
@@ -1185,6 +1196,34 @@ pub(crate) fn background_panes(ws: &Workspaces) -> BTreeSet<PaneId> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_unset_view_compares_equal_to_the_default_view() {
+        use fm_layout::ListingView;
+        let layout = Layout::single_rooted(VfsUri::root_file(), VfsUri::root_file(), 1);
+        let snap = |view: Option<ListingView>| {
+            let mut l = layout.clone();
+            for st in l.states.values_mut() {
+                st.view = view;
+            }
+            serde_json::to_value(Snapshot {
+                layout: l,
+                contents: BTreeMap::new(),
+            })
+            .expect("value")
+        };
+        let unset = fingerprint(&snap(None), ListingView::Regular);
+        assert_eq!(
+            unset,
+            fingerprint(&snap(Some(ListingView::Regular)), ListingView::Regular)
+        );
+        assert_ne!(
+            unset,
+            fingerprint(&snap(Some(ListingView::List)), ListingView::Regular)
+        );
+        let details = |v| fingerprint(&snap(v), ListingView::Details);
+        assert_eq!(details(None), details(Some(ListingView::Details)));
+    }
 
     #[test]
     fn fresh_layout_roots_the_tree_at_the_filesystem_root() {

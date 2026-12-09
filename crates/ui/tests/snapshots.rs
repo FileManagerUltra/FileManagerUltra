@@ -9,6 +9,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
+use egui_kittest::kittest::Queryable;
 use egui_kittest::{Harness, SnapshotResults, wgpu::WgpuTestRenderer};
 use fm_engine::Session;
 use fm_testkit::MemFs;
@@ -584,6 +585,137 @@ fn one_pane_populated_selected_dark() {
     harness.set_size(egui::vec2(640.0, 400.0));
     harness.run();
     harness.snapshot("one_pane_populated_selected_dark");
+}
+
+/// A camera dump: many short names, the case List view is for.
+fn photo_dump_session() -> Session {
+    let mem = MemFs::new();
+    mem.mkdirs_str("/home/alice/photos/raw").expect("mkdirs");
+    for i in 0..60 {
+        mem.put_file_at(
+            &VfsUri::parse(&format!("/home/alice/photos/P11403{i:02}.JPG")).expect("uri"),
+            &vec![0u8; 1000 + i * 37],
+            FIXED_MTIME,
+        )
+        .expect("put");
+    }
+    let mut s = test_session();
+    s.backends.register(Arc::new(mem));
+    let uri = VfsUri::parse("/home/alice/photos").expect("uri");
+    s.layout.state_mut(1).expect("pane").location = uri.clone();
+    s.submit_read(uri.clone()).expect("submit");
+    wait_ready(&mut s, &uri);
+    s
+}
+
+#[test]
+fn listing_view_modes_dark_light() {
+    let _gpu = lock_gpu();
+    let mut results = SnapshotResults::new();
+    for (tokens, theme) in [(Tokens::dark(), "dark"), (Tokens::light(), "light")] {
+        for (view, mode) in [
+            (fm_layout::ListingView::List, "list"),
+            (fm_layout::ListingView::Details, "details"),
+        ] {
+            let mut session = photo_dump_session();
+            {
+                let state = session.layout.state_mut(1).expect("pane");
+                state.view = Some(view);
+                state.listing.select_only(Some("P1140305.JPG"), 6);
+            }
+            let Some(renderer) = renderer_or_skip() else {
+                return;
+            };
+            let name = format!("listing_{mode}_{theme}");
+            let mut harness = Harness::builder().renderer(renderer).build_ui(move |ui| {
+                theme::apply_to(ui.ctx(), &tokens);
+                let _ = pane::show(ui, &mut session, 1, &tokens);
+            });
+            harness.set_size(egui::vec2(760.0, 400.0));
+            harness.run();
+            harness.snapshot(&name);
+            results.extend_harness(&mut harness);
+        }
+    }
+}
+
+/// Details with photo columns (values seeded as if read), and the two header menus open.
+#[test]
+fn listing_details_menus_dark_light() {
+    use fm_layout::{ColumnId, ColumnPref, DetailsColumns};
+    let _gpu = lock_gpu();
+    let mut results = SnapshotResults::new();
+    for (tokens, theme) in [(Tokens::dark(), "dark"), (Tokens::light(), "light")] {
+        for shot in ["exif", "chooser", "sort"] {
+            let mut session = photo_dump_session();
+            let view = if shot == "sort" {
+                fm_layout::ListingView::List
+            } else {
+                fm_layout::ListingView::Details
+            };
+            {
+                let state = session.layout.state_mut(1).expect("pane");
+                state.view = Some(view);
+                state.details = DetailsColumns::new(
+                    [
+                        ColumnId::DateTaken,
+                        ColumnId::CameraModel,
+                        ColumnId::ExposureTime,
+                        ColumnId::FNumber,
+                        ColumnId::Iso,
+                    ]
+                    .into_iter()
+                    .map(|id| ColumnPref { id, width: 0.0 })
+                    .collect(),
+                )
+                .expect("columns");
+            }
+            let uri = VfsUri::parse("/home/alice/photos").expect("uri");
+            let entries = session.dirs.entries(&uri).expect("entries");
+            for (i, e) in entries.iter().enumerate() {
+                let exif = fm_content::props::ExifProps {
+                    date_taken: Some(format!("2024-05-{:02} 14:{:02}:00", 1 + i % 28, i % 60)),
+                    model: Some("DMC-GX80".into()),
+                    exposure_time: Some(1.0 / [60.0, 125.0, 250.0, 500.0][i % 4]),
+                    f_number: Some([1.7, 2.8, 4.0, 5.6][i % 4]),
+                    iso: Some([200, 400, 800, 1600][i % 4]),
+                    ..Default::default()
+                };
+                let props = fm_content::props::ImageProps {
+                    width: Some(5184),
+                    height: Some(3888),
+                    bit_depth: Some(24),
+                    exif,
+                };
+                fm_engine::props::seed_image(&session, e, props);
+            }
+            let Some(renderer) = renderer_or_skip() else {
+                return;
+            };
+            let name = format!("listing_details_{shot}_{theme}");
+            let mut harness = Harness::builder().renderer(renderer).build_ui(move |ui| {
+                theme::apply_to(ui.ctx(), &tokens);
+                let _ = pane::show(ui, &mut session, 1, &tokens);
+            });
+            harness.set_size(egui::vec2(1000.0, 420.0));
+            harness.run();
+            match shot {
+                "chooser" => {
+                    harness.get_by_label("Column headers").click_secondary();
+                    harness.run();
+                    harness.get_by_label("Photo (EXIF)").hover();
+                    harness.run();
+                }
+                "sort" => {
+                    harness.get_by_label_contains("Sort:").click();
+                    harness.run();
+                }
+                _ => {}
+            }
+            harness.snapshot(&name);
+            results.extend_harness(&mut harness);
+        }
+    }
 }
 
 #[test]
@@ -4935,7 +5067,7 @@ fn sync_window_shows_actions_and_conflicts_dark_light() {
         harness.run();
         harness.run_steps(3);
         harness.snapshot(format!("dialog_sync_{theme}"));
-        egui_kittest::kittest::Queryable::get_by_label(&harness, "Expand table").click();
+        harness.get_by_label("Expand table").click();
         harness.run_steps(3);
         harness.snapshot(format!("dialog_sync_large_{theme}"));
         results.extend_harness(&mut harness);

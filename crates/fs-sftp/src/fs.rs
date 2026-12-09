@@ -195,6 +195,19 @@ impl SftpFs {
                 && link.as_ref().is_some_and(|l| l.1),
             kind,
             label: None,
+            meta: fm_vfs::EntryMeta {
+                accessed: attrs
+                    .atime
+                    .map(|s| UNIX_EPOCH + Duration::from_secs(u64::from(s))),
+                uid: attrs.uid,
+                gid: attrs.gid,
+                owner: attrs.user.as_deref().and_then(fm_vfs::EntryMeta::principal),
+                group: attrs
+                    .group
+                    .as_deref()
+                    .and_then(fm_vfs::EntryMeta::principal),
+                ..Default::default()
+            },
         }
     }
 }
@@ -206,6 +219,31 @@ const SFTP_ATTRS: AttrSet = AttrSet::of(&[
     AttrGroup::Mode,
     AttrGroup::Owner,
 ]);
+
+/// Owner and group from an `ls -l` style long name (`-rw-r--r-- 1 alice staff 42 …`), the
+/// only place SFTP v3 servers name them. Anything that does not look like that yields nothing.
+fn longname_principals(longname: &str) -> (Option<Arc<str>>, Option<Arc<str>>) {
+    let mut cut = longname.len().min(512);
+    while !longname.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    let head = longname.get(..cut).unwrap_or("");
+    let mut fields = head.split_whitespace();
+    let (Some(mode), Some(_links), Some(owner), Some(group)) =
+        (fields.next(), fields.next(), fields.next(), fields.next())
+    else {
+        return (None, None);
+    };
+    let looks_like_mode =
+        mode.chars().count() >= 10 && mode.starts_with(['-', 'd', 'l', 'c', 'b', 'p', 's']);
+    if !looks_like_mode {
+        return (None, None);
+    }
+    (
+        fm_vfs::EntryMeta::principal(owner),
+        fm_vfs::EntryMeta::principal(group),
+    )
+}
 
 fn attrs_from(a: &FileAttributes) -> Attrs {
     let secs = |s: u32| UNIX_EPOCH + Duration::from_secs(u64::from(s));
@@ -347,7 +385,13 @@ impl SftpFs {
                         } else {
                             None
                         };
-                        out.push(this.entry(child, file.filename, &file.attrs, link));
+                        let mut entry = this.entry(child, file.filename, &file.attrs, link);
+                        if entry.meta.owner.is_none() {
+                            let (owner, group) = longname_principals(&file.longname);
+                            entry.meta.owner = owner;
+                            entry.meta.group = entry.meta.group.take().or(group);
+                        }
+                        out.push(entry);
                         if out.len() > inner.max_entries {
                             return Err(FmError::backend(
                                 "sftp",
@@ -935,5 +979,25 @@ impl Drop for RemoteWriter {
             // somehow on a runtime thread, where blocking would panic.
             let _ = block_on_timeout(async move { file.close().await });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn long_names_give_owner_and_group() {
+        let (o, g) = super::longname_principals(
+            "-rw-r--r--    1 alice    staff        42 Jan  1 12:00 a.txt",
+        );
+        assert_eq!(o.as_deref(), Some("alice"));
+        assert_eq!(g.as_deref(), Some("staff"));
+        let (o, g) = super::longname_principals("a.txt");
+        assert!(o.is_none() && g.is_none());
+        let hostile = format!("drwxr-xr-x 2 ev\u{202E}il {} 0 x", "g".repeat(10_000));
+        let (o, g) = super::longname_principals(&hostile);
+        assert_eq!(o.as_deref(), Some("evil"));
+        assert!(g.is_some_and(|g| g.len() <= fm_vfs::MAX_PRINCIPAL_LEN));
+        assert_eq!(super::longname_principals("").0, None);
+        assert_eq!(super::longname_principals(&"é".repeat(400)).0, None);
     }
 }

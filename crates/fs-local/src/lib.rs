@@ -5,6 +5,7 @@
 //! at [`fm_vfs::MAX_DIR_ENTRIES`] (configurable per instance for tests).
 
 mod attrs;
+mod principals;
 
 use std::fs;
 use std::io::{Read, Write};
@@ -221,6 +222,7 @@ fn entry_for(parent_uri: &VfsUri, path: &Path, name: String) -> Option<Entry> {
         link_to_dir: link_meta.file_type().is_symlink()
             && follow.as_ref().is_some_and(|m| m.is_dir()),
         label: None,
+        meta: principals::meta_of(source),
     })
 }
 
@@ -322,6 +324,7 @@ impl Vfs for LocalFs {
                 }
             },
             label: None,
+            meta: principals::meta_of(&meta),
         })
     }
 
@@ -376,9 +379,6 @@ impl Vfs for LocalFs {
         })
     }
 
-    #[cfg(unix)]
-    fn set_permissions(&self, uri: &VfsUri, mode: u32) -> Result<(), FmError> {
-        use std::os::unix::fs::PermissionsExt;
     /// Asks the platform: opens the file for writing without creating or truncating it,
     /// so ownership, ACLs, the Windows read-only attribute and read-only mounts all count.
     /// Only regular files are probed (opening a FIFO for writing could block).
@@ -399,6 +399,9 @@ impl Vfs for LocalFs {
         }
     }
 
+    #[cfg(unix)]
+    fn set_permissions(&self, uri: &VfsUri, mode: u32) -> Result<(), FmError> {
+        use std::os::unix::fs::PermissionsExt;
         let path = self.path(uri)?;
         let display = &shown(uri);
         // Symlinks have no mode of their own on Linux; refuse instead of changing the target.

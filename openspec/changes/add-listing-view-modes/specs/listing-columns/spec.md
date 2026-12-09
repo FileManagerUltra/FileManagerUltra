@@ -1,0 +1,95 @@
+## ADDED Requirements
+
+### Requirement: Details shows a chosen set of columns
+In Details view the listing SHALL show Name first, followed by the pane's chosen columns. A new pane's (and a pre-existing state file's) set SHALL be Size, Modified, Type, Permissions, Owner, Group. The set and each column's preferred width SHALL be saved per pane in the workspace state. Name SHALL always be shown and SHALL NOT be removable. A set SHALL hold at most 24 columns, without duplicates; unknown column ids in a state file SHALL be dropped on load, keeping the rest.
+
+#### Scenario: Default Details columns
+- **WHEN** a pane switches to Details for the first time
+- **THEN** it shows Name, Size, Modified, Type, Permissions, Owner and Group
+
+#### Scenario: A state file names an unknown column
+- **WHEN** a restored pane's Details set contains an id this version does not know
+- **THEN** that id is dropped, the other columns are shown, and no error is raised
+
+### Requirement: Columns are chosen from a header menu
+Right-clicking the Details header SHALL open a column chooser listing every column in the catalogue, grouped (General, Times, Ownership & attributes, Image, Photo (EXIF), Audio, Document), each with a check mark when shown. Toggling one SHALL dispatch `view.details.columns {pane?, columns: [{id, width}]}` with the new set; a newly added column SHALL appear in catalogue order relative to the other shown columns and start content-fitted. The chooser SHALL also offer "Reset to default columns". Malformed params (unknown id, duplicate, a `name` entry (Name is always first and implicit), over 24 entries, a width that is neither 0 nor within 40..=600) SHALL return `Err` and change nothing.
+
+#### Scenario: Add Date taken
+- **WHEN** the user right-clicks the Details header and checks Photo (EXIF) › Date taken
+- **THEN** a Date taken column appears and the choice survives saving and reopening the workspace
+
+#### Scenario: Reset
+- **WHEN** the user chooses Reset to default columns
+- **THEN** the set returns to Size, Modified, Type, Permissions, Owner, Group, all content-fitted
+
+#### Scenario: Bad column params
+- **WHEN** `view.details.columns` is dispatched with an unknown id or 25 columns
+- **THEN** it returns `Err` and the pane's columns are unchanged
+
+### Requirement: The column catalogue
+The catalogue SHALL contain at least these columns:
+- General: Name, Extension, Size, Type, Link target, Items (folders: number of entries)
+- Times: Modified, Created, Accessed, Date taken (EXIF, falls back to empty)
+- Ownership & attributes: Permissions (`rwxr-xr-x`), Permissions (octal), Owner, Group, Attributes (Windows/SMB flags shown as `RHSA`)
+- Image: Dimensions (`W × H`), Width, Height, Bit depth
+- Photo (EXIF): Camera make, Camera model, Lens, Exposure time, F-number, ISO, Focal length, Focal length (35 mm), Flash, Orientation, Exposure program, White balance, Metering mode, GPS latitude, GPS longitude, GPS altitude, Software, Artist, Copyright, Image description
+- Audio: Title, Artist, Album, Album artist, Track, Disc, Year, Genre, Duration, Bitrate, Sample rate, Channels
+- Document (PDF): Pages, Title, Author, Subject, Producer
+
+Values SHALL be formatted with the app's size, date and time settings; numbers SHALL use units (`1/250 s`, `f/2.8`, `35 mm`, `3:42`, `320 kbit/s`, `44.1 kHz`).
+
+#### Scenario: EXIF values formatted
+- **WHEN** a JPEG with exposure 0.004 s, f-number 2.8 and focal length 35 mm is shown with those columns
+- **THEN** the cells read `1/250 s`, `f/2.8` and `35 mm`
+
+### Requirement: Which properties come with the listing and which are filled later
+Properties the backend already learns while reading the folder SHALL come with the listing at no extra cost: on local Unix (Linux, macOS) created (where the filesystem has it), accessed, uid, gid and owner/group names (names resolved through a per-session cached lookup, never on the UI thread); on local Windows created, accessed and attribute flags; on SFTP accessed, uid, gid and owner/group names when the server's long listing gives them; on SMB created, accessed and attribute flags. Owner and group on local Windows SHALL be filled later. Image, EXIF, audio, PDF and folder item-count columns SHALL be filled later and only for local files; on SMB and SFTP they SHALL stay empty. A property a location cannot provide SHALL show an empty cell whose tooltip says it is not available there; a property still being filled SHALL show a faint placeholder.
+
+#### Scenario: Owner on Linux comes with the listing
+- **WHEN** a local Linux folder is shown in Details with Owner and Group
+- **THEN** the names are there in the same frame as the rest of the row, without extra jobs
+
+#### Scenario: Owner on SMB
+- **WHEN** an SMB folder is shown in Details with Owner
+- **THEN** the Owner cells are empty and their tooltip says owner is not available on this location
+
+#### Scenario: Windows owner filled lazily
+- **WHEN** a local Windows folder is shown in Details with Owner
+- **THEN** the rows appear immediately, Owner cells show a placeholder, and the names appear as they are read
+
+#### Scenario: EXIF on SFTP
+- **WHEN** an SFTP folder of JPEGs is shown with Camera model
+- **THEN** the cells are empty with a "not available on this location" tooltip and no file is downloaded
+
+### Requirement: Lazy properties are filled for visible rows, off the UI thread, and cached
+Lazily filled properties SHALL be requested only for the visible rows plus a small look-ahead, only for columns currently shown, and only while the pane is in Details. Requests SHALL run on a bounded property pool (not the job lanes, not the UI thread), newest view first; requests for rows scrolled away or a folder left SHALL be dropped before they start. Results SHALL be staged and applied in `Session::poll()`. Results SHALL be cached by location, size and modification time, in a bounded cache (entry count and memory capped); a changed file SHALL be read again. Each file's extraction SHALL be bounded (see `security`). A failure SHALL leave the cell empty, never raise a notice per file.
+
+#### Scenario: Scrolling fast through 10 000 photos
+- **WHEN** the user scrolls quickly through a folder of 10 000 JPEGs with EXIF columns
+- **THEN** only files that stay visible are read, frames do not wait, and the queue never holds more than a bounded number of requests
+
+#### Scenario: A changed file is read again
+- **WHEN** a photo's file is replaced while shown
+- **THEN** the watcher's refresh brings a new size or time and its EXIF cells are filled again
+
+### Requirement: Any column can be sorted
+Clicking any Details header SHALL sort by that column (the four existing `view.sort.*` commands for Name, Size, Modified and Type; `view.sort.column {pane?, id}` for every other catalogue column, which SHALL return `Err` for an unknown id), toggling direction on repeat, with Folders first respected and Name as the tie-breaker. Sorting by a column that comes with the listing SHALL re-sort in memory without a job. Sorting by a lazily filled column SHALL fill that property for the whole folder (local only, at most 20 000 entries, on the property pool) with a progress indicator in the header, and SHALL re-sort once when the fill completes, not continuously; entries without a value SHALL sort last in both directions. The sort key SHALL persist with the pane; in List and Regular a key that is not one of their columns SHALL keep applying and the List sort dropdown SHALL show its name.
+
+#### Scenario: Sort by Owner
+- **WHEN** the user clicks the Owner header on a local Linux folder
+- **THEN** entries re-sort by owner name immediately, without a job
+
+#### Scenario: Sort by Date taken
+- **WHEN** the user clicks Date taken on a local folder of 3 000 photos
+- **THEN** the header shows progress, the order does not change while filling, and when all are read the entries re-sort once by date taken, files without one last
+
+#### Scenario: Back to List with an EXIF sort
+- **WHEN** the pane is sorted by Date taken and switches to List
+- **THEN** the order stays and the sort dropdown reads "Date taken"
+
+### Requirement: Details columns resize and scroll horizontally
+Details columns SHALL start content-fitted (measured once per directory revision, column set and font, from a bounded set of values). Dragging a column's left edge SHALL resize that column (40..=600 px) without moving the others' widths; double-clicking the edge SHALL return it to content fitting. Widths SHALL persist through `view.details.columns`. When the chosen columns do not fit beside a Name column of at least 160 logical pixels, the columns after Name SHALL scroll horizontally while Name stays pinned on the left; the header SHALL scroll with them.
+
+#### Scenario: Many columns in a narrow pane
+- **WHEN** fifteen columns are chosen in a 700 px wide pane
+- **THEN** Name stays visible at the left and the other columns scroll horizontally, header and rows together

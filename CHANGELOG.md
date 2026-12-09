@@ -7,21 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Files panes have three views: List (names only, in columns you scroll sideways), Regular (as before) and Details (extra columns such as permissions, owner and group). Switch with View → View mode, with the button at the right of the column header, or with Ctrl+F1, Ctrl+F2 and Ctrl+F3. Each pane keeps its own view, also in saved workspaces; Preferences → Files sets the view new panes start in.
+- Details view: right-click the column header to choose from over 50 columns: times, permissions, owner and attributes, image size, photo details (date taken, camera, lens, exposure, aperture, ISO, GPS), music tags (artist, album, track, duration, bitrate) and PDF info (pages, title, author). Drag a column's edge to resize it, double-click it to fit, and click any column to sort by it. Photo, music and PDF details are read from local files in the background.
+
 ### Changed
 
 - The Preview pane is now called the Content pane, and the Pane Switcher picks it with C. Ctrl+Shift+P still opens and closes it, and saved workspaces, settings and shortcuts keep working.
 - The Content pane's header starts with a label that says what the pane is doing (Editing, Read-only, Compare, Live log, a number of files, Folder or Preview), followed by the file or folder it shows.
 - Pane headers name what the pane holds instead of repeating the pane type: a terminal shows its current folder, the Git pane its repository and the Media pane the current track.
-
-## [0.4.6] - 2026-12-08
-
-### Added
-
 - View menu: the submenu with the Content pane's zoom, find, thumbnail, video and log controls is now called "Content Controls", so it is no longer confused with the "Content" entry that opens and closes the pane.
 
 ### Fixed
 
 - A file you do not have permission to change (a read-only file, someone else's file, a read-only drive) now opens in the editor as Read-only. Before, it could be edited and saving silently replaced it.
+
+## [0.4.6] - 2026-12-08
+
+### Added
+
 - Preferences → Text: "Wrap long lines" sets the default for previews, like the editor's setting. A pane's own Word Wrap toggle still overrides it.
 - Git pane: a file moved or renamed outside git now shows as one renamed row with the path it came from, instead of a deleted file plus a new one. Stage records the move in git, Roll Back moves the file back, and its diff shows only what changed in the move.
 - RTF documents preview as formatted documents: headings, bold and italic text, lists, tables laid out as in the document (column widths, merged cells, borders), the letterhead and footer of the first page, links and pictures, in any code page. Pictures load as you scroll to them, and a picture that cannot be shown says why. Source shows the RTF itself. Nothing in a document (objects, linked pictures, field codes) is ever opened or fetched.

@@ -378,6 +378,10 @@ pub struct Prefs {
     pub terminal_font_size: f32,
     #[serde(default)]
     pub size_units: SizeUnits,
+    /// The view mode new Files panes start in (List, Regular or Details); an unknown value
+    /// reads as Regular.
+    #[serde(default)]
+    pub default_view: fm_layout::ListingView,
     #[serde(default)]
     pub date_format: DateFormat,
     /// Start with dot-files visible.
@@ -732,6 +736,7 @@ impl Default for Prefs {
             font_size: default_font_size(),
             terminal_font_size: default_font_size(),
             size_units: SizeUnits::default(),
+            default_view: fm_layout::ListingView::default(),
             date_format: DateFormat::default(),
             show_hidden: false,
             single_click_open: false,
@@ -1210,6 +1215,7 @@ mod tests {
                 "content_video_autoplay",
                 "content_wrap",
                 "date_format",
+                "default_view",
                 "density",
                 "diagnostics_log",
                 "editor",

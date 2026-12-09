@@ -1,0 +1,658 @@
+//! Details view of a Files pane (capability `listing-columns`): Name plus the pane's chosen
+//! columns. Name stays pinned on the left; when the columns do not fit beside it they scroll
+//! sideways (Shift+wheel or a horizontal swipe), header and rows together. Right-click the
+//! header to choose columns; drag a column's left edge to resize it, double-click to fit it.
+
+use std::time::SystemTime;
+
+use egui::Ui;
+use fm_engine::{DirState, Session};
+use fm_layout::{ColumnGroup, ColumnId, ColumnSource, DetailsColumns, PaneId, SortKey};
+use fm_vfs::{Entry, EntryKind, VfsUri};
+
+use crate::listing::{GRIP_W, format_mtime, human_size, paint_cell, paint_sort_arrow, type_label};
+use crate::theme::Tokens;
+
+/// Name keeps at least this much room before the columns start scrolling.
+pub(crate) const MIN_NAME_W: f32 = 160.0;
+/// Distinct owner, group or extension values measured for content fitting.
+const MEASURED_VALUES: usize = 256;
+
+/// Where everything is in one frame (shared by header and rows).
+#[derive(Clone, Debug)]
+pub(crate) struct Geometry {
+    /// Left and right of the Name cell.
+    name_left: f32,
+    name_right: f32,
+    /// Right end of the scrolled column area.
+    right: f32,
+    scroll_x: f32,
+    columns: Vec<(ColumnId, f32)>,
+}
+
+impl Geometry {
+    pub(crate) fn name_rect(&self, row: egui::Rect) -> egui::Rect {
+        egui::Rect::from_x_y_ranges(self.name_left..=self.name_right, row.y_range())
+    }
+
+    fn area(&self, row: egui::Rect) -> egui::Rect {
+        egui::Rect::from_x_y_ranges(
+            self.name_right..=self.right.max(self.name_right),
+            row.y_range(),
+        )
+    }
+
+    /// Each column's rect in `row` (may lie outside the visible area when scrolled).
+    fn cells(&self, row: egui::Rect) -> impl Iterator<Item = (ColumnId, egui::Rect)> + '_ {
+        let mut x = self.name_right - self.scroll_x;
+        self.columns.iter().map(move |(id, w)| {
+            let rect = egui::Rect::from_x_y_ranges(x..=x + w, row.y_range());
+            x += w;
+            (*id, rect)
+        })
+    }
+}
+
+/// Pure layout of Name and the columns in `width` (unit-tested).
+pub(crate) fn layout(width: f32, preferred: &[f32]) -> (f32, f32) {
+    let sum: f32 = preferred.iter().sum();
+    let name = (width - sum).max(MIN_NAME_W.min(width)).max(0.0);
+    let area = (width - name).max(0.0);
+    (name, (sum - area).max(0.0))
+}
+
+/// Text of one cell, or empty when the value is unknown.
+pub(crate) fn cell_text(s: &Session, entry: &Entry, id: ColumnId) -> String {
+    let principal = |name: &Option<std::sync::Arc<str>>, num: Option<u32>| {
+        name.as_deref()
+            .map(str::to_string)
+            .or_else(|| num.map(|n| n.to_string()))
+            .unwrap_or_default()
+    };
+    let time = |t: Option<SystemTime>| t.map(format_mtime).unwrap_or_default();
+    match id {
+        ColumnId::Name => entry.display_name().to_string(),
+        ColumnId::Size => {
+            if entry.is_dir_like() {
+                "<DIR>".to_string()
+            } else {
+                entry.size.map(human_size).unwrap_or_default()
+            }
+        }
+        ColumnId::Type => type_label(&entry.kind).to_string(),
+        ColumnId::Modified => time(entry.modified),
+        ColumnId::Created => time(entry.meta.created),
+        ColumnId::Accessed => time(entry.meta.accessed),
+        ColumnId::Extension => {
+            if entry.is_dir_like() {
+                String::new()
+            } else {
+                fm_layout::extension_of(&entry.name)
+                    .unwrap_or_default()
+                    .to_string()
+            }
+        }
+        ColumnId::LinkTarget => match &entry.kind {
+            EntryKind::Symlink { target } => target.clone(),
+            _ => String::new(),
+        },
+        ColumnId::Permissions => entry.permissions.map(permission_string).unwrap_or_default(),
+        ColumnId::PermissionsOctal => entry
+            .permissions
+            .map(|p| format!("{:04o}", p & 0o7777))
+            .unwrap_or_default(),
+        ColumnId::Owner => principal(&entry.meta.owner, entry.meta.uid),
+        ColumnId::Group => principal(&entry.meta.group, entry.meta.gid),
+        ColumnId::Attributes => entry
+            .meta
+            .attributes
+            .map(attribute_string)
+            .unwrap_or_default(),
+        other => fm_engine::props::text(s, entry, other).unwrap_or_default(),
+    }
+}
+
+/// `rwxr-xr-x`, with setuid/setgid/sticky shown as `s`/`S` and `t`/`T`.
+pub(crate) fn permission_string(mode: u32) -> String {
+    let bit = |m: u32, c: char| if mode & m != 0 { c } else { '-' };
+    let special =
+        |exec: u32, flag: u32, on: char, off: char| match (mode & exec != 0, mode & flag != 0) {
+            (true, true) => on,
+            (false, true) => off,
+            (true, false) => 'x',
+            (false, false) => '-',
+        };
+    [
+        bit(0o400, 'r'),
+        bit(0o200, 'w'),
+        special(0o100, 0o4000, 's', 'S'),
+        bit(0o040, 'r'),
+        bit(0o020, 'w'),
+        special(0o010, 0o2000, 's', 'S'),
+        bit(0o004, 'r'),
+        bit(0o002, 'w'),
+        special(0o001, 0o1000, 't', 'T'),
+    ]
+    .into_iter()
+    .collect()
+}
+
+/// Read-only, Hidden, System, Archive as `RHSA`, `-` where clear.
+pub(crate) fn attribute_string(bits: u32) -> String {
+    [(0x1, 'R'), (0x2, 'H'), (0x4, 'S'), (0x20, 'A')]
+        .into_iter()
+        .map(|(b, c)| if bits & b != 0 { c } else { '-' })
+        .collect()
+}
+
+#[derive(Clone)]
+struct ContentCache {
+    location: VfsUri,
+    revision: Option<u64>,
+    ids: Vec<ColumnId>,
+    font: egui::FontId,
+    pixels_per_point: f32,
+    widths: Vec<f32>,
+}
+
+/// Content-fitted width of each chosen column, measured once per directory revision, column
+/// set, font and scale. Only a bounded set of distinct values is shaped.
+fn content_widths(
+    ui: &Ui,
+    pane: PaneId,
+    location: &VfsUri,
+    state: &DirState,
+    ids: &[ColumnId],
+    regular: [f32; 3],
+    tokens: &Tokens,
+) -> Vec<f32> {
+    let id = egui::Id::NULL.with(("fm-details-content", pane));
+    let pixels_per_point = ui.ctx().pixels_per_point();
+    if let Some(cache) = ui.ctx().data_mut(|d| d.get_temp::<ContentCache>(id))
+        && cache.location == *location
+        && cache.ids == ids
+        && cache.font == tokens.font()
+        && cache.pixels_per_point == pixels_per_point
+        && (cache.revision == state.revision() || matches!(state, DirState::Loading { .. }))
+    {
+        return cache.widths;
+    }
+    let measure = |text: &str| {
+        ui.painter()
+            .layout_no_wrap(text.into(), tokens.font(), tokens.text)
+            .size()
+            .x
+    };
+    let entries: &[Entry] = match state {
+        DirState::Ready { entries, .. } => entries,
+        _ => &[],
+    };
+    let distinct = |f: &dyn Fn(&Entry) -> Option<String>| {
+        let mut seen = std::collections::BTreeSet::new();
+        for e in entries {
+            if seen.len() >= MEASURED_VALUES {
+                break;
+            }
+            if let Some(v) = f(e) {
+                seen.insert(v);
+            }
+        }
+        seen.iter().map(|v| measure(v)).fold(0.0, f32::max)
+    };
+    let widths = ids
+        .iter()
+        .map(|col| {
+            let header = measure(col.label()) + tokens.font_size * 0.7 + tokens.padding;
+            let content = match col {
+                ColumnId::Size => regular[0] - 2.0 * tokens.padding,
+                ColumnId::Modified
+                | ColumnId::Created
+                | ColumnId::Accessed
+                | ColumnId::DateTaken => regular[1] - 2.0 * tokens.padding,
+                ColumnId::Type => regular[2] - 2.0 * tokens.padding,
+                ColumnId::Permissions => measure("rwxrwxrwx"),
+                ColumnId::PermissionsOctal => measure("0000"),
+                ColumnId::Attributes => measure("RHSA"),
+                ColumnId::Owner => distinct(&|e| {
+                    e.meta
+                        .owner
+                        .as_deref()
+                        .map(str::to_string)
+                        .or(e.meta.uid.map(|u| u.to_string()))
+                }),
+                ColumnId::Group => distinct(&|e| {
+                    e.meta
+                        .group
+                        .as_deref()
+                        .map(str::to_string)
+                        .or(e.meta.gid.map(|u| u.to_string()))
+                }),
+                ColumnId::Extension => distinct(&|e| {
+                    (!e.is_dir_like())
+                        .then(|| fm_layout::extension_of(&e.name).map(str::to_string))
+                        .flatten()
+                }),
+                ColumnId::LinkTarget => 200.0,
+                c if c.right_aligned() => measure("0000000"),
+                _ => 120.0,
+            };
+            (header.max(content) + 2.0 * tokens.padding)
+                .ceil()
+                .clamp(fm_layout::MIN_DETAILS_WIDTH, fm_layout::MAX_DETAILS_WIDTH)
+        })
+        .collect::<Vec<_>>();
+    ui.ctx().data_mut(|d| {
+        d.insert_temp(
+            id,
+            ContentCache {
+                location: location.clone(),
+                revision: state.revision(),
+                ids: ids.to_vec(),
+                font: tokens.font(),
+                pixels_per_point,
+                widths: widths.clone(),
+            },
+        )
+    });
+    widths
+}
+
+#[derive(Clone, Copy)]
+struct Drag {
+    start_x: f32,
+    start_w: f32,
+}
+
+/// Paint the Details header in `rect` and handle sorting, resizing, horizontal scrolling and
+/// the column chooser. Returns the geometry the rows use this frame.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn header(
+    ui: &mut Ui,
+    s: &mut Session,
+    pane: PaneId,
+    location: &VfsUri,
+    dir_state: &DirState,
+    regular: [f32; 3],
+    rect: egui::Rect,
+    tokens: &Tokens,
+) -> Option<Geometry> {
+    let state = s.layout.state(pane)?;
+    let set = state.details.clone();
+    let sort = state.listing.sort.clone();
+    let saved_scroll = state.listing.scroll_x;
+    let ids: Vec<ColumnId> = set.columns().iter().map(|c| c.id).collect();
+    let content = content_widths(ui, pane, location, dir_state, &ids, regular, tokens);
+    let mut widths: Vec<f32> = set
+        .columns()
+        .iter()
+        .zip(&content)
+        .map(|(c, fit)| if c.width > 0.0 { c.width } else { *fit })
+        .collect();
+
+    // Resizing: drag a column's left edge (the column grows to the left).
+    let (name_w, _) = layout(rect.width(), &widths);
+    let mut x = rect.left() + name_w - saved_scroll;
+    let mut new_requested: Option<Vec<f32>> = None;
+    let mut active = None;
+    for ix in 0..widths.len() {
+        let w = widths.get(ix).copied().unwrap_or(0.0);
+        let left = x;
+        x += w;
+        if left < rect.left() + name_w - 1.0 || left > rect.right() {
+            continue;
+        }
+        let grip = egui::Rect::from_center_size(
+            egui::pos2(left, rect.center().y),
+            egui::vec2(GRIP_W, rect.height()),
+        );
+        let gid = egui::Id::NULL.with(("fm-details-grip", pane, ix));
+        let resp = ui.interact(grip, gid, egui::Sense::click_and_drag());
+        if resp.hovered() || resp.dragged() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+            active = Some(left);
+        }
+        let mut requested: Vec<f32> = set.columns().iter().map(|c| c.width).collect();
+        if resp.double_clicked() {
+            if let Some(r) = requested.get_mut(ix) {
+                *r = 0.0;
+            }
+            new_requested = Some(requested);
+        } else if resp.dragged()
+            && let Some(pointer) = resp.interact_pointer_pos()
+        {
+            if resp.drag_started() {
+                let start_x = pointer.x - resp.total_drag_delta().unwrap_or_default().x;
+                ui.ctx().data_mut(|d| {
+                    d.insert_temp(
+                        gid,
+                        Drag {
+                            start_x,
+                            start_w: w,
+                        },
+                    )
+                });
+            }
+            if let Some(drag) = ui.ctx().data_mut(|d| d.get_temp::<Drag>(gid)) {
+                let width = (drag.start_w - (pointer.x - drag.start_x))
+                    .clamp(fm_layout::MIN_DETAILS_WIDTH, fm_layout::MAX_DETAILS_WIDTH);
+                if let Some(r) = requested.get_mut(ix) {
+                    *r = width.round();
+                }
+                new_requested = Some(requested);
+            }
+        }
+        if resp.drag_stopped() {
+            ui.ctx().data_mut(|d| d.remove::<Drag>(gid));
+        }
+    }
+    if let Some(requested) = new_requested {
+        let next = set.with_widths(&requested);
+        dispatch_columns(s, pane, &next);
+        for ((w, r), fit) in widths.iter_mut().zip(&requested).zip(&content) {
+            *w = if *r > 0.0 { *r } else { *fit };
+        }
+    }
+
+    // Horizontal scrolling over the whole listing (header and rows).
+    let (name_w, max_scroll) = layout(rect.width(), &widths);
+    let listing = rect.union(ui.available_rect_before_wrap());
+    let mut scroll_x = saved_scroll.clamp(0.0, max_scroll);
+    if max_scroll > 0.0 && ui.rect_contains_pointer(listing) {
+        let dx = ui.input(|i| i.smooth_scroll_delta.x);
+        if dx != 0.0 {
+            scroll_x = (scroll_x - dx).clamp(0.0, max_scroll);
+            ui.input_mut(|i| i.smooth_scroll_delta.x = 0.0);
+        }
+    }
+    if let Some(st) = s.layout.state_mut(pane) {
+        st.listing.scroll_x = scroll_x;
+    }
+    let geo = Geometry {
+        name_left: rect.left(),
+        name_right: rect.left() + name_w,
+        right: rect.right(),
+        scroll_x,
+        columns: ids.iter().copied().zip(widths.iter().copied()).collect(),
+    };
+
+    // Paint and click to sort.
+    let response = ui.interact(
+        rect,
+        ui.make_persistent_id(("listing-details-header", pane)),
+        egui::Sense::click(),
+    );
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Column headers"));
+    let progress = fm_engine::props::fill_progress(s, pane);
+    if progress.is_some() {
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(100));
+    }
+    let mut cells: Vec<(ColumnId, egui::Rect)> = vec![(ColumnId::Name, geo.name_rect(rect))];
+    cells.extend(geo.cells(rect));
+    let area = geo.area(rect);
+    for (id, cell) in &cells {
+        let clip = if *id == ColumnId::Name {
+            cell.intersect(ui.clip_rect())
+        } else {
+            cell.intersect(area).intersect(ui.clip_rect())
+        };
+        if clip.width() < 1.0 {
+            continue;
+        }
+        let painter = ui.painter().with_clip_rect(clip);
+        let sorted = sort.key.column() == *id;
+        let size = tokens.font_size * 0.35;
+        let mut text_rect = cell.shrink2(egui::vec2(tokens.padding, 0.0));
+        if sorted {
+            text_rect.max.x -= size * 2.0 + tokens.padding;
+        }
+        let right = id.right_aligned();
+        let available = fm_engine::props::available_at(location, *id);
+        paint_cell(
+            &painter,
+            text_rect,
+            id.label(),
+            tokens.font(),
+            if available {
+                tokens.text_muted
+            } else {
+                tokens.border
+            },
+            right,
+        );
+        if sorted {
+            let arrow = egui::pos2(cell.right() - tokens.padding - size, cell.center().y);
+            paint_sort_arrow(&painter, arrow, size, sort.dir, tokens);
+            // Values still being read for this sort: a bar along the cell's bottom edge.
+            if let Some((done, total)) = progress.filter(|(_, t)| *t > 0) {
+                let frac = done as f32 / total as f32;
+                let h = tokens.border_width.max(2.0);
+                let bar = egui::Rect::from_min_size(
+                    egui::pos2(cell.left(), rect.bottom() - h),
+                    egui::vec2(cell.width() * frac, h),
+                );
+                painter.rect_filled(bar, 0.0, tokens.accent);
+            }
+        }
+        if *id != ColumnId::Name && cell.left() > area.left() + 1.0 {
+            painter.line_segment(
+                [
+                    egui::pos2(cell.left(), rect.top()),
+                    egui::pos2(cell.left(), rect.bottom()),
+                ],
+                egui::Stroke::new(tokens.border_width, tokens.border),
+            );
+        }
+    }
+    if let Some(x) = active {
+        ui.painter().line_segment(
+            [egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())],
+            egui::Stroke::new(tokens.border_width.max(2.0), tokens.accent),
+        );
+    }
+    if response.clicked()
+        && let Some(pos) = response.interact_pointer_pos()
+        && let Some((id, _)) = cells
+            .iter()
+            .find(|(id, c)| c.contains(pos) && (*id == ColumnId::Name || area.contains(pos)))
+    {
+        let key = SortKey::of_column(*id);
+        if let Some(st) = s.layout.state_mut(pane) {
+            st.listing.sort.header_click(key);
+        }
+        s.invalidate_view(pane);
+    }
+    let hovered = response.hover_pos().and_then(|pos| {
+        cells
+            .iter()
+            .find(|(_, c)| c.contains(pos))
+            .map(|(id, _)| *id)
+    });
+    let tip = header_tip(hovered, location, sort.key.column(), progress);
+    response
+        .on_hover_text(tip)
+        .context_menu(|ui| column_chooser(ui, s, pane, &set));
+    Some(geo)
+}
+
+/// The header's tooltip for the hovered column.
+fn header_tip(
+    hovered: Option<ColumnId>,
+    location: &VfsUri,
+    sorted: ColumnId,
+    progress: Option<(usize, usize)>,
+) -> String {
+    let base = "Click to sort · right-click to choose columns";
+    match hovered {
+        Some(id) if !fm_engine::props::available_at(location, id) => {
+            format!(
+                "{} is not available on this location (local files only)",
+                id.label()
+            )
+        }
+        Some(id) if id == sorted && progress.is_some() => {
+            let (done, total) = progress.unwrap_or_default();
+            format!("Reading values to sort: {done} of {total}")
+        }
+        _ => base.to_string(),
+    }
+}
+
+fn dispatch_columns(s: &mut Session, pane: PaneId, set: &DetailsColumns) {
+    let columns: Vec<_> = set
+        .columns()
+        .iter()
+        .map(|c| serde_json::json!({"id": c.id.as_str(), "width": c.width}))
+        .collect();
+    s.dispatch_or_notice(
+        "view.details.columns",
+        &serde_json::json!({"pane": pane, "columns": columns}),
+    );
+}
+
+/// The header's right-click menu: one submenu per group with a check per column.
+fn column_chooser(ui: &mut Ui, s: &mut Session, pane: PaneId, set: &DetailsColumns) {
+    let mut next: Option<DetailsColumns> = None;
+    for group in ColumnGroup::ALL {
+        ui.menu_button(group.label(), |ui| {
+            let ids: Vec<ColumnId> = ColumnId::ALL
+                .iter()
+                .copied()
+                .filter(|c| c.group() == group && *c != ColumnId::Name)
+                .collect();
+            // Read from file contents: one note per menu instead of a suffix on every item.
+            if ids.iter().all(|c| c.source() == ColumnSource::Content) {
+                ui.label(egui::RichText::new("Local files only").weak().small());
+                ui.separator();
+            }
+            for id in ids.iter() {
+                let mut on = set.contains(*id);
+                let full = !on && set.columns().len() >= fm_layout::MAX_DETAILS_COLUMNS;
+                let label = if id.source() == ColumnSource::Content
+                    && ids.iter().any(|c| c.source() != ColumnSource::Content)
+                {
+                    format!("{} (local files)", id.label())
+                } else {
+                    id.label().to_string()
+                };
+                if ui
+                    .add_enabled(!full, egui::Checkbox::new(&mut on, label))
+                    .changed()
+                {
+                    next = Some(set.toggled(*id));
+                }
+            }
+        });
+    }
+    ui.separator();
+    if ui.button("Reset to default columns").clicked() {
+        next = Some(DetailsColumns::default());
+        ui.close();
+    }
+    if let Some(next) = next {
+        dispatch_columns(s, pane, &next);
+    }
+}
+
+/// Paint the chosen columns of one row (Name is painted by the shared row code).
+pub(crate) fn paint_cells(
+    ui: &Ui,
+    s: &Session,
+    entry: &Entry,
+    row: egui::Rect,
+    geo: &Geometry,
+    selected: bool,
+    tokens: &Tokens,
+) {
+    let row = crate::listing::columns_rect(row);
+    let area = geo.area(row);
+    let color = if selected {
+        tokens.selection_text
+    } else {
+        tokens.text_muted
+    };
+    for (id, cell) in geo.cells(row) {
+        let clip = cell.intersect(area).intersect(ui.clip_rect());
+        if clip.width() < 1.0 {
+            continue;
+        }
+        let painter = ui.painter().with_clip_rect(clip);
+        let text = cell_text(s, entry, id);
+        if !text.is_empty() {
+            paint_cell(
+                &painter,
+                cell.shrink2(egui::vec2(tokens.padding, 0.0)),
+                &text,
+                tokens.font(),
+                color,
+                id.right_aligned(),
+            );
+        } else if fm_engine::props::pending(s, entry, id) {
+            painter.text(
+                cell.center(),
+                egui::Align2::CENTER_CENTER,
+                "·  ·  ·",
+                tokens.font(),
+                tokens.border,
+            );
+        }
+        if cell.left() > area.left() + 1.0 {
+            painter.line_segment(
+                [
+                    egui::pos2(cell.left(), row.top()),
+                    egui::pos2(cell.left(), row.bottom()),
+                ],
+                egui::Stroke::new(tokens.border_width, tokens.border),
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn name_takes_the_rest_until_its_minimum() {
+        assert_eq!(layout(800.0, &[100.0, 100.0]), (600.0, 0.0));
+        let (name, scroll) = layout(400.0, &[100.0, 100.0, 100.0]);
+        assert_eq!(name, MIN_NAME_W);
+        assert_eq!(scroll, 300.0 - (400.0 - MIN_NAME_W));
+        assert_eq!(layout(100.0, &[50.0]).0, 100.0);
+        assert_eq!(layout(0.0, &[]), (0.0, 0.0));
+    }
+
+    #[test]
+    fn header_tips_explain_missing_and_filling_columns() {
+        let remote = VfsUri::parse("sftp://host/photos").expect("uri");
+        let local = VfsUri::parse("/photos").expect("uri");
+        let tip = header_tip(Some(ColumnId::CameraModel), &remote, ColumnId::Name, None);
+        assert!(tip.contains("not available on this location"), "{tip}");
+        let tip = header_tip(Some(ColumnId::Owner), &remote, ColumnId::Name, None);
+        assert!(tip.starts_with("Click to sort"), "{tip}");
+        let tip = header_tip(
+            Some(ColumnId::Width),
+            &local,
+            ColumnId::Width,
+            Some((3, 10)),
+        );
+        assert_eq!(tip, "Reading values to sort: 3 of 10");
+    }
+
+    #[test]
+    fn permission_strings() {
+        assert_eq!(permission_string(0o755), "rwxr-xr-x");
+        assert_eq!(permission_string(0o644), "rw-r--r--");
+        assert_eq!(permission_string(0o4755), "rwsr-xr-x");
+        assert_eq!(permission_string(0o2644), "rw-r-Sr--");
+        assert_eq!(permission_string(0o1777), "rwxrwxrwt");
+        assert_eq!(permission_string(0), "---------");
+    }
+
+    #[test]
+    fn attribute_strings() {
+        assert_eq!(attribute_string(0x1 | 0x20), "R--A");
+        assert_eq!(attribute_string(0), "----");
+        assert_eq!(attribute_string(0x27), "RHSA");
+    }
+}

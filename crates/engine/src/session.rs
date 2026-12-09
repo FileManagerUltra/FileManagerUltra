@@ -192,6 +192,8 @@ pub struct Session {
     inflight: HashMap<VfsUri, JobId>,
     /// Per-pane sorted view indexes, rebuilt when the revision or sort changes.
     indexes: HashMap<PaneId, ViewIndex>,
+    /// Content-derived Details column values (EXIF, audio tags, PDF info, item counts).
+    pub props: crate::props::PropStore,
 }
 
 impl Default for Session {
@@ -284,6 +286,7 @@ impl Default for Session {
             reads: HashMap::new(),
             inflight: HashMap::new(),
             indexes: HashMap::new(),
+            props: crate::props::PropStore::default(),
         }
     }
 }
@@ -502,6 +505,8 @@ impl Session {
         changed |= self.pump_editors();
         changed |= self.pump_pdf();
         self.note_files_dir();
+        crate::view_mode_cmds::apply_default_view(self);
+        changed |= crate::props::pump(self);
         changed |= crate::archive_cmds::reveal_in_trees(self);
         crate::archive_cmds::idle_tick(self, std::time::Instant::now());
         crate::archive_cmds::cancel_tick(self);
@@ -640,6 +645,7 @@ impl Session {
                 (None, None) => std::cmp::Ordering::Equal,
             }
         });
+        crate::props::sort_by_content(self, pane, &loc, &entries, &mut order, &sort);
         let ix = ViewIndex {
             revision,
             sort,

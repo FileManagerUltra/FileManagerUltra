@@ -10,6 +10,7 @@ mod ffmpeg_decoder;
 mod pipeline;
 mod player;
 mod playlist;
+pub mod probe;
 mod queue;
 mod stretch;
 mod subtitle;

@@ -50,6 +50,7 @@ fn group(spec: &CommandSpec) -> Group {
     match spec.id {
         "view.content.toggle" => Group::Panes,
         "view.filter" | "view.hidden.toggle" | "bookmark.add" => Group::Navigation,
+        id if id.starts_with("view.mode.") => Group::Navigation,
         "edit.undo" => Group::Operations,
         id if id.starts_with("workspace.") => Group::Workspaces,
         id if id.starts_with("pane.") => Group::Panes,
@@ -80,6 +81,9 @@ fn context(spec: &CommandSpec) -> &'static str {
             "Outside text fields and terminals; from a terminal use the Panes menu."
         }
         Group::Panes => "Pane layout; dialogs and text fields may own the keyboard.",
+        Group::Navigation if spec.id.starts_with("view.mode.") => {
+            "Focused Files pane, in every pane and context; the header's view button cycles too."
+        }
         Group::Navigation | Group::Selection => "Focused Files pane, outside text fields.",
         Group::Operations if spec.id == "file.mkdir" || spec.id == "file.newfile" => {
             "Files pane; in a diff, F7 and Shift+F7 navigate changes."

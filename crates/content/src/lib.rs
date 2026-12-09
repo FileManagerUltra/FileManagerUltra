@@ -19,6 +19,7 @@ pub mod pdf_prev;
 pub mod pixels;
 pub mod platform;
 pub mod player;
+pub mod props;
 pub mod raw_prev;
 pub mod rtf;
 pub mod snapshot;

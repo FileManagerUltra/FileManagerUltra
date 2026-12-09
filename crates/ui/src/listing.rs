@@ -57,8 +57,44 @@ pub fn show(
         content,
         requested: s.layout.state(pane)?.col_widths,
     };
-    if let Some(state) = s.layout.state(pane) {
-        let action = header(ui, pane, &state.listing.sort, sizing, tokens);
+    let view = fm_engine::view_mode_cmds::view_of(s, pane);
+    let (header_rect, _) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width(), tokens.row_height),
+        egui::Sense::hover(),
+    );
+    ui.painter().rect_filled(header_rect, 0.0, tokens.panel);
+    let toggle_rect = header_rect.with_min_x(columns_rect(header_rect).max.x);
+    view_toggle(ui, s, pane, view, toggle_rect, tokens);
+    let mut details_geo = None;
+    match view {
+        fm_layout::ListingView::List => {
+            crate::listing_flow::sort_button(ui, s, pane, columns_rect(header_rect), tokens);
+        }
+        fm_layout::ListingView::Details => {
+            details_geo = crate::listing_details::header(
+                ui,
+                s,
+                pane,
+                &location,
+                &dir_state,
+                content,
+                columns_rect(header_rect),
+                tokens,
+            );
+        }
+        fm_layout::ListingView::Regular => {}
+    }
+    if view == fm_layout::ListingView::Regular
+        && let Some(state) = s.layout.state(pane)
+    {
+        let action = header(
+            ui,
+            pane,
+            &state.listing.sort,
+            sizing,
+            columns_rect(header_rect),
+            tokens,
+        );
         match action {
             Some(HeaderAction::Sort(key)) => {
                 if let Some(state) = s.layout.state_mut(pane) {
@@ -105,10 +141,113 @@ pub fn show(
             {
                 reading_note(ui, &r, true, tokens);
             }
-            open = ready_rows(ui, s, pane, tokens, pane_focused, parent.as_ref(), sizing);
+            open = match (view, details_geo.as_ref()) {
+                (fm_layout::ListingView::List, _) => {
+                    crate::listing_flow::show(ui, s, pane, tokens, pane_focused, parent.as_ref())
+                }
+                (fm_layout::ListingView::Details, Some(geo)) => ready_rows(
+                    ui,
+                    s,
+                    pane,
+                    tokens,
+                    pane_focused,
+                    parent.as_ref(),
+                    RowLayout::Details(geo),
+                ),
+                _ => ready_rows(
+                    ui,
+                    s,
+                    pane,
+                    tokens,
+                    pane_focused,
+                    parent.as_ref(),
+                    RowLayout::Regular(sizing),
+                ),
+            };
         }
     }
     open
+}
+
+/// The header's view-mode button: shows the pane's mode, a click (or Enter/Space when it has
+/// the keyboard) moves to the next one (List → Regular → Details).
+fn view_toggle(
+    ui: &mut Ui,
+    s: &mut Session,
+    pane: PaneId,
+    view: fm_layout::ListingView,
+    rect: egui::Rect,
+    tokens: &Tokens,
+) {
+    if rect.width() < 8.0 {
+        return;
+    }
+    let response = ui.interact(
+        rect,
+        ui.make_persistent_id(("listing-view-toggle", pane)),
+        egui::Sense::click(),
+    );
+    let label = format!("View mode: {}", view.label());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
+    let color = if response.hovered() || response.has_focus() {
+        ui.painter()
+            .rect_filled(rect.shrink(2.0), tokens.corner_radius, tokens.hover_bg);
+        tokens.text
+    } else {
+        tokens.text_muted
+    };
+    if response.has_focus() {
+        ui.painter().rect_stroke(
+            rect.shrink(1.0),
+            tokens.corner_radius,
+            egui::Stroke::new(tokens.border_width.max(1.5), tokens.accent),
+            egui::StrokeKind::Inside,
+        );
+    }
+    paint_view_icon(ui.painter(), rect.center(), view, color);
+    let shortcuts = "Ctrl+F1 List · Ctrl+F2 Regular · Ctrl+F3 Details";
+    let response = response.on_hover_text(format!(
+        "View: {} — click for {}\n{shortcuts}",
+        view.label(),
+        view.next().label()
+    ));
+    if response.clicked() {
+        s.dispatch_or_notice("view.mode.cycle", &serde_json::json!({"pane": pane}));
+    }
+}
+
+/// A small line drawing of a view mode: List (two columns of names), Regular (rows),
+/// Details (rows split into cells).
+pub(crate) fn paint_view_icon(
+    painter: &egui::Painter,
+    c: egui::Pos2,
+    view: fm_layout::ListingView,
+    color: egui::Color32,
+) {
+    let stroke = egui::Stroke::new(1.5, color);
+    let line = |x0: f32, x1: f32, y: f32| {
+        painter.line_segment([c + egui::vec2(x0, y), c + egui::vec2(x1, y)], stroke);
+    };
+    match view {
+        fm_layout::ListingView::List => {
+            for y in [-4.0, 0.0, 4.0] {
+                line(-7.0, -1.5, y);
+                line(1.5, 7.0, y);
+            }
+        }
+        fm_layout::ListingView::Regular => {
+            for y in [-5.0, -1.7, 1.7, 5.0] {
+                line(-7.0, 7.0, y);
+            }
+        }
+        fm_layout::ListingView::Details => {
+            for y in [-4.5, 0.0, 4.5] {
+                line(-7.0, -2.0, y);
+                line(-0.5, 2.5, y);
+                line(4.0, 7.0, y);
+            }
+        }
+    }
 }
 
 /// What an archive being read is doing: a percentage when the format knows one, how many
@@ -134,10 +273,10 @@ fn reading_note(ui: &mut Ui, r: &fm_engine::archive_fill::Reading, filling: bool
 /// Name takes spare space; only details compress below their content widths.
 const MIN_NAME: f32 = 80.0;
 /// Grab width of a column border in the header.
-const GRIP_W: f32 = 6.0;
+pub(crate) const GRIP_W: f32 = 6.0;
 
 #[derive(Clone, Copy, Debug)]
-struct ColumnSizing {
+pub(crate) struct ColumnSizing {
     content: [f32; 3],
     requested: [f32; 3],
 }
@@ -313,7 +452,7 @@ struct Columns {
 /// Space before every name reserved for the row icon (link arrow).
 /// A row's background: an ink-wash pill inset from the edges. A selected or focused row also
 /// gets a short accent spine on its left, like the vertical stroke of a seal.
-fn paint_row_bg(
+pub(crate) fn paint_row_bg(
     painter: &egui::Painter,
     rect: egui::Rect,
     fill: egui::Color32,
@@ -331,7 +470,7 @@ fn paint_row_bg(
     }
 }
 
-const ICON_GUTTER: f32 = 22.0;
+pub(crate) const ICON_GUTTER: f32 = 22.0;
 
 /// A small bent arrow drawn with strokes, so it never depends on font glyphs.
 fn paint_link_icon(painter: &egui::Painter, origin: egui::Pos2, color: egui::Color32) {
@@ -422,7 +561,7 @@ fn column_separators(painter: &egui::Painter, cols: &Columns, rect: egui::Rect, 
 
 /// Sort direction triangle, same style as the tree's disclosure triangles
 /// (up = ascending, down = descending).
-fn paint_sort_arrow(
+pub(crate) fn paint_sort_arrow(
     painter: &egui::Painter,
     c: egui::Pos2,
     size: f32,
@@ -519,11 +658,13 @@ fn header(
     pane: PaneId,
     sort: &SortSpec,
     mut sizing: ColumnSizing,
+    rect: egui::Rect,
     tokens: &Tokens,
 ) -> Option<HeaderAction> {
-    let available = ui.available_width();
-    let (rect, response) = ui.allocate_exact_size(
-        egui::vec2(available, tokens.row_height),
+    let available = rect.width();
+    let response = ui.interact(
+        rect,
+        ui.make_persistent_id(("listing-header", pane)),
         egui::Sense::click(),
     );
     let cols = columns(rect, sizing);
@@ -589,7 +730,6 @@ fn header(
     }
     // Paint the updated layout now, so header and rows follow the pointer in the same frame.
     let cols = columns(rect, sizing);
-    ui.painter().rect_filled(rect, 0.0, tokens.panel);
 
     let cells = [
         (SortKey::Name, cols.name, "Name"),
@@ -670,7 +810,7 @@ fn ready_rows(
     tokens: &Tokens,
     pane_focused: bool,
     parent: Option<&VfsUri>,
-    widths: ColumnSizing,
+    layout: RowLayout<'_>,
 ) -> Option<VfsUri> {
     let (entries, ix) = s.pane_view(pane)?;
     let mut open: Option<VfsUri> = None;
@@ -850,16 +990,30 @@ fn ready_rows(
     };
     let output = builder.show_rows(ui, row_height, total, |ui, row_range| {
         for row in row_range {
+            let (rect, _) = ui.allocate_exact_size(
+                egui::vec2(ui.available_width(), tokens.row_height),
+                egui::Sense::hover(),
+            );
             if row == 0 {
-                current_row(ui, s, pane, tokens, widths, on_current && pane_focused);
+                current_row(
+                    ui,
+                    s,
+                    pane,
+                    tokens,
+                    rect,
+                    layout,
+                    on_current && pane_focused,
+                );
                 continue;
             }
             if has_parent && row == 1 {
                 parent_row(
                     ui,
+                    pane,
                     tokens,
                     parent,
-                    widths,
+                    rect,
+                    layout,
                     on_parent && pane_focused,
                     &mut open,
                     &mut focus_parent,
@@ -881,7 +1035,8 @@ fn ready_rows(
                 pane_focused,
                 entry,
                 entry_row,
-                widths,
+                rect,
+                layout,
                 &marks,
             ) {
                 open = Some(target);
@@ -921,7 +1076,7 @@ fn ready_rows(
 /// Typing in a focused listing opens the filter with the typed text (appending to an
 /// open, unfocused filter) and moves the cursor into it. A leading space does not start a
 /// filter, so Space keeps its listing meaning.
-fn type_to_filter(ui: &Ui, s: &mut Session, pane: PaneId) {
+pub(crate) fn type_to_filter(ui: &Ui, s: &mut Session, pane: PaneId) {
     let typed: String = ui.input(|i| {
         i.events
             .iter()
@@ -1023,7 +1178,7 @@ fn filter_bar(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) {
 }
 
 /// Esc in a focused listing clears its quick filter.
-fn esc_clears_filter(ui: &Ui, s: &mut Session, pane: PaneId) {
+pub(crate) fn esc_clears_filter(ui: &Ui, s: &mut Session, pane: PaneId) {
     let has_filter = s
         .layout
         .state(pane)
@@ -1035,21 +1190,51 @@ fn esc_clears_filter(ui: &Ui, s: &mut Session, pane: PaneId) {
 
 /// Where an entry's name starts: the Name column after the icon gutter, shared by the
 /// special rows so `.`/`..` line up with the files below them.
-fn name_origin(rect: egui::Rect, widths: ColumnSizing, tokens: &Tokens) -> egui::Pos2 {
-    columns(rect, widths).name.left_center() + egui::vec2(tokens.padding + ICON_GUTTER, 0.0)
+/// How one row (or List cell) is divided: the Name cell and, in Regular and Details, the
+/// other columns.
+#[derive(Clone, Copy)]
+pub(crate) enum RowLayout<'a> {
+    Regular(ColumnSizing),
+    Details(&'a crate::listing_details::Geometry),
+    /// The whole rect is the name cell.
+    List,
 }
 
-fn current_row(
+/// Width kept free at the right of the header (the view-mode toggle) and of Regular and
+/// Details rows (so their last column lines up with the header and clears the scroll bar).
+pub(crate) const TOGGLE_W: f32 = 28.0;
+
+/// The part of a full-width row that holds columns.
+pub(crate) fn columns_rect(rect: egui::Rect) -> egui::Rect {
+    rect.with_max_x((rect.max.x - TOGGLE_W).max(rect.min.x))
+}
+
+impl RowLayout<'_> {
+    fn name_rect(&self, rect: egui::Rect) -> egui::Rect {
+        match self {
+            Self::Regular(widths) => columns(columns_rect(rect), *widths).name,
+            Self::Details(geo) => geo.name_rect(rect),
+            Self::List => rect,
+        }
+    }
+}
+
+fn name_origin(rect: egui::Rect, layout: RowLayout<'_>, tokens: &Tokens) -> egui::Pos2 {
+    layout.name_rect(rect).left_center() + egui::vec2(tokens.padding + ICON_GUTTER, 0.0)
+}
+
+pub(crate) fn current_row(
     ui: &mut Ui,
     s: &mut Session,
     pane: PaneId,
     tokens: &Tokens,
-    widths: ColumnSizing,
+    rect: egui::Rect,
+    layout: RowLayout<'_>,
     focused: bool,
 ) {
-    let available = ui.available_width();
-    let (rect, response) = ui.allocate_exact_size(
-        egui::vec2(available, tokens.row_height),
+    let response = ui.interact(
+        rect,
+        ui.make_persistent_id(("listing-current", pane)),
         egui::Sense::click(),
     );
     if response.clicked()
@@ -1071,7 +1256,7 @@ fn current_row(
         paint_row_bg(ui.painter(), rect, tokens.hover_bg, None, tokens);
     }
     ui.painter().text(
-        name_origin(rect, widths, tokens),
+        name_origin(rect, layout, tokens),
         egui::Align2::LEFT_CENTER,
         ".",
         tokens.font(),
@@ -1083,18 +1268,21 @@ fn current_row(
     );
 }
 
-fn parent_row(
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn parent_row(
     ui: &mut Ui,
+    pane: PaneId,
     tokens: &Tokens,
     parent: Option<&VfsUri>,
-    widths: ColumnSizing,
+    rect: egui::Rect,
+    layout: RowLayout<'_>,
     focused: bool,
     open: &mut Option<VfsUri>,
     focus_parent: &mut bool,
 ) {
-    let available = ui.available_width();
-    let (rect, response) = ui.allocate_exact_size(
-        egui::vec2(available, tokens.row_height),
+    let response = ui.interact(
+        rect,
+        ui.make_persistent_id(("listing-parent", pane)),
         egui::Sense::click(),
     );
     if let Some(parent) = parent {
@@ -1120,7 +1308,7 @@ fn parent_row(
         paint_row_bg(ui.painter(), rect, tokens.hover_bg, None, tokens);
     }
     ui.painter().text(
-        name_origin(rect, widths, tokens),
+        name_origin(rect, layout, tokens),
         egui::Align2::LEFT_CENTER,
         "..",
         tokens.font(),
@@ -1133,7 +1321,7 @@ fn parent_row(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn entry_row_ui(
+pub(crate) fn entry_row_ui(
     ui: &mut Ui,
     s: &mut Session,
     pane: PaneId,
@@ -1141,7 +1329,8 @@ fn entry_row_ui(
     pane_focused: bool,
     entry: &Entry,
     row: usize,
-    widths: ColumnSizing,
+    rect: egui::Rect,
+    layout: RowLayout<'_>,
     marks: &crate::git_marks::Marks,
 ) -> Option<VfsUri> {
     let state = s.layout.state(pane)?;
@@ -1150,9 +1339,9 @@ fn entry_row_ui(
     let focused =
         state.listing.focused_row == row && !state.listing.on_parent && !state.listing.on_current;
 
-    let available = ui.available_width();
-    let (rect, response) = ui.allocate_exact_size(
-        egui::vec2(available, tokens.row_height),
+    let response = ui.interact(
+        rect,
+        ui.make_persistent_id(("listing-entry", pane, &entry.name)),
         egui::Sense::click_and_drag(),
     );
     if response.drag_started() {
@@ -1293,13 +1482,14 @@ fn entry_row_ui(
     } else {
         entry.display_name().to_string()
     };
-    let cols = columns(rect, widths);
-    if cols.name.width() >= 1.0 {
-        let mut cell = cols.name.shrink2(egui::vec2(tokens.padding, 0.0));
+    let name_rect = layout.name_rect(rect);
+    let mut name_tip: Option<String> = None;
+    if name_rect.width() >= 1.0 {
+        let mut cell = name_rect.shrink2(egui::vec2(tokens.padding, 0.0));
         // The icon gutter shows the git mark, else the link icon.
         let git = mark.filter(|m| marks.gutter && *m != fm_engine::git::Mark::Ignored);
         if unsaved.is_some() {
-            let origin = cols.name.left_center() + egui::vec2(tokens.padding, 0.0);
+            let origin = name_rect.left_center() + egui::vec2(tokens.padding, 0.0);
             let icon = if selected { text_color } else { tokens.editing };
             paint_archive_icon(ui.painter(), origin, icon);
             ui.painter()
@@ -1307,13 +1497,13 @@ fn entry_row_ui(
         } else if let Some(m) = git {
             crate::git_marks::paint_gutter(ui.painter(), cell, m, entry.is_dir_like(), tokens);
         } else if entry.is_symlink() {
-            let origin = cols.name.left_center() + egui::vec2(tokens.padding, 0.0);
+            let origin = name_rect.left_center() + egui::vec2(tokens.padding, 0.0);
             paint_link_icon(ui.painter(), origin, text_color);
         } else if archive_file {
-            let origin = cols.name.left_center() + egui::vec2(tokens.padding, 0.0);
+            let origin = name_rect.left_center() + egui::vec2(tokens.padding, 0.0);
             paint_archive_icon(ui.painter(), origin, tokens.kind.archive);
         } else if encrypted {
-            let origin = cols.name.left_center() + egui::vec2(tokens.padding, 0.0);
+            let origin = name_rect.left_center() + egui::vec2(tokens.padding, 0.0);
             paint_lock_icon(ui.painter(), origin, text_color);
         } else {
             let kind = if entry.is_dir_like() {
@@ -1321,11 +1511,11 @@ fn entry_row_ui(
             } else {
                 crate::filetype::kind_of_name(&entry.name)
             };
-            let center = cols.name.left_center() + egui::vec2(tokens.padding + 7.0, 0.0);
+            let center = name_rect.left_center() + egui::vec2(tokens.padding + 7.0, 0.0);
             crate::filetype::paint(ui.painter(), kind, center, 15.0, tokens.kind.of(kind));
         }
         cell.min.x += ICON_GUTTER;
-        paint_cell(
+        let truncated = paint_cell(
             ui.painter(),
             cell,
             &display_name,
@@ -1333,7 +1523,42 @@ fn entry_row_ui(
             text_color,
             false,
         );
+        // List cells are narrow: a cut name shows in full on hover (with the path below).
+        if truncated && matches!(layout, RowLayout::List) {
+            name_tip = Some(display_name);
+        }
     }
+    match layout {
+        RowLayout::Regular(widths) => {
+            paint_regular_details(ui, entry, rect, widths, archive_file, tokens);
+        }
+        RowLayout::Details(geo) => {
+            crate::listing_details::paint_cells(ui, s, entry, rect, geo, selected, tokens);
+        }
+        RowLayout::List => {}
+    }
+    let mut hover = fm_engine::item_cmds::display_path(&entry.uri);
+    if let Some(name) = name_tip {
+        hover = format!("{name}\n{hover}");
+    }
+    if let Some(m) = mark {
+        hover = format!("{hover}\nGit: {}", crate::git_marks::describe(m));
+    }
+    response.clone().on_hover_text(hover);
+    open
+}
+
+/// Size, Modified and Type of a Regular row.
+fn paint_regular_details(
+    ui: &Ui,
+    entry: &Entry,
+    rect: egui::Rect,
+    widths: ColumnSizing,
+    archive_file: bool,
+    tokens: &Tokens,
+) {
+    let rect = columns_rect(rect);
+    let cols = columns(rect, widths);
     if cols.size.width() >= 1.0 {
         let size = if entry.is_dir_like() {
             "<DIR>".to_string()
@@ -1376,12 +1601,6 @@ fn entry_row_ui(
         );
     }
     column_separators(ui.painter(), &cols, rect, tokens);
-    let mut hover = fm_engine::item_cmds::display_path(&entry.uri);
-    if let Some(m) = mark {
-        hover = format!("{hover}\nGit: {}", crate::git_marks::describe(m));
-    }
-    response.clone().on_hover_text(hover);
-    open
 }
 
 fn display_names(s: &mut Session, pane: PaneId) -> Vec<String> {
@@ -1394,20 +1613,23 @@ fn display_names(s: &mut Session, pane: PaneId) -> Vec<String> {
         .collect()
 }
 
-fn paint_cell(
+/// Paint one line of text into `rect`, cut with an ellipsis when too wide. Returns whether it
+/// was cut.
+pub(crate) fn paint_cell(
     painter: &egui::Painter,
     rect: egui::Rect,
     text: &str,
     font: egui::FontId,
     color: egui::Color32,
     right_aligned: bool,
-) {
+) -> bool {
     if rect.width() < font.size {
-        return;
+        return !text.is_empty();
     }
     let mut job = egui::text::LayoutJob::simple_singleline(text.to_owned(), font, color);
     job.wrap = egui::text::TextWrapping::truncate_at_width(rect.width());
     let galley = painter.layout_job(job);
+    let truncated = galley.elided;
     let x = if right_aligned {
         rect.right() - galley.size().x
     } else {
@@ -1420,6 +1642,7 @@ fn paint_cell(
             galley,
             color,
         );
+    truncated
 }
 
 thread_local! {
@@ -1784,7 +2007,8 @@ mod tests {
                             ui.cursor().min,
                             egui::vec2(ui.available_width(), tokens.row_height),
                         );
-                        action = header(ui, 1, &SortSpec::default(), *sizing, &tokens);
+                        let (rect, _) = ui.allocate_exact_size(area.size(), egui::Sense::hover());
+                        action = header(ui, 1, &SortSpec::default(), *sizing, rect, &tokens);
                     });
                 },
             );

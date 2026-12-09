@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 use fm_vfs::{Entry, EntryKind, Scheme, VfsUri};
 
 use crate::PaneId;
+use crate::columns::{ColumnId, DetailsColumns, ListingView};
 
 /// Sort column.
 #[derive(
@@ -16,6 +17,33 @@ pub enum SortKey {
     Size,
     Mtime,
     Type,
+    /// Any other Details column (capability `listing-columns`). Columns whose value is read
+    /// from the file's content compare equal here; the engine orders them from its cache.
+    Column(ColumnId),
+}
+
+impl SortKey {
+    /// The key for a catalogue column: Name, Size, Modified and Type map to their own keys.
+    pub fn of_column(id: ColumnId) -> Self {
+        match id {
+            ColumnId::Name => Self::Name,
+            ColumnId::Size => Self::Size,
+            ColumnId::Modified => Self::Mtime,
+            ColumnId::Type => Self::Type,
+            other => Self::Column(other),
+        }
+    }
+
+    /// The catalogue column this key sorts by.
+    pub fn column(self) -> ColumnId {
+        match self {
+            Self::Name => ColumnId::Name,
+            Self::Size => ColumnId::Size,
+            Self::Mtime => ColumnId::Modified,
+            Self::Type => ColumnId::Type,
+            Self::Column(id) => id,
+        }
+    }
 }
 
 /// Sort direction.
@@ -69,6 +97,15 @@ impl SortSpec {
 
     fn cmp_secondary(&self, a: &Entry, b: &Entry) -> std::cmp::Ordering {
         let ord = match self.key {
+            SortKey::Column(id) => {
+                // Entries without a value sort last in both directions.
+                match (column_key(id, a), column_key(id, b)) {
+                    (None, None) => return std::cmp::Ordering::Equal,
+                    (None, Some(_)) => return std::cmp::Ordering::Greater,
+                    (Some(_), None) => return std::cmp::Ordering::Less,
+                    (Some(x), Some(y)) => x.cmp(&y),
+                }
+            }
             SortKey::Name => natural_cmp(&a.name, &b.name),
             SortKey::Size => a.size.unwrap_or(0).cmp(&b.size.unwrap_or(0)),
             SortKey::Mtime => a.modified.cmp(&b.modified),
@@ -96,6 +133,78 @@ impl SortSpec {
     /// Sort a slice in place.
     pub fn sort(&self, entries: &mut [Entry]) {
         entries.sort_by(|a, b| self.compare(a, b));
+    }
+}
+
+/// A comparable value of a listing-provided column; `None` when unknown or not listing data.
+#[derive(PartialEq, Eq)]
+enum ColKey {
+    Num(u64),
+    Time(std::time::SystemTime),
+    Text(String),
+}
+
+impl Ord for ColKey {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        match (self, other) {
+            (Self::Num(a), Self::Num(b)) => a.cmp(b),
+            (Self::Time(a), Self::Time(b)) => a.cmp(b),
+            (Self::Text(a), Self::Text(b)) => natural_cmp(a, b),
+            (a, b) => a.rank().cmp(&b.rank()),
+        }
+    }
+}
+
+impl PartialOrd for ColKey {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl ColKey {
+    fn rank(&self) -> u8 {
+        match self {
+            Self::Num(_) => 0,
+            Self::Time(_) => 1,
+            Self::Text(_) => 2,
+        }
+    }
+}
+
+/// The extension of a file name (`tar.gz` → `gz`); none for dot-files and names without one.
+pub fn extension_of(name: &str) -> Option<&str> {
+    let (stem, ext) = name.rsplit_once('.')?;
+    (!stem.is_empty() && !ext.is_empty()).then_some(ext)
+}
+
+fn column_key(id: ColumnId, e: &Entry) -> Option<ColKey> {
+    let principal = |name: &Option<std::sync::Arc<str>>, id: Option<u32>| {
+        name.as_deref()
+            .map(|n| ColKey::Text(n.to_string()))
+            .or_else(|| id.map(|i| ColKey::Text(i.to_string())))
+    };
+    match id {
+        ColumnId::Name => Some(ColKey::Text(e.name.clone())),
+        ColumnId::Size => e.size.map(ColKey::Num),
+        ColumnId::Modified => e.modified.map(ColKey::Time),
+        ColumnId::Type => Some(ColKey::Num(u64::from(kind_rank(&e.kind)))),
+        ColumnId::Extension => (!e.is_dir_like())
+            .then(|| extension_of(&e.name))
+            .flatten()
+            .map(|x| ColKey::Text(x.to_string())),
+        ColumnId::LinkTarget => match &e.kind {
+            EntryKind::Symlink { target } => Some(ColKey::Text(target.clone())),
+            _ => None,
+        },
+        ColumnId::Created => e.meta.created.map(ColKey::Time),
+        ColumnId::Accessed => e.meta.accessed.map(ColKey::Time),
+        ColumnId::Permissions | ColumnId::PermissionsOctal => {
+            e.permissions.map(|p| ColKey::Num(u64::from(p)))
+        }
+        ColumnId::Owner => principal(&e.meta.owner, e.meta.uid),
+        ColumnId::Group => principal(&e.meta.group, e.meta.gid),
+        ColumnId::Attributes => e.meta.attributes.map(|a| ColKey::Num(u64::from(a))),
+        _ => None,
     }
 }
 
@@ -223,6 +332,9 @@ pub struct ListingState {
     /// The cursor is on the `..` row (it is not an entry, so it has no `focused_row`).
     pub on_parent: bool,
     pub scroll: f32,
+    /// Horizontal offset of List view (and of Details' scrolled columns).
+    #[serde(default)]
+    pub scroll_x: f32,
     /// Quick filter typed into the listing (`Some` while the filter bar is shown). Transient:
     /// never persisted, and cleared when the pane changes folder.
     #[serde(skip)]
@@ -233,6 +345,10 @@ pub struct ListingState {
     /// Select and scroll to this name once the listing has loaded (Show in Folder).
     #[serde(skip)]
     pub reveal: Option<String>,
+    /// Ask the UI to scroll the cursor into view on the next frame (after a view mode change
+    /// rearranged the rows). Transient.
+    #[serde(skip)]
+    pub reveal_cursor: bool,
 }
 
 impl Default for ListingState {
@@ -244,9 +360,11 @@ impl Default for ListingState {
             on_current: false,
             on_parent: false,
             scroll: 0.0,
+            scroll_x: 0.0,
             filter: None,
             filter_focus: false,
             reveal: None,
+            reveal_cursor: false,
         }
     }
 }
@@ -682,6 +800,13 @@ pub struct PaneState {
     /// text itself; a restored pane reloads the file (capability `text-editor`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub edit: Option<EditViewState>,
+    /// Files panes: List, Regular or Details. `None` until the engine applies the default
+    /// view preference (new panes, splits, state files from before view modes).
+    #[serde(default)]
+    pub view: Option<ListingView>,
+    /// Files panes: the columns Details shows after Name, with their widths.
+    #[serde(default)]
+    pub details: DetailsColumns,
 }
 
 /// Where a Content pane in Edit mode was: file, caret and view. Absent means preview.
@@ -919,6 +1044,8 @@ impl PaneState {
             term_dir: None,
             view_scale: 1.0,
             edit: None,
+            view: None,
+            details: DetailsColumns::default(),
         };
         if pane.location != pane.tree.root {
             pane.reveal_location();
@@ -942,7 +1069,14 @@ impl PaneState {
         pane.git = self.git.clone();
         pane.term_scale = self.term_scale;
         pane.view_scale = self.view_scale;
+        pane.view = self.view;
+        pane.details = self.details.clone();
         pane
+    }
+
+    /// The pane's view mode, or `default` while the engine has not set one yet.
+    pub fn view_or(&self, default: ListingView) -> ListingView {
+        self.view.unwrap_or(default)
     }
 
     /// This terminal's text zoom, bounded; a hostile or corrupt stored value reads as 100%.
@@ -1463,6 +1597,7 @@ mod tests {
             hidden: false,
             link_to_dir: false,
             label: None,
+            meta: Default::default(),
         }
     }
 
@@ -1899,5 +2034,103 @@ mod tests {
         assert!(p.listing.on_current);
         assert_eq!(p.listing.scroll, 0.0);
         assert!(p.can_go_back());
+    }
+}
+
+#[cfg(test)]
+mod view_tests {
+    use super::*;
+    use crate::{Axis, Layout};
+
+    fn entry(name: &str, owner: Option<&str>) -> Entry {
+        let mut e = Entry::new(
+            VfsUri::parse(&format!("/d/{name}")).expect("uri"),
+            EntryKind::File,
+        );
+        e.meta.owner = owner.and_then(fm_vfs::EntryMeta::principal);
+        e
+    }
+
+    #[test]
+    fn column_sort_puts_unknown_values_last_both_ways() {
+        let mut v = vec![
+            entry("a", None),
+            entry("b", Some("zed")),
+            entry("c", Some("amy")),
+        ];
+        let mut spec = SortSpec {
+            key: SortKey::Column(ColumnId::Owner),
+            dir: SortDir::Asc,
+            dirs_first: true,
+        };
+        spec.sort(&mut v);
+        let names: Vec<_> = v.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, ["c", "b", "a"]);
+        spec.dir = SortDir::Desc;
+        spec.sort(&mut v);
+        let names: Vec<_> = v.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, ["b", "c", "a"]);
+    }
+
+    #[test]
+    fn column_keys_map_to_the_classic_keys() {
+        assert_eq!(SortKey::of_column(ColumnId::Modified), SortKey::Mtime);
+        assert_eq!(
+            SortKey::of_column(ColumnId::Owner),
+            SortKey::Column(ColumnId::Owner)
+        );
+        for id in ColumnId::ALL {
+            assert_eq!(SortKey::of_column(*id).column(), *id);
+        }
+        let json = serde_json::to_string(&SortKey::Column(ColumnId::DateTaken)).expect("ser");
+        assert_eq!(
+            serde_json::from_str::<SortKey>(&json).expect("de"),
+            SortKey::Column(ColumnId::DateTaken)
+        );
+        assert_eq!(
+            serde_json::from_str::<SortKey>(r#""Mtime""#).expect("old"),
+            SortKey::Mtime
+        );
+    }
+
+    #[test]
+    fn extension_rules() {
+        assert_eq!(extension_of("a.tar.gz"), Some("gz"));
+        assert_eq!(extension_of(".bashrc"), None);
+        assert_eq!(extension_of("README"), None);
+        assert_eq!(extension_of("x."), None);
+    }
+
+    #[test]
+    fn old_state_has_no_view_and_setup_keeps_it() {
+        let pane = PaneState::new(VfsUri::parse("/d").expect("uri"));
+        let mut json = serde_json::to_value(&pane).expect("ser");
+        if let Some(map) = json.as_object_mut() {
+            map.remove("view");
+            map.remove("details");
+        }
+        let back: PaneState = serde_json::from_value(json).expect("old state loads");
+        assert_eq!(back.view, None);
+        assert_eq!(back.details, DetailsColumns::default());
+        let mut set = back.clone();
+        set.view = Some(ListingView::List);
+        assert_eq!(set.setup_only().view, Some(ListingView::List));
+        assert_eq!(set.view_or(ListingView::Details), ListingView::List);
+        assert_eq!(back.view_or(ListingView::Details), ListingView::Details);
+    }
+
+    #[test]
+    fn a_split_pane_waits_for_the_default_view() {
+        let mut layout = Layout::single(VfsUri::parse("/d").expect("uri"));
+        let first = layout.focused();
+        if let Some(st) = layout.state_mut(first) {
+            st.view = Some(ListingView::List);
+        }
+        let new = layout.split(first, Axis::Horizontal, 0.5).expect("split");
+        assert_eq!(layout.state(new).and_then(|s| s.view), None);
+        assert_eq!(
+            layout.state(first).and_then(|s| s.view),
+            Some(ListingView::List)
+        );
     }
 }

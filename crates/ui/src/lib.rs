@@ -33,6 +33,8 @@ pub mod git_panel;
 pub mod jobs;
 pub mod kit;
 pub mod listing;
+mod listing_details;
+mod listing_flow;
 pub mod locationbar;
 mod markdown_fonts;
 pub mod media;

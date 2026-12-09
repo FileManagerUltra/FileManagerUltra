@@ -108,6 +108,8 @@ pub fn specs() -> Vec<CommandSpec> {
     specs.extend(goto_cmds::specs());
     specs.extend(sort_cmds::specs());
     specs.extend(crate::column_cmds::specs());
+    specs.extend(crate::view_mode_cmds::specs());
+    specs.push(crate::view_mode_cmds::default_view_pref());
     specs.extend(crate::log_prefs_cmds::specs());
     specs.extend(crate::display_prefs_cmds::specs());
     specs.extend(crate::content_prefs_cmds::specs());

@@ -345,6 +345,13 @@ Use a scratch directory with a few files, a subfolder and one name that exists i
 4. Drag a pane by its outer border (the edge highlights) onto another: the outer quarter of an edge inserts there, the middle swaps; Esc cancels. Terminals keep running through moves. Switch focus repeatedly between panes: only the accent outlines change, never header/body size or content positions, in either theme.
 5. Dividers highlight on hover; double-click resets to an equal split. In a Files pane drag the tree divider and the listing header borders (double-click resets).
 
+### View modes and Details columns (change `add-listing-view-modes`)
+
+1. In a Files pane press `Ctrl+F1` (List), `Ctrl+F2` (Regular), `Ctrl+F3` (Details); View → View mode shows the same three with a check, and the button at the right end of the column header cycles them. Each pane keeps its own view; save and reopen a workspace and the views come back. Preferences → Files → Default view sets the view of new panes (split one to check).
+2. List: names flow top to bottom, then into the next column; the wheel and the thin bar scroll sideways. Arrows move within and across columns, Page Up/Down a screenful of columns, Home/End the ends; long names show in full in a tooltip. The "Sort:" dropdown sets key, direction and Folders first.
+3. Details: the default columns are Size, Modified, Type, Permissions, Owner, Group. Right-click the header for the chooser (groups, "Local files only" on content groups, Reset). Drag a column's left edge to resize, double-click to fit; with many columns the table scrolls sideways while Name stays put.
+4. A folder of photos with Date taken / Camera model / Exposure: values fill in shortly after the rows appear (faint dots while reading). Sort by Date taken: the header shows a progress bar, then the list re-sorts once. Music files show artist, album, track and duration; PDFs pages and title. On an SFTP or SMB location these columns stay empty and their header tooltip says they are not available there.
+
 ### Thumbnails, opening files, paging (change `thumbnails-and-open`)
 
 1. Open a Content pane (`Ctrl+Shift+P`), navigate its source Files pane into a folder of images: the header offers a thumbnails toggle (also View → Content Thumbnails). Tiles appear; scroll a large folder and confirm the UI never stalls and off-screen tiles are not all decoded.

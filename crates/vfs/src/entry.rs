@@ -1,5 +1,6 @@
 //! [`Entry`] — one row in a directory listing.
 
+use std::sync::Arc;
 use std::time::SystemTime;
 
 use crate::uri::VfsUri;
@@ -39,6 +40,85 @@ pub struct Entry {
     /// `name` stays the key for selection and paths.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
+    /// What else the backend learnt while listing (times, owner, attributes), for Details
+    /// columns. Every field is optional; nothing here costs an extra call per entry.
+    #[serde(default, skip_serializing_if = "EntryMeta::is_empty")]
+    pub meta: EntryMeta,
+}
+
+/// Longest owner or group name kept from a backend (longer ones are cut).
+pub const MAX_PRINCIPAL_LEN: usize = 64;
+
+/// Extra listing metadata. `None` means unknown, never zero.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct EntryMeta {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created: Option<SystemTime>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accessed: Option<SystemTime>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uid: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gid: Option<u32>,
+    /// Owner name, shared between the entries of one owner.
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "arc_str")]
+    pub owner: Option<Arc<str>>,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "arc_str")]
+    pub group: Option<Arc<str>>,
+    /// Windows/SMB attribute bits (`FILE_ATTRIBUTE_*`: read-only 0x1, hidden 0x2, system 0x4,
+    /// archive 0x20).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attributes: Option<u32>,
+}
+
+impl EntryMeta {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// A display-safe principal name: control characters dropped, at most
+    /// [`MAX_PRINCIPAL_LEN`] characters, `None` when nothing is left.
+    pub fn principal(name: &str) -> Option<Arc<str>> {
+        display_text(name, MAX_PRINCIPAL_LEN).map(Arc::from)
+    }
+}
+
+/// Text from an untrusted source (file metadata, a server) made safe to show on one line:
+/// control and bidirectional-override characters dropped, at most `max_chars` characters,
+/// trimmed; `None` when nothing is left.
+pub fn display_text(text: &str, max_chars: usize) -> Option<String> {
+    let clean: String = text
+        .chars()
+        .filter(|c| !c.is_control() && !is_bidi_control(*c))
+        .take(max_chars)
+        .collect();
+    let clean = clean.trim();
+    (!clean.is_empty()).then(|| clean.to_string())
+}
+
+/// Bidirectional formatting characters that can make a name display differently from what
+/// it is (U+202A..U+202E, U+2066..U+2069, U+200E/U+200F, U+061C).
+pub fn is_bidi_control(c: char) -> bool {
+    matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{200E}' | '\u{200F}' | '\u{061C}')
+}
+
+mod arc_str {
+    use std::sync::Arc;
+
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(v: &Option<Arc<str>>, s: S) -> Result<S::Ok, S::Error> {
+        match v {
+            Some(v) => s.serialize_some(&**v),
+            None => s.serialize_none(),
+        }
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Arc<str>>, D::Error> {
+        Ok(Option::<String>::deserialize(d)?
+            .as_deref()
+            .and_then(super::EntryMeta::principal))
+    }
 }
 
 impl Entry {
@@ -54,6 +134,7 @@ impl Entry {
             hidden: false,
             link_to_dir: false,
             label: None,
+            meta: EntryMeta::default(),
         }
     }
 
@@ -92,6 +173,35 @@ mod tests {
         assert!(entry.is_dir());
         assert!(!entry.is_file());
         assert!(entry.size.is_none());
+    }
+
+    #[test]
+    fn principal_names_are_cleaned_and_capped() {
+        assert_eq!(EntryMeta::principal("alice").as_deref(), Some("alice"));
+        assert_eq!(
+            EntryMeta::principal("ev\u{202E}il\n").as_deref(),
+            Some("evil")
+        );
+        assert_eq!(EntryMeta::principal(" \u{7} ").as_deref(), None);
+        let long = "x".repeat(500);
+        assert_eq!(
+            EntryMeta::principal(&long).map(|n| n.len()),
+            Some(MAX_PRINCIPAL_LEN)
+        );
+    }
+
+    #[test]
+    fn meta_round_trips_and_old_entries_load() {
+        let mut e = Entry::new(VfsUri::parse("/a").unwrap(), EntryKind::File);
+        e.meta.owner = EntryMeta::principal("bob");
+        e.meta.uid = Some(1000);
+        e.meta.created = Some(SystemTime::UNIX_EPOCH);
+        let json = serde_json::to_string(&e).unwrap();
+        assert_eq!(serde_json::from_str::<Entry>(&json).unwrap(), e);
+        let plain = Entry::new(VfsUri::parse("/a").unwrap(), EntryKind::File);
+        let json = serde_json::to_string(&plain).unwrap();
+        assert!(!json.contains("meta"));
+        assert_eq!(serde_json::from_str::<Entry>(&json).unwrap(), plain);
     }
 
     #[test]
