@@ -295,8 +295,8 @@ pub const MAX_DETAILS_COLUMNS: usize = 24;
 pub const MIN_DETAILS_WIDTH: f32 = 40.0;
 pub const MAX_DETAILS_WIDTH: f32 = 600.0;
 
-/// The default Details set: Regular's columns plus Permissions, Owner and Group.
-pub const DEFAULT_DETAILS: [ColumnId; 6] = [
+/// The default Details set on Unix: Regular's columns plus Permissions, Owner and Group.
+pub const UNIX_DETAILS: [ColumnId; 6] = [
     ColumnId::Size,
     ColumnId::Modified,
     ColumnId::Type,
@@ -304,6 +304,23 @@ pub const DEFAULT_DETAILS: [ColumnId; 6] = [
     ColumnId::Owner,
     ColumnId::Group,
 ];
+
+/// The default on Windows: files there have attributes, not Unix permissions.
+pub const WINDOWS_DETAILS: [ColumnId; 6] = [
+    ColumnId::Size,
+    ColumnId::Modified,
+    ColumnId::Type,
+    ColumnId::Attributes,
+    ColumnId::Owner,
+    ColumnId::Group,
+];
+
+/// The default Details set on this platform.
+pub const DEFAULT_DETAILS: [ColumnId; 6] = if cfg!(windows) {
+    WINDOWS_DETAILS
+} else {
+    UNIX_DETAILS
+};
 
 /// One shown Details column and its preferred width (0 = fit content).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
@@ -498,7 +515,24 @@ impl<'de> Deserialize<'de> for DetailsColumns {
                 break;
             }
         }
-        Ok(Self { columns })
+        Ok(Self { columns }.for_platform(cfg!(windows)))
+    }
+}
+
+impl DetailsColumns {
+    /// A set saved as the Unix default reads as the Windows one on Windows, where the
+    /// Permissions column has nothing to show; any other set is left as chosen.
+    pub fn for_platform(mut self, windows: bool) -> Self {
+        let ids: Vec<ColumnId> = self.columns.iter().map(|c| c.id).collect();
+        if windows && ids == UNIX_DETAILS {
+            for c in &mut self.columns {
+                if c.id == ColumnId::Permissions {
+                    c.id = ColumnId::Attributes;
+                    c.width = 0.0;
+                }
+            }
+        }
+        self
     }
 }
 
@@ -656,6 +690,30 @@ mod tests {
             assert!(!id.label().is_empty());
         }
         assert!(ColumnId::ALL.len() >= 50);
+    }
+
+    #[test]
+    fn the_unix_default_becomes_attributes_on_windows_only() {
+        let unix = |widths: [f32; 6]| {
+            let json: Vec<String> = UNIX_DETAILS
+                .iter()
+                .zip(widths)
+                .map(|(id, w)| format!(r#"{{"id":"{}","width":{w}}}"#, id.as_str()))
+                .collect();
+            serde_json::from_str::<DetailsColumns>(&format!("[{}]", json.join(","))).expect("set")
+        };
+        let ids = |set: &DetailsColumns| set.columns().iter().map(|c| c.id).collect::<Vec<_>>();
+        let saved = unix([0.0, 0.0, 0.0, 90.0, 0.0, 0.0]).for_platform(true);
+        assert_eq!(ids(&saved), WINDOWS_DETAILS);
+        assert_eq!(saved.columns().get(3).map(|c| c.width), Some(0.0));
+        assert_eq!(ids(&unix([0.0; 6]).for_platform(false)), UNIX_DETAILS);
+        // A set the user changed keeps Permissions.
+        let custom: DetailsColumns =
+            serde_json::from_str(r#"[{"id":"permissions"},{"id":"size"}]"#).expect("set");
+        assert_eq!(
+            ids(&custom.for_platform(true)),
+            [ColumnId::Permissions, ColumnId::Size]
+        );
     }
 
     #[test]

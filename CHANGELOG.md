@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Details view: point at the Permissions or Attributes header to see what each letter means, and at a cell to have it spelled out (for example "Owner: read, write · Group: read" or "Read-only, Archive").
 - Git pane: an Add button (and Add to Git when you right-click an unversioned file or folder) puts new files under version control without staging them, so they move to Changes and you stage them when you are ready.
 - Every pane has a maximize button in its header, next to the close button: it shows that pane alone and brings the others back when you click it again (Ctrl+Shift+X does the same).
 - Preferences › Appearance › Pane headers › Minimal hides the zoom, maximize, close and back/forward buttons in pane headers, for a calmer look; their shortcuts and menu entries keep working.
@@ -22,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Details view on Windows shows Attributes (read-only, hidden, system, archive) instead of the Permissions column, which Windows files do not have. Panes still on the old default switch over by themselves; Permissions stays available for SFTP folders in the column chooser.
 - "Zoom Pane" in the Panes menu is now called "Maximize Pane", so it is no longer confused with zooming a pane's text. The shortcut is still Ctrl+Shift+X.
 - The close button in pane headers is larger and easier to hit, and Ctrl+Shift+W now closes the focused pane.
 - Pane header icons are drawn in a quieter colour until you point at them.
@@ -33,7 +35,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Details view: dragging the line between two columns now moves that line, also when the columns are wider than the pane; before, the next column's far edge could move instead. The edge between Name and the first column now shows a line too.
+- Details view: dragging the line between two columns now resizes like Regular view: the line stays under the pointer, the columns on either side give and take width, and Name keeps its size, also when the columns are wider than the pane. The edge between Name and the first column now shows a line too.
 - Terminal: a long link that a program such as a chat assistant wrapped onto the next line itself now opens in full when you Ctrl+click it, instead of stopping at the end of the first line.
 - Git pane: the diff of a changed file with nothing staged labelled its older side "staged", which read as the newer copy; it now says HEAD.
 - On Linux with Wayland, files dragged out of the app (for example onto the desktop) no longer wait until you move the mouse back over the window before they arrive.

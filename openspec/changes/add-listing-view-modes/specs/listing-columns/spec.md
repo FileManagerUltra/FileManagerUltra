@@ -1,11 +1,11 @@
 ## ADDED Requirements
 
 ### Requirement: Details shows a chosen set of columns
-In Details view the listing SHALL show Name first, followed by the pane's chosen columns. A new pane's (and a pre-existing state file's) set SHALL be Size, Modified, Type, Permissions, Owner, Group. The set and each column's preferred width SHALL be saved per pane in the workspace state. Name SHALL always be shown and SHALL NOT be removable. A set SHALL hold at most 24 columns, without duplicates; unknown column ids in a state file SHALL be dropped on load, keeping the rest.
+In Details view the listing SHALL show Name first, followed by the pane's chosen columns. A new pane's (and a pre-existing state file's) set SHALL be Size, Modified, Type, Permissions, Owner, Group; on Windows, where files have attributes rather than Unix permissions, Attributes SHALL take Permissions' place, and a saved set equal to the Unix default SHALL load as the Windows one (any other saved set is kept as chosen). The set and each column's preferred width SHALL be saved per pane in the workspace state. Name SHALL always be shown and SHALL NOT be removable. A set SHALL hold at most 24 columns, without duplicates; unknown column ids in a state file SHALL be dropped on load, keeping the rest.
 
 #### Scenario: Default Details columns
 - **WHEN** a pane switches to Details for the first time
-- **THEN** it shows Name, Size, Modified, Type, Permissions, Owner and Group
+- **THEN** it shows Name, Size, Modified, Type, Permissions, Owner and Group (Attributes instead of Permissions on Windows)
 
 #### Scenario: A state file names an unknown column
 - **WHEN** a restored pane's Details set contains an id this version does not know
@@ -20,7 +20,7 @@ Right-clicking the Details header SHALL open a column chooser listing every colu
 
 #### Scenario: Reset
 - **WHEN** the user chooses Reset to default columns
-- **THEN** the set returns to Size, Modified, Type, Permissions, Owner, Group, all content-fitted
+- **THEN** the set returns to the platform default (Size, Modified, Type, Permissions or on Windows Attributes, Owner, Group), all content-fitted
 
 #### Scenario: Bad column params
 - **WHEN** `view.details.columns` is dispatched with an unknown id or 25 columns
@@ -98,7 +98,7 @@ Clicking any Details header SHALL sort by that column (the four existing `view.s
 - **THEN** the order stays and the sort dropdown reads "Date taken"
 
 ### Requirement: Details columns resize and scroll horizontally
-Details columns SHALL start content-fitted (measured once per directory revision, column set and font, from a bounded set of values). Columns read from file contents SHALL fit the values read so far (the first 5 000 entries, at most 256 distinct values) and SHALL be re-measured as values arrive, at most every 250 ms; a fitted width SHALL never be narrower than its header nor wider than 360 px. A value cut off in its cell SHALL show in full (`Column: value`) in the row's tooltip when the pointer is over that cell; a cut-off name SHALL show in full in every mode. Dragging a column's left edge SHALL resize that column (40..=600 px) without moving the others' widths; double-clicking the edge SHALL return it to content fitting. Widths SHALL persist through `view.details.columns`. When the chosen columns do not fit beside a Name column of at least 35 % of the pane's width (at least 160 and at most 420 logical pixels), the columns after Name SHALL scroll horizontally while Name stays pinned on the left; the header SHALL scroll with them.
+Details columns SHALL start content-fitted (measured once per directory revision, column set and font, from a bounded set of values). Columns read from file contents SHALL fit the values read so far (the first 5 000 entries, at most 256 distinct values) and SHALL be re-measured as values arrive, at most every 250 ms; a fitted width SHALL never be narrower than its header nor wider than 360 px. A value cut off in its cell SHALL show in full (`Column: value`) in the row's tooltip when the pointer is over that cell; a cut-off name SHALL show in full in every mode. Dragging the line between two columns SHALL resize as in Regular view: width moves from one side of the line to the other, so Name and the total stay put and the line stays under the pointer whether or not the columns scroll; the column on the side the line moves towards shrinks first, then the columns beyond it share the rest proportionally, each down to its fitted width before going below it, never under 40 px, and the growing column never over 600 px. The line between Name and the first column (drawn like the others) resizes the first column. Double-clicking a line SHALL return the column it resizes to content fitting. The Permissions, Permissions (octal) and Attributes headers SHALL explain their letters or digits in their tooltip, and hovering one of their cells SHALL spell the value out (`Owner: read, write · Group: read · Others: read`, `Read-only, Archive`). Widths SHALL persist through `view.details.columns`. When the chosen columns do not fit beside a Name column of at least 35 % of the pane's width (at least 160 and at most 420 logical pixels), the columns after Name SHALL scroll horizontally while Name stays pinned on the left; the header SHALL scroll with them.
 
 #### Scenario: A long value is readable
 - **WHEN** a Lens value is wider than 360 px and the pointer rests on its cell

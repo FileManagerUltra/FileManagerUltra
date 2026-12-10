@@ -323,7 +323,7 @@ impl ColumnSizing {
     }
 }
 
-fn shrink_to(widths: &mut [f32], floors: &[f32], budget: f32) {
+pub(crate) fn shrink_to(widths: &mut [f32], floors: &[f32], budget: f32) {
     let sum: f32 = widths.iter().sum();
     let slack: f32 = widths
         .iter()

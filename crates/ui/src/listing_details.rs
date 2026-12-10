@@ -10,7 +10,9 @@ use fm_engine::{DirState, Session};
 use fm_layout::{ColumnGroup, ColumnId, ColumnSource, DetailsColumns, PaneId, SortKey};
 use fm_vfs::{Entry, EntryKind, VfsUri};
 
-use crate::listing::{GRIP_W, format_mtime, human_size, paint_cell, paint_sort_arrow, type_label};
+use crate::listing::{
+    GRIP_W, format_mtime, human_size, paint_cell, paint_sort_arrow, shrink_to, type_label,
+};
 use crate::theme::Tokens;
 
 /// Name keeps at least this much room before the columns start scrolling.
@@ -318,41 +320,59 @@ struct Drag {
     widths: Vec<f32>,
 }
 
-/// Where the line between column `ix - 1` (Name for 0) and column `ix` lies, from the
-/// header's left edge, in a header `width` wide scrolled by `scroll`.
-fn boundary_x(width: f32, widths: &[f32], ix: usize, scroll: f32) -> f32 {
-    let (name, max_scroll) = layout(width, widths);
-    let before: f32 = widths.get(..ix).map_or(0.0, |w| w.iter().sum());
-    name - scroll.clamp(0.0, max_scroll) + before
-}
-
-/// Widths after dragging the line at the left of column `ix` by `delta`. While Name takes
-/// the slack the columns hug the right edge, so the line follows the pointer when column
-/// `ix` changes; once they scroll they hug Name, and column `ix - 1` must change instead.
-/// Whichever puts the line nearest the pointer wins (unit-tested).
-fn dragged_widths(width: f32, start: &[f32], ix: usize, delta: f32, scroll: f32) -> Vec<f32> {
-    let clamp = |w: f32| {
-        w.clamp(fm_layout::MIN_DETAILS_WIDTH, fm_layout::MAX_DETAILS_WIDTH)
-            .round()
-    };
-    let target = boundary_x(width, start, ix, scroll) + delta;
-    let mut right = start.to_vec();
-    if let Some(w) = right.get_mut(ix) {
-        *w = clamp(*w - delta);
-    }
+/// Widths after dragging the line at the left of column `ix` by `delta`, as Regular view
+/// does: the line moves width between its two sides, so Name and the total stay put and
+/// the line stays under the pointer. The column it moves towards shrinks first, then the
+/// ones beyond it share the rest proportionally, each down to its fitted width (`fits`)
+/// before going below it to the minimum. The line after Name resizes the first column
+/// (unit-tested).
+fn dragged_widths(start: &[f32], fits: &[f32], ix: usize, delta: f32) -> Vec<f32> {
+    let (min, max) = (fm_layout::MIN_DETAILS_WIDTH, fm_layout::MAX_DETAILS_WIDTH);
+    let mut out = start.to_vec();
     let Some(left_ix) = ix.checked_sub(1) else {
-        return right;
+        if let Some(w) = out.get_mut(ix) {
+            *w = (*w - delta).clamp(min, max).round();
+        }
+        return out;
     };
-    let mut left = start.to_vec();
-    if let Some(w) = left.get_mut(left_ix) {
-        *w = clamp(*w + delta);
-    }
-    let miss = |w: &[f32]| (boundary_x(width, w, ix, scroll) - target).abs();
-    if miss(&left) + 0.5 < miss(&right) {
-        left
+    let floors: Vec<f32> = start
+        .iter()
+        .zip(fits.iter().chain(std::iter::repeat(&min)))
+        .map(|(w, fit)| fit.clamp(min, w.max(min)))
+        .collect();
+    let minimums = vec![min; start.len()];
+    // (the side that grows, the columns that give way, nearest first)
+    let (grow, give): (usize, Vec<usize>) = if delta >= 0.0 {
+        (left_ix, (ix..start.len()).collect())
     } else {
-        right
+        (ix, (0..ix).rev().collect())
+    };
+    let room = max - start.get(grow).copied().unwrap_or(max);
+    let wanted = delta.abs().min(room.max(0.0));
+    let mut side: Vec<f32> = give.iter().filter_map(|i| start.get(*i).copied()).collect();
+    let side_floors: Vec<f32> = give
+        .iter()
+        .filter_map(|i| floors.get(*i).copied())
+        .collect();
+    let before: f32 = side.iter().sum();
+    let budget = before - wanted;
+    // The nearest column gives first, down to its fit; the rest share what is left.
+    if let (Some(first), Some(floor)) = (side.first_mut(), side_floors.first()) {
+        *first = (*first - wanted).max(*floor);
     }
+    shrink_to(&mut side, &side_floors, budget);
+    shrink_to(&mut side, &minimums, budget);
+    let taken = before - side.iter().sum::<f32>();
+    for (i, w) in give.iter().zip(side) {
+        if let Some(slot) = out.get_mut(*i) {
+            *slot = w;
+        }
+    }
+    if let Some(w) = out.get_mut(grow) {
+        *w += taken;
+    }
+    out.iter_mut().for_each(|w| *w = w.round());
+    out
 }
 
 /// Paint the Details header in `rect` and handle sorting, resizing, horizontal scrolling and
@@ -421,13 +441,7 @@ pub(crate) fn header(
                 ui.ctx().data_mut(|d| d.insert_temp(gid, start));
             }
             if let Some(drag) = ui.ctx().data_mut(|d| d.get_temp::<Drag>(gid)) {
-                let next = dragged_widths(
-                    rect.width(),
-                    &drag.widths,
-                    ix,
-                    pointer.x - drag.start_x,
-                    saved_scroll,
-                );
+                let next = dragged_widths(&drag.widths, &content, ix, pointer.x - drag.start_x);
                 // Only the column that changed becomes a fixed width.
                 for ((r, new), old) in requested.iter_mut().zip(&next).zip(&drag.widths) {
                     if (new - old).abs() > 0.01 {
@@ -582,6 +596,91 @@ pub(crate) fn header(
     Some(geo)
 }
 
+const PERMISSIONS_HELP: &str = "Who may do what with the item, in three groups of three letters: \
+the owner, the group, then everyone else.\n\
+r  read: open a file, list a folder\n\
+w  write: change a file, add or remove items in a folder\n\
+x  execute: run a file as a program, open a folder\n\
+-  not allowed\n\
+s / S  in the owner's or group's x place: the program runs as that owner or group \
+(setuid / setgid; S when it cannot be run)\n\
+t / T  in the last place: sticky, only an item's owner may delete it from this folder";
+
+const OCTAL_HELP: &str = "The permissions as digits: owner, group, everyone else, each the \
+sum of 4 read, 2 write and 1 execute (755 = rwxr-xr-x). A leading digit adds 4 setuid, \
+2 setgid and 1 sticky.";
+
+const ATTRIBUTES_HELP: &str = "Windows file attributes (local disks on Windows and SMB shares):\n\
+R  read-only: the file cannot be changed or deleted without clearing this first\n\
+H  hidden: not shown unless hidden items are shown\n\
+S  system: belongs to the operating system\n\
+A  archive: changed since the last backup, for backup programs\n\
+-  not set";
+
+/// A permission or attribute cell spelled out, for its tooltip.
+pub(crate) fn explain_cell(entry: &Entry, id: ColumnId) -> Option<String> {
+    match id {
+        ColumnId::Permissions | ColumnId::PermissionsOctal => {
+            entry.permissions.map(permission_words)
+        }
+        ColumnId::Attributes => entry.meta.attributes.map(attribute_words),
+        _ => None,
+    }
+}
+
+/// `Owner: read, write · Group: read · Others: read`, plus any special bits.
+fn permission_words(mode: u32) -> String {
+    let who = |shift: u32, name: &str| {
+        let bits = (mode >> shift) & 0o7;
+        let words: Vec<&str> = [(4, "read"), (2, "write"), (1, "execute")]
+            .into_iter()
+            .filter(|(b, _)| bits & b != 0)
+            .map(|(_, w)| w)
+            .collect();
+        let words = if words.is_empty() {
+            "nothing".to_string()
+        } else {
+            words.join(", ")
+        };
+        format!("{name}: {words}")
+    };
+    let mut lines = vec![who(6, "Owner"), who(3, "Group"), who(0, "Others")];
+    for (bit, text) in [
+        (0o4000, "Runs as its owner (setuid)"),
+        (0o2000, "Runs as its group (setgid)"),
+        (0o1000, "Sticky: only owners may delete items here"),
+    ] {
+        if mode & bit != 0 {
+            lines.push(text.to_string());
+        }
+    }
+    format!(
+        "{}  ({:04o})\n{}",
+        permission_string(mode),
+        mode & 0o7777,
+        lines.join("\n")
+    )
+}
+
+/// `Read-only, Archive`, or that none are set.
+fn attribute_words(bits: u32) -> String {
+    let set: Vec<&str> = [
+        (0x1, "Read-only"),
+        (0x2, "Hidden"),
+        (0x4, "System"),
+        (0x20, "Archive"),
+    ]
+    .into_iter()
+    .filter(|(b, _)| bits & b != 0)
+    .map(|(_, w)| w)
+    .collect();
+    if set.is_empty() {
+        "No attributes set".to_string()
+    } else {
+        set.join(", ")
+    }
+}
+
 /// The header's tooltip for the hovered column.
 fn header_tip(
     hovered: Option<ColumnId>,
@@ -601,6 +700,9 @@ fn header_tip(
             let (done, total) = progress.unwrap_or_default();
             format!("Reading values to sort: {done} of {total}")
         }
+        Some(ColumnId::Permissions) => format!("{PERMISSIONS_HELP}\n\n{base}"),
+        Some(ColumnId::PermissionsOctal) => format!("{OCTAL_HELP}\n\n{base}"),
+        Some(ColumnId::Attributes) => format!("{ATTRIBUTES_HELP}\n\n{base}"),
         _ => base.to_string(),
     }
 }
@@ -698,8 +800,12 @@ pub(crate) fn paint_cells(
                 color,
                 id.right_aligned(),
             );
-            if cut && pointer.is_some_and(|p| clip.contains(p)) {
-                tip = Some(format!("{}: {text}", id.label()));
+            if pointer.is_some_and(|p| clip.contains(p)) {
+                if let Some(words) = explain_cell(entry, id) {
+                    tip = Some(format!("{}: {words}", id.label()));
+                } else if cut {
+                    tip = Some(format!("{}: {text}", id.label()));
+                }
             }
         } else if fm_engine::props::pending(s, entry, id) {
             painter.text(
@@ -727,35 +833,41 @@ pub(crate) fn paint_cells(
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_dragged_line_follows_the_pointer_whether_or_not_the_columns_scroll() {
-        // Name takes the slack: the columns hug the right edge, the right column changes.
-        let start = [80.0, 140.0, 60.0];
-        let at = boundary_x(800.0, &start, 1, 0.0);
-        let next = dragged_widths(800.0, &start, 1, 20.0, 0.0);
-        assert_eq!(next, vec![80.0, 120.0, 60.0]);
-        assert_eq!(boundary_x(800.0, &next, 1, 0.0), at + 20.0);
+    /// Where the line between column `ix - 1` (Name for 0) and column `ix` lies, from the
+    /// header's left edge, in a header `width` wide scrolled by `scroll`.
+    fn boundary_x(width: f32, widths: &[f32], ix: usize, scroll: f32) -> f32 {
+        let (name, max_scroll) = layout(width, widths);
+        let before: f32 = widths.get(..ix).map_or(0.0, |w| w.iter().sum());
+        name - scroll.clamp(0.0, max_scroll) + before
+    }
 
-        // Columns overflow and scroll: they hug Name, so the left column (Size) changes and
-        // the column after the line (Modified) keeps its width.
+    #[test]
+    fn a_dragged_line_moves_width_between_its_sides_like_regular_view() {
         let start = [80.0, 140.0, 200.0, 100.0];
-        assert!(layout(500.0, &start).1 > 0.0, "scrolling layout");
-        for scroll in [0.0, 50.0] {
-            let at = boundary_x(500.0, &start, 1, scroll);
-            for delta in [20.0, -20.0] {
-                let next = dragged_widths(500.0, &start, 1, delta, scroll);
-                assert_eq!(next.get(1), Some(&140.0), "Modified keeps its width");
-                assert_eq!(next.first(), Some(&(80.0 + delta)));
-                assert_eq!(boundary_x(500.0, &next, 1, scroll), at + delta);
+        let fits = [60.0, 120.0, 90.0, 60.0];
+        let sum = |w: &[f32]| w.iter().sum::<f32>();
+        for width in [900.0, 500.0] {
+            for scroll in [0.0, 50.0] {
+                let at = boundary_x(width, &start, 1, scroll);
+                for delta in [20.0, -15.0] {
+                    let next = dragged_widths(&start, &fits, 1, delta);
+                    assert_eq!(sum(&next), sum(&start), "the total stays");
+                    assert_eq!(next.first(), Some(&(80.0 + delta)));
+                    assert_eq!(boundary_x(width, &next, 1, scroll), at + delta);
+                }
             }
         }
-
-        // The first column's line has no column on its left: it resizes that column.
-        let next = dragged_widths(500.0, &start, 0, -10.0, 0.0);
-        assert_eq!(next.first(), Some(&90.0));
-        // Widths stay within bounds.
-        let next = dragged_widths(500.0, &start, 1, -500.0, 0.0);
-        assert_eq!(next.first(), Some(&fm_layout::MIN_DETAILS_WIDTH));
+        // Past the neighbour's fit, the columns beyond it give way too, keeping the line on
+        // the pointer; nothing goes below the minimum.
+        let next = dragged_widths(&start, &fits, 1, 100.0);
+        assert_eq!(next.first(), Some(&180.0));
+        assert_eq!(next.get(1), Some(&120.0), "Modified stops at its fit");
+        assert!(next.get(2).is_some_and(|w| *w < 200.0));
+        assert_eq!(sum(&next), sum(&start));
+        let next = dragged_widths(&start, &fits, 1, 10_000.0);
+        assert!(next.iter().all(|w| *w >= fm_layout::MIN_DETAILS_WIDTH));
+        // The line after Name resizes the first column.
+        assert_eq!(dragged_widths(&start, &fits, 0, -10.0).first(), Some(&90.0));
     }
 
     #[test]
@@ -786,6 +898,30 @@ mod tests {
             Some((3, 10)),
         );
         assert_eq!(tip, "Reading values to sort: 3 of 10");
+    }
+
+    #[test]
+    fn permissions_and_attributes_are_spelled_out() {
+        assert_eq!(
+            permission_words(0o4754),
+            "rwsr-xr--  (4754)\nOwner: read, write, execute\nGroup: read, execute\nOthers: read\nRuns as its owner (setuid)"
+        );
+        assert!(permission_words(0).contains("Others: nothing"));
+        assert_eq!(attribute_words(0x1 | 0x20), "Read-only, Archive");
+        assert_eq!(attribute_words(0), "No attributes set");
+        let local = VfsUri::parse("/photos").expect("uri");
+        for id in [
+            ColumnId::Permissions,
+            ColumnId::PermissionsOctal,
+            ColumnId::Attributes,
+        ] {
+            let tip = header_tip(Some(id), &local, ColumnId::Name, None);
+            assert!(
+                tip.ends_with("Click to sort · right-click to choose columns"),
+                "{tip}"
+            );
+            assert!(tip.len() > 100, "{tip}");
+        }
     }
 
     #[test]
