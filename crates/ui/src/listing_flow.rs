@@ -794,6 +794,49 @@ mod tests {
     }
 
     #[test]
+    fn dragging_the_details_name_edge_keeps_it_under_the_pointer() {
+        use egui_kittest::kittest::Queryable;
+        let mut h = harness(photo_session(fm_layout::ListingView::Details));
+        h.run();
+        let press = |pressed: bool, pos: egui::Pos2| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        for delta in [-40.0, 70.0] {
+            let edge = h.get_by_label("Name column edge").rect().center();
+            h.event(egui::Event::PointerMoved(edge));
+            h.run();
+            h.event(press(true, edge));
+            h.run();
+            let to = edge + egui::vec2(delta, 0.0);
+            h.event(egui::Event::PointerMoved(
+                edge + egui::vec2(delta / 2.0, 0.0),
+            ));
+            h.run();
+            h.event(egui::Event::PointerMoved(to));
+            h.run();
+            h.event(press(false, to));
+            h.run();
+            h.run();
+            let now = h.get_by_label("Name column edge").rect().center();
+            assert!(
+                (now.x - to.x).abs() < 1.5,
+                "{delta}: edge at {} not {}",
+                now.x,
+                to.x
+            );
+            assert!(
+                h.state()
+                    .layout
+                    .state(1)
+                    .is_some_and(|st| st.details_name > 0.0)
+            );
+        }
+    }
+
+    #[test]
     fn list_keys_walk_rows_and_columns() {
         let mut s = photo_session(fm_layout::ListingView::List);
         if let Some(st) = s.layout.state_mut(1) {

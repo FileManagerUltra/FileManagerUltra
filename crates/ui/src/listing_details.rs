@@ -66,9 +66,14 @@ impl Geometry {
 }
 
 /// Pure layout of Name and the columns in `width` (unit-tested).
-pub(crate) fn layout(width: f32, preferred: &[f32]) -> (f32, f32) {
+pub(crate) fn layout(width: f32, preferred: &[f32], name_pref: f32) -> (f32, f32) {
     let sum: f32 = preferred.iter().sum();
-    let floor = (width * NAME_SHARE).clamp(MIN_NAME_W, MAX_NAME_FLOOR);
+    // A Name width the user set replaces the automatic share as Name's floor.
+    let floor = if name_pref > 0.0 {
+        name_pref
+    } else {
+        (width * NAME_SHARE).clamp(MIN_NAME_W, MAX_NAME_FLOOR)
+    };
     let name = (width - sum).max(floor.min(width)).max(0.0);
     let area = (width - name).max(0.0);
     (name, (sum - area).max(0.0))
@@ -318,6 +323,8 @@ struct Drag {
     start_x: f32,
     /// Every column's width when the drag started.
     widths: Vec<f32>,
+    /// Name's width when the drag started.
+    name: f32,
 }
 
 /// Widths after dragging the line at the left of column `ix` by `delta`, as Regular view
@@ -375,6 +382,119 @@ fn dragged_widths(start: &[f32], fits: &[f32], ix: usize, delta: f32) -> Vec<f32
     out
 }
 
+/// Name's width after dragging the line after it by `delta`, and the columns' widths:
+/// as in Regular view the line stays under the pointer. Moving it left narrows Name (to
+/// at least 160 px) and the first column takes up the room; moving it right widens Name
+/// while the columns give way, the first one first, each down to its fit, after which
+/// they scroll (unit-tested).
+fn dragged_name(
+    width: f32,
+    start_name: f32,
+    start: &[f32],
+    fits: &[f32],
+    delta: f32,
+) -> (f32, Vec<f32>) {
+    let most = (width - fm_layout::MIN_DETAILS_WIDTH).max(fm_layout::MIN_DETAILS_NAME_WIDTH);
+    let name = (start_name + delta)
+        .clamp(
+            fm_layout::MIN_DETAILS_NAME_WIDTH,
+            most.min(fm_layout::MAX_DETAILS_NAME_WIDTH),
+        )
+        .round();
+    let mut out = start.to_vec();
+    let sum: f32 = start.iter().sum();
+    let room = width - name;
+    if room > sum {
+        if let Some(first) = out.first_mut() {
+            *first = (*first + room - sum)
+                .min(fm_layout::MAX_DETAILS_WIDTH)
+                .round();
+        }
+    } else if room < sum {
+        let floors: Vec<f32> = start
+            .iter()
+            .zip(
+                fits.iter()
+                    .chain(std::iter::repeat(&fm_layout::MIN_DETAILS_WIDTH)),
+            )
+            .map(|(w, fit)| fit.clamp(fm_layout::MIN_DETAILS_WIDTH, *w))
+            .collect();
+        if let (Some(first), Some(floor)) = (out.first_mut(), floors.first()) {
+            *first = (*first - (sum - room)).max(*floor);
+        }
+        shrink_to(&mut out, &floors, room);
+        out.iter_mut().for_each(|w| *w = w.round());
+    }
+    (name, out)
+}
+
+/// The grip on the line after Name: dragging sets Name's width ([`dragged_name`]),
+/// double-clicking makes it automatic again.
+#[allow(clippy::too_many_arguments)]
+fn name_grip(
+    ui: &mut Ui,
+    pane: PaneId,
+    rect: egui::Rect,
+    name_w: f32,
+    widths: &[f32],
+    fits: &[f32],
+    active: &mut Option<f32>,
+    new_name: &mut Option<f32>,
+    new_requested: &mut Option<Vec<f32>>,
+    columns: &[fm_layout::ColumnPref],
+) {
+    if widths.is_empty() {
+        return;
+    }
+    let x = rect.left() + name_w;
+    let grip = egui::Rect::from_center_size(
+        egui::pos2(x, rect.center().y),
+        egui::vec2(GRIP_W, rect.height()),
+    );
+    let gid = egui::Id::NULL.with(("fm-details-name-grip", pane));
+    let resp = ui.interact(grip, gid, egui::Sense::click_and_drag());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Name column edge"));
+    if resp.hovered() || resp.dragged() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+        *active = Some(x);
+    }
+    if resp.double_clicked() {
+        *new_name = Some(0.0);
+    } else if resp.dragged()
+        && let Some(pointer) = resp.interact_pointer_pos()
+    {
+        if resp.drag_started() {
+            let start_x = pointer.x - resp.total_drag_delta().unwrap_or_default().x;
+            let start = Drag {
+                start_x,
+                widths: widths.to_vec(),
+                name: name_w,
+            };
+            ui.ctx().data_mut(|d| d.insert_temp(gid, start));
+        }
+        if let Some(drag) = ui.ctx().data_mut(|d| d.get_temp::<Drag>(gid)) {
+            let (name, next) = dragged_name(
+                rect.width(),
+                drag.name,
+                &drag.widths,
+                fits,
+                pointer.x - drag.start_x,
+            );
+            let mut requested: Vec<f32> = columns.iter().map(|c| c.width).collect();
+            for ((r, new), old) in requested.iter_mut().zip(&next).zip(&drag.widths) {
+                if (new - old).abs() > 0.01 {
+                    *r = *new;
+                }
+            }
+            *new_name = Some(name);
+            *new_requested = Some(requested);
+        }
+    }
+    if resp.drag_stopped() {
+        ui.ctx().data_mut(|d| d.remove::<Drag>(gid));
+    }
+}
+
 /// Paint the Details header in `rect` and handle sorting, resizing, horizontal scrolling and
 /// the column chooser. Returns the geometry the rows use this frame.
 #[allow(clippy::too_many_arguments)]
@@ -392,6 +512,7 @@ pub(crate) fn header(
     let set = state.details.clone();
     let sort = state.listing.sort.clone();
     let saved_scroll = state.listing.scroll_x;
+    let mut name_pref = state.details_name;
     let ids: Vec<ColumnId> = set.columns().iter().map(|c| c.id).collect();
     let content = content_widths(ui, s, pane, location, dir_state, &ids, regular, tokens);
     let mut widths: Vec<f32> = set
@@ -402,15 +523,29 @@ pub(crate) fn header(
         .collect();
 
     // Resizing: drag a column's left edge (the column grows to the left).
-    let (name_w, _) = layout(rect.width(), &widths);
+    let (name_w, _) = layout(rect.width(), &widths, name_pref);
     let mut x = rect.left() + name_w - saved_scroll;
     let mut new_requested: Option<Vec<f32>> = None;
     let mut active = None;
+    let mut new_name: Option<f32> = None;
+    name_grip(
+        ui,
+        pane,
+        rect,
+        name_w,
+        &widths,
+        &content,
+        &mut active,
+        &mut new_name,
+        &mut new_requested,
+        set.columns(),
+    );
     for ix in 0..widths.len() {
         let w = widths.get(ix).copied().unwrap_or(0.0);
         let left = x;
         x += w;
-        if left < rect.left() + name_w - 1.0 || left > rect.right() {
+        // The line at the first column's left edge is Name's own (above).
+        if ix == 0 || left < rect.left() + name_w - 1.0 || left > rect.right() {
             continue;
         }
         let grip = egui::Rect::from_center_size(
@@ -437,6 +572,7 @@ pub(crate) fn header(
                 let start = Drag {
                     start_x,
                     widths: widths.clone(),
+                    name: name_w,
                 };
                 ui.ctx().data_mut(|d| d.insert_temp(gid, start));
             }
@@ -455,16 +591,21 @@ pub(crate) fn header(
             ui.ctx().data_mut(|d| d.remove::<Drag>(gid));
         }
     }
-    if let Some(requested) = new_requested {
+    if let Some(name) = new_name {
+        name_pref = name;
+    }
+    if new_requested.is_some() || new_name.is_some() {
+        let requested =
+            new_requested.unwrap_or_else(|| set.columns().iter().map(|c| c.width).collect());
         let next = set.with_widths(&requested);
-        dispatch_columns(s, pane, &next);
+        dispatch_columns(s, pane, &next, new_name);
         for ((w, r), fit) in widths.iter_mut().zip(&requested).zip(&content) {
             *w = if *r > 0.0 { *r } else { *fit };
         }
     }
 
     // Horizontal scrolling over the whole listing (header and rows).
-    let (name_w, max_scroll) = layout(rect.width(), &widths);
+    let (name_w, max_scroll) = layout(rect.width(), &widths, name_pref);
     let listing = rect.union(ui.available_rect_before_wrap());
     let mut scroll_x = saved_scroll.clamp(0.0, max_scroll);
     if max_scroll > 0.0 && ui.rect_contains_pointer(listing) {
@@ -707,21 +848,24 @@ fn header_tip(
     }
 }
 
-fn dispatch_columns(s: &mut Session, pane: PaneId, set: &DetailsColumns) {
+/// `name` sets the Name width too (0 = automatic); `None` leaves it.
+fn dispatch_columns(s: &mut Session, pane: PaneId, set: &DetailsColumns, name: Option<f32>) {
     let columns: Vec<_> = set
         .columns()
         .iter()
         .map(|c| serde_json::json!({"id": c.id.as_str(), "width": c.width}))
         .collect();
-    s.dispatch_or_notice(
-        "view.details.columns",
-        &serde_json::json!({"pane": pane, "columns": columns}),
-    );
+    let mut params = serde_json::json!({"pane": pane, "columns": columns});
+    if let (Some(name), Some(map)) = (name, params.as_object_mut()) {
+        map.insert("name_width".into(), serde_json::json!(name));
+    }
+    s.dispatch_or_notice("view.details.columns", &params);
 }
 
 /// The header's right-click menu: one submenu per group with a check per column.
 fn column_chooser(ui: &mut Ui, s: &mut Session, pane: PaneId, set: &DetailsColumns) {
     let mut next: Option<DetailsColumns> = None;
+    let mut reset = false;
     for group in ColumnGroup::ALL {
         ui.menu_button(group.label(), |ui| {
             let ids: Vec<ColumnId> = ColumnId::ALL
@@ -756,10 +900,11 @@ fn column_chooser(ui: &mut Ui, s: &mut Session, pane: PaneId, set: &DetailsColum
     ui.separator();
     if ui.button("Reset to default columns").clicked() {
         next = Some(DetailsColumns::default());
+        reset = true;
         ui.close();
     }
     if let Some(next) = next {
-        dispatch_columns(s, pane, &next);
+        dispatch_columns(s, pane, &next, reset.then_some(0.0));
     }
 }
 
@@ -836,9 +981,35 @@ mod tests {
     /// Where the line between column `ix - 1` (Name for 0) and column `ix` lies, from the
     /// header's left edge, in a header `width` wide scrolled by `scroll`.
     fn boundary_x(width: f32, widths: &[f32], ix: usize, scroll: f32) -> f32 {
-        let (name, max_scroll) = layout(width, widths);
+        let (name, max_scroll) = layout(width, widths, 0.0);
         let before: f32 = widths.get(..ix).map_or(0.0, |w| w.iter().sum());
         name - scroll.clamp(0.0, max_scroll) + before
+    }
+
+    #[test]
+    fn the_line_after_name_sets_its_width_and_stays_under_the_pointer() {
+        let start = [80.0, 140.0, 100.0];
+        let fits = [60.0, 120.0, 60.0];
+        let name_line = |width: f32, w: &[f32], pref: f32| layout(width, w, pref).0;
+        for width in [900.0, 500.0] {
+            let at = name_line(width, &start, 0.0);
+            for delta in [-15.0, 30.0] {
+                let (name, next) = dragged_name(width, at, &start, &fits, delta);
+                assert_eq!(name, at + delta);
+                assert_eq!(name_line(width, &next, name), at + delta, "width {width}");
+                assert!(next.iter().zip(&fits).all(|(w, f)| w >= f));
+            }
+        }
+        // Left: the first column takes the room Name gives up.
+        let (_, next) = dragged_name(900.0, 580.0, &start, &fits, -100.0);
+        assert_eq!(next, vec![180.0, 140.0, 100.0]);
+        // Never narrower than 160 px.
+        assert_eq!(dragged_name(900.0, 580.0, &start, &fits, -5000.0).0, 160.0);
+        // Right past what the columns can give: they keep their fit and scroll.
+        let (name, next) = dragged_name(500.0, 200.0, &start, &fits, 250.0);
+        assert_eq!(name, 450.0);
+        assert_eq!(next, vec![60.0, 120.0, 60.0]);
+        assert!(layout(500.0, &next, name).1 > 0.0);
     }
 
     #[test]
@@ -866,21 +1037,19 @@ mod tests {
         assert_eq!(sum(&next), sum(&start));
         let next = dragged_widths(&start, &fits, 1, 10_000.0);
         assert!(next.iter().all(|w| *w >= fm_layout::MIN_DETAILS_WIDTH));
-        // The line after Name resizes the first column.
-        assert_eq!(dragged_widths(&start, &fits, 0, -10.0).first(), Some(&90.0));
     }
 
     #[test]
     fn name_takes_the_rest_until_its_minimum() {
-        assert_eq!(layout(800.0, &[100.0, 100.0]), (600.0, 0.0));
-        let (name, scroll) = layout(400.0, &[100.0, 100.0, 100.0]);
+        assert_eq!(layout(800.0, &[100.0, 100.0], 0.0), (600.0, 0.0));
+        let (name, scroll) = layout(400.0, &[100.0, 100.0, 100.0], 0.0);
         assert_eq!(name, MIN_NAME_W);
         assert_eq!(scroll, 300.0 - (400.0 - MIN_NAME_W));
-        assert_eq!(layout(100.0, &[50.0]).0, 100.0);
+        assert_eq!(layout(100.0, &[50.0], 0.0).0, 100.0);
         // A wide pane keeps 35 % for Name (at most 420 px); the rest scrolls.
-        assert_eq!(layout(1000.0, &[900.0]), (350.0, 250.0));
-        assert_eq!(layout(2400.0, &[2300.0]).0, 420.0);
-        assert_eq!(layout(0.0, &[]), (0.0, 0.0));
+        assert_eq!(layout(1000.0, &[900.0], 0.0), (350.0, 250.0));
+        assert_eq!(layout(2400.0, &[2300.0], 0.0).0, 420.0);
+        assert_eq!(layout(0.0, &[], 0.0), (0.0, 0.0));
     }
 
     #[test]

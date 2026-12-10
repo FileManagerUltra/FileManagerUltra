@@ -12,7 +12,8 @@ mod state;
 
 pub use columns::{
     ColumnGroup, ColumnId, ColumnPref, ColumnSource, ColumnsError, DEFAULT_DETAILS, DetailsColumns,
-    ListingView, MAX_DETAILS_COLUMNS, MAX_DETAILS_WIDTH, MIN_DETAILS_WIDTH,
+    ListingView, MAX_DETAILS_COLUMNS, MAX_DETAILS_NAME_WIDTH, MAX_DETAILS_WIDTH,
+    MIN_DETAILS_NAME_WIDTH, MIN_DETAILS_WIDTH, details_name_width_ok,
 };
 pub use node::{Axis, Edge, MAX_RATIO, MIN_RATIO, PaneNode};
 pub use state::{

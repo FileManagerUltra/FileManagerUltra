@@ -294,6 +294,14 @@ pub const MAX_DETAILS_COLUMNS: usize = 24;
 /// Narrowest and widest manually chosen Details column, in logical px (0 = fit content).
 pub const MIN_DETAILS_WIDTH: f32 = 40.0;
 pub const MAX_DETAILS_WIDTH: f32 = 600.0;
+/// Narrowest and widest Name column the user may set in Details view (0 = automatic).
+pub const MIN_DETAILS_NAME_WIDTH: f32 = 160.0;
+pub const MAX_DETAILS_NAME_WIDTH: f32 = 4000.0;
+
+/// Whether `w` is a valid Details Name width: 0 (automatic) or within bounds.
+pub fn details_name_width_ok(w: f32) -> bool {
+    w == 0.0 || (MIN_DETAILS_NAME_WIDTH..=MAX_DETAILS_NAME_WIDTH).contains(&w)
+}
 
 /// The default Details set on Unix: Regular's columns plus Permissions, Owner and Group.
 pub const UNIX_DETAILS: [ColumnId; 6] = [

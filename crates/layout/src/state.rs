@@ -807,6 +807,76 @@ pub struct PaneState {
     /// Files panes: the columns Details shows after Name, with their widths.
     #[serde(default)]
     pub details: DetailsColumns,
+    /// Files panes: the Name column's width in Details view, set by dragging the line after
+    /// it; 0 = automatic (the room the other columns leave, at least a share of the pane).
+    #[serde(
+        default,
+        deserialize_with = "lenient_name_width",
+        skip_serializing_if = "is_zero"
+    )]
+    pub details_name: f32,
+}
+
+fn is_zero(w: &f32) -> bool {
+    *w == 0.0
+}
+
+fn name_width(v: f64) -> f32 {
+    let w = v as f32;
+    if crate::details_name_width_ok(w) {
+        w
+    } else {
+        0.0
+    }
+}
+
+/// A missing, malformed or out-of-range Name width reads as automatic.
+fn lenient_name_width<'de, D: serde::Deserializer<'de>>(d: D) -> Result<f32, D::Error> {
+    struct V;
+    impl<'de> serde::de::Visitor<'de> for V {
+        type Value = f32;
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str("a width")
+        }
+        fn visit_f64<E>(self, v: f64) -> Result<f32, E> {
+            let w = v as f32;
+            Ok(if crate::details_name_width_ok(w) {
+                w
+            } else {
+                0.0
+            })
+        }
+        fn visit_u64<E>(self, v: u64) -> Result<f32, E> {
+            Ok(name_width(v as f64))
+        }
+        fn visit_i64<E>(self, v: i64) -> Result<f32, E> {
+            Ok(name_width(v as f64))
+        }
+        fn visit_bool<E>(self, _: bool) -> Result<f32, E> {
+            Ok(0.0)
+        }
+        fn visit_str<E>(self, _: &str) -> Result<f32, E> {
+            Ok(0.0)
+        }
+        fn visit_unit<E>(self) -> Result<f32, E> {
+            Ok(0.0)
+        }
+        fn visit_none<E>(self) -> Result<f32, E> {
+            Ok(0.0)
+        }
+        fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut a: A) -> Result<f32, A::Error> {
+            while a.next_element::<serde::de::IgnoredAny>()?.is_some() {}
+            Ok(0.0)
+        }
+        fn visit_map<A: serde::de::MapAccess<'de>>(self, mut a: A) -> Result<f32, A::Error> {
+            while a
+                .next_entry::<serde::de::IgnoredAny, serde::de::IgnoredAny>()?
+                .is_some()
+            {}
+            Ok(0.0)
+        }
+    }
+    d.deserialize_any(V)
 }
 
 /// Where a Content pane in Edit mode was: file, caret and view. Absent means preview.
@@ -1046,6 +1116,7 @@ impl PaneState {
             edit: None,
             view: None,
             details: DetailsColumns::default(),
+            details_name: 0.0,
         };
         if pane.location != pane.tree.root {
             pane.reveal_location();
@@ -1071,6 +1142,7 @@ impl PaneState {
         pane.view_scale = self.view_scale;
         pane.view = self.view;
         pane.details = self.details.clone();
+        pane.details_name = self.details_name;
         pane
     }
 
@@ -2099,6 +2171,37 @@ mod view_tests {
         assert_eq!(extension_of(".bashrc"), None);
         assert_eq!(extension_of("README"), None);
         assert_eq!(extension_of("x."), None);
+    }
+
+    #[test]
+    fn details_name_width_is_saved_and_read_leniently() {
+        let mut pane = PaneState::new(VfsUri::root_file());
+        pane.details_name = 300.0;
+        let json = serde_json::to_value(&pane).expect("json");
+        let back: PaneState = serde_json::from_value(json.clone()).expect("back");
+        assert_eq!(back.details_name, 300.0);
+        assert_eq!(pane.setup_only().details_name, 300.0);
+        for bad in [
+            serde_json::json!(5.0),
+            serde_json::json!(1e9),
+            serde_json::json!("wide"),
+            serde_json::json!([1]),
+            serde_json::json!({"a": 1}),
+            serde_json::json!(null),
+        ] {
+            let mut j = json.clone();
+            if let Some(map) = j.as_object_mut() {
+                map.insert("details_name".into(), bad.clone());
+            }
+            let back: PaneState = serde_json::from_value(j).expect("lenient");
+            assert_eq!(back.details_name, 0.0, "{bad}");
+        }
+        pane.details_name = 0.0;
+        let json = serde_json::to_value(&pane).expect("json");
+        assert!(
+            json.get("details_name").is_none(),
+            "automatic is not written"
+        );
     }
 
     #[test]

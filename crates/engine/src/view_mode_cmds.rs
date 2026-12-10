@@ -109,8 +109,9 @@ pub fn specs() -> Vec<CommandSpec> {
             label: "Details Columns",
             menu: &["View", "Columns", "Details columns"],
             shortcut: None,
-            params: "{pane?: number, columns: [{id: string, width?: number}]} (Name is implicit; \
-                     width 0 = fit content, else 40..=600; at most 24)",
+            params: "{pane?: number, columns: [{id: string, width?: number}], name_width?: number} \
+                     (Name is implicit; width 0 = fit content, else 40..=600; at most 24; \
+                     name_width 0 = automatic, else 160..=4000, omitted = unchanged)",
             enabled: |s| s.focused_is_files(),
             run: run_details_columns,
         },
@@ -160,8 +161,23 @@ fn run_details_columns(s: &mut Session, params: &Params) -> Result<(), FmError> 
         columns.push(ColumnPref { id, width });
     }
     let set = DetailsColumns::new(columns).map_err(|e| bad(&e.to_string()))?;
+    let name = match object(params)?.and_then(|m| m.get("name_width")) {
+        None => None,
+        Some(w) => {
+            let w = w
+                .as_f64()
+                .filter(|w| w.is_finite())
+                .map(|w| w as f32)
+                .filter(|w| fm_layout::details_name_width_ok(*w))
+                .ok_or_else(|| bad("name_width must be 0 or 160..=4000"))?;
+            Some(w)
+        }
+    };
     if let Some(state) = s.layout.state_mut(pane) {
         state.details = set;
+        if let Some(w) = name {
+            state.details_name = w;
+        }
     }
     Ok(())
 }
@@ -308,6 +324,18 @@ mod tests {
             ("view.details.columns", json!({"columns": [{"id": "name"}]})),
             (
                 "view.details.columns",
+                json!({"columns": [], "name_width": 20}),
+            ),
+            (
+                "view.details.columns",
+                json!({"columns": [], "name_width": "wide"}),
+            ),
+            (
+                "view.details.columns",
+                json!({"columns": [], "name_width": 9e9}),
+            ),
+            (
+                "view.details.columns",
                 json!({"columns": [{"id": "owner"}, {"id": "owner"}]}),
             ),
             (
@@ -354,6 +382,26 @@ mod tests {
             .map(|c| c.id)
             .collect();
         assert_eq!(ids, [ColumnId::Owner, ColumnId::DateTaken]);
+        let name = |s: &Session| s.layout.state(pane).expect("state").details_name;
+        assert_eq!(name(&s), 0.0, "automatic until set");
+        s.dispatch(
+            "view.details.columns",
+            &json!({"columns": [{"id": "owner"}], "name_width": 320}),
+        )
+        .expect("name width");
+        assert_eq!(name(&s), 320.0);
+        s.dispatch(
+            "view.details.columns",
+            &json!({"columns": [{"id": "owner"}]}),
+        )
+        .expect("columns");
+        assert_eq!(name(&s), 320.0, "kept when not given");
+        s.dispatch(
+            "view.details.columns",
+            &json!({"columns": [{"id": "owner"}], "name_width": 0}),
+        )
+        .expect("automatic");
+        assert_eq!(name(&s), 0.0);
         s.dispatch("view.sort.column", &json!({"id": "owner"}))
             .expect("sort");
         let sort = s.layout.state(pane).expect("state").listing.sort.clone();
