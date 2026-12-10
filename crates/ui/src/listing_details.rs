@@ -311,10 +311,48 @@ fn content_widths(
     widths
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct Drag {
     start_x: f32,
-    start_w: f32,
+    /// Every column's width when the drag started.
+    widths: Vec<f32>,
+}
+
+/// Where the line between column `ix - 1` (Name for 0) and column `ix` lies, from the
+/// header's left edge, in a header `width` wide scrolled by `scroll`.
+fn boundary_x(width: f32, widths: &[f32], ix: usize, scroll: f32) -> f32 {
+    let (name, max_scroll) = layout(width, widths);
+    let before: f32 = widths.get(..ix).map_or(0.0, |w| w.iter().sum());
+    name - scroll.clamp(0.0, max_scroll) + before
+}
+
+/// Widths after dragging the line at the left of column `ix` by `delta`. While Name takes
+/// the slack the columns hug the right edge, so the line follows the pointer when column
+/// `ix` changes; once they scroll they hug Name, and column `ix - 1` must change instead.
+/// Whichever puts the line nearest the pointer wins (unit-tested).
+fn dragged_widths(width: f32, start: &[f32], ix: usize, delta: f32, scroll: f32) -> Vec<f32> {
+    let clamp = |w: f32| {
+        w.clamp(fm_layout::MIN_DETAILS_WIDTH, fm_layout::MAX_DETAILS_WIDTH)
+            .round()
+    };
+    let target = boundary_x(width, start, ix, scroll) + delta;
+    let mut right = start.to_vec();
+    if let Some(w) = right.get_mut(ix) {
+        *w = clamp(*w - delta);
+    }
+    let Some(left_ix) = ix.checked_sub(1) else {
+        return right;
+    };
+    let mut left = start.to_vec();
+    if let Some(w) = left.get_mut(left_ix) {
+        *w = clamp(*w + delta);
+    }
+    let miss = |w: &[f32]| (boundary_x(width, w, ix, scroll) - target).abs();
+    if miss(&left) + 0.5 < miss(&right) {
+        left
+    } else {
+        right
+    }
 }
 
 /// Paint the Details header in `rect` and handle sorting, resizing, horizontal scrolling and
@@ -376,21 +414,25 @@ pub(crate) fn header(
         {
             if resp.drag_started() {
                 let start_x = pointer.x - resp.total_drag_delta().unwrap_or_default().x;
-                ui.ctx().data_mut(|d| {
-                    d.insert_temp(
-                        gid,
-                        Drag {
-                            start_x,
-                            start_w: w,
-                        },
-                    )
-                });
+                let start = Drag {
+                    start_x,
+                    widths: widths.clone(),
+                };
+                ui.ctx().data_mut(|d| d.insert_temp(gid, start));
             }
             if let Some(drag) = ui.ctx().data_mut(|d| d.get_temp::<Drag>(gid)) {
-                let width = (drag.start_w - (pointer.x - drag.start_x))
-                    .clamp(fm_layout::MIN_DETAILS_WIDTH, fm_layout::MAX_DETAILS_WIDTH);
-                if let Some(r) = requested.get_mut(ix) {
-                    *r = width.round();
+                let next = dragged_widths(
+                    rect.width(),
+                    &drag.widths,
+                    ix,
+                    pointer.x - drag.start_x,
+                    saved_scroll,
+                );
+                // Only the column that changed becomes a fixed width.
+                for ((r, new), old) in requested.iter_mut().zip(&next).zip(&drag.widths) {
+                    if (new - old).abs() > 0.01 {
+                        *r = *new;
+                    }
                 }
                 new_requested = Some(requested);
             }
@@ -497,6 +539,14 @@ pub(crate) fn header(
                 egui::Stroke::new(tokens.border_width, tokens.border),
             );
         }
+    }
+    // The edge between Name and the columns, where the first column's grip is.
+    if !geo.columns.is_empty() {
+        let x = geo.name_right;
+        ui.painter().with_clip_rect(ui.clip_rect()).line_segment(
+            [egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())],
+            egui::Stroke::new(tokens.border_width, tokens.border),
+        );
     }
     if let Some(x) = active {
         ui.painter().line_segment(
@@ -676,6 +726,37 @@ pub(crate) fn paint_cells(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_dragged_line_follows_the_pointer_whether_or_not_the_columns_scroll() {
+        // Name takes the slack: the columns hug the right edge, the right column changes.
+        let start = [80.0, 140.0, 60.0];
+        let at = boundary_x(800.0, &start, 1, 0.0);
+        let next = dragged_widths(800.0, &start, 1, 20.0, 0.0);
+        assert_eq!(next, vec![80.0, 120.0, 60.0]);
+        assert_eq!(boundary_x(800.0, &next, 1, 0.0), at + 20.0);
+
+        // Columns overflow and scroll: they hug Name, so the left column (Size) changes and
+        // the column after the line (Modified) keeps its width.
+        let start = [80.0, 140.0, 200.0, 100.0];
+        assert!(layout(500.0, &start).1 > 0.0, "scrolling layout");
+        for scroll in [0.0, 50.0] {
+            let at = boundary_x(500.0, &start, 1, scroll);
+            for delta in [20.0, -20.0] {
+                let next = dragged_widths(500.0, &start, 1, delta, scroll);
+                assert_eq!(next.get(1), Some(&140.0), "Modified keeps its width");
+                assert_eq!(next.first(), Some(&(80.0 + delta)));
+                assert_eq!(boundary_x(500.0, &next, 1, scroll), at + delta);
+            }
+        }
+
+        // The first column's line has no column on its left: it resizes that column.
+        let next = dragged_widths(500.0, &start, 0, -10.0, 0.0);
+        assert_eq!(next.first(), Some(&90.0));
+        // Widths stay within bounds.
+        let next = dragged_widths(500.0, &start, 1, -500.0, 0.0);
+        assert_eq!(next.first(), Some(&fm_layout::MIN_DETAILS_WIDTH));
+    }
 
     #[test]
     fn name_takes_the_rest_until_its_minimum() {
