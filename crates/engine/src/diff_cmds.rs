@@ -455,6 +455,13 @@ impl Session {
                         crate::git_panel::rename_source(&status, staged, &rel)
                     })
                     .unwrap_or_else(|| rel.clone());
+                // An unstaged row with nothing staged: the index is just the last commit, so
+                // say HEAD rather than "staged" (which reads as the newer copy).
+                let staged_too = git_row == Some(false)
+                    && self
+                        .git
+                        .status_of(Path::new(&repo))
+                        .is_none_or(|status| crate::git_panel::has_staged(&status, &rel));
                 let (left, right) = match git_row {
                     Some(true) => (
                         DiffSide::Rev {
@@ -464,8 +471,16 @@ impl Session {
                         },
                         DiffSide::Index { repo, rel },
                     ),
-                    Some(false) => (
+                    Some(false) if staged_too => (
                         DiffSide::Index { repo, rel: old },
+                        DiffSide::File(path.clone()),
+                    ),
+                    Some(false) => (
+                        DiffSide::Rev {
+                            repo,
+                            rev: "HEAD".to_string(),
+                            rel: old,
+                        },
                         DiffSide::File(path.clone()),
                     ),
                     None => (

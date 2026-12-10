@@ -32,6 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Git pane: the diff of a changed file with nothing staged labelled its older side "staged", which read as the newer copy; it now says HEAD.
 - On Linux with Wayland, files dragged out of the app (for example onto the desktop) no longer wait until you move the mouse back over the window before they arrive.
 - Files dragged in from another application onto a folder now land in that folder, in every view. Before, they always went into the folder the pane showed.
 - Files whose names contain a line break or other control character no longer go missing from the listing, and names that are not valid text no longer point at the wrong file. Such files are shown with the odd characters written out (like `\n`), and the app refuses to act on them, explaining that you can rename them from a terminal.

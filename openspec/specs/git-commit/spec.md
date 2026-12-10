@@ -87,7 +87,7 @@ Checkboxes SHALL only select files and SHALL NOT run git; folder and group check
 - **THEN** `LICENSE` is back with its committed content, `docs/LICENSE` is in the trash, and the pane shows no change
 
 ### Requirement: Diff and navigation from the tree
-Selecting a row SHALL show its diff in the linked Content pane (staged rows diff index against HEAD, unstaged rows worktree against index); for a renamed row the left side SHALL be the old path's content, so the diff shows what changed in the move. Double-clicking SHALL reveal the file in a Files pane.
+Selecting a row SHALL show its diff in the linked Content pane (staged rows diff index against HEAD, unstaged rows worktree against index; when the file has nothing staged the index equals HEAD, so its old side is shown as HEAD rather than "staged"); for a renamed row the left side SHALL be the old path's content, so the diff shows what changed in the move. Double-clicking SHALL reveal the file in a Files pane.
 
 #### Scenario: Staged diff
 - **WHEN** a staged row is selected

@@ -415,6 +415,11 @@ fn change_in<'a>(status: &'a RepoStatus, path: &str) -> Option<&'a Change> {
         .and_then(|i| status.changes.get(i))
 }
 
+/// Whether `path` has staged changes, so its index copy differs from HEAD.
+pub(crate) fn has_staged(status: &RepoStatus, path: &str) -> bool {
+    change_in(status, path).is_some_and(|c| c.staged.is_some())
+}
+
 /// The old path of `path` when it is a file moved in the worktree (not yet staged).
 fn moved_from<'a>(status: &'a RepoStatus, path: &str) -> Option<&'a str> {
     change_in(status, path)
@@ -2293,8 +2298,9 @@ pub(crate) mod tests {
                 .filter(|d| d.git_staged == Some(false))
                 .cloned()
         });
+        // Nothing is staged, so the old side is the last commit, labelled HEAD.
         assert!(
-            matches!(&diff.state.left, DiffSide::Index { rel, .. } if rel == "LICENSE"),
+            matches!(&diff.state.left, DiffSide::Rev { rel, rev, .. } if rel == "LICENSE" && rev == "HEAD"),
             "{:?}",
             diff.state.left
         );
