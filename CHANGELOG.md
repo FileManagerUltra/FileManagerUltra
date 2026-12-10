@@ -32,6 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Terminal: a long link that a program such as a chat assistant wrapped onto the next line itself now opens in full when you Ctrl+click it, instead of stopping at the end of the first line.
 - Git pane: the diff of a changed file with nothing staged labelled its older side "staged", which read as the newer copy; it now says HEAD.
 - On Linux with Wayland, files dragged out of the app (for example onto the desktop) no longer wait until you move the mouse back over the window before they arrive.
 - Files dragged in from another application onto a folder now land in that folder, in every view. Before, they always went into the folder the pane showed.

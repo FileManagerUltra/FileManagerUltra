@@ -1,7 +1,10 @@
 //! Finding web links in the visible terminal screen. Screen text is untrusted: only
 //! `http`/`https` URLs are recognised, and length is capped. A URL longer than the
 //! screen is wide continues on the next rows when the terminal soft-wrapped it there
-//! (not across real line breaks).
+//! (not across real line breaks). Programs that wrap text themselves (TUIs such as chat
+//! clients) break the line for real and indent the rest; such a break is followed too
+//! when the row is full to the right edge and the next row carries on at the same
+//! indent without a space.
 
 use crate::Snapshot;
 
@@ -58,20 +61,26 @@ pub fn link_at(snap: &Snapshot, row: u16, col: u16) -> Option<Link> {
     if row >= snap.rows || col >= snap.cols {
         return None;
     }
-    // The logical line: up while the row above wraps onto this one, down while this wraps.
+    // The logical line: up while the row above carries on into this one, down while this
+    // carries on into the next.
     let mut first = row;
-    while first > 0 && row - first < MAX_WRAPPED_ROWS && snap.row_wraps(first - 1) {
+    while first > 0 && row - first < MAX_WRAPPED_ROWS && joins(snap, first - 1).is_some() {
         first -= 1;
     }
     let mut last = row;
-    while last + 1 < snap.rows && last - row < MAX_WRAPPED_ROWS && snap.row_wraps(last) {
+    while last + 1 < snap.rows && last - row < MAX_WRAPPED_ROWS && joins(snap, last).is_some() {
         last += 1;
     }
     let mut line = String::new();
     // (byte offset of the cell's text, row, column)
     let mut starts: Vec<(usize, u16, u16)> = Vec::new();
     for r in first..=last {
-        for c in 0..snap.cols {
+        // A hard-wrapped row's indent is not part of the line.
+        let skip = match r.checked_sub(1) {
+            Some(above) if r > first => joins(snap, above).unwrap_or(0),
+            _ => 0,
+        };
+        for c in skip..snap.cols {
             let cell = snap.cell(r, c)?;
             if cell.wide_continuation {
                 continue;
@@ -110,6 +119,46 @@ pub fn link_at(snap: &Snapshot, row: u16, col: u16) -> Option<Link> {
         }
     }
     None
+}
+
+fn blank(snap: &Snapshot, row: u16, col: u16) -> bool {
+    snap.cell(row, col)
+        .is_none_or(|cell| cell.text.trim().is_empty())
+}
+
+/// The first non-blank column of `row`.
+fn indent(snap: &Snapshot, row: u16) -> Option<u16> {
+    (0..snap.cols).find(|c| !blank(snap, row, *c))
+}
+
+/// Columns a self-wrapping program may leave free at the right edge.
+const EDGE_SLACK: u16 = 3;
+
+/// Whether `row` carries on into the next row, and if so how many leading cells of the
+/// next row to skip: none after a soft wrap, the indent after a hard wrap that looks like
+/// a program's own wrapping (row full to the edge, same indent, no new URL).
+fn joins(snap: &Snapshot, row: u16) -> Option<u16> {
+    if snap.row_wraps(row) {
+        return Some(0);
+    }
+    let next = row.checked_add(1).filter(|n| *n < snap.rows)?;
+    let last_ink = (0..snap.cols).rev().find(|c| !blank(snap, row, *c))?;
+    if last_ink + 1 + EDGE_SLACK < snap.cols {
+        return None;
+    }
+    let at = indent(snap, row)?;
+    if indent(snap, next)? != at {
+        return None;
+    }
+    let ends_in_word = snap
+        .cell(row, last_ink)
+        .and_then(|cell| cell.text.chars().next())
+        .is_some_and(|ch| !stops(ch));
+    let mut head = String::new();
+    for c in at..snap.cols.min(at.saturating_add(8)) {
+        head.push_str(snap.cell(next, c).map_or(" ", |cell| cell.text.as_str()));
+    }
+    (ends_in_word && !head.starts_with("http")).then_some(at)
 }
 
 /// The cells of `begin..end` (byte offsets into the joined line), as one span per row.
@@ -240,6 +289,72 @@ mod tests {
         }
         assert_eq!(find(&text, 3), None, "before the link");
         assert!(link_at(&s, 2, 12).is_none(), "after the link");
+    }
+
+    #[test]
+    fn a_url_a_program_wrapped_itself_is_followed_over_the_break() {
+        // 40 columns; the program indents by 2 and breaks the URL at the edge itself.
+        let mut e = Emulator::new(5, 40);
+        e.feed(
+            b"  Create the PR here:\r\n  https://git.example.com/projects/pull-\r\n  requests?create&from=x\r\n\r\n  The commit is",
+        );
+        let s = e.snapshot();
+        assert!(!s.row_wraps(1));
+        let url = "https://git.example.com/projects/pull-requests?create&from=x";
+        for (row, col) in [(1, 5), (2, 4)] {
+            let l = link_at(&s, row, col).expect("link");
+            assert_eq!(l.url, url, "from row {row}");
+            assert_eq!(
+                l.spans,
+                vec![
+                    LinkSpan {
+                        row: 1,
+                        start: 2,
+                        end: 39
+                    },
+                    LinkSpan {
+                        row: 2,
+                        start: 2,
+                        end: 23
+                    },
+                ]
+            );
+        }
+        assert!(link_at(&s, 0, 4).is_none());
+    }
+
+    #[test]
+    fn a_short_line_or_a_new_indent_is_not_joined() {
+        let mut e = Emulator::new(4, 40);
+        // Row 0 does not reach the edge; row 2 does but the next row is indented differently.
+        e.feed(
+            b"  https://a.org/x\r\n  more\r\n  https://example.com/aaaaaaaaaaaaaaaaaa\r\n    next",
+        );
+        let s = e.snapshot();
+        assert_eq!(
+            link_at(&s, 0, 4).map(|l| l.url).as_deref(),
+            Some("https://a.org/x")
+        );
+        assert_eq!(
+            link_at(&s, 2, 4).map(|l| l.url).as_deref(),
+            Some("https://example.com/aaaaaaaaaaaaaaaaaa")
+        );
+        assert!(link_at(&s, 3, 5).is_none());
+    }
+
+    #[test]
+    fn a_url_at_the_edge_followed_by_another_url_stays_two_links() {
+        let mut e = Emulator::new(3, 30);
+        e.feed(b"https://example.com/aaaaaaaaaa\r\nhttps://b.org/y");
+        let s = e.snapshot();
+        assert_eq!(
+            link_at(&s, 0, 3).map(|l| l.url).as_deref(),
+            Some("https://example.com/aaaaaaaaaa")
+        );
+        assert_eq!(
+            link_at(&s, 1, 3).map(|l| l.url).as_deref(),
+            Some("https://b.org/y")
+        );
     }
 
     #[test]

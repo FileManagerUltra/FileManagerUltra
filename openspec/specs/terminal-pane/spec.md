@@ -133,6 +133,17 @@ to avoid copying different text.
 - **WHEN** more than 1 MiB is pasted
 - **THEN** nothing is sent and a notice explains why
 
+### Requirement: Web links in output
+Ctrl+click (Cmd on macOS) on an `http`/`https` URL in the visible screen SHALL open it in the default browser; while the key is held the link under the pointer SHALL be underlined over every row it covers. URLs are capped at 2048 characters and end at whitespace, control characters and `<>"\``, without trailing sentence punctuation or unbalanced closing brackets. A URL SHALL continue over a soft wrap, and over a hard line break that looks like a program's own wrapping: the row is filled to within 3 columns of the right edge and ends in a URL character, and the next row starts at the same indent and does not start a new `http` URL; that indent is not part of the URL. Any other hard line break SHALL end the URL.
+
+#### Scenario: A URL wrapped by a chat program
+- **WHEN** a program prints `  https://git.example.com/projects/pull-` filling the row, then `  requests?create` on the next row
+- **THEN** Ctrl+clicking either row opens `https://git.example.com/projects/pull-requests?create`
+
+#### Scenario: Short lines stay apart
+- **WHEN** a row holding `https://a.org/x` ends well before the right edge and the next row starts with text
+- **THEN** the link is `https://a.org/x` alone
+
 ### Requirement: Shell exit and restart
 When the shell exits the pane SHALL show "process exited (code N)" and offer `term.restart`; it MUST NOT close the pane or crash.
 
