@@ -45,6 +45,13 @@ Checkboxes SHALL only select files and SHALL NOT run git; folder and group check
 - **WHEN** `LICENSE` was moved to `docs/LICENSE` and the user ticks its row and presses Stage
 - **THEN** `git add -- docs/LICENSE LICENSE` runs and `git status --short` shows `R  LICENSE -> docs/LICENSE`
 
+### Requirement: Add without staging
+An **Add** button before Stage SHALL run `git add --intent-to-add -- <paths>` (`git.add`) on the ticked *Unversioned Files* rows only, so they become tracked and move to *Changes* as new files with nothing staged; it is disabled, with a reason, when no unversioned row is ticked. Right-clicking an unversioned file or folder row SHALL offer **Add to Git** for that file or the folder's unversioned files. Paths are validated like Stage's and passed after `--`.
+
+#### Scenario: Add moves a file to Changes
+- **WHEN** `new.txt` under *Unversioned Files* and `a.txt` under *Changes* are ticked and the user presses Add
+- **THEN** `new.txt` appears under *Changes*, nothing is staged, and `a.txt` is untouched
+
 ### Requirement: Commit and Amend
 `git.commit {message, amend?}` SHALL commit the index with the given message. Commit SHALL be disabled, with the reason as tooltip, when the index is empty (unless amending), the message is empty or whitespace-only, or the repository is in a merge, rebase, cherry-pick or revert. *Amend* SHALL prefill the last commit's message when ticked and rewrite the last commit; if that commit exists on a remote branch the UI SHALL warn before amending. After success the message box clears and the tree refreshes.
 

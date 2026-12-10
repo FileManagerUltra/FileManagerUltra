@@ -7027,6 +7027,49 @@ fn git_pane_rows_copy_their_paths_and_show_in_files() {
     );
 }
 
+/// "Add to Git" on an unversioned row tracks it without staging: it moves to Changes.
+#[test]
+fn git_pane_add_moves_an_unversioned_file_to_changes() {
+    use egui_kittest::kittest::Queryable;
+    let (dir, session, pane) = git_fixture();
+    let repo = std::fs::canonicalize(dir.path()).expect("canonical");
+    let tokens = Tokens::dark();
+    let mut harness = Harness::builder().build_ui_state(
+        move |ui, session: &mut Session| {
+            theme::apply_to(ui.ctx(), &tokens);
+            session.poll();
+            fm_ui::git_panel::show(ui, session, pane, &tokens);
+        },
+        session,
+    );
+    harness.set_size(egui::vec2(420.0, 480.0));
+    harness.run();
+    harness.get_by_label("notes.txt").click_secondary();
+    harness.run();
+    harness.get_by_label("Add to Git").click();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        harness.run();
+        let st = harness.state_mut().git_panel_status(&repo);
+        let notes = st.as_ref().and_then(|st| {
+            st.changes
+                .iter()
+                .find(|c| &*c.path == "notes.txt")
+                .map(|c| (c.staged, c.unstaged))
+        });
+        if let Some((staged, Some(unstaged))) = notes
+            && unstaged != fm_engine::git::Mark::Untracked
+        {
+            assert!(staged.is_none(), "added, not staged");
+            break;
+        }
+        assert!(Instant::now() < deadline, "notes.txt was never added");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    harness.run();
+    harness.get_by_label_contains("Added 1 file to git");
+}
+
 /// The result bar above the commit box after an action.
 #[test]
 fn git_pane_result_bar_dark_light() {

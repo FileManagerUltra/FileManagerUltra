@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Git pane: an Add button (and Add to Git when you right-click an unversioned file or folder) puts new files under version control without staging them, so they move to Changes and you stage them when you are ready.
 - Every pane has a maximize button in its header, next to the close button: it shows that pane alone and brings the others back when you click it again (Ctrl+Shift+X does the same).
 - Preferences › Appearance › Pane headers › Minimal hides the zoom, maximize, close and back/forward buttons in pane headers, for a calmer look; their shortcuts and menu entries keep working.
 - In List view, drag a column edge to make all columns wider or narrower for the folder you are in; double-click the edge to fit the names again.

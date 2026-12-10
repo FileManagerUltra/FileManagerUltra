@@ -211,6 +211,14 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) {
 
     let staged_checked = panel.map_or(0, |p| p.checked_paths(true).len());
     let loose_checked = panel.map_or(0, |p| p.checked_paths(false).len());
+    let unversioned_checked = panel.map_or(0, |p| {
+        let entries = Group::Unversioned.entries(&status);
+        p.group(Group::Unversioned)
+            .iter()
+            .filter_map(|c| entries.get(*c as usize))
+            .filter(|c| p.is_checked(Group::Unversioned, &c.path))
+            .count()
+    });
 
     let branch_rect = toolbar(
         ui,
@@ -219,7 +227,7 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) {
         &status,
         pane,
         pinned,
-        (staged_checked, loose_checked),
+        (staged_checked, loose_checked, unversioned_checked),
         write_block.as_deref(),
         &repo,
     );
@@ -596,7 +604,7 @@ fn toolbar(
     status: &RepoStatus,
     pane: PaneId,
     pinned: bool,
-    (staged_checked, loose_checked): (usize, usize),
+    (staged_checked, loose_checked, unversioned_checked): (usize, usize, usize),
     write_block: Option<&str>,
     repo: &str,
 ) -> Option<Rect> {
@@ -659,6 +667,24 @@ fn toolbar(
     ui.horizontal(|ui| {
         let idle = write_block.is_none();
         let blocked = write_block.unwrap_or("");
+        let add_tip = if !idle {
+            blocked
+        } else if unversioned_checked == 0 {
+            "Tick files under Unversioned Files first"
+        } else {
+            "Put the ticked unversioned files under version control without staging them: they move to Changes"
+        };
+        if kit::button_enabled(
+            ui,
+            idle && unversioned_checked > 0,
+            Glyph::Eye,
+            "Add",
+            add_tip,
+        )
+        .clicked()
+        {
+            cmds.push(("git.add", json!({"repo": repo})));
+        }
         let stage_tip = if !idle {
             blocked
         } else if loose_checked == 0 {
@@ -1125,7 +1151,12 @@ fn paint_row(
             let bx = tri_box(ui, tokens, box_rect, box_id, state, path);
             let name = format!("{}/", last_name(path));
             text_at(ui, label_x, &name, fg);
-            row_menu(&resp, repo, path, cmds);
+            let add = if group == Group::Unversioned {
+                paths.as_slice()
+            } else {
+                &[]
+            };
+            row_menu(&resp, repo, path, add, cmds);
             let reveal = reveal_button(ui, tokens, rect, box_id, false);
             if bx.clicked() {
                 cmds.push((
@@ -1187,7 +1218,12 @@ fn paint_row(
             if let Some(rule) = &rule {
                 text_at(ui, end + 12.0, rule, tokens.text_muted);
             }
-            row_menu(&resp, repo, &change.path, cmds);
+            let add = if group == Group::Unversioned {
+                vec![change.path.to_string()]
+            } else {
+                Vec::new()
+            };
+            row_menu(&resp, repo, &change.path, &add, cmds);
             let reveal = reveal_button(ui, tokens, rect, box_id, selected);
             if bx.clicked() {
                 cmds.push((
@@ -1238,7 +1274,8 @@ fn reveal_button(ui: &mut Ui, tokens: &Tokens, row: Rect, id: egui::Id, selected
 }
 
 /// The right-click menu of a file or folder row: jump to it, or copy how to reach it.
-fn row_menu(resp: &egui::Response, repo: &str, path: &str, cmds: &mut Cmds) {
+/// `add` holds the unversioned files the row stands for (empty when it is not unversioned).
+fn row_menu(resp: &egui::Response, repo: &str, path: &str, add: &[String], cmds: &mut Cmds) {
     let full = std::path::Path::new(repo)
         .join(path.trim_end_matches('/'))
         .to_string_lossy()
@@ -1256,6 +1293,14 @@ fn row_menu(resp: &egui::Response, repo: &str, path: &str, cmds: &mut Cmds) {
             "Open its folder in the Files pane and select it",
             ("git.reveal", json!({"repo": repo, "path": path})),
         );
+        if !add.is_empty() {
+            item(
+                ui,
+                "Add to Git",
+                "Put it under version control without staging it: it moves to Changes",
+                ("git.add", json!({"repo": repo, "paths": add})),
+            );
+        }
         ui.separator();
         item(
             ui,

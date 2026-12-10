@@ -111,6 +111,7 @@ impl Group {
 /// What a running or finished operation is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OpKind {
+    Add,
     Stage,
     Unstage,
     Commit,
@@ -124,6 +125,7 @@ pub enum OpKind {
 impl OpKind {
     pub fn label(self) -> &'static str {
         match self {
+            OpKind::Add => "Adding",
             OpKind::Stage => "Staging",
             OpKind::Unstage => "Unstaging",
             OpKind::Commit => "Committing",
@@ -818,6 +820,40 @@ impl Session {
                     result
                 }
                 other => step_failed("Stage failed", other),
+            }
+        })
+    }
+
+    /// The unversioned files among `paths`, or else the checked Unversioned rows.
+    pub(crate) fn git_unversioned(&self, root: &Path, paths: Option<Vec<String>>) -> Vec<String> {
+        let Some(status) = self.git.status_of(root) else {
+            return Vec::new();
+        };
+        let list = paths.unwrap_or_else(|| {
+            self.git_panel
+                .get(root)
+                .map(|p| p.checked_paths(false))
+                .unwrap_or_default()
+        });
+        list.into_iter()
+            .filter(|p| change_in(&status, p).is_some_and(|c| c.unstaged == Some(Mark::Untracked)))
+            .collect()
+    }
+
+    /// Put unversioned `paths` under version control without staging their content
+    /// (`git add --intent-to-add`): they move to Changes as new files.
+    pub fn git_panel_add(&mut self, root: &Path, paths: Vec<String>) -> Result<(), FmError> {
+        if paths.is_empty() {
+            return Err(FmError::InvalidParams(
+                "tick files under Unversioned Files first".to_string(),
+            ));
+        }
+        let args = exec::with_paths(&["add", "--intent-to-add"], &paths).map_err(git_err)?;
+        self.git_start(root, OpKind::Add, move |_root, run| {
+            let n = paths.len();
+            match run.step(&args, None, QUICK) {
+                Ok(out) if out.success() => done(format!("Added {} to git", files(n))),
+                other => step_failed("Add failed", other),
             }
         })
     }
@@ -1756,6 +1792,48 @@ pub(crate) mod tests {
         settle(&mut s, &root, |st| {
             st.changes.iter().all(|c| c.staged.is_none())
         });
+    }
+
+    #[test]
+    fn add_tracks_unversioned_files_without_staging_them() {
+        let t = repo();
+        let d = t.path();
+        std::fs::write(d.join("new.txt"), "x").expect("write");
+        std::fs::write(d.join("a.txt"), "two\n").expect("write");
+        let (mut s, root) = session_in(d);
+        settle(&mut s, &root, |st| st.changes.len() == 2);
+        s.poll();
+        assert!(
+            s.dispatch("git.add", &repo_arg(&root)).is_err(),
+            "nothing ticked, nothing to add"
+        );
+        for (group, path) in [("unversioned", "new.txt"), ("changes", "a.txt")] {
+            s.dispatch(
+                "git.check",
+                &with(&root, json!({"group": group, "paths": [path], "on": true})),
+            )
+            .expect("check");
+        }
+        s.dispatch("git.add", &repo_arg(&root)).expect("add");
+        let panel = idle(&mut s, &root);
+        assert!(panel.outcome.expect("outcome").ok);
+        let st = settle(&mut s, &root, |st| {
+            st.changes
+                .iter()
+                .any(|c| &*c.path == "new.txt" && c.unstaged.is_some_and(|m| m != Mark::Untracked))
+        });
+        for c in st.changes.iter() {
+            assert!(c.staged.is_none(), "{} was staged", c.path);
+        }
+        let panel = s.git_panel.get(&root).expect("panel");
+        let changes: Vec<&str> = panel
+            .group(Group::Changes)
+            .iter()
+            .filter_map(|i| st.changes.get(*i as usize))
+            .map(|c| &*c.path)
+            .collect();
+        assert!(changes.contains(&"new.txt"), "{changes:?}");
+        assert!(panel.group(Group::Unversioned).is_empty());
     }
 
     #[test]

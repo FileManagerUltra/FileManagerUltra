@@ -156,6 +156,26 @@ pub fn select() -> CommandSpec {
     }
 }
 
+/// `git.add {paths?, repo?}` — put unversioned files under version control without
+/// staging them (`git add --intent-to-add`), default the checked Unversioned rows.
+pub fn add() -> CommandSpec {
+    CommandSpec {
+        id: "git.add",
+        label: "Add Checked Files to Git",
+        menu: &["Git", "Add"],
+        shortcut: None,
+        params: "{paths?: [string], repo?: string}",
+        enabled: git_on,
+        run: |s, p: &Params| {
+            let map = object(p)?;
+            let named = paths(map)?;
+            let root = repo(s, map)?;
+            let list = s.git_unversioned(&root, named);
+            s.git_panel_add(&root, list)
+        },
+    }
+}
+
 /// `git.stage {paths?, force?, repo?}` — `git add` the paths, default the checked Changes,
 /// Unversioned and Ignored rows. Ignored paths ask first unless `force` (`git add -f`).
 pub fn stage() -> CommandSpec {
@@ -518,6 +538,7 @@ pub fn specs() -> Vec<CommandSpec> {
         show(),
         check(),
         select(),
+        add(),
         stage(),
         unstage(),
         commit(),
@@ -557,6 +578,9 @@ mod tests {
             ("git.select", json!({"path": "a"})),
             ("git.reveal", json!({})),
             ("git.copy_path", json!({})),
+            ("git.add", json!({"paths": "a"})),
+            ("git.add", json!({"paths": ["../x"]})),
+            ("git.add", json!({"repo": 3})),
             ("git.copy_path", json!({"path": "../etc/passwd"})),
             ("git.copy_path", json!({"path": 7})),
             ("git.collapse", json!({"group": "staged"})),
