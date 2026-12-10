@@ -522,6 +522,16 @@ pub(crate) fn header(
         .map(|(c, fit)| if c.width > 0.0 { c.width } else { *fit })
         .collect();
 
+    // Clicks to sort. Registered before the column lines so those lie on top: egui gives a
+    // click to the topmost widget that takes clicks, and a double-click on a line must fit
+    // that column rather than sort.
+    let response = ui.interact(
+        rect,
+        ui.make_persistent_id(("listing-details-header", pane)),
+        egui::Sense::click(),
+    );
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Column headers"));
+
     // Resizing: drag a column's left edge (the column grows to the left).
     let (name_w, _) = layout(rect.width(), &widths, name_pref);
     let mut x = rect.left() + name_w - saved_scroll;
@@ -554,13 +564,19 @@ pub(crate) fn header(
         );
         let gid = egui::Id::NULL.with(("fm-details-grip", pane, ix));
         let resp = ui.interact(grip, gid, egui::Sense::click_and_drag());
+        let before = ids.get(ix.saturating_sub(1)).map_or("", |id| id.label());
+        resp.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::Role::Button, true, format!("{before} column edge"))
+        });
         if resp.hovered() || resp.dragged() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
             active = Some(left);
         }
         let mut requested: Vec<f32> = set.columns().iter().map(|c| c.width).collect();
         if resp.double_clicked() {
-            if let Some(r) = requested.get_mut(ix) {
+            // As in Regular view (and file managers generally): the column left of the
+            // line fits its values again.
+            if let Some(r) = requested.get_mut(ix.saturating_sub(1)) {
                 *r = 0.0;
             }
             new_requested = Some(requested);
@@ -626,13 +642,7 @@ pub(crate) fn header(
         columns: ids.iter().copied().zip(widths.iter().copied()).collect(),
     };
 
-    // Paint and click to sort.
-    let response = ui.interact(
-        rect,
-        ui.make_persistent_id(("listing-details-header", pane)),
-        egui::Sense::click(),
-    );
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Column headers"));
+    // Paint and click to sort (`response`, registered above).
     let progress = fm_engine::props::fill_progress(s, pane);
     if progress.is_some() {
         ui.ctx()

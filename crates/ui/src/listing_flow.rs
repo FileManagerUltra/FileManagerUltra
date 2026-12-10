@@ -836,6 +836,57 @@ mod tests {
         }
     }
 
+    #[test]
+    fn double_clicking_a_details_column_line_fits_the_column_left_of_it() {
+        use egui_kittest::kittest::Queryable;
+        let mut h = harness(photo_session(fm_layout::ListingView::Details));
+        // Test frames are far apart in time: allow for that as a quick succession of clicks.
+        h.ctx
+            .options_mut(|o| o.input_options.max_double_click_delay = 10.0);
+        h.run();
+        let first = |h: &Harness<'static, Session>| {
+            h.state()
+                .layout
+                .state(1)
+                .and_then(|st| st.details.columns().first().map(|c| (c.id, c.width)))
+                .expect("a column")
+        };
+        let label = format!("{} column edge", first(&h).0.label());
+        let press = |pressed: bool, pos: egui::Pos2| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        // Drag the line after the first column to the right: that column gets a set width.
+        let edge = h.get_by_label(&label).rect().center();
+        let to = edge + egui::vec2(60.0, 0.0);
+        h.event(egui::Event::PointerMoved(edge));
+        h.run();
+        h.event(press(true, edge));
+        h.run();
+        h.event(egui::Event::PointerMoved(edge + egui::vec2(30.0, 0.0)));
+        h.run();
+        h.event(egui::Event::PointerMoved(to));
+        h.run();
+        h.event(press(false, to));
+        h.run();
+        h.run();
+        assert!(first(&h).1 > 0.0, "the drag set no width");
+        // Double-clicking the line makes it fit its values again.
+        let edge = h.get_by_label(&label).rect().center();
+        h.event(egui::Event::PointerMoved(edge));
+        h.run();
+        for _ in 0..2 {
+            h.event(press(true, edge));
+            h.run();
+            h.event(press(false, edge));
+            h.run();
+        }
+        h.run();
+        assert_eq!(first(&h).1, 0.0, "double-click did not fit the column");
+    }
+
     #[cfg(unix)]
     #[test]
     fn cell_and_header_tooltips_show_at_the_pointer_not_at_the_left_end() {
