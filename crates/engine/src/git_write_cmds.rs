@@ -44,7 +44,7 @@ pub(crate) fn text<'a>(map: Option<&'a Obj>, name: &str) -> Result<Option<&'a st
     }
 }
 
-fn paths(map: Option<&Obj>) -> Result<Option<Vec<String>>, FmError> {
+pub(crate) fn paths(map: Option<&Obj>) -> Result<Option<Vec<String>>, FmError> {
     let Some(value) = field(map, "paths") else {
         return Ok(None);
     };
@@ -581,6 +581,10 @@ mod tests {
             ("git.add", json!({"paths": "a"})),
             ("git.add", json!({"paths": ["../x"]})),
             ("git.add", json!({"repo": 3})),
+            ("git.ignore", json!({"paths": "a"})),
+            ("git.ignore", json!({"paths": ["../x"]})),
+            ("git.ignore", json!({"paths": ["/etc/passwd"]})),
+            ("git.ignore", json!({"paths": ["a\nb"]})),
             ("git.copy_path", json!({"path": "../etc/passwd"})),
             ("git.copy_path", json!({"path": 7})),
             ("git.collapse", json!({"group": "staged"})),

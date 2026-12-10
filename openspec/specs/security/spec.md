@@ -505,3 +505,10 @@ An RTF document SHALL be treated as untrusted data. Embedded OLE objects (`\obje
 - **WHEN** a `\pict` claims a 100 000 × 100 000 bitmap or holds more than the image byte limit
 - **THEN** a placeholder is shown, the rest of the document is unaffected, and memory use stays within the image cache limit
 
+
+### Requirement: .gitignore edits stay inside the repository
+Adding a path to a `.gitignore` from the Git pane SHALL only write a regular `.gitignore` file inside the repository: a `.gitignore` that is a symbolic link SHALL NOT be written through, one over 1 MiB SHALL be left alone, the path SHALL pass the repository path checks (no absolute paths, no `..`, no NUL), and a name with a line break SHALL be refused so it cannot add a second rule. Glob and comment characters in names SHALL be escaped so a name matches only itself.
+
+#### Scenario: Linked .gitignore
+- **WHEN** the repository's `.gitignore` is a link to a file outside it and the user ignores `a.txt`
+- **THEN** the action fails with an error and the linked file is unchanged

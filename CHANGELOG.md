@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Git pane: an Ignore button (and Add to .gitignore when you right-click an unversioned file or folder) adds it to the nearest .gitignore file, creating one in the repository root if there is none, so git stops listing it.
 - Details view: point at the Permissions or Attributes header to see what each letter means, and at a cell to have it spelled out (for example "Owner: read, write · Group: read" or "Read-only, Archive").
 - Git pane: an Add button (and Add to Git when you right-click an unversioned file or folder) puts new files under version control without staging them, so they move to Changes and you stage them when you are ready.
 - Every pane has a maximize button in its header, next to the close button: it shows that pane alone and brings the others back when you click it again (Ctrl+Shift+X does the same).

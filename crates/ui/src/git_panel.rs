@@ -664,7 +664,8 @@ fn toolbar(
             }
         });
     });
-    ui.horizontal(|ui| {
+    // Wraps in a narrow pane rather than pushing the pane wider than its room.
+    ui.horizontal_wrapped(|ui| {
         let idle = write_block.is_none();
         let blocked = write_block.unwrap_or("");
         let add_tip = if !idle {
@@ -684,6 +685,24 @@ fn toolbar(
         .clicked()
         {
             cmds.push(("git.add", json!({"repo": repo})));
+        }
+        let ignore_tip = if !idle {
+            blocked
+        } else if unversioned_checked == 0 {
+            "Tick files under Unversioned Files first"
+        } else {
+            "Add the ticked unversioned files to the nearest .gitignore so git stops listing them"
+        };
+        if kit::button_enabled(
+            ui,
+            idle && unversioned_checked > 0,
+            Glyph::Cross,
+            "Ignore",
+            ignore_tip,
+        )
+        .clicked()
+        {
+            cmds.push(("git.ignore", json!({"repo": repo})));
         }
         let stage_tip = if !idle {
             blocked
@@ -1299,6 +1318,12 @@ fn row_menu(resp: &egui::Response, repo: &str, path: &str, add: &[String], cmds:
                 "Add to Git",
                 "Put it under version control without staging it: it moves to Changes",
                 ("git.add", json!({"repo": repo, "paths": add})),
+            );
+            item(
+                ui,
+                "Add to .gitignore",
+                "Add a rule for it to the nearest .gitignore so git stops listing it",
+                ("git.ignore", json!({"repo": repo, "paths": [path]})),
             );
         }
         ui.separator();

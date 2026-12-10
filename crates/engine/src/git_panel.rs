@@ -112,6 +112,7 @@ impl Group {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OpKind {
     Add,
+    Ignore,
     Stage,
     Unstage,
     Commit,
@@ -126,6 +127,7 @@ impl OpKind {
     pub fn label(self) -> &'static str {
         match self {
             OpKind::Add => "Adding",
+            OpKind::Ignore => "Adding to .gitignore",
             OpKind::Stage => "Staging",
             OpKind::Unstage => "Unstaging",
             OpKind::Commit => "Committing",
@@ -1143,6 +1145,10 @@ impl Session {
             panel.checked.clear();
             panel.selected = None;
         }
+        if kind == OpKind::Ignore && ok {
+            // A .gitignore edit leaves the index alone, so the status stamps miss it.
+            self.git.invalidate_all();
+        }
         let level = if ok { Level::Info } else { Level::Error };
         self.console.push(
             Source::Git,
@@ -1834,6 +1840,47 @@ pub(crate) mod tests {
             .collect();
         assert!(changes.contains(&"new.txt"), "{changes:?}");
         assert!(panel.group(Group::Unversioned).is_empty());
+    }
+
+    #[test]
+    fn ignore_writes_the_root_gitignore_and_the_file_moves_to_ignored() {
+        let t = repo();
+        let d = t.path();
+        std::fs::write(d.join("notes.txt"), "x").expect("write");
+        std::fs::create_dir(d.join("build")).expect("mkdir");
+        std::fs::write(d.join("build/out.bin"), "x").expect("write");
+        let (mut s, root) = session_in(d);
+        settle(&mut s, &root, |st| st.changes.len() == 2);
+        s.poll();
+        s.dispatch(
+            "git.check",
+            &with(
+                &root,
+                json!({"group": "unversioned", "paths": ["notes.txt"], "on": true}),
+            ),
+        )
+        .expect("check");
+        s.dispatch("git.ignore", &repo_arg(&root)).expect("ignore");
+        let panel = idle(&mut s, &root);
+        let outcome = panel.outcome.expect("outcome");
+        assert!(outcome.ok, "{}", outcome.text);
+        assert_eq!(
+            std::fs::read_to_string(d.join(".gitignore")).expect("read"),
+            "/notes.txt\n"
+        );
+        // The folder through its row's menu (explicit paths).
+        s.dispatch("git.ignore", &with(&root, json!({"paths": ["build"]})))
+            .expect("ignore folder");
+        idle(&mut s, &root);
+        let st = settle(&mut s, &root, |st| {
+            st.ignored.iter().any(|c| &*c.path == "notes.txt")
+                && !st.changes.iter().any(|c| c.path.starts_with("build"))
+        });
+        assert!(st.changes.iter().any(|c| &*c.path == ".gitignore"));
+        assert_eq!(
+            std::fs::read_to_string(d.join(".gitignore")).expect("read"),
+            "/notes.txt\n/build/\n"
+        );
     }
 
     #[test]

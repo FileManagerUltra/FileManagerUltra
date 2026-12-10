@@ -7070,6 +7070,47 @@ fn git_pane_add_moves_an_unversioned_file_to_changes() {
     harness.get_by_label_contains("Added 1 file to git");
 }
 
+/// "Add to .gitignore" on an unversioned row writes the rule and the file moves to Ignored.
+#[test]
+fn git_pane_ignore_moves_an_unversioned_file_to_ignored() {
+    use egui_kittest::kittest::Queryable;
+    let (dir, session, pane) = git_fixture();
+    let repo = std::fs::canonicalize(dir.path()).expect("canonical");
+    let tokens = Tokens::dark();
+    let mut harness = Harness::builder().build_ui_state(
+        move |ui, session: &mut Session| {
+            theme::apply_to(ui.ctx(), &tokens);
+            session.poll();
+            fm_ui::git_panel::show(ui, session, pane, &tokens);
+        },
+        session,
+    );
+    harness.set_size(egui::vec2(420.0, 480.0));
+    harness.run();
+    harness.get_by_label("notes.txt").click_secondary();
+    harness.run();
+    harness.get_by_label("Add to .gitignore").click();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        harness.run();
+        let ignored = harness
+            .state_mut()
+            .git_panel_status(&repo)
+            .is_some_and(|st| st.ignored.iter().any(|c| &*c.path == "notes.txt"));
+        if ignored {
+            break;
+        }
+        assert!(Instant::now() < deadline, "notes.txt was never ignored");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(
+        std::fs::read_to_string(repo.join(".gitignore")).expect("read"),
+        "/notes.txt\n"
+    );
+    harness.run();
+    harness.get_by_label_contains("Added 1 rule to .gitignore");
+}
+
 /// The result bar above the commit box after an action.
 #[test]
 fn git_pane_result_bar_dark_light() {

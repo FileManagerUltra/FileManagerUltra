@@ -68,6 +68,7 @@ pub mod fileops;
 pub mod git;
 pub mod git_branch_cmds;
 pub mod git_cmds;
+pub mod git_ignore_cmds;
 pub mod git_panel;
 mod git_switch;
 pub mod git_write_cmds;

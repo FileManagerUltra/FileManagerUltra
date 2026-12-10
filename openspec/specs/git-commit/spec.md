@@ -52,6 +52,17 @@ An **Add** button before Stage SHALL run `git add --intent-to-add -- <paths>` (`
 - **WHEN** `new.txt` under *Unversioned Files* and `a.txt` under *Changes* are ticked and the user presses Add
 - **THEN** `new.txt` appears under *Changes*, nothing is staged, and `a.txt` is untouched
 
+### Requirement: Ignore from the pane
+An **Ignore** button beside Add SHALL add the ticked *Unversioned Files* rows to the nearest `.gitignore` (`git.ignore {paths?, repo?}`), and right-clicking an unversioned file or folder row SHALL offer **Add to .gitignore** for it. The nearest `.gitignore` is the one in the item's own folder or the closest parent folder up to the repository root, created at the root when none exists on the way. Each rule SHALL be anchored to that file's folder (`/name`), end in `/` for a folder, and escape the characters git reads as patterns (`* ? [ ] \ ! #` and trailing spaces); a rule already in the file SHALL NOT be added again. A name containing a line break SHALL be refused, a `.gitignore` that is a link SHALL NOT be written through, and one over 1 MiB SHALL be left alone. The work SHALL run on a job lane, and the status SHALL be read again afterwards. The toolbar buttons SHALL wrap in a narrow pane.
+
+#### Scenario: Ignore a file into the nearest .gitignore
+- **WHEN** `src/.gitignore` exists and the user ignores `src/deep/x.tmp` and `top.txt`
+- **THEN** `/deep/x.tmp` is appended to `src/.gitignore`, `/top.txt` to a new root `.gitignore`, and both files move to *Ignored*
+
+#### Scenario: Ignore a folder
+- **WHEN** the user chooses Add to .gitignore on the unversioned folder row `build/`
+- **THEN** the root `.gitignore` gains `/build/`
+
 ### Requirement: Commit and Amend
 `git.commit {message, amend?}` SHALL commit the index with the given message. Commit SHALL be disabled, with the reason as tooltip, when the index is empty (unless amending), the message is empty or whitespace-only, or the repository is in a merge, rebase, cherry-pick or revert. *Amend* SHALL prefill the last commit's message when ticked and rewrite the last commit; if that commit exists on a remote branch the UI SHALL warn before amending. After success the message box clears and the tree refreshes.
 
