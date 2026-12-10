@@ -6964,6 +6964,69 @@ fn git_pane_ticks_and_stages_through_commands() {
     harness.get_by_label_contains("Staged 1 file");
 }
 
+/// Right-clicking a Git row selects it and offers Show in Files and the copy commands; the
+/// folder button at the end of the row jumps to the file in the Files pane.
+#[test]
+fn git_pane_rows_copy_their_paths_and_show_in_files() {
+    use egui_kittest::kittest::Queryable;
+    let (dir, session, pane) = git_fixture();
+    let repo = std::fs::canonicalize(dir.path()).expect("canonical");
+    let files = session
+        .layout
+        .panes()
+        .into_iter()
+        .find(|p| *p != pane)
+        .expect("a Files pane");
+    let tokens = Tokens::dark();
+    let mut harness = Harness::builder().build_ui_state(
+        move |ui, session: &mut Session| {
+            theme::apply_to(ui.ctx(), &tokens);
+            session.poll();
+            fm_ui::git_panel::show(ui, session, pane, &tokens);
+        },
+        session,
+    );
+    harness.set_size(egui::vec2(420.0, 480.0));
+    harness.run();
+    harness.get_by_label("notes.txt").click_secondary();
+    harness.run();
+    assert!(
+        harness
+            .state()
+            .git_panel
+            .get(&repo)
+            .and_then(|p| p.selected.clone())
+            .is_some_and(|(staged, path)| !staged && &*path == "notes.txt"),
+        "a right-click selects the row"
+    );
+    harness.get_by_label("Copy Relative Path").click();
+    harness.run();
+    assert_eq!(
+        harness.state_mut().clipboard_out.take().as_deref(),
+        Some("notes.txt")
+    );
+    harness.get_by_label("notes.txt").click_secondary();
+    harness.run();
+    harness.get_by_label("Copy Full Path").click();
+    harness.run();
+    let full = harness.state_mut().clipboard_out.take().expect("copied");
+    assert!(
+        full.ends_with("notes.txt") && full.len() > "notes.txt".len(),
+        "{full}"
+    );
+
+    harness.get_by_label("Show in Files").click();
+    harness.run();
+    let s = harness.state();
+    assert_eq!(s.layout.focused(), files, "the Files pane takes focus");
+    assert_eq!(
+        s.layout
+            .state(files)
+            .and_then(|st| st.listing.reveal.as_deref()),
+        Some("notes.txt")
+    );
+}
+
 /// The result bar above the commit box after an action.
 #[test]
 fn git_pane_result_bar_dark_light() {

@@ -534,6 +534,24 @@ impl Session {
         }
     }
 
+    /// The row selected in the focused Git pane as an item the copy commands act on, or
+    /// `None` when the focused pane is not a Git pane or nothing is selected.
+    pub(crate) fn git_focused_item(&self) -> Option<VfsUri> {
+        if !self.prefs.git_enabled {
+            return None;
+        }
+        let pane = self.layout.focused();
+        if self.layout.state(pane)?.kind != PaneKind::Git {
+            return None;
+        }
+        let root = self
+            .git
+            .known_root(&self.git_pane_dir(pane)?.local_path()?)?;
+        let (_, path) = self.git_panel.panels.get(&root)?.selected.clone()?;
+        exec::check_path(&path).ok()?;
+        VfsUri::parse(&root.join(&*path).to_string_lossy()).ok()
+    }
+
     /// The row selected in a Git pane as the entry a following Content pane shows, with whether
     /// it is the staged side. A folder row (an untracked folder) is previewed as a folder.
     pub(crate) fn git_selected_entry(&mut self, pane: PaneId) -> Option<(Entry, bool)> {
@@ -1614,6 +1632,75 @@ pub(crate) mod tests {
                     .map(|_| ())
             })
         });
+    }
+
+    #[test]
+    fn copy_commands_take_the_row_selected_in_a_focused_git_pane() {
+        let t = repo();
+        let d = t.path();
+        std::fs::create_dir(d.join("src")).expect("mkdir");
+        std::fs::write(d.join("src/new.rs"), "x").expect("write");
+        let (mut s, root) = session_in(d);
+        settle(&mut s, &root, |st| !st.changes.is_empty());
+        s.dispatch("git.panel.show", &Params::Null).expect("show");
+        let git = s
+            .layout
+            .panes()
+            .into_iter()
+            .find(|id| {
+                s.layout
+                    .state(*id)
+                    .is_some_and(|st| st.kind == PaneKind::Git)
+            })
+            .expect("a Git pane");
+        s.layout.focus_pane(git).expect("focus");
+        wait_for(&mut s, |s| {
+            matches!(s.git_panel_target(git), Target::Repo(_)).then_some(())
+        });
+        assert!(
+            !s.command_enabled("file.clip_copy"),
+            "nothing selected, nothing to copy"
+        );
+        let path = s
+            .git_panel_status(&root)
+            .and_then(|st| st.changes.first().map(|c| c.path.to_string()))
+            .expect("a change");
+        s.dispatch(
+            "git.select",
+            &with(&root, json!({"group": "unversioned", "path": path})),
+        )
+        .expect("select");
+        let full = root.join(&path).to_string_lossy().to_string();
+
+        s.dispatch("file.copy_path", &Params::Null)
+            .expect("copy path");
+        let copied = s.clipboard_out.take().expect("copied");
+        assert_eq!(
+            VfsUri::parse(&copied).expect("uri"),
+            VfsUri::parse(&full).expect("uri")
+        );
+        s.dispatch("file.copy_name", &Params::Null)
+            .expect("copy name");
+        assert_eq!(s.clipboard_out.take().as_deref(), Some(last(&path)));
+        s.dispatch("git.copy_path", &with(&root, json!({"path": path})))
+            .expect("relative");
+        assert_eq!(s.clipboard_out.take().as_deref(), Some(path.as_str()));
+
+        s.dispatch("file.clip_copy", &Params::Null).expect("copy");
+        let clip = s.clipboard.clone().expect("file clipboard");
+        assert!(!clip.cut);
+        assert_eq!(clip.sources, vec![VfsUri::parse(&full).expect("uri")]);
+        assert!(
+            !s.command_enabled("file.clip_cut"),
+            "a Git row is copied, never cut"
+        );
+    }
+
+    fn last(path: &str) -> &str {
+        path.trim_end_matches('/')
+            .rsplit('/')
+            .next()
+            .unwrap_or(path)
     }
 
     #[test]

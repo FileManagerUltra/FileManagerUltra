@@ -599,6 +599,7 @@ fn take_digit_chords(ctx: &egui::Context) -> Vec<(usize, egui::Key)> {
 fn clipboard_events(
     ctx: &egui::Context,
     text_selected: bool,
+    files: bool,
 ) -> Vec<(&'static str, Option<String>)> {
     ctx.input_mut(|input| {
         let mut found = Vec::new();
@@ -608,6 +609,7 @@ fn clipboard_events(
                 found.push((FILE_CLIP_COPY, None));
                 false
             }
+            _ if !files => true,
             egui::Event::Cut => {
                 found.push((FILE_CLIP_CUT, None));
                 false
@@ -1404,6 +1406,8 @@ fn consume_shortcuts_inner(
     // belong to the shell. Only Cmd/Ctrl+Shift chords (and macOS Cmd) stay app shortcuts.
     let terminal = !typing && session.focused_kind() == Some(PaneKind::Terminal);
     let files_focused = session.focused_kind().is_none_or(|k| k.is_files());
+    // A Git pane copies its selected row (Ctrl+C); it has nothing to cut or paste into.
+    let git_focused = session.focused_kind() == Some(PaneKind::Git);
     fired.extend(workspace_tab_keys(ctx, session, typing));
     for (id, shortcut) in table {
         if terminal && !terminal_shortcut(&shortcut) {
@@ -1417,7 +1421,8 @@ fn consume_shortcuts_inner(
         if typing && (id.starts_with("term.") || id.starts_with("pane.resize.")) {
             continue;
         }
-        if !files_focused && id.starts_with("file.clip_") {
+        if !files_focused && id.starts_with("file.clip_") && !(git_focused && id == FILE_CLIP_COPY)
+        {
             continue;
         }
         if id == FIND_FILES
@@ -1483,10 +1488,10 @@ fn consume_shortcuts_inner(
     }
     // Content, trash and other non-file panes leave Ctrl+C to egui so selected text is copied.
     // In a Files pane, selected text (the path bar) keeps Ctrl+C and Ctrl+X; Ctrl+V still
-    // pastes files.
-    if !terminal && !typing && files_focused {
+    // pastes files. A Git pane takes only Copy.
+    if !terminal && !typing && (files_focused || git_focused) {
         let text_selected = fm_ui::locationbar::has_text_selection(ctx);
-        for (id, os_text) in clipboard_events(ctx, text_selected) {
+        for (id, os_text) in clipboard_events(ctx, text_selected, files_focused) {
             match os_text {
                 Some(text) => {
                     session.dispatch_or_notice(id, &serde_json::json!({ "os_text": text }))
@@ -1721,7 +1726,7 @@ mod tests {
         };
         let mut out = ctx.run_ui(raw, |ui| {
             let ctx = ui.ctx();
-            let found = clipboard_events(ctx, false);
+            let found = clipboard_events(ctx, false, true);
             assert_eq!(
                 found,
                 vec![
@@ -1731,7 +1736,7 @@ mod tests {
                 ]
             );
             assert!(
-                clipboard_events(ctx, false).is_empty(),
+                clipboard_events(ctx, false, true).is_empty(),
                 "events are taken once"
             );
         });
@@ -1751,7 +1756,7 @@ mod tests {
         };
         let mut out = ctx.run_ui(raw, |ui| {
             let ctx = ui.ctx();
-            let found = clipboard_events(ctx, true);
+            let found = clipboard_events(ctx, true, true);
             assert_eq!(found, vec![(FILE_CLIP_PASTE, Some("/a".to_string()))]);
             let left = ctx.input(|i| i.events.clone());
             assert_eq!(
@@ -1759,6 +1764,28 @@ mod tests {
                 vec![egui::Event::Copy, egui::Event::Cut],
                 "left for egui"
             );
+        });
+        out.textures_delta.clear();
+    }
+
+    #[test]
+    fn a_git_pane_takes_only_copy() {
+        let ctx = egui::Context::default();
+        let raw = egui::RawInput {
+            events: vec![
+                egui::Event::Copy,
+                egui::Event::Cut,
+                egui::Event::Paste("/a".into()),
+            ],
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(raw, |ui| {
+            let ctx = ui.ctx();
+            assert_eq!(
+                clipboard_events(ctx, false, false),
+                vec![(FILE_CLIP_COPY, None)]
+            );
+            assert_eq!(ctx.input(|i| i.events.len()), 2, "cut and paste stay");
         });
         out.textures_delta.clear();
     }

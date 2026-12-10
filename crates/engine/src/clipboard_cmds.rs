@@ -8,7 +8,7 @@
 use fm_ops::ConflictPolicy;
 use fm_vfs::{FmError, VfsUri};
 
-use crate::file_cmds::{focused_dir, focused_selection, object};
+use crate::file_cmds::{focused_dir, focused_items, focused_selection, object};
 use crate::fileops::OpRequest;
 use crate::registry::{CommandSpec, Params};
 use crate::session::Session;
@@ -23,7 +23,12 @@ pub struct Clipboard {
 }
 
 fn store(s: &mut Session, cut: bool) {
-    let sources = focused_selection(s);
+    // Copy also takes the row selected in a Git pane; cut moves files, so it does not.
+    let sources = if cut {
+        focused_selection(s)
+    } else {
+        focused_items(s)
+    };
     if sources.is_empty() {
         return;
     }
@@ -56,7 +61,8 @@ fn can_paste(s: &Session) -> bool {
     s.clipboard.is_some() && focused_dir(s).is_some()
 }
 
-/// `file.clip_copy` — remember the selection for a later paste.
+/// `file.clip_copy` — remember the selection (or a Git pane's selected row) for a later
+/// paste.
 pub fn copy() -> CommandSpec {
     CommandSpec {
         id: "file.clip_copy",
@@ -64,7 +70,7 @@ pub fn copy() -> CommandSpec {
         menu: &["Edit", "Copy"],
         shortcut: Some("Ctrl+C"),
         params: "none",
-        enabled: |s| !focused_selection(s).is_empty(),
+        enabled: |s| !focused_items(s).is_empty(),
         run: |s, _p: &Params| {
             store(s, false);
             Ok(())

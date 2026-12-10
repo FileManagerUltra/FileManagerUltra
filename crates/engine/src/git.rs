@@ -96,6 +96,11 @@ impl GitState {
         None
     }
 
+    /// The repository root of `dir` if it is already known, without a lookup.
+    pub(crate) fn known_root(&self, dir: &Path) -> Option<PathBuf> {
+        self.roots.get(dir).and_then(|hit| hit.root.clone())
+    }
+
     /// Like [`Self::root_of`], telling "not a repository" from "still looking".
     pub(crate) fn lookup(&mut self, dir: &Path) -> Lookup {
         if let Some(hit) = self.roots.get_mut(dir) {

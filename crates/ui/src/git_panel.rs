@@ -1019,7 +1019,7 @@ fn paint_row(
             .is_some_and(|(staged, path)| *staged == group.is_staged() && **path == *change.path));
     if selected {
         ui.painter().rect_filled(rect, 0.0, tokens.selection_bg);
-    } else if resp.hovered() {
+    } else if resp.hovered() || resp.contains_pointer() {
         ui.painter().rect_filled(rect, 0.0, tokens.hover_bg);
     }
     let fg = if selected {
@@ -1125,11 +1125,15 @@ fn paint_row(
             let bx = tri_box(ui, tokens, box_rect, box_id, state, path);
             let name = format!("{}/", last_name(path));
             text_at(ui, label_x, &name, fg);
+            row_menu(&resp, repo, path, cmds);
+            let reveal = reveal_button(ui, tokens, rect, box_id, false);
             if bx.clicked() {
                 cmds.push((
                     "git.check",
                     json!({"repo": repo, "group": group.key(), "paths": paths, "on": state != Tri::All}),
                 ));
+            } else if reveal {
+                cmds.push(("git.reveal", json!({"repo": repo, "path": *path})));
             } else if resp.clicked() {
                 toggled_dirs.push((group.index(), path.to_string()));
             }
@@ -1183,17 +1187,19 @@ fn paint_row(
             if let Some(rule) = &rule {
                 text_at(ui, end + 12.0, rule, tokens.text_muted);
             }
+            row_menu(&resp, repo, &change.path, cmds);
+            let reveal = reveal_button(ui, tokens, rect, box_id, selected);
             if bx.clicked() {
                 cmds.push((
                     "git.check",
                     json!({"repo": repo, "group": group.key(), "paths": [change.path.to_string()], "on": !on}),
                 ));
-            } else if resp.double_clicked() {
+            } else if reveal || resp.double_clicked() {
                 cmds.push((
                     "git.reveal",
                     json!({"repo": repo, "path": change.path.to_string()}),
                 ));
-            } else if resp.clicked() && !in_arrow(&resp) {
+            } else if (resp.clicked() && !in_arrow(&resp)) || resp.secondary_clicked() {
                 cmds.push((
                     "git.select",
                     json!({"repo": repo, "group": group.key(), "path": change.path.to_string()}),
@@ -1206,6 +1212,70 @@ fn paint_row(
             });
         }
     }
+}
+
+/// The "Show in Files" button at the end of a file or folder row, shown while the row is
+/// hovered or selected. True when it was clicked.
+fn reveal_button(ui: &mut Ui, tokens: &Tokens, row: Rect, id: egui::Id, selected: bool) -> bool {
+    if !selected && !ui.rect_contains_pointer(row) {
+        return false;
+    }
+    let side = row.height();
+    let at = Rect::from_min_size(pos2(row.right() - side - 4.0, row.top()), vec2(side, side));
+    let resp = ui.interact(at, id.with("reveal"), Sense::click());
+    resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, "Show in Files"));
+    let color = if resp.hovered() {
+        tokens.accent
+    } else if selected {
+        tokens.selection_text
+    } else {
+        tokens.text_muted
+    };
+    kit::paint(ui.painter(), Glyph::Folder, at.center(), side * 0.7, color);
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text("Show in Files (double-click the row)")
+        .clicked()
+}
+
+/// The right-click menu of a file or folder row: jump to it, or copy how to reach it.
+fn row_menu(resp: &egui::Response, repo: &str, path: &str, cmds: &mut Cmds) {
+    let full = std::path::Path::new(repo)
+        .join(path.trim_end_matches('/'))
+        .to_string_lossy()
+        .to_string();
+    resp.context_menu(|ui| {
+        let mut item = |ui: &mut Ui, label: &str, tip: &str, cmd: (&'static str, Value)| {
+            if ui.button(label).on_hover_text(tip).clicked() {
+                cmds.push(cmd);
+                ui.close();
+            }
+        };
+        item(
+            ui,
+            "Show in Files",
+            "Open its folder in the Files pane and select it",
+            ("git.reveal", json!({"repo": repo, "path": path})),
+        );
+        ui.separator();
+        item(
+            ui,
+            "Copy Name",
+            "Copy the file or folder name",
+            ("file.copy_name", json!({"sources": [full]})),
+        );
+        item(
+            ui,
+            "Copy Relative Path",
+            "Copy the path from the repository root, as git names it",
+            ("git.copy_path", json!({"repo": repo, "path": path})),
+        );
+        item(
+            ui,
+            "Copy Full Path",
+            "Copy the full path on this computer",
+            ("file.copy_path", json!({"sources": [full]})),
+        );
+    });
 }
 
 #[cfg(test)]

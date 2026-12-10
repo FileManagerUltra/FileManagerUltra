@@ -3,7 +3,7 @@
 use fm_ops::ConflictPolicy;
 use fm_vfs::{FmError, VfsUri};
 
-use crate::file_cmds::{focused_dir, focused_selection, object, parse_sources};
+use crate::file_cmds::{focused_dir, focused_items, focused_selection, object, parse_sources};
 use crate::fileops::OpRequest;
 use crate::registry::{CommandSpec, Params};
 use crate::session::Session;
@@ -21,20 +21,21 @@ pub fn display_path(uri: &VfsUri) -> String {
     fm_vfs::display_form(uri, cfg!(windows))
 }
 
-/// The selection, or the folder itself when nothing is selected.
+/// The selection (or a Git pane's selected row), or the folder itself when nothing is
+/// selected.
 fn targets(s: &Session, params: &Params) -> Result<Vec<VfsUri>, FmError> {
     let map = object(params)?;
     if let Some(v) = map.and_then(|m| m.get("sources")) {
         return parse_sources(v);
     }
-    let selection = focused_selection(s);
+    let selection = focused_items(s);
     if !selection.is_empty() {
         return Ok(selection);
     }
     Ok(focused_dir(s).into_iter().collect())
 }
 
-fn copy_text(s: &mut Session, items: Vec<String>, what: &str) {
+pub(crate) fn copy_text(s: &mut Session, items: Vec<String>, what: &str) {
     if items.is_empty() {
         return;
     }
@@ -47,7 +48,7 @@ fn copy_text(s: &mut Session, items: Vec<String>, what: &str) {
 }
 
 fn has_target(s: &Session) -> bool {
-    !focused_selection(s).is_empty() || focused_dir(s).is_some()
+    !focused_items(s).is_empty() || focused_dir(s).is_some()
 }
 
 pub fn copy_path() -> CommandSpec {

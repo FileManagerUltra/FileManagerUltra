@@ -371,6 +371,27 @@ pub fn reveal() -> CommandSpec {
     }
 }
 
+/// `git.copy_path {path, repo?}` — put a row's path from the repository root on the
+/// clipboard (`src/main.rs`), as `git` itself names it.
+pub fn copy_path() -> CommandSpec {
+    CommandSpec {
+        id: "git.copy_path",
+        label: "Copy Relative Path",
+        menu: &["Git", "Copy Relative Path"],
+        shortcut: None,
+        params: "{path: string, repo?: string}",
+        enabled: git_on,
+        run: |s, p: &Params| {
+            let map = object(p)?;
+            let path = text(map, "path")?.ok_or_else(|| bad("path is required"))?;
+            fm_git::exec::check_path(path).map_err(|e| bad(&e.to_string()))?;
+            repo(s, map)?;
+            crate::item_cmds::copy_text(s, vec![path.to_string()], "path");
+            Ok(())
+        },
+    }
+}
+
 fn git_pane(s: &Session, map: Option<&Obj>) -> Result<PaneId, FmError> {
     let pane = match field(map, "pane") {
         None => s.layout.focused(),
@@ -507,6 +528,7 @@ pub fn specs() -> Vec<CommandSpec> {
         dismiss(),
         cancel(),
         reveal(),
+        copy_path(),
         collapse(),
         pin(),
     ]
@@ -534,6 +556,9 @@ mod tests {
             ("git.check", json!({"paths": ["a"]})),
             ("git.select", json!({"path": "a"})),
             ("git.reveal", json!({})),
+            ("git.copy_path", json!({})),
+            ("git.copy_path", json!({"path": "../etc/passwd"})),
+            ("git.copy_path", json!({"path": 7})),
             ("git.collapse", json!({"group": "staged"})),
             ("git.pin", json!({"pane": 999})),
             ("git.stage", json!({"repo": "/not/open"})),

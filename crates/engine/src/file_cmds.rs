@@ -146,6 +146,16 @@ pub fn focused_selection(s: &Session) -> Vec<VfsUri> {
     selection_uris(s, pane)
 }
 
+/// What Copy, Copy Path and Copy Name act on: the focused selection, or the row selected
+/// in a focused Git pane. Commands that change files keep to [`focused_selection`].
+pub fn focused_items(s: &Session) -> Vec<VfsUri> {
+    let selection = focused_selection(s);
+    if !selection.is_empty() {
+        return selection;
+    }
+    s.git_focused_item().into_iter().collect()
+}
+
 /// Uris of `pane`'s selected rows, leaving out rows whose name cannot be used as a path
 /// (they are listed, but nothing may act on them: see `EntryMeta::unusable`).
 pub fn selection_uris(s: &Session, pane: &fm_layout::PaneState) -> Vec<VfsUri> {
