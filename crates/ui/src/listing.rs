@@ -1559,6 +1559,7 @@ pub(crate) fn entry_row_ui(
     if let Some(name) = name_tip {
         hover = format!("{name}\n{hover}");
     }
+    let at_cell = cell_tip.is_some();
     if let Some(cell) = cell_tip {
         hover = format!("{cell}\n{hover}");
     }
@@ -1572,7 +1573,13 @@ pub(crate) fn entry_row_ui(
     if let Some(m) = mark {
         hover = format!("{hover}\nGit: {}", crate::git_marks::describe(m));
     }
-    response.clone().on_hover_text(hover);
+    // A row is as wide as the pane: a tooltip about one cell shows at the pointer, next to
+    // that cell, not under the row's left end.
+    if at_cell {
+        response.clone().on_hover_text_at_pointer(hover);
+    } else {
+        response.clone().on_hover_text(hover);
+    }
     open
 }
 

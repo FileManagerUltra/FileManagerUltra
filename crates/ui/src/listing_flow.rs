@@ -836,6 +836,55 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_cell_tooltip_shows_at_the_pointer_not_under_the_row_start() {
+        use egui_kittest::kittest::Queryable;
+        let dir = tempfile::tempdir().expect("tmp");
+        std::fs::write(dir.path().join("a.txt"), "x").expect("write");
+        let mut s = Session::new().expect("session");
+        let uri = VfsUri::parse(&dir.path().to_string_lossy()).expect("uri");
+        let st = s.layout.state_mut(1).expect("pane");
+        st.location = uri.clone();
+        st.view = Some(fm_layout::ListingView::Details);
+        s.submit_read(uri.clone()).expect("submit");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !s.dirs.state(&uri).is_ready() {
+            s.poll();
+            assert!(Instant::now() < deadline, "read never ready");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let mut h = harness(s);
+        h.run();
+        let row = h.get_by_label("a.txt").rect();
+        // Walk the pointer leftwards from the row's end until the Permissions tip shows.
+        let mut x = row.right() - 4.0;
+        let found = loop {
+            assert!(x > row.left() + 200.0, "no permissions tooltip on the row");
+            let at = egui::pos2(x, row.center().y);
+            h.event(egui::Event::PointerMoved(at));
+            for _ in 0..3 {
+                h.step();
+                std::thread::sleep(Duration::from_millis(250));
+            }
+            h.run();
+            if let Some(tip) = h.query_by_label_contains("Owner: read") {
+                break (at, tip.rect());
+            }
+            x -= 20.0;
+        };
+        let (at, tip) = found;
+        // Next to the pointer (egui keeps it on screen, so it may shift left), far from the
+        // row's left end where a row-anchored tooltip would sit.
+        assert!(
+            tip.left() > row.left() + 150.0 && tip.right() >= at.x - 10.0,
+            "tooltip at {} for a pointer at {} (row starts at {})",
+            tip.left(),
+            at.x,
+            row.left()
+        );
+    }
+
     #[test]
     fn list_keys_walk_rows_and_columns() {
         let mut s = photo_session(fm_layout::ListingView::List);
