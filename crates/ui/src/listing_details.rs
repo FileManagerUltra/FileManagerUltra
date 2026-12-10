@@ -728,7 +728,8 @@ pub(crate) fn header(
             .map(|(id, _)| *id)
     });
     let tip = header_tip(hovered, location, sort.key.column(), progress);
-    let response = response.on_hover_text(tip);
+    // The header spans the pane: the tip about one column shows at the pointer, under it.
+    let response = response.on_hover_text_at_pointer(tip);
     // Stays open while columns are ticked (people usually pick several); a click outside,
     // Escape or a click on the header closes it.
     egui::Popup::context_menu(&response)

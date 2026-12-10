@@ -838,7 +838,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn a_cell_tooltip_shows_at_the_pointer_not_under_the_row_start() {
+    fn cell_and_header_tooltips_show_at_the_pointer_not_at_the_left_end() {
         use egui_kittest::kittest::Queryable;
         let dir = tempfile::tempdir().expect("tmp");
         std::fs::write(dir.path().join("a.txt"), "x").expect("write");
@@ -855,6 +855,8 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         let mut h = harness(s);
+        // Wide enough that the tips need not shift left to stay on screen.
+        h.set_size(egui::vec2(1600.0, 320.0));
         h.run();
         let row = h.get_by_label("a.txt").rect();
         // Walk the pointer leftwards from the row's end until the Permissions tip shows.
@@ -882,6 +884,30 @@ mod tests {
             tip.left(),
             at.x,
             row.left()
+        );
+
+        // The header's column explanation, likewise.
+        let header = h.get_by_label("Column headers").rect();
+        let mut x = header.right() - 30.0;
+        let (at, tip) = loop {
+            assert!(x > header.left() + 200.0, "no permissions header tip");
+            let at = egui::pos2(x, header.center().y);
+            h.event(egui::Event::PointerMoved(at));
+            for _ in 0..3 {
+                h.step();
+                std::thread::sleep(Duration::from_millis(250));
+            }
+            h.run();
+            if let Some(tip) = h.query_by_label_contains("Who may do what") {
+                break (at, tip.rect());
+            }
+            x -= 20.0;
+        };
+        assert!(
+            tip.left() > header.left() + 150.0 && tip.right() >= at.x - 10.0,
+            "header tip at {} for a pointer at {}",
+            tip.left(),
+            at.x
         );
     }
 
