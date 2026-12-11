@@ -23,9 +23,9 @@ crate offers `query_security_info`.
    are numeric ids on Unix/SFTP (names resolved in the UI from the list), `DOMAIN\name` or
    a SID string on Windows. Runs as a file job (`OpRequest::Chown`) on the item's lane;
    `recursive` walks with the existing bounded walker, never following symlinks (`lchown`),
-   reports per-item failures and can be cancelled. Recursive `chmod` keeps each file's
-   execute bits unless the new mode removes them (folders get the mode as chosen), so files
-   do not all become executable.
+   reports per-item failures and can be cancelled. Recursive `chmod` follows `chmod`'s capital `X`:
+   folders get the mode as chosen, files get its execute bits only if they were executable
+   for anyone before, so plain files do not become programs.
 4. **Elevation (local Linux/macOS only, opt-in per apply).** Offered when the plain attempt
    is refused (EPERM) or will be (owner change while not root). The app runs exactly one
    fixed binary, never a shell string it built:
@@ -37,7 +37,8 @@ crate offers `query_security_info`.
    Ids are numeric (no names reach the elevated command), the path is absolute and
    canonical, `--` ends options, nothing is cached between applies, and the password never
    passes through the app (the system dialog asks). Elevated recursive mode changes are not
-   offered (only owner/group recursion), because `chmod -R` cannot keep per-file execute bits.
+   offered (only owner/group recursion), because `chmod -R` has no safe equivalent of that rule
+   for numeric modes.
 5. **Windows owner.** New `fm_winsec::set_owner(path, sid)` (`SetNamedSecurityInfoW`,
    `OWNER_SECURITY_INFORMATION` only) and `fm_winsec::lookup_account(name) -> sid`
    (`LookupAccountNameW`), both in `sd.rs` with `SAFETY:` comments; it enables

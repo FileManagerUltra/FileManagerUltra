@@ -76,10 +76,22 @@ pub enum OpRequest {
         name: String,
     },
     Undo(UndoRecord),
-    /// Set the permission bits of each item (not recursive, not undoable).
+    /// Set the permission bits of each item, and of everything inside folders when
+    /// `recursive` (not undoable). `elevate`: with administrator rights (local Unix only,
+    /// one item at a time, never recursive).
     Chmod {
         sources: Vec<VfsUri>,
         mode: u32,
+        recursive: bool,
+        elevate: bool,
+    },
+    /// Change the owner and/or group of each item (recursively when asked; not undoable).
+    /// `elevate`: with administrator rights (local Unix only).
+    Chown {
+        sources: Vec<VfsUri>,
+        change: fm_vfs::OwnerChange,
+        recursive: bool,
+        elevate: bool,
     },
     /// Write a buffer the app produced (a filled or signed PDF) through a temp file.
     WriteBytes {
@@ -178,7 +190,12 @@ impl OpRequest {
             Self::Mkdir { .. } => OpKind::Mkdir,
             Self::NewFile { .. } => OpKind::NewFile,
             Self::Rename { .. } => OpKind::Rename,
-            Self::Undo(_) | Self::Chmod { .. } | Self::Add { save: Some(_), .. } => return None,
+            Self::Undo(_)
+            | Self::Chmod { .. }
+            | Self::Chown { .. }
+            | Self::Add { save: Some(_), .. } => {
+                return None;
+            }
             Self::OpenRemote { .. } | Self::WriteBytes { .. } | Self::ArchiveSave(_) => {
                 return None;
             }
@@ -202,9 +219,10 @@ impl OpRequest {
             Self::NewFile { name, .. } => format!("Create file {name}"),
             Self::Rename { uri, name } => format!("Rename {} to {name}", leaf(uri)),
             Self::Undo(_) => "Undo".to_string(),
-            Self::Chmod { sources, mode } => {
+            Self::Chmod { sources, mode, .. } => {
                 format!("Set permissions {mode:o} on {}", items(sources.len()))
             }
+            Self::Chown { sources, .. } => format!("Change owner of {}", items(sources.len())),
             Self::OpenRemote { name, .. } => format!("Open {name}"),
             Self::WriteBytes { dest, .. } => format!("Save {}", leaf(dest)),
             Self::Extract { name, .. } => format!("Extract to {name}"),
@@ -238,7 +256,8 @@ impl OpRequest {
             | Self::Add { dest, .. } => Some(dest.clone()),
             Self::Trash { sources }
             | Self::DeletePermanent { sources }
-            | Self::Chmod { sources, .. } => sources.first().cloned(),
+            | Self::Chmod { sources, .. }
+            | Self::Chown { sources, .. } => sources.first().cloned(),
             Self::Mkdir { parent, .. } | Self::NewFile { parent, .. } => Some(parent.clone()),
             Self::Rename { uri, .. } => Some(uri.clone()),
             Self::Undo(record) => undo_uris(record).into_iter().next(),
@@ -263,7 +282,8 @@ impl OpRequest {
             }
             Self::Trash { sources }
             | Self::DeletePermanent { sources }
-            | Self::Chmod { sources, .. } => sources.clone(),
+            | Self::Chmod { sources, .. }
+            | Self::Chown { sources, .. } => sources.clone(),
             Self::Mkdir { parent, .. } | Self::NewFile { parent, .. } => vec![parent.clone()],
             Self::Rename { uri, .. } => vec![uri.clone()],
             Self::Undo(record) => undo_uris(record),
@@ -312,7 +332,8 @@ impl OpRequest {
             }
             Self::Trash { sources }
             | Self::DeletePermanent { sources }
-            | Self::Chmod { sources, .. } => {
+            | Self::Chmod { sources, .. }
+            | Self::Chown { sources, .. } => {
                 sources.iter().for_each(|s| add(s.parent()));
             }
             Self::Mkdir { parent, .. } | Self::NewFile { parent, .. } => add(Some(parent.clone())),
@@ -864,8 +885,30 @@ fn run(
                 ..OpReport::default()
             }
         }
-        OpRequest::Chmod { sources, mode } => {
-            fm_ops::set_permissions(backends, sources, *mode, &octx)
+        OpRequest::Chmod {
+            sources,
+            mode,
+            recursive,
+            elevate,
+        } => {
+            if *elevate {
+                elevated(sources, Elevation::Chmod(*mode))
+            } else {
+                fm_ops::set_permissions(backends, sources, *mode, *recursive, &mut octx)
+            }
+        }
+        OpRequest::Chown {
+            sources,
+            change,
+            recursive,
+            elevate,
+        } => {
+            if *elevate {
+                let (uid, gid) = change.ids()?;
+                elevated(sources, Elevation::Chown(uid, gid, *recursive))
+            } else {
+                fm_ops::set_owner(backends, sources, change, *recursive, &mut octx)
+            }
         }
         OpRequest::WriteBytes { dest, bytes, mode } => {
             let (target, replace) = match mode {
@@ -912,6 +955,57 @@ fn run(
     } else {
         Ok(())
     }
+}
+
+/// What an elevated job changes.
+#[derive(Clone, Copy)]
+enum Elevation {
+    Chmod(u32),
+    Chown(Option<u32>, Option<u32>, bool),
+}
+
+/// Apply `what` to local `sources` with administrator rights, one item at a time (the
+/// system asks for the password each time it needs it). A dismissed dialog cancels the rest.
+fn elevated(sources: &[VfsUri], what: Elevation) -> OpReport {
+    let mut report = OpReport::default();
+    for uri in sources {
+        match elevate_one(uri, what) {
+            Ok(()) => report.done += 1,
+            Err(FmError::Cancelled) => {
+                report.cancelled = true;
+                break;
+            }
+            Err(e) => report.failed.push((uri.clone(), e)),
+        }
+    }
+    report
+}
+
+#[cfg(unix)]
+fn elevate_one(uri: &VfsUri, what: Elevation) -> Result<(), FmError> {
+    use fm_fs_local::elevate::{Elevated, run};
+    if uri.scheme() != fm_vfs::Scheme::File {
+        return Err(FmError::Unsupported(
+            "administrator rights apply to items on this computer only",
+        ));
+    }
+    let path = std::path::PathBuf::from(uri.path_str());
+    let op = match what {
+        Elevation::Chmod(mode) => Elevated::Chmod { mode },
+        Elevation::Chown(uid, gid, recursive) => Elevated::Chown {
+            uid,
+            gid,
+            recursive,
+        },
+    };
+    run(op, &path)
+}
+
+#[cfg(not(unix))]
+fn elevate_one(_: &VfsUri, _: Elevation) -> Result<(), FmError> {
+    Err(FmError::Unsupported(
+        "on Windows, run the app as administrator instead",
+    ))
 }
 
 impl OpRequest {

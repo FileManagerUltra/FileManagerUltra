@@ -299,14 +299,43 @@ pub fn parse_mode(value: &Params) -> Result<u32, FmError> {
     Ok(mode)
 }
 
-/// `file.chmod` — set the permission bits of the selection (not recursive).
+/// An optional boolean parameter (`false` when absent).
+fn flag(map: Option<&serde_json::Map<String, Params>>, key: &str) -> Result<bool, FmError> {
+    match map.and_then(|m| m.get(key)) {
+        None | Some(Params::Null) => Ok(false),
+        Some(Params::Bool(b)) => Ok(*b),
+        Some(_) => Err(FmError::InvalidParams(format!(
+            "{key} must be true or false"
+        ))),
+    }
+}
+
+/// The items to change: `sources`, else the Properties items, else the selection.
+fn change_targets(
+    s: &Session,
+    map: Option<&serde_json::Map<String, Params>>,
+) -> Result<Vec<VfsUri>, FmError> {
+    let sources = match map.and_then(|m| m.get("sources")) {
+        Some(v) => parse_sources(v)?,
+        None => match &s.properties {
+            Some(p) => p.items.clone(),
+            None => focused_selection(s),
+        },
+    };
+    if sources.is_empty() {
+        return Err(FmError::InvalidParams("nothing selected".to_string()));
+    }
+    Ok(sources)
+}
+
+/// `file.chmod` — set the permission bits of the selection (recursively when asked).
 pub fn chmod() -> CommandSpec {
     CommandSpec {
         id: "file.chmod",
         label: "Set Permissions",
         menu: &["File", "Set Permissions"],
         shortcut: None,
-        params: "mode: octal string or number, sources?: [uri]",
+        params: "mode: octal string or number, sources?: [uri], recursive?: bool, elevate?: bool",
         enabled: |s| s.properties.is_some() || !focused_selection(s).is_empty(),
         run: |s, params| {
             let map = object(params)?;
@@ -314,23 +343,99 @@ pub fn chmod() -> CommandSpec {
                 map.and_then(|m| m.get("mode"))
                     .ok_or_else(|| FmError::InvalidParams("mode is required".to_string()))?,
             )?;
-            let sources = match map.and_then(|m| m.get("sources")) {
-                Some(v) => parse_sources(v)?,
-                None => match &s.properties {
-                    Some(p) => p.items.clone(),
-                    None => focused_selection(s),
-                },
-            };
-            if sources.is_empty() {
-                return Err(FmError::InvalidParams("nothing selected".to_string()));
+            let recursive = flag(map, "recursive")?;
+            let elevate = flag(map, "elevate")?;
+            if elevate && recursive {
+                return Err(FmError::InvalidParams(
+                    "permissions are not changed recursively with administrator rights".into(),
+                ));
             }
-            s.submit_op(OpRequest::Chmod { sources, mode }).map(|_| ())
+            let sources = change_targets(s, map)?;
+            s.submit_op(OpRequest::Chmod {
+                sources,
+                mode,
+                recursive,
+                elevate,
+            })
+            .map(|_| ())
+        },
+    }
+}
+
+/// Longest account name accepted for an owner or group.
+const MAX_ACCOUNT: usize = 256;
+
+/// An owner or group: a number (uid/gid) or an account name (Windows, `DOMAIN\name` or
+/// a SID string). Digits-only strings are numbers.
+pub fn parse_principal(value: &Params) -> Result<fm_vfs::Principal, FmError> {
+    let bad = || FmError::InvalidParams("owner and group are a number or an account name".into());
+    match value {
+        Params::Number(n) => n
+            .as_u64()
+            .and_then(|n| u32::try_from(n).ok())
+            .map(fm_vfs::Principal::Id)
+            .ok_or_else(bad),
+        Params::String(text) => {
+            let text = text.trim();
+            if text.is_empty()
+                || text.chars().count() > MAX_ACCOUNT
+                || text.chars().any(char::is_control)
+            {
+                return Err(bad());
+            }
+            if text.bytes().all(|b| b.is_ascii_digit()) {
+                return text.parse().map(fm_vfs::Principal::Id).map_err(|_| bad());
+            }
+            Ok(fm_vfs::Principal::Account(text.to_string()))
+        }
+        _ => Err(bad()),
+    }
+}
+
+/// `file.chown` — change the owner and/or group of the selection.
+pub fn chown() -> CommandSpec {
+    CommandSpec {
+        id: "file.chown",
+        label: "Change Owner",
+        menu: &["File", "Change Owner"],
+        shortcut: None,
+        params: "owner?: number or account, group?: number or account (at least one), \
+                 sources?: [uri], recursive?: bool, elevate?: bool",
+        enabled: |s| s.properties.is_some() || !focused_selection(s).is_empty(),
+        run: |s, params| {
+            let map = object(params)?;
+            let part = |key: &str| {
+                map.and_then(|m| m.get(key))
+                    .filter(|v| !v.is_null())
+                    .map(parse_principal)
+                    .transpose()
+            };
+            let change = fm_vfs::OwnerChange {
+                owner: part("owner")?,
+                group: part("group")?,
+            };
+            if change.is_empty() {
+                return Err(FmError::InvalidParams("owner or group is required".into()));
+            }
+            let recursive = flag(map, "recursive")?;
+            let elevate = flag(map, "elevate")?;
+            if elevate {
+                change.ids()?;
+            }
+            let sources = change_targets(s, map)?;
+            s.submit_op(OpRequest::Chown {
+                sources,
+                change,
+                recursive,
+                elevate,
+            })
+            .map(|_| ())
         },
     }
 }
 
 pub fn specs() -> Vec<CommandSpec> {
-    vec![properties(), properties_close(), chmod()]
+    vec![properties(), properties_close(), chmod(), chown()]
 }
 
 #[cfg(test)]
@@ -479,6 +584,53 @@ mod tests {
     }
 
     #[test]
+    fn principals_parse_as_ids_or_names() {
+        use fm_vfs::Principal;
+        assert_eq!(
+            parse_principal(&json!(1000)).ok(),
+            Some(Principal::Id(1000))
+        );
+        assert_eq!(
+            parse_principal(&json!(" 42 ")).ok(),
+            Some(Principal::Id(42))
+        );
+        assert_eq!(
+            parse_principal(&json!("BUILTIN\\Administrators")).ok(),
+            Some(Principal::Account("BUILTIN\\Administrators".into()))
+        );
+        assert!(parse_principal(&json!("99999999999")).is_err());
+        assert!(parse_principal(&json!(true)).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn chown_to_my_own_group_runs_as_a_job() {
+        use std::os::unix::fs::MetadataExt;
+        let tmp = tempfile::tempdir().expect("tmp");
+        let dir = tmp.path().join("d");
+        std::fs::create_dir(&dir).expect("dir");
+        std::fs::write(dir.join("f"), b"x").expect("w");
+        let gid = std::fs::metadata(&dir).expect("meta").gid();
+        let mut s = Session::new().expect("session");
+        let uri = VfsUri::parse(dir.to_str().expect("utf8")).expect("uri");
+        s.dispatch(
+            "file.chown",
+            &json!({"group": gid, "sources": [uri.as_str()], "recursive": true}),
+        )
+        .expect("chown");
+        settle(&mut s, |s| {
+            !s.fileops.jobs().is_empty() && s.fileops.jobs().iter().all(|j| !j.state.is_running())
+        });
+        let job = s.fileops.jobs().first().expect("job");
+        assert_eq!(
+            job.state,
+            crate::fileops::OpState::Finished,
+            "{:?}",
+            job.summary
+        );
+    }
+
+    #[test]
     fn modes_parse_strictly() {
         assert_eq!(parse_mode(&json!("755")).ok(), Some(0o755));
         assert_eq!(parse_mode(&json!("0o644")).ok(), Some(0o644));
@@ -504,6 +656,37 @@ mod tests {
             ("file.chmod", json!({})),
             ("file.chmod", json!({"mode": "999", "sources": ["/x"]})),
             ("file.chmod", json!({"mode": "644", "sources": []})),
+            (
+                "file.chmod",
+                json!({"mode": "644", "sources": ["/x"], "recursive": "yes"}),
+            ),
+            (
+                "file.chmod",
+                json!({"mode": "644", "sources": ["/x"], "recursive": true, "elevate": true}),
+            ),
+            ("file.chown", json!({})),
+            ("file.chown", json!({"sources": ["/x"]})),
+            ("file.chown", json!({"owner": -1, "sources": ["/x"]})),
+            (
+                "file.chown",
+                json!({"owner": 1u64 << 40, "sources": ["/x"]}),
+            ),
+            ("file.chown", json!({"owner": "", "sources": ["/x"]})),
+            ("file.chown", json!({"owner": "a\nb", "sources": ["/x"]})),
+            (
+                "file.chown",
+                json!({"owner": "x".repeat(300), "sources": ["/x"]}),
+            ),
+            ("file.chown", json!({"owner": [1], "sources": ["/x"]})),
+            ("file.chown", json!({"group": 5, "sources": []})),
+            (
+                "file.chown",
+                json!({"group": 5, "sources": ["/x"], "elevate": 1}),
+            ),
+            (
+                "file.chown",
+                json!({"owner": "alice", "sources": ["/x"], "elevate": true}),
+            ),
         ] {
             assert!(s.dispatch(id, &p).is_err(), "{id} {p}");
         }
