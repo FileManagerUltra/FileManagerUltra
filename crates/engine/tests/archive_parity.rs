@@ -250,9 +250,48 @@ fn a_compressed_tar_shows_progress_and_stops_when_the_pane_leaves_it() {
     let left = Instant::now();
     s.dispatch("nav.open", &json!(folder.to_string()))
         .expect("leave");
-    poll_until(&mut s, "the open to stop", Duration::from_secs(5), |s| {
-        matches!(s.dirs.state(&root), DirState::Failed { .. })
-    });
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        s.poll();
+        if matches!(s.dirs.state(&root), DirState::Failed { .. }) {
+            break;
+        }
+        // On a timeout, say what kept the archive in use (seen on a macOS runner only).
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for the open to stop: {}",
+            {
+                let mount = s.archives.for_uri(&root);
+                let panes: Vec<String> = s
+                    .layout
+                    .states
+                    .values()
+                    .map(|st| st.location.to_string())
+                    .collect();
+                let subjects: Vec<String> = s
+                    .contents
+                    .slots
+                    .values()
+                    .flat_map(|slot| slot.subjects.iter().map(|e| e.uri.to_string()))
+                    .collect();
+                let jobs = s
+                    .fileops
+                    .jobs()
+                    .iter()
+                    .filter(|j| j.state.is_running())
+                    .count();
+                format!(
+                    "panes {panes:?}, subjects {subjects:?}, running jobs {jobs}, path edit {}, \
+                 opening {:?}, read so far {:?}, state {:?}",
+                    s.path_edit.is_some(),
+                    mount.and_then(|m| m.opening_for()),
+                    mount.and_then(|m| m.read_so_far()),
+                    s.dirs.state(&root),
+                )
+            }
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
     assert!(left.elapsed() < Duration::from_secs(3), "stopped promptly");
     let mount = s.archives.for_uri(&root).expect("mount").clone();
     assert!(mount.opening_for().is_none(), "no longer opening");
