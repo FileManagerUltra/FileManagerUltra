@@ -107,3 +107,31 @@ released.
 #### Scenario: Selection follows the scroll
 - **WHEN** the selection drag scrolls the view by 50 rows and the user releases the button
 - **THEN** the selection spans from the original anchor to the row under the pointer, and copying includes all those rows
+
+### Requirement: Terminal scrolling for screen readers
+The terminal scrolling controls SHALL be usable with a screen reader (Orca, Narrator, VoiceOver)
+through the accessibility tree. The terminal area SHALL be exposed with the terminal role and a
+name ("Terminal" and its folder when known). While shown, the scroll bar SHALL be exposed as a
+vertical scroll bar named "Terminal history" that controls the terminal, with its current value,
+minimum and maximum in lines (0 = oldest retained row, maximum = live screen), updated as the view
+scrolls. Screen-reader scroll actions on the bar or the terminal (scroll up/down, set value) SHALL
+scroll the history the same way the wheel and the bar do; a set value outside the range SHALL be
+clamped. The scroll bar SHALL NOT take keyboard focus: Shift+PageUp/PageDown remain the keyboard way
+to scroll. The scroll speed and wheel acceleration settings in Preferences SHALL be exposed as a
+labelled slider (with its value in percent) and a labelled checkbox, operable by keyboard.
+
+#### Scenario: Read the position
+- **WHEN** a screen-reader user moves to the terminal's scroll bar while the view is in the middle of the history
+- **THEN** it is announced as the "Terminal history" scroll bar with its current value out of its maximum
+
+#### Scenario: Scroll by screen-reader action
+- **WHEN** the screen reader sends a scroll-up action or sets the bar's value to 0
+- **THEN** the view scrolls up, or to the oldest retained row, and the bar's value follows
+
+#### Scenario: No bar, no node
+- **WHEN** the terminal is on the alternate screen or has no history
+- **THEN** the accessibility tree has no terminal scroll bar
+
+#### Scenario: Preferences with a screen reader
+- **WHEN** a screen-reader user tabs through Preferences › Terminal
+- **THEN** the scroll speed slider is announced with its name and percentage, and wheel acceleration as a checkbox with its state, and both can be changed from the keyboard

@@ -120,6 +120,27 @@ menu or shortcuts (set once, not changed while working).
 Separate from the Content pane's Scroll speed because terminals are often read at a different pace,
 and the Terminal tab is where users look for terminal settings.
 
+### D8. Accessibility (screen readers)
+
+egui builds an AccessKit tree; the terminal grid is painted, so it adds nodes explicitly:
+
+- Terminal area: `Role::Terminal` with a label ("Terminal", plus the folder when known).
+- Scroll bar: its own `Id`, `Role::ScrollBar`, vertical orientation, numeric value / min / max
+  (`ctx.accesskit_node_builder`), `controls` pointing at the terminal node. Value in whole lines from
+  the oldest retained row, so it reads sensibly; fractions are not announced.
+- Actions: handle `Action::ScrollUp`, `Action::ScrollDown` (one screen, like Shift+PageUp/Down) and
+  `Action::SetValue` (clamped) through `consume_accesskit_action_requests`, all via `scroll_by_px`.
+- The bar is pointer-only for focus (no Tab stop); keyboard users have Shift+PageUp/PageDown.
+- Preferences controls use the regular egui slider and checkbox with visible labels, which carry
+  their names into the tree.
+
+Tested with `egui_kittest` queries (role, label, value, min/max; action requests move the view), and
+by hand with Orca (see `docs/development.md` manual checks).
+
+Not in scope: exposing the terminal's text itself (rows, cursor, new output) to screen readers.
+Today the terminal publishes no text to the accessibility tree at all; that needs its own change
+(text runs per row, live-region announcements for new output, bounded for large outputs).
+
 ## Risks / Trade-offs
 
 - [Output arriving while scrolled back with full history shifts buffer rows] → unchanged from today:

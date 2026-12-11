@@ -40,10 +40,19 @@
 - [ ] 6.2 Update the selection head after each scroll step from `drag_pos` (pointer held still or outside the window)
 - [ ] 6.3 Tests: speed grows with distance past the edge and is 0 away from it; a drag held past the top for N frames scrolls and extends the selection; anchor unchanged; selection copy spans all rows
 
-## 7. Docs and wrap-up
+## 7. Screen-reader accessibility
 
-- [ ] 7.1 Update `docs/architecture.md` if the shared scroll helpers or `Snapshot` change is worth a line
-- [ ] 7.2 `CHANGELOG.md` under `[Unreleased]` → Added: terminal scroll bar, smooth scrolling, scroll speed and wheel acceleration settings; Changed: selecting past the edge scrolls faster the further you drag
-- [ ] 7.3 `cargo test -p fm-term -p fm-engine -p fm-ui --lib --tests`, snapshots, `cargo clippy` for those crates with `-D warnings`, `cargo xtask layers`, `cargo xtask brand-check`, `cargo fmt --all -- --check`
-- [ ] 7.4 Try it in the app: long `seq 1 100000` output, select across thousands of lines, trackpad and mouse wheel, vim/less (no bar), mc with Shift
-- [ ] 7.5 Append to `log/devlog.md`; archive with the archive workflow (syncs the delta into `openspec/specs/terminal-pane/spec.md`)
+- [ ] 7.1 Terminal area node: `Role::Terminal`, label "Terminal" plus folder when known
+- [ ] 7.2 Scroll bar node: `Role::ScrollBar`, vertical, value/min/max in lines, label "Terminal history", `controls` the terminal; no node when the bar is hidden
+- [ ] 7.3 Handle AccessKit `ScrollUp`, `ScrollDown` and `SetValue` (clamped) via `scroll_by_px`
+- [ ] 7.4 Preferences › Terminal: slider and checkbox carry their labels and values in the tree, keyboard operable
+- [ ] 7.5 `egui_kittest` tests: roles, labels, value/min/max at top, middle and live screen; action requests scroll and update the value; no bar node on the alternate screen; Preferences controls found by label
+- [ ] 7.6 Manual check with Orca (and Narrator/VoiceOver when available); add the steps to the manual checks in `docs/development.md`
+
+## 8. Docs and wrap-up
+
+- [ ] 8.1 Update `docs/architecture.md` if the shared scroll helpers or `Snapshot` change is worth a line
+- [ ] 8.2 `CHANGELOG.md` under `[Unreleased]` → Added: terminal scroll bar, smooth scrolling, scroll speed and wheel acceleration settings; Changed: selecting past the edge scrolls faster the further you drag
+- [ ] 8.3 `cargo test -p fm-term -p fm-engine -p fm-ui --lib --tests`, snapshots, `cargo clippy` for those crates with `-D warnings`, `cargo xtask layers`, `cargo xtask brand-check`, `cargo fmt --all -- --check`
+- [ ] 8.4 Try it in the app: long `seq 1 100000` output, select across thousands of lines, trackpad and mouse wheel, vim/less (no bar), mc with Shift
+- [ ] 8.5 Append to `log/devlog.md`; archive with the archive workflow (syncs the delta into `openspec/specs/terminal-pane/spec.md`)
