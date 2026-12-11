@@ -312,6 +312,42 @@ fn a_compressed_tar_shows_progress_and_stops_when_the_pane_leaves_it() {
     assert_eq!(s.dirs.entries(&files).expect("entries").len(), 1500);
 }
 
+/// Entered while the address bar was open (stopping waits then, as it does while a job
+/// runs): the pane being inside is still noted, so leaving later stops the open.
+#[test]
+fn an_archive_entered_while_stopping_waits_still_stops_when_left() {
+    let folder = VfsUri::parse(if cfg!(windows) { "C:\\data" } else { "/data" }).expect("uri");
+    let mem = MemFs::new();
+    mem.mkdirs(&folder).expect("folder");
+    let file = folder.join("dump.tar.gz").expect("file");
+    mem.put_file(&file, &slow_tar_gz(1500)).expect("tar.gz");
+    let slow = FaultFs::new(mem);
+    {
+        let mut faults = slow.faults();
+        faults.read_chunk = Some(4096);
+        faults.read_hook = Some(Arc::new(|| std::thread::sleep(Duration::from_millis(3))));
+    }
+    let mut s = Session::new().expect("session");
+    s.backends.register(Arc::new(slow));
+    s.dispatch("nav.open", &json!(folder.to_string()))
+        .expect("folder");
+    s.dispatch("archive.enter", &json!({ "uri": file.to_string() }))
+        .expect("enter");
+    let root = location(&s);
+    s.dispatch("nav.goto", &json!({})).expect("address bar");
+    assert!(s.path_edit.is_some());
+    poll_until(&mut s, "progress", Duration::from_secs(10), |s| {
+        fm_engine::archive_fill::reading(s, &root).is_some_and(|r| r.percent.is_some_and(|p| p > 0))
+    });
+    s.dispatch("nav.goto.cancel", &json!({})).expect("close");
+    assert!(s.path_edit.is_none());
+    s.dispatch("nav.open", &json!(folder.to_string()))
+        .expect("leave");
+    poll_until(&mut s, "the open to stop", Duration::from_secs(5), |s| {
+        matches!(s.dirs.state(&root), DirState::Failed { .. })
+    });
+}
+
 #[test]
 fn an_archive_opened_only_for_the_tree_is_not_stopped() {
     let folder = VfsUri::parse(if cfg!(windows) { "C:\\data" } else { "/data" }).expect("uri");

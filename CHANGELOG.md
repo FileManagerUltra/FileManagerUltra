@@ -50,6 +50,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- An archive that was still being opened when you left it now always stops being read, also when you had entered it while a file job was running or the address bar was open.
 - Leaving a compressed tar archive (.tar.gz, .tar.xz…) while it is still being opened stops reading it at once, instead of after the next few hundred files or a large file inside it.
 - Content pane: choosing a numbered pane in the source list ("Pane 1", "Pane 2") works again; before, the choice was ignored and the pane kept following focus.
 - Details view: double-clicking the line after a column fits that column to its values again, as in Regular view; before, the click sorted the column instead.

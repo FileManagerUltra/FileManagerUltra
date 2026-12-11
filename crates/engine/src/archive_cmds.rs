@@ -179,14 +179,15 @@ pub(crate) fn cancel_tick(s: &mut Session) {
     s.archives
         .entered_while_opening
         .retain(|h| handles.contains(h));
-    if s.path_edit.is_some() || s.fileops.jobs().iter().any(|j| j.state.is_running()) {
-        return;
-    }
+    // Seeing a pane inside is always recorded; only the stopping waits while a job runs
+    // or the address bar is open. Skipping the recording too meant an archive entered
+    // while a job ran was never stopped once the pane left.
+    let hold = s.path_edit.is_some() || s.fileops.jobs().iter().any(|j| j.state.is_running());
     let used = handles_in_use(s);
     for (mount, h) in opening.iter().zip(&handles) {
         if used.contains(h) {
             s.archives.entered_while_opening.insert(h.clone());
-        } else if s.archives.entered_while_opening.remove(h) {
+        } else if !hold && s.archives.entered_while_opening.remove(h) {
             mount.cancel();
         }
     }
