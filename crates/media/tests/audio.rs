@@ -76,6 +76,40 @@ fn mapping_resampling_and_flush_preserve_duration() {
     }
 }
 
+/// A 440 Hz tone resampled from 44.1 to 48 kHz keeps its pitch and starts on time: the
+/// filter's delay is trimmed, so the first peak sits a quarter period in.
+#[test]
+fn resampling_keeps_pitch_and_timing() {
+    let mut pipeline = Pipeline::new(
+        AudioFormat::new(44_100, 1).expect("source"),
+        AudioFormat::new(48_000, 1).expect("output"),
+    )
+    .expect("pipeline");
+    let tone = |n: usize, rate: f32| (n as f32 * std::f32::consts::TAU * 440.0 / rate).sin() * 0.5;
+    let samples: Vec<f32> = (0..44_100).map(|n| tone(n, 44_100.0)).collect();
+    let mut output = Vec::new();
+    for packet in samples.chunks(1000) {
+        output.extend(pipeline.process(packet).expect("resample"));
+    }
+    output.extend(pipeline.finish().expect("drain"));
+    assert_eq!(output.len(), 48_000);
+    // Away from the edges, where the filter sees silence, the output matches the tone.
+    for n in [27, 1_000, 24_000, 40_000] {
+        let want = tone(n, 48_000.0);
+        let got = output[n];
+        assert!((got - want).abs() < 0.02, "frame {n}: {got} vs {want}");
+    }
+    let crossings = output[100..47_900]
+        .windows(2)
+        .filter(|w| (w[0] < 0.0) != (w[1] < 0.0))
+        .count();
+    // 440 Hz: two crossings per period, over 47 800 / 48 000 of a second.
+    assert!(
+        (870..=882).contains(&crossings),
+        "{crossings} zero crossings"
+    );
+}
+
 #[test]
 fn gain_mute_and_soft_limit_never_emit_invalid_device_samples() {
     let gain = Gain::default();
