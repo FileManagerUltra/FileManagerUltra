@@ -41,6 +41,17 @@ pub fn display_name(name: &str) -> Option<String> {
     display_text(name, MAX_ACCOUNT_NAME)
 }
 
+/// `(id, name)` from `name:password:id:…` lines (`/etc/passwd`, `/etc/group`); lines that
+/// do not have that shape are skipped. Bounded by the text itself (callers cap its size).
+pub fn account_db(text: &str) -> impl Iterator<Item = (u32, &str)> {
+    text.lines().filter_map(|line| {
+        let mut f = line.split(':');
+        let (name, _, id) = (f.next()?, f.next()?, f.next()?);
+        let id = id.trim().parse().ok()?;
+        (!name.is_empty() && !name.starts_with('#')).then_some((id, name))
+    })
+}
+
 /// Who an owner or group should become.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Principal {
@@ -127,6 +138,20 @@ impl Principals {
         self.my_groups.dedup();
     }
 
+    /// Add the users of a `/etc/passwd`-style text (`name:x:id:…`; junk lines skipped).
+    pub fn push_users_db(&mut self, text: &str) {
+        for (id, name) in account_db(text) {
+            self.push_user(id, name);
+        }
+    }
+
+    /// Add the groups of a `/etc/group`-style text.
+    pub fn push_groups_db(&mut self, text: &str) {
+        for (id, name) in account_db(text) {
+            self.push_group(id, name);
+        }
+    }
+
     pub fn user_name(&self, id: u32) -> Option<&str> {
         self.users
             .iter()
@@ -145,6 +170,18 @@ impl Principals {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn account_files_parse_and_skip_junk() {
+        let mut p = Principals::default();
+        p.push_users_db("root:x:0:0:root:/root:/bin/sh\n# x:y:1\nbroken\nbob:x:1001:1001::/:/bin/sh\nbig:x:99999999999:1\n");
+        p.push_groups_db("wheel:x:10:alice\n");
+        p.finish();
+        assert_eq!(p.user_name(0), Some("root"));
+        assert_eq!(p.user_name(1001), Some("bob"));
+        assert_eq!(p.users.len(), 2);
+        assert_eq!(p.group_name(10), Some("wheel"));
+    }
 
     #[test]
     fn lists_are_capped_cleaned_sorted_and_unique() {

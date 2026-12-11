@@ -7932,7 +7932,7 @@ fn properties_panel_owner_change_dark_light() {
                     access: None,
                     principals: Some(&principals),
                 };
-                fm_ui::properties_panel::show(ui, &tokens, &now, &mut edit);
+                fm_ui::properties_panel::show(ui, &tokens, &now, &mut edit, None);
             });
         harness.run();
         harness.snapshot(format!("properties_panel_{theme}"));
@@ -7984,7 +7984,7 @@ fn properties_panel_windows_owner_dark_light() {
                     access: None,
                     principals: Some(&principals),
                 };
-                fm_ui::properties_panel::show(ui, &tokens, &now, &mut edit);
+                fm_ui::properties_panel::show(ui, &tokens, &now, &mut edit, None);
             });
         harness.run();
         harness.snapshot(format!("properties_panel_windows_{theme}"));
@@ -8078,4 +8078,61 @@ fn properties_panel_hides_back_to_size_and_follows_a_saved_mode() {
         harness.query_by_label_contains("rw-------  0600").is_some(),
         "panel follows"
     );
+}
+
+#[test]
+fn properties_panel_sftp_picker_takes_a_typed_number() {
+    use egui_kittest::kittest::Queryable;
+    use fm_ui::properties_panel::{Current, Edit, Location};
+    use fm_vfs::{Account, Principal, Principals};
+    let mut principals = Principals {
+        me: Some(1000),
+        ..Principals::default()
+    };
+    principals.push_user(1000, "tester");
+    principals.push_user(0, "root");
+    principals.push_group(1000, "testers");
+    principals.finish();
+    let owner = Account {
+        name: Some("tester".into()),
+        id: Some(1000),
+        sid: None,
+    };
+    let edit = std::rc::Rc::new(std::cell::RefCell::new(Edit {
+        mode: Some(0o644),
+        base_mode: Some(0o644),
+        ..Edit::default()
+    }));
+    let shared = edit.clone();
+    let tokens = Tokens::dark();
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(500.0, 700.0))
+        .build_ui(move |ui| {
+            let now = Current {
+                mode: Some(0o644),
+                owner: Some(&owner),
+                group: Some(&owner),
+                folder: false,
+                location: Location::Sftp,
+                access: None,
+                principals: Some(&principals),
+            };
+            fm_ui::properties_panel::show(ui, &tokens, &now, &mut shared.borrow_mut(), None);
+        });
+    harness.run();
+    harness.get_by_label_contains("Owner: tester").click();
+    harness.run_steps(3);
+    harness.get_by_label("Filter").focus();
+    harness.run();
+    harness.get_by_label("Filter").type_text("4242");
+    harness.run_steps(3);
+    harness.get_by_label("Use number 4242").click();
+    harness.run();
+    assert_eq!(edit.borrow().owner, Some(Principal::Id(4242)));
+    // Listed names are offered too.
+    // The picker now shows the number; listed names are still offered.
+    harness.run_steps(2);
+    harness.get_by_label("Owner: 4242").click();
+    harness.run_steps(3);
+    assert!(harness.query_by_label("root (0)").is_some());
 }

@@ -5,7 +5,8 @@
 //!
 //! - this computer (Linux, macOS): every user and group to choose from; a change the
 //!   user may not make alone is applied "as administrator" (the system asks for a password);
-//! - SFTP: owner and group by number (the server decides what is allowed);
+//! - SFTP: the server's users and groups (its account files, else the names its listings
+//!   show), or any number typed in the picker's filter; the server decides what is allowed;
 //! - Windows: the owner only (take it, give it to Administrators, or type an account);
 //! - a network share (SMB): owner and group shown, not changed.
 
@@ -211,7 +212,15 @@ pub struct Shown {
 
 /// Show the panel as a card: a header with the edited mode and a hide button, then the
 /// permission bits, owner and group, and Apply/Revert.
-pub fn show(ui: &mut Ui, tokens: &Tokens, now: &Current<'_>, edit: &mut Edit) -> Shown {
+/// `align_bottom`: a screen y the card stretches down to when it is shorter (the main
+/// column's Permissions row), so both columns end on one line.
+pub fn show(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    now: &Current<'_>,
+    edit: &mut Edit,
+    align_bottom: Option<f32>,
+) -> Shown {
     let mut shown = Shown::default();
     egui::Frame::new()
         .fill(tokens.bg)
@@ -227,6 +236,16 @@ pub fn show(ui: &mut Ui, tokens: &Tokens, now: &Current<'_>, edit: &mut Edit) ->
             }
             ui.add_space(tokens.padding);
             shown.apply = body(ui, tokens, now, edit);
+            if let Some(bottom) = align_bottom {
+                // The gap down to the row's bottom (inside the card's margin). Not
+                // `set_min_height`: that measures from the content's end, not its top.
+                let margin = tokens.padding * 2.0 + tokens.border_width;
+                // `add_space` also adds the usual spacing between items.
+                let gap = bottom - margin - ui.min_rect().bottom() - ui.spacing().item_spacing.y;
+                if gap > 0.0 {
+                    ui.add_space(gap);
+                }
+            }
         });
     shown
 }
@@ -432,7 +451,7 @@ fn owners(ui: &mut Ui, tokens: &Tokens, now: &Current<'_>, edit: &mut Edit) {
         .num_columns(2)
         .spacing([tokens.padding * 2.0, tokens.padding])
         .show(ui, |ui| match (now.location, now.principals) {
-            (Location::Unix, Some(principals)) => {
+            (Location::Unix | Location::Sftp, Some(principals)) => {
                 crate::dialog_style::hint(ui, tokens, "Owner");
                 picker(
                     ui,
@@ -485,6 +504,9 @@ fn owners(ui: &mut Ui, tokens: &Tokens, now: &Current<'_>, edit: &mut Edit) {
     if now.location == Location::ReadOnly {
         crate::dialog_style::hint(ui, tokens, "The owner is managed by the server here.");
     }
+    if now.location == Location::Sftp {
+        crate::dialog_style::hint(ui, tokens, "The server decides which changes you may make.");
+    }
     if now.principals.is_some_and(|p| p.truncated) {
         crate::dialog_style::hint(
             ui,
@@ -514,15 +536,20 @@ fn picker(
                 .map_or_else(|| id.to_string(), |(_, n)| format!("{n} ({id})"))
         })
         .unwrap_or_else(|| "unknown".into());
+    let mut chose = false;
     let inner = egui::ComboBox::from_id_salt(("fm-properties-picker", label))
         .selected_text(text.clone())
         .width(ui.spacing().interact_size.x * 4.0)
         .show_ui(ui, |ui| {
-            ui.add(
-                egui::TextEdit::singleline(filter)
-                    .hint_text("Filter")
-                    .desired_width(f32::INFINITY),
-            );
+            ui.horizontal(|ui| {
+                let caption = ui.label("Filter");
+                ui.add(
+                    egui::TextEdit::singleline(filter)
+                        .hint_text("name or number")
+                        .desired_width(f32::INFINITY),
+                )
+                .labelled_by(caption.id);
+            });
             let needle = filter.to_lowercase();
             for (id, name) in list
                 .iter()
@@ -541,9 +568,24 @@ fn picker(
                     .clicked()
                 {
                     *want = Some(Principal::Id(*id));
+                    chose = true;
                 }
             }
+            // An id the list does not name (a server that hides its accounts).
+            if let Ok(id) = needle.trim().parse::<u32>()
+                && !list.iter().any(|(i, _)| *i == id)
+                && ui
+                    .add(egui::Button::selectable(false, format!("Use number {id}")))
+                    .clicked()
+            {
+                *want = Some(Principal::Id(id));
+                chose = true;
+            }
         });
+    // A choice clears the filter, so the picker opens with the whole list next time.
+    if chose {
+        filter.clear();
+    }
     inner.response.widget_info(|| {
         egui::WidgetInfo::labeled(
             egui::accesskit::Role::ComboBox,
@@ -613,15 +655,16 @@ fn windows_owner(ui: &mut Ui, tokens: &Tokens, now: &Current<'_>, edit: &mut Edi
             edit.owner_text = "BUILTIN\\Administrators".into();
         }
     });
-    let response = ui.add(
-        egui::TextEdit::singleline(&mut edit.owner_text)
-            .hint_text("Or type an account name")
-            .desired_width(f32::INFINITY),
-    );
-    response.widget_info(|| {
-        egui::WidgetInfo::text_edit(true, String::new(), edit.owner_text.as_str(), "New owner")
+    ui.horizontal(|ui| {
+        let caption = ui.label(RichText::new("New owner").color(tokens.text_muted));
+        ui.add(
+            egui::TextEdit::singleline(&mut edit.owner_text)
+                .hint_text("or type an account name")
+                .desired_width(f32::INFINITY),
+        )
+        .labelled_by(caption.id)
+        .on_hover_text("For example DOMAIN\\name, or a name on this PC");
     });
-    response.on_hover_text("For example DOMAIN\\name, or a name on this PC");
     let typed = edit.owner_text.trim();
     edit.owner = (!typed.is_empty()).then(|| Principal::Account(typed.to_string()));
     if !typed.is_empty() {

@@ -5,7 +5,7 @@
 - [x] 1.3 Elevation runner (Linux `pkexec`, macOS `osascript`): fixed argv, hostile-name tests
 - [x] 1.4 `fm-winsec`: `lookup_account`, `set_owner`; Windows tests
 - [x] 1.5 SFTP: chown by id; testserver round trip
-- [ ] 1.7 SFTP: principals (names from the long listing), so the pickers offer names
+- [x] 1.7 SFTP: principals (names from the long listing), so the pickers offer names
 - [x] 1.6 SMB: read owner/group/DACL into `AccessInfo`; Samba integration test (skips without Docker)
 
 ## 2. Engine
