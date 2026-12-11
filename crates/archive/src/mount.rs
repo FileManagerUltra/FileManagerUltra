@@ -36,6 +36,11 @@ pub struct LazyArchive {
     done: AtomicU64,
     total: AtomicU64,
     cancel: AtomicBool,
+    /// Diagnostics: this mount's number (in creation order), opens started, and whether
+    /// the open in progress saw its stop.
+    instance: u64,
+    opens: AtomicU64,
+    cancel_seen: AtomicBool,
     /// Set when the archive must not be opened at all (nested too deep): every open
     /// fails with this message, so the pane shows it instead of a listing.
     refusal: Option<&'static str>,
@@ -58,6 +63,9 @@ impl Drop for OpenGuard<'_> {
         }
     }
 }
+
+/// Diagnostics: mounts created in this process.
+static CREATED: AtomicU64 = AtomicU64::new(0);
 
 impl LazyArchive {
     /// `root` is `archive://<handle>/`; `container` the archive file on `container_vfs`.
@@ -82,8 +90,26 @@ impl LazyArchive {
             done: AtomicU64::new(0),
             total: AtomicU64::new(0),
             cancel: AtomicBool::new(false),
+            instance: CREATED.fetch_add(1, Ordering::Relaxed) + 1,
+            opens: AtomicU64::new(0),
+            cancel_seen: AtomicBool::new(false),
             refusal: None,
         }
+    }
+
+    /// Diagnostics: mounts created in this process so far.
+    pub fn created_total() -> u64 {
+        CREATED.load(Ordering::Relaxed)
+    }
+
+    /// Diagnostics: this mount's number, opens it started, and whether the open in progress
+    /// saw its stop.
+    pub fn debug_state(&self) -> (u64, u64, bool) {
+        (
+            self.instance,
+            self.opens.load(Ordering::Relaxed),
+            self.cancel_seen.load(Ordering::Relaxed),
+        )
     }
 
     /// Never open this archive; every read fails with `why`.
@@ -334,6 +360,8 @@ impl LazyArchive {
             return Ok(fs);
         }
         self.cancel.store(false, Ordering::Relaxed);
+        self.cancel_seen.store(false, Ordering::Relaxed);
+        self.opens.fetch_add(1, Ordering::Relaxed);
         let guard = self.open_guard();
         let result = self.build();
         if result.is_err() {
@@ -407,7 +435,13 @@ impl LazyArchive {
             }
             self.done.store(d, Ordering::Relaxed);
         };
-        let cancelled = || self.cancel.load(Ordering::Relaxed);
+        let cancelled = || {
+            let stop = self.cancel.load(Ordering::Relaxed);
+            if stop {
+                self.cancel_seen.store(true, Ordering::Relaxed);
+            }
+            stop
+        };
         let progress = Progress {
             report: &report,
             cancelled: &cancelled,

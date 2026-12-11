@@ -165,6 +165,32 @@ pub(crate) fn idle_tick(s: &mut Session, now: std::time::Instant) {
 
 const CANCEL_TRACE_LINES: usize = 32;
 
+/// Every mount in the map and how its open is going (diagnostics for tests): handle,
+/// instance, opens started, opening for, stop asked, stop seen by the reader, entries read.
+#[doc(hidden)]
+pub fn mounts_debug(s: &Session) -> String {
+    let mut lines: Vec<String> = s
+        .archives
+        .lazies
+        .iter()
+        .map(|(h, m)| {
+            let (instance, opens, seen) = m.debug_state();
+            format!(
+                "{h} #{instance} opens {opens} opening {:?} stop asked {} seen {seen} read {:?}",
+                m.opening_for(),
+                m.cancel_requested(),
+                m.read_so_far(),
+            )
+        })
+        .collect();
+    lines.sort();
+    format!(
+        "mounts created {}; in the map:\n  {}",
+        LazyArchive::created_total(),
+        lines.join("\n  ")
+    )
+}
+
 /// What `cancel_tick` saw lately, one line per change (diagnostics for tests).
 #[doc(hidden)]
 pub fn cancel_trace(s: &Session) -> String {
@@ -174,6 +200,8 @@ pub fn cancel_trace(s: &Session) -> String {
         .map(String::as_str)
         .collect::<Vec<_>>()
         .join("\n  ")
+        + "\n  "
+        + &mounts_debug(s)
 }
 
 /// Stop opening an archive the user has left: a pane was inside it while it was being
