@@ -197,20 +197,113 @@ pub fn gives_away(request: &Request, now: &Current<'_>) -> bool {
     mine_now && !to_me
 }
 
-/// Show the panel; returns the request to apply when Apply was pressed.
-pub fn show(ui: &mut Ui, tokens: &Tokens, now: &Current<'_>, edit: &mut Edit) -> Option<Request> {
-    // Windows items have no permission bits: no empty heading for them.
+/// What the panel asks of the window this frame.
+#[derive(Debug, Default)]
+pub struct Shown {
+    /// Apply was pressed: dispatch this.
+    pub apply: Option<Request>,
+    /// The hide chevron was pressed.
+    pub hide: bool,
+}
+
+/// Show the panel as a card: a header with the edited mode and a hide button, then the
+/// permission bits, owner and group, and Apply/Revert.
+pub fn show(ui: &mut Ui, tokens: &Tokens, now: &Current<'_>, edit: &mut Edit) -> Shown {
+    let mut shown = Shown::default();
+    egui::Frame::new()
+        .fill(tokens.bg)
+        .stroke(egui::Stroke::new(tokens.border_width, tokens.border))
+        .corner_radius(tokens.corner_radius)
+        .inner_margin(egui::Margin::same((tokens.padding * 2.0) as i8))
+        .show(ui, |ui| {
+            ui.set_min_width(tokens.font_size * 18.0);
+            if header(ui, tokens, now, edit) {
+                shown.hide = true;
+            }
+            ui.add_space(tokens.padding);
+            shown.apply = body(ui, tokens, now, edit);
+        });
+    shown
+}
+
+/// Title, the mode as edited (with the changed dot) and the hide button.
+/// Returns whether hide was pressed.
+fn header(ui: &mut Ui, tokens: &Tokens, now: &Current<'_>, edit: &Edit) -> bool {
+    let mut hide = false;
+    ui.horizontal(|ui| {
+        ui.label(
+            RichText::new(if edit.mode.is_some() {
+                "Permissions"
+            } else {
+                "Owner"
+            })
+            .size(tokens.font_size + 2.0)
+            .strong()
+            .color(tokens.text),
+        );
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            hide = chevron_button(ui, tokens, "Hide the permissions, owner and group").clicked();
+        });
+    });
+    if let Some(mode) = edit.mode {
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new(format!(
+                    "{}  {mode:04o}",
+                    crate::properties::mode_string(mode)
+                ))
+                .monospace()
+                .size(tokens.font_size + 4.0)
+                .strong()
+                .color(tokens.text),
+            );
+            changed_dot(ui, tokens, edit.changed(now));
+        });
+    }
+    hide
+}
+
+/// A small borderless ‹ button (the panel's hide control), highlighted on hover.
+fn chevron_button(ui: &mut Ui, tokens: &Tokens, tip: &str) -> egui::Response {
+    let side = ui.spacing().interact_size.y;
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(side, side), egui::Sense::click());
+    let hovered = response.hovered();
+    if hovered {
+        ui.painter()
+            .rect_filled(rect, tokens.corner_radius, tokens.hover_bg);
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    let c = rect.center();
+    let h = 4.0 * tokens.zoom;
+    let color = if hovered {
+        tokens.text
+    } else {
+        tokens.text_muted
+    };
+    let stroke = egui::Stroke::new(1.6 * tokens.zoom, color);
+    ui.painter().line_segment(
+        [c + egui::vec2(h / 2.0, -h), c + egui::vec2(-h / 2.0, 0.0)],
+        stroke,
+    );
+    ui.painter().line_segment(
+        [c + egui::vec2(-h / 2.0, 0.0), c + egui::vec2(h / 2.0, h)],
+        stroke,
+    );
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::Button, true, tip));
+    response.on_hover_text(tip)
+}
+
+/// Everything below the header; returns the request when Apply was pressed.
+fn body(ui: &mut Ui, tokens: &Tokens, now: &Current<'_>, edit: &mut Edit) -> Option<Request> {
+    // Windows items have no permission bits: no empty section for them.
     if let Some(mode) = edit.mode.as_mut() {
-        crate::dialog_style::section_heading(ui, tokens, "Permissions");
+        ui.add_space(tokens.padding);
         permissions(ui, tokens, mode);
         ui.add_space(tokens.padding);
     }
-    let heading = if now.location == Location::Windows {
-        "Owner"
-    } else {
-        "Owner and group"
-    };
-    crate::dialog_style::section_heading(ui, tokens, heading);
+    if now.location != Location::Windows {
+        crate::dialog_style::section_heading(ui, tokens, "Owner and group");
+    }
     owners(ui, tokens, now, edit);
     if now.folder && now.location != Location::ReadOnly {
         ui.add_space(tokens.padding);
@@ -318,6 +411,8 @@ pub fn changed_dot(ui: &mut Ui, tokens: &Tokens, shown: bool) {
 fn permissions(ui: &mut Ui, tokens: &Tokens, mode: &mut u32) {
     egui::Grid::new("fm-properties-perms")
         .num_columns(4)
+        .min_col_width(tokens.font_size * 4.0)
+        .spacing([tokens.padding * 2.0, tokens.padding * 1.5])
         .show(ui, |ui| {
             ui.label("");
             for h in ["Read", "Write", "Execute"] {
