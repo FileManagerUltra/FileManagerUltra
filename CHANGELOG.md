@@ -50,6 +50,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Leaving a compressed tar archive (.tar.gz, .tar.xz…) while it is still being opened stops reading it at once, instead of after the next few hundred files or a large file inside it.
 - Content pane: choosing a numbered pane in the source list ("Pane 1", "Pane 2") works again; before, the choice was ignored and the pane kept following focus.
 - Details view: double-clicking the line after a column fits that column to its values again, as in Regular view; before, the click sorted the column instead.
 - Details view: dragging the line between two columns now resizes like Regular view: the line stays under the pointer, the columns on either side give and take width, and Name keeps its size, also when the columns are wider than the pane. The edge between Name and the first column now shows a line too.

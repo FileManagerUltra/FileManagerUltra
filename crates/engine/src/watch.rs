@@ -560,6 +560,16 @@ mod tests {
         assert!(lock(&w.shared).dirty.len() <= MAX_WATCHES);
     }
 
+    /// Sync until no watch is still being created: one sync waits only briefly, and some
+    /// platforms (macOS FSEvents restarts its stream per watch) take longer for many.
+    fn settle(w: &mut Watcher, want: &[VfsUri]) {
+        let end = Instant::now() + Duration::from_secs(20);
+        w.sync(want, &[]);
+        while !w.inflight.is_empty() && Instant::now() < end {
+            w.sync(want, &[]);
+        }
+    }
+
     #[test]
     fn watch_count_is_capped_and_falls_back() {
         let root = tempfile::tempdir().expect("tmp");
@@ -571,7 +581,7 @@ mod tests {
             })
             .collect();
         let mut w = Watcher::new();
-        w.sync(&uris, &[]);
+        settle(&mut w, &uris);
         assert!(w.watched() <= MAX_WATCHES);
         assert_eq!(w.watched(), MAX_WATCHES);
         assert_eq!(uris.iter().filter(|u| !w.covers(u)).count(), 3);
@@ -708,7 +718,7 @@ mod tests {
             })
             .collect();
         let mut w = Watcher::new();
-        w.sync(&uris, &[]);
+        settle(&mut w, &uris);
         let uncovered = uris
             .iter()
             .find(|u| !w.covers(u))
@@ -716,7 +726,7 @@ mod tests {
             .clone();
         let removed = uris.iter().find(|u| w.covers(u)).expect("covered");
         let remaining: Vec<_> = uris.iter().filter(|u| *u != removed).cloned().collect();
-        w.sync(&remaining, &[]);
+        settle(&mut w, &remaining);
         assert!(w.covers(&uncovered));
         assert_eq!(w.watched(), MAX_WATCHES);
     }
@@ -761,7 +771,11 @@ mod tests {
         assert!(w.inflight.is_empty(), "the watch attempt finished");
         let _ = std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o700));
         assert!(notice.is_none(), "{notice:?}");
-        assert!(!w.covers(&u));
+        // inotify cannot watch a folder it may not read; macOS FSEvents can, and then
+        // the folder is simply covered (its read still reports the error).
+        if !cfg!(target_os = "macos") {
+            assert!(!w.covers(&u));
+        }
     }
 
     #[test]

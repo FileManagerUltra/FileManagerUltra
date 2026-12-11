@@ -258,6 +258,23 @@ fn over_the_entry_cap_fails_actionably() {
     assert!(ok.is_ok());
 }
 
+/// Create a file whose name is not UTF-8. `false` where the file system refuses such
+/// names (macOS: APFS and HFS+ require UTF-8, "Illegal byte sequence"); elsewhere a
+/// failure is a real one.
+#[cfg(unix)]
+#[allow(clippy::expect_used)]
+fn write_bytes_name(path: &std::path::Path, data: &[u8]) -> bool {
+    let written = fs::write(path, data);
+    if cfg!(target_os = "macos")
+        && let Err(err) = &written
+    {
+        eprintln!("skipped: the file system refuses names that are not UTF-8 ({err})");
+        return false;
+    }
+    written.expect("write a name that is not UTF-8");
+    true
+}
+
 #[cfg(unix)]
 #[test]
 fn non_utf8_names_render_lossily_without_panic() {
@@ -266,7 +283,9 @@ fn non_utf8_names_render_lossily_without_panic() {
     let tmp = tempdir();
     let root = tmp.path();
     let weird = OsStr::from_bytes(b"bad\xff.txt");
-    fs::write(root.join(weird), b"x").expect("write weird");
+    if !write_bytes_name(&root.join(weird), b"x") {
+        return;
+    }
     let fs_ = LocalFs::new();
     let entries = fs_.read_dir(&uri(root)).expect("read");
     assert_eq!(entries.len(), 1);
@@ -406,45 +425,49 @@ fn unusable_names_are_listed_and_flagged() {
     let root = tmp.path();
     fs::write(root.join("a\nb.txt"), b"x").expect("newline name");
     fs::write(root.join("esc\x1b[31m.txt"), b"x").expect("escape name");
-    fs::write(
-        root.join(std::ffi::OsStr::from_bytes(b"bad-\xff.jpg")),
+    let bytes = write_bytes_name(
+        &root.join(std::ffi::OsStr::from_bytes(b"bad-\xff.jpg")),
         b"xyz",
-    )
-    .expect("bytes");
+    );
     fs::write(root.join("fine.txt"), b"x").expect("plain");
     let entries = LocalFs::new().read_dir(&uri(root)).expect("read");
-    assert_eq!(entries.len(), 4);
+    assert_eq!(entries.len(), if bytes { 4 } else { 3 });
     let mut shown: Vec<_> = entries
         .iter()
         .filter(|e| e.meta.unusable.is_some())
         .map(|e| (e.display_name().to_string(), e.meta.unusable))
         .collect();
     shown.sort_by(|a, b| a.0.cmp(&b.0));
-    assert_eq!(
-        shown,
-        vec![
-            (
-                "a\\nb.txt".to_string(),
-                Some(fm_vfs::Unusable::ControlCharacter)
-            ),
+    let mut expected = vec![
+        (
+            "a\\nb.txt".to_string(),
+            Some(fm_vfs::Unusable::ControlCharacter),
+        ),
+        (
+            "esc\\e[31m.txt".to_string(),
+            Some(fm_vfs::Unusable::ControlCharacter),
+        ),
+    ];
+    if bytes {
+        expected.insert(
+            1,
             ("bad-\\xFF.jpg".to_string(), Some(fm_vfs::Unusable::NotUtf8)),
-            (
-                "esc\\e[31m.txt".to_string(),
-                Some(fm_vfs::Unusable::ControlCharacter)
-            ),
-        ]
-    );
-    let bad = entries
-        .iter()
-        .find(|e| e.meta.unusable == Some(fm_vfs::Unusable::NotUtf8))
-        .expect("bad");
-    assert_eq!(bad.size, Some(3), "metadata comes from the real file");
-    // The row's uri never names the real file (nor a plausible other one).
-    assert!(
-        bad.uri
-            .file_name()
-            .is_some_and(|n| n.starts_with('\u{fffd}'))
-    );
+        );
+    }
+    assert_eq!(shown, expected);
+    if bytes {
+        let bad = entries
+            .iter()
+            .find(|e| e.meta.unusable == Some(fm_vfs::Unusable::NotUtf8))
+            .expect("bad");
+        assert_eq!(bad.size, Some(3), "metadata comes from the real file");
+        // The row's uri never names the real file (nor a plausible other one).
+        assert!(
+            bad.uri
+                .file_name()
+                .is_some_and(|n| n.starts_with('\u{fffd}'))
+        );
+    }
     let fine = entries.iter().find(|e| e.name == "fine.txt").expect("fine");
     assert!(fine.meta.unusable.is_none() && fine.label.is_none());
 }
