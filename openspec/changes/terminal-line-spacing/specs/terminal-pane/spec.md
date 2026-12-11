@@ -2,7 +2,7 @@
 
 ### Requirement: Terminal line spacing
 Terminal rows SHALL be spaced by the Line spacing preference (Preferences › Terminal only, key
-`terminal_line_spacing_pct`, 100–150 % of the font's line height in 5 % steps, default 110 %). The
+`terminal_line_spacing_pct`, 100–200 % of the font's line height in 5 % steps, default 130 %). The
 setting SHALL apply to every terminal at once, without restarting, on top of each terminal's own
 zoom, and SHALL NOT be offered in the pane header, context menu or a shortcut. Text SHALL be centred
 vertically in each row and stay sharp; cell backgrounds, selection, cursor and link highlights
@@ -14,7 +14,7 @@ percentage and be operable from the keyboard.
 
 #### Scenario: Default spacing
 - **WHEN** a user without the setting stored opens a terminal
-- **THEN** rows are 110 % of the font's line height and the shell is told the matching number of rows
+- **THEN** rows are 130 % of the font's line height and the shell is told the matching number of rows
 
 #### Scenario: Change spacing live
 - **WHEN** the user sets Line spacing to 140 % while two terminals are open
@@ -29,7 +29,7 @@ percentage and be operable from the keyboard.
 - **THEN** the selection highlight is one continuous block with no gaps between rows
 
 #### Scenario: Bad values
-- **WHEN** `prefs.set` is given `terminal_line_spacing_pct` 95, 155, 112, 1.1 or "wide"
+- **WHEN** `prefs.set` is given `terminal_line_spacing_pct` 95, 205, 112, 1.1 or "wide"
 - **THEN** it returns an error and the previous value stays
 
 ### Requirement: Terminal line spacing on Windows
@@ -39,11 +39,11 @@ and block characters SHALL stay sharp and join without seams at display scaling 
 settles, not for every intermediate slider position.
 
 #### Scenario: Fractional scaling
-- **WHEN** Windows display scaling is 125 % and line spacing is 110 %
+- **WHEN** Windows display scaling is 125 % and line spacing is 130 %
 - **THEN** rows have a whole number of pixels, text is not blurred and double-line boxes have no seams
 
 #### Scenario: Dragging the slider with PowerShell open
-- **WHEN** the user drags Line spacing from 100 % to 150 % while a PowerShell terminal is open
+- **WHEN** the user drags Line spacing from 100 % to 200 % while a PowerShell terminal is open
 - **THEN** the terminal previews the spacing while dragging and PowerShell is resized once when the slider is released or stops moving
 
 ## MODIFIED Requirements
@@ -83,5 +83,5 @@ Existing text selections may be cleared when grid dimensions change.
 - **THEN** the cells hold `┌──┐`/`│`/`└──┘`, and light box characters are painted edge to edge so borders join without gaps
 
 #### Scenario: Heavy, double and block characters join
-- **WHEN** a program prints a double-line box (`╔══╗`/`║`/`╚══╝`), a heavy line and a column of `█` and `▄` at 150 % line spacing
+- **WHEN** a program prints a double-line box (`╔══╗`/`║`/`╚══╝`), a heavy line and a column of `█` and `▄` at 200 % line spacing
 - **THEN** the box lines, heavy line and blocks touch their neighbours with no gaps between rows or columns, in dark and light themes

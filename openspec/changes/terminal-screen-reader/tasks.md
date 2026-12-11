@@ -1,6 +1,6 @@
 ## 1. Platform bridge
 
-- [ ] 1.1 (Dependencies approved by the user 2026-12-11.) Add `"accesskit"` to the workspace eframe features; `cargo check`, `cargo deny check`; record the decision in AGENTS.md §7
+- [x] 1.1 (Dependencies approved by the user 2026-12-11.) Add `"accesskit"` to the workspace eframe features; `cargo check`, `cargo deny check`; record the decision in AGENTS.md §7
 - [ ] 1.2 Re-diff vendored `egui-winit` with the feature on; build Linux and Windows (wgpu) targets
 - [ ] 1.3 Spike: with Orca (X11 and Wayland), Narrator and VoiceOver, confirm the window, a button and a live-region label change are spoken; note results in `docs/development.md`
 - [ ] 1.4 Check frame time with no screen reader running is unchanged (tree not built)

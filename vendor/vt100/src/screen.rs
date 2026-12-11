@@ -659,6 +659,46 @@ impl Screen {
         self.grid().visible_cell(crate::grid::Pos { row, col })
     }
 
+    /// Returns the [`Cell`](crate::Cell) at `col` of retained history row `index` (0 is the
+    /// oldest, `scrollback_len() - 1` the newest), whatever the scrollback offset is.
+    /// fm-term addition: it lets the UI draw the row just above a partly scrolled view.
+    #[must_use]
+    pub fn scrollback_cell(&self, index: usize, col: u16) -> Option<&crate::Cell> {
+        self.grid().scrollback_row(index).and_then(|r| r.get(col))
+    }
+
+    /// Returns the cell of live screen row `row`, whatever the scrollback offset is
+    /// (fm-term addition: lets announcements read the screen while the view is scrolled).
+    #[must_use]
+    pub fn live_cell(&self, row: u16, col: u16) -> Option<&crate::Cell> {
+        self.grid().drawing_cell(crate::grid::Pos { row, col })
+    }
+
+    /// Returns whether live screen row `row` wraps onto the row after it, whatever the
+    /// scrollback offset is.
+    #[must_use]
+    pub fn live_row_wrapped(&self, row: u16) -> bool {
+        self.grid()
+            .drawing_row(row)
+            .is_some_and(crate::row::Row::wrapped)
+    }
+
+    /// Returns how many rows have scrolled off the top of the normal screen since the
+    /// start, including those the history has evicted. fm-term addition: with the screen
+    /// row it numbers rows stably for announcing new output. 0 on the alternate screen.
+    #[must_use]
+    pub fn rows_scrolled_total(&self) -> u64 {
+        self.grid().rows_scrolled_total()
+    }
+
+    /// Returns whether retained history row `index` wraps onto the row after it.
+    #[must_use]
+    pub fn scrollback_row_wrapped(&self, index: usize) -> bool {
+        self.grid()
+            .scrollback_row(index)
+            .is_some_and(crate::row::Row::wrapped)
+    }
+
     /// Returns whether the text in row `row` should wrap to the next line.
     #[must_use]
     pub fn row_wrapped(&self, row: u16) -> bool {

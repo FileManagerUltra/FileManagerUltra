@@ -616,9 +616,6 @@ pub(super) fn paged_scroll(
     }
 }
 
-/// Distance from a scroll area's edge (points) where dragging a selection starts to scroll.
-const EDGE_ZONE: f32 = 24.0;
-
 /// While a text selection is dragged to or past an edge of the scroll area it started in,
 /// scroll that area so the selection can go on into the hidden part, faster the further out
 /// the pointer is. egui only follows the selection when it changes, so a pointer held still
@@ -643,17 +640,9 @@ pub(super) fn select_edge_scroll(ui: &Ui, axes: egui::Vec2b) {
     if !down || !text.contains(origin) || egui::DragAndDrop::has_any_payload(ui.ctx()) {
         return;
     }
-    // Points per second: from slow at the edge zone to fast well past the edge.
-    let speed = |before: f32, after: f32| -> f32 {
-        let past = |d: f32| ((d + EDGE_ZONE) / EDGE_ZONE).clamp(0.0, 10.0);
-        if after > -EDGE_ZONE {
-            -past(after) * 240.0
-        } else if before > -EDGE_ZONE {
-            past(before) * 240.0
-        } else {
-            0.0
-        }
-    };
+    // Points per second (the area's offset moves opposite to the content): from slow at
+    // the edge zone to fast well past the edge.
+    let speed = |before: f32, after: f32| -> f32 { -crate::scrollkit::edge_speed(before, after) };
     let mut delta = egui::Vec2::ZERO;
     if axes.x {
         delta.x = speed(view.left() - pointer.x, pointer.x - view.right());

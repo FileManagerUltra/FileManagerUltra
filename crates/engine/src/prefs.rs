@@ -376,6 +376,18 @@ pub struct Prefs {
     /// Terminal text size in points.
     #[serde(default = "default_font_size")]
     pub terminal_font_size: f32,
+    /// Terminal row height as a percentage of the font's line height (100-150, steps of 5).
+    #[serde(default = "default_terminal_line_spacing")]
+    pub terminal_line_spacing_pct: u64,
+    /// Mouse-wheel and trackpad speed in terminals, in percent (50-300).
+    #[serde(default = "default_terminal_scroll_speed")]
+    pub terminal_scroll_speed_pct: u64,
+    /// Quick successive wheel notches scroll progressively further in terminals.
+    #[serde(default = "default_true")]
+    pub terminal_wheel_acceleration: bool,
+    /// Announce new terminal output to screen readers.
+    #[serde(default = "default_true")]
+    pub terminal_announce_output: bool,
     #[serde(default)]
     pub size_units: SizeUnits,
     /// The view mode new Files panes start in (List, Regular or Details); an unknown value
@@ -504,6 +516,19 @@ pub const SKIP_RANGE: std::ops::RangeInclusive<u64> = 5..=300;
 pub const SCROLL_SPEED_RANGE: std::ops::RangeInclusive<u64> = 50..=300;
 
 fn default_scroll_speed() -> u64 {
+    100
+}
+
+/// Allowed terminal line spacings, in percent of the font's line height.
+pub const TERMINAL_LINE_SPACING_RANGE: std::ops::RangeInclusive<u64> = 100..=200;
+/// Granularity of the terminal line spacing, in percent.
+pub const TERMINAL_LINE_SPACING_STEP: u64 = 5;
+
+fn default_terminal_line_spacing() -> u64 {
+    130
+}
+
+fn default_terminal_scroll_speed() -> u64 {
     100
 }
 
@@ -739,6 +764,10 @@ impl Default for Prefs {
             density: Density::default(),
             font_size: default_font_size(),
             terminal_font_size: default_font_size(),
+            terminal_line_spacing_pct: default_terminal_line_spacing(),
+            terminal_scroll_speed_pct: default_terminal_scroll_speed(),
+            terminal_wheel_acceleration: true,
+            terminal_announce_output: true,
             size_units: SizeUnits::default(),
             default_view: fm_layout::ListingView::default(),
             date_format: DateFormat::default(),
@@ -777,6 +806,26 @@ impl Prefs {
 
     pub fn term_font_size(&self) -> f32 {
         Self::clamp_f32(self.terminal_font_size, default_font_size())
+    }
+
+    /// Terminal row height factor (1.0-1.5), bounded to the range and rounded to the step so
+    /// hand-edited values stay sane.
+    pub fn term_line_spacing(&self) -> f32 {
+        let (lo, hi) = (
+            *TERMINAL_LINE_SPACING_RANGE.start(),
+            *TERMINAL_LINE_SPACING_RANGE.end(),
+        );
+        let step = TERMINAL_LINE_SPACING_STEP;
+        let pct = (self.terminal_line_spacing_pct.min(1_000) + step / 2) / step * step;
+        pct.clamp(lo, hi) as f32 / 100.0
+    }
+
+    /// Terminal wheel speed factor (1.0 = 100 %), clamped.
+    pub fn term_scroll_speed(&self) -> f32 {
+        let pct = self
+            .terminal_scroll_speed_pct
+            .clamp(*SCROLL_SPEED_RANGE.start(), *SCROLL_SPEED_RANGE.end());
+        pct as f32 / 100.0
     }
 
     /// The accent override, if it is a valid colour.
@@ -1255,9 +1304,13 @@ mod tests {
                 "smb_require_encryption",
                 "subtitle_style",
                 "svg_background",
+                "terminal_announce_output",
                 "terminal_font_size",
+                "terminal_line_spacing_pct",
+                "terminal_scroll_speed_pct",
                 "terminal_scrollback_rows",
                 "terminal_shell",
+                "terminal_wheel_acceleration",
                 "theme",
                 "thumb_disk_mib",
                 "thumb_memory_mib",

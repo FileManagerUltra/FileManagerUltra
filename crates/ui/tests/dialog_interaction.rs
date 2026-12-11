@@ -479,6 +479,76 @@ fn harness(tokens: Tokens, session: Session, show: Show) -> Harness<'static, Ses
 }
 
 #[test]
+fn terminal_line_spacing_slider_is_labelled_and_keyboard_operable() {
+    for tokens in [Tokens::dark(), Tokens::light()] {
+        let mut s = Session::new().expect("session");
+        s.preferences_open = true;
+        let mut h = harness(tokens, s, fm_ui::preferences::show);
+        h.get_by_label("Terminal").click();
+        h.run();
+        // The caption and the slider share the name; the slider carries the value.
+        let value = |h: &Harness<'_, Session>| {
+            h.get_all_by_label("Line spacing")
+                .find_map(|n| n.accesskit_node().numeric_value())
+        };
+        assert_eq!(value(&h), Some(130.0));
+        let slider = h
+            .get_all_by_label("Line spacing")
+            .find(|n| n.accesskit_node().numeric_value().is_some())
+            .expect("slider");
+        slider.focus();
+        h.run();
+        h.key_press(egui::Key::ArrowRight);
+        h.run();
+        assert_eq!(h.state().prefs.terminal_line_spacing_pct, 135);
+        h.key_press(egui::Key::ArrowLeft);
+        h.run();
+        h.key_press(egui::Key::ArrowLeft);
+        h.run();
+        assert_eq!(h.state().prefs.terminal_line_spacing_pct, 125);
+        assert_eq!(value(&h), Some(125.0));
+    }
+}
+
+#[test]
+fn terminal_scroll_controls_are_labelled_and_keyboard_operable() {
+    for tokens in [Tokens::dark(), Tokens::light()] {
+        let mut s = Session::new().expect("session");
+        s.preferences_open = true;
+        let mut h = harness(tokens, s, fm_ui::preferences::show);
+        h.get_by_label("Terminal").click();
+        h.run();
+        let slider = h
+            .get_all_by_label("Scroll speed")
+            .find(|n| n.accesskit_node().numeric_value().is_some())
+            .expect("slider with a value");
+        assert_eq!(slider.accesskit_node().numeric_value(), Some(100.0));
+        slider.focus();
+        h.run();
+        h.key_press(egui::Key::ArrowRight);
+        h.run();
+        assert_eq!(h.state().prefs.terminal_scroll_speed_pct, 125);
+
+        let checkbox = h.get_by_label("Accelerate the mouse wheel");
+        assert_eq!(
+            checkbox.accesskit_node().toggled(),
+            Some(egui::accesskit::Toggled::True)
+        );
+        checkbox.focus();
+        h.run();
+        h.key_press(egui::Key::Space);
+        h.run();
+        assert!(!h.state().prefs.terminal_wheel_acceleration);
+        assert_eq!(
+            h.get_by_label("Accelerate the mouse wheel")
+                .accesskit_node()
+                .toggled(),
+            Some(egui::accesskit::Toggled::False)
+        );
+    }
+}
+
+#[test]
 fn preferences_connections_alerts_and_search_close_from_title_bar() {
     for tokens in [Tokens::dark(), Tokens::light()] {
         let mut s = Session::new().expect("session");

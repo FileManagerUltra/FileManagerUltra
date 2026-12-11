@@ -13,7 +13,7 @@ use crate::registry::CommandSpec;
 use crate::session::Session;
 
 const KEYS: &str = "accent (\"default\"|\"#rrggbb\"), density (compact|normal|comfortable), \
-    font_size 9-24, terminal_font_size 9-24, terminal_scrollback_rows 5000-1000000, size_units (binary|decimal|bytes), \
+    font_size 9-24, terminal_font_size 9-24, terminal_line_spacing_pct 100-200 (steps of 5), terminal_scroll_speed_pct 50-300, terminal_wheel_acceleration (bool), terminal_announce_output (bool), terminal_scrollback_rows 5000-1000000, size_units (binary|decimal|bytes), \
     date_format (iso|isoseconds|us|eu), show_hidden, single_click_open, minimal_pane_headers, confirm_delete, \
     confirm_run (bool), git_enabled, git_gutter, git_tint, preview_audio_autoplay, preview_video_autoplay, media_background_audio, media_gapless (bool), media_hardware_decoding (bool), media_autoplay_on_add (bool), diagnostics_log (bool), windows_renderer (direct3d|opengl), workspace_tab_order (recent|cycle), unsaved_workspaces (ask|save|discard), media_skip_back_secs 5-300, media_skip_forward_secs 5-300, thumb_memory_mib 32-2048, thumb_disk_mib 32-8192, thumb_cache_dir (\"default\"|absolute path), preview_time_secs 2-120, archives_rar_tool (\"\"|absolute path of 7-Zip or unrar), archives_patterns (\"cbz=zip, epub=zip\"), archives_spool_gib 1-1024";
 
@@ -72,6 +72,21 @@ pub fn set(s: &mut Session, key: &str, value: &Value) -> Result<(), FmError> {
         "terminal_scrollback_rows" => {
             s.prefs.terminal_scrollback_rows = ranged(key, value, &(5_000..=1_000_000))?;
         }
+        "terminal_line_spacing_pct" => {
+            let pct = ranged(key, value, &crate::prefs::TERMINAL_LINE_SPACING_RANGE)?;
+            if pct % crate::prefs::TERMINAL_LINE_SPACING_STEP != 0 {
+                return Err(bad(key, "a multiple of 5 from 100 to 150"));
+            }
+            s.prefs.terminal_line_spacing_pct = pct;
+        }
+        "terminal_scroll_speed_pct" => {
+            s.prefs.terminal_scroll_speed_pct =
+                ranged(key, value, &crate::prefs::SCROLL_SPEED_RANGE)?;
+        }
+        "terminal_wheel_acceleration" => {
+            s.prefs.terminal_wheel_acceleration = boolean(key, value)?;
+        }
+        "terminal_announce_output" => s.prefs.terminal_announce_output = boolean(key, value)?,
         "size_units" => {
             s.prefs.size_units = match choice(key, value, &["binary", "decimal", "bytes"])? {
                 "decimal" => SizeUnits::Decimal,
@@ -474,6 +489,17 @@ mod tests {
             ("scroll_speed_pct", json!(10)),
             ("scroll_speed_pct", json!(1000)),
             ("scroll_speed_pct", json!("fast")),
+            ("terminal_line_spacing_pct", json!(95)),
+            ("terminal_line_spacing_pct", json!(205)),
+            ("terminal_line_spacing_pct", json!(112)),
+            ("terminal_line_spacing_pct", json!(1.1)),
+            ("terminal_line_spacing_pct", json!("wide")),
+            ("terminal_scroll_speed_pct", json!(10)),
+            ("terminal_scroll_speed_pct", json!(301)),
+            ("terminal_scroll_speed_pct", json!(1.5)),
+            ("terminal_scroll_speed_pct", json!("fast")),
+            ("terminal_wheel_acceleration", json!("yes")),
+            ("terminal_announce_output", json!(1)),
             ("nope", json!(true)),
         ] {
             assert!(
@@ -484,6 +510,32 @@ mod tests {
         assert!(s.dispatch("prefs.set", &Value::Null).is_err());
         assert!(s.dispatch("prefs.set", &json!({"key": "density"})).is_err());
         assert_eq!(s.prefs, before);
+    }
+
+    #[test]
+    fn terminal_view_prefs_persist_and_bound_hand_edits() {
+        let mut s = Session::new().expect("session");
+        assert_eq!(s.prefs.term_line_spacing(), 1.3);
+        for pct in [100, 110, 130, 200] {
+            set_via(&mut s, "terminal_line_spacing_pct", json!(pct)).expect("spacing");
+            assert_eq!(s.prefs.term_line_spacing(), pct as f32 / 100.0);
+        }
+        set_via(&mut s, "terminal_scroll_speed_pct", json!(200)).expect("speed");
+        assert_eq!(s.prefs.term_scroll_speed(), 2.0);
+        set_via(&mut s, "terminal_wheel_acceleration", json!(false)).expect("accel");
+        set_via(&mut s, "terminal_announce_output", json!(false)).expect("announce");
+        assert!(!s.prefs.terminal_wheel_acceleration && !s.prefs.terminal_announce_output);
+        let defaults = Prefs::default();
+        assert!(defaults.terminal_wheel_acceleration && defaults.terminal_announce_output);
+        for (stored, want) in [(300, 2.0), (7, 1.0), (0, 1.0), (112, 1.1), (u64::MAX, 2.0)] {
+            let prefs = Prefs {
+                terminal_line_spacing_pct: stored,
+                terminal_scroll_speed_pct: stored,
+                ..Prefs::default()
+            };
+            assert_eq!(prefs.term_line_spacing(), want, "{stored}");
+            assert!((0.5..=3.0).contains(&prefs.term_scroll_speed()));
+        }
     }
 
     #[test]

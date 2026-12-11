@@ -149,10 +149,14 @@ impl Session {
         if let Some(t) = self.terminals.get_mut(&pane) {
             let before = (t.snapshot().rows, t.snapshot().cols);
             t.resize(rows, cols);
-            if (t.snapshot().rows, t.snapshot().cols) != before
-                && self.terminal_selection.is_some_and(|sel| sel.pane == pane)
-            {
-                self.terminal_selection = None;
+            if (t.snapshot().rows, t.snapshot().cols) != before {
+                self.announcers
+                    .entry(pane)
+                    .or_default()
+                    .note_resize(std::time::Instant::now());
+                if self.terminal_selection.is_some_and(|sel| sel.pane == pane) {
+                    self.terminal_selection = None;
+                }
             }
         }
     }
@@ -161,6 +165,11 @@ impl Session {
         if let Some(t) = self.terminals.get_mut(&pane) {
             t.scroll(lines);
         }
+    }
+
+    /// `(scrollback offset, retained history rows)` of a pane's terminal.
+    pub fn terminal_scroll_extent(&self, pane: PaneId) -> Option<(usize, usize)> {
+        self.terminals.get(&pane).map(TermSession::scroll_extent)
     }
 
     pub fn terminal_select(&mut self, selection: Option<TermSelection>) {
@@ -177,6 +186,7 @@ impl Session {
 
     pub fn drop_terminal(&mut self, pane: PaneId) {
         self.terminals.remove(&pane);
+        self.announcers.remove(&pane);
         if self.terminal_selection.is_some_and(|s| s.pane == pane) {
             self.terminal_selection = None;
         }
@@ -189,6 +199,9 @@ impl Session {
             let selected = self.terminal_selection.is_some_and(|sel| sel.pane == pane);
             let before = selected.then(|| t.snapshot());
             let p = t.pump();
+            if p.changed {
+                self.announcers.entry(pane).or_default().note_activity();
+            }
             // Only the focused pane may write the host clipboard; others are dropped.
             if let Some(text) = t.take_clipboard()
                 && pane == self.layout.focused()

@@ -38,6 +38,7 @@ fm-ui = { path = "crates/ui" }
 
 # external — UI: eframe with the glow renderer; Windows adds wgpu in fm-app (change windows-wgpu)
 eframe = { version = "0.37", default-features = false, features = [
+    "accesskit",
     "glow",
     "wayland",
     "x11",

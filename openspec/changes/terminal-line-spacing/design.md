@@ -8,7 +8,7 @@ top-left.
 
 ## Goals / Non-Goals
 
-**Goals:** user-adjustable row height for terminals (default 110 %), text centred in the row, box
+**Goals:** user-adjustable row height for terminals (default 130 %), text centred in the row, box
 and block characters still joining, everything else (selection, links, mouse, resize) following
 automatically.
 
@@ -19,13 +19,13 @@ settings exist or can follow); drawing braille, Powerline or legacy-computing (U
 
 ### D1. Preference and token
 
-`terminal_line_spacing_pct: u64` with `#[serde(default = 110)]`, range 100–150, step 5;
+`terminal_line_spacing_pct: u64` with `#[serde(default = 130)]`, range 100–200, step 5;
 `prefs.set` refuses values out of range, not a multiple of 5, fractional or wrong-typed; a
 hand-edited value is clamped and rounded to the step when read. `Tokens` gets
-`term_line_spacing: f32` (1.0–1.5) filled from prefs next to `term_font_size`, so the terminal never
+`term_line_spacing: f32` (1.0–2.0) filled from prefs next to `term_font_size`, so the terminal never
 reads prefs directly. Shown only on Preferences › Terminal as a labelled slider with a percentage.
 
-*Alternative:* a fixed 110 %. Rejected: low-vision users may want more, some want the old density.
+*Alternative:* a fixed 130 %. Rejected: low-vision users may want more, some want the old density.
 
 ### D2. Metrics and baseline
 

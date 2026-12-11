@@ -119,6 +119,8 @@ pub struct Tokens {
     pub font_size: f32,
     /// Terminal text size.
     pub term_font_size: f32,
+    /// Terminal row height as a multiple of the font's line height (1.0-2.0).
+    pub term_line_spacing: f32,
     /// Zoom of the pane being drawn (1.0 outside zoomed panes); fixed-size widgets such as
     /// icon buttons multiply their size by it. Set by [`Tokens::scaled`].
     pub zoom: f32,
@@ -471,6 +473,7 @@ impl Tokens {
             border_width: 1.0,
             font_size: 14.0,
             term_font_size: 14.0,
+            term_line_spacing: 1.3,
             zoom: 1.0,
             term_bg: Color32::from_rgb(0x05, 0x08, 0x10),
             term_fg: Color32::from_rgb(0xd7, 0xda, 0xde),
@@ -587,6 +590,7 @@ impl Tokens {
             border_width: 1.0,
             font_size: 14.0,
             term_font_size: 14.0,
+            term_line_spacing: 1.3,
             zoom: 1.0,
             term_bg: Color32::from_rgb(0xfb, 0xf8, 0xf0),
             term_fg: Color32::from_rgb(0x23, 0x20, 0x1c),
@@ -786,6 +790,7 @@ impl Tokens {
         t.padding = pad;
         t.font_size = prefs.ui_font_size();
         t.term_font_size = prefs.term_font_size();
+        t.term_line_spacing = prefs.term_line_spacing();
         t.code = CodePalette::of(prefs.editor.scheme, t.dark);
         if prefs.editor.scheme == fm_engine::editor_prefs::EditorScheme::HighContrast {
             t.rainbow = CodePalette::contrast_rainbow(t.dark);
@@ -1495,6 +1500,7 @@ mod tests {
                 border_width,
                 font_size,
                 term_font_size,
+                term_line_spacing,
                 zoom,
                 term_bg,
                 term_fg,
@@ -1572,6 +1578,7 @@ mod tests {
             }
             assert!(row_height > 0.0 && padding > 0.0 && font_size > 0.0);
             assert!(term_font_size > 0.0);
+            assert!((1.0..=2.0).contains(&term_line_spacing));
             assert_eq!(zoom, 1.0);
             assert!(corner_radius >= 0.0 && border_width > 0.0);
             let _ = dark;

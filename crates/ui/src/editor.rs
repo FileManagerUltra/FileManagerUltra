@@ -16,6 +16,7 @@ use fm_layout::PaneId;
 use serde_json::{Value, json};
 
 use crate::kit::{self, Glyph};
+use crate::scrollkit::{edge_speed, scroll_thumb, thumb_top};
 use crate::theme::Tokens;
 
 /// Lines longer than this (in characters) are laid out as a window around the view.
@@ -1474,46 +1475,19 @@ fn text_area(
     }
 }
 
-/// Distance from the text area's top or bottom (points) where dragging a selection scrolls.
-const EDGE_ZONE: f32 = 24.0;
-
 /// How far (points, this frame) to scroll while a selection is dragged near or past the top
 /// or bottom of the text: faster the further out, like the rendered preview. egui sends no
 /// events while the pointer is held still, so the caller requests a repaint to keep going.
 fn edge_scroll_px(ui: &Ui, p: Pos2, text: Rect) -> f32 {
     let dt = ui.input(|i| i.stable_dt.clamp(0.0, 0.1));
-    let past = |d: f32| ((d + EDGE_ZONE) / EDGE_ZONE).clamp(0.0, 10.0);
-    let below = p.y - text.bottom();
-    let above = text.top() - p.y;
-    if below > -EDGE_ZONE {
-        past(below) * 240.0 * dt
-    } else if above > -EDGE_ZONE {
-        -past(above) * 240.0 * dt
-    } else {
-        0.0
-    }
+    edge_speed(text.top() - p.y, p.y - text.bottom()) * dt
 }
 
 /// Like [`edge_scroll_px`], sideways: negative scrolls left, positive right. The pointer
 /// is compared with the left and right edges of the text.
 fn edge_scroll_x_px(ui: &Ui, p: Pos2, text: Rect) -> f32 {
     let dt = ui.input(|i| i.stable_dt.clamp(0.0, 0.1));
-    let past = |d: f32| ((d + EDGE_ZONE) / EDGE_ZONE).clamp(0.0, 10.0);
-    let right = p.x - text.right();
-    let left = text.left() - p.x;
-    if right > -EDGE_ZONE {
-        past(right) * 240.0 * dt
-    } else if left > -EDGE_ZONE {
-        -past(left) * 240.0 * dt
-    } else {
-        0.0
-    }
-}
-
-/// Where the vertical thumb starts: at the track's top for line 0, flush with its bottom
-/// once scrolled to `last`, the highest top line.
-fn thumb_top(track_top: f32, track_h: f32, thumb_h: f32, top: usize, last: usize) -> f32 {
-    track_top + (track_h - thumb_h) * (top as f32 / last.max(1) as f32).clamp(0.0, 1.0)
+    edge_speed(text.left() - p.x, p.x - text.right()) * dt
 }
 
 /// The highest top line that still fills the view: walking back from `last` (the last
@@ -1675,39 +1649,6 @@ fn line_job(
         job.append("", 0.0, fmt(tokens.code.text));
     }
     job
-}
-
-/// A scroll handle in the preview's style (`theme::scroll_style`): slim and faint at rest,
-/// wide and stronger under the pointer or while dragged; `full` is its widest rectangle.
-fn scroll_thumb(
-    painter: &egui::Painter,
-    full: Rect,
-    vertical: bool,
-    hovered: bool,
-    dragged: bool,
-    tokens: &Tokens,
-) {
-    use crate::theme::{SCROLL_BAR_SLIM, SCROLL_BAR_WIDE, SCROLL_HANDLE_REST};
-    let hot = hovered || dragged;
-    let width = if hot {
-        SCROLL_BAR_WIDE - 4.0
-    } else {
-        SCROLL_BAR_SLIM
-    };
-    let opacity = if dragged {
-        0.85
-    } else if hovered {
-        0.6
-    } else {
-        SCROLL_HANDLE_REST
-    };
-    // Slim handles hug the outer edge, as the preview's floating bars do.
-    let rect = if vertical {
-        Rect::from_min_max(pos2(full.right() - width, full.top()), full.max)
-    } else {
-        Rect::from_min_max(pos2(full.left(), full.bottom() - width), full.max)
-    };
-    painter.rect_filled(rect, width / 2.0, tokens.code.text.gamma_multiply(opacity));
 }
 
 /// Visible lines from `from` up to `to`, counting at most `limit`.
