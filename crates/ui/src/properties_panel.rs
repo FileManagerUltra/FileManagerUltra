@@ -199,12 +199,18 @@ pub fn gives_away(request: &Request, now: &Current<'_>) -> bool {
 
 /// Show the panel; returns the request to apply when Apply was pressed.
 pub fn show(ui: &mut Ui, tokens: &Tokens, now: &Current<'_>, edit: &mut Edit) -> Option<Request> {
-    crate::dialog_style::section_heading(ui, tokens, "Permissions");
+    // Windows items have no permission bits: no empty heading for them.
     if let Some(mode) = edit.mode.as_mut() {
+        crate::dialog_style::section_heading(ui, tokens, "Permissions");
         permissions(ui, tokens, mode);
         ui.add_space(tokens.padding);
     }
-    crate::dialog_style::section_heading(ui, tokens, "Owner and group");
+    let heading = if now.location == Location::Windows {
+        "Owner"
+    } else {
+        "Owner and group"
+    };
+    crate::dialog_style::section_heading(ui, tokens, heading);
     owners(ui, tokens, now, edit);
     if now.folder && now.location != Location::ReadOnly {
         ui.add_space(tokens.padding);
@@ -385,13 +391,10 @@ fn owners(ui: &mut Ui, tokens: &Tokens, now: &Current<'_>, edit: &mut Edit) {
                     ui.end_row();
                 }
             }
+            // The Windows group is rarely meaningful (often "None"): not shown.
             (Location::Windows, _) => {
                 crate::dialog_style::hint(ui, tokens, "Owner");
-                windows_owner(ui, tokens, now, edit);
-                ui.end_row();
-                crate::dialog_style::hint(ui, tokens, "Group");
-                ui.label(shown(now.group).unwrap_or_else(unknown))
-                    .on_hover_text("Windows hardly uses the group; it is not changed here.");
+                ui.label(shown(now.owner).unwrap_or_else(unknown));
                 ui.end_row();
             }
             (Location::ReadOnly, _) => {
@@ -403,6 +406,9 @@ fn owners(ui: &mut Ui, tokens: &Tokens, now: &Current<'_>, edit: &mut Edit) {
                 ui.end_row();
             }
         });
+    if now.location == Location::Windows {
+        windows_owner(ui, tokens, now, edit);
+    }
     if now.location == Location::ReadOnly {
         crate::dialog_style::hint(ui, tokens, "The owner is managed by the server here.");
     }
@@ -509,55 +515,49 @@ fn number(
 /// Windows: shortcuts for taking ownership or giving it to Administrators, or a typed
 /// account name.
 fn windows_owner(ui: &mut Ui, tokens: &Tokens, now: &Current<'_>, edit: &mut Edit) {
-    ui.vertical(|ui| {
-        let current = now.owner.map(Account::shown).unwrap_or_default();
-        ui.label(if current.is_empty() {
-            "unknown".into()
-        } else {
-            current
-        });
-        ui.horizontal(|ui| {
-            let me = now.principals.and_then(|p| p.me_name.clone());
-            if let Some(me) = me
-                && crate::kit::button(
-                    ui,
-                    crate::kit::Glyph::Key,
-                    "Take ownership",
-                    "Make yourself the owner",
-                )
-                .clicked()
-            {
-                edit.owner_text = me;
-            }
-            if crate::kit::button(
+    ui.add_space(tokens.padding / 2.0);
+    ui.horizontal(|ui| {
+        let me = now.principals.and_then(|p| p.me_name.clone());
+        if let Some(me) = me
+            && crate::kit::button(
                 ui,
-                crate::kit::Glyph::Shield,
-                "Administrators",
-                "Make the Administrators group the owner",
+                crate::kit::Glyph::Key,
+                "Take ownership",
+                "Make yourself the owner",
             )
             .clicked()
-            {
-                edit.owner_text = "BUILTIN\\Administrators".into();
-            }
-        });
-        let response = ui.add(
-            egui::TextEdit::singleline(&mut edit.owner_text)
-                .hint_text("or type an account, e.g. DOMAIN\\name")
-                .desired_width(ui.spacing().interact_size.x * 5.0),
-        );
-        response.widget_info(|| {
-            egui::WidgetInfo::text_edit(true, String::new(), edit.owner_text.as_str(), "New owner")
-        });
-        let typed = edit.owner_text.trim();
-        edit.owner = (!typed.is_empty()).then(|| Principal::Account(typed.to_string()));
-        if !typed.is_empty() {
-            crate::dialog_style::hint(
-                ui,
-                tokens,
-                "Changing the owner may need the app to run as administrator.",
-            );
+        {
+            edit.owner_text = me;
+        }
+        if crate::kit::button(
+            ui,
+            crate::kit::Glyph::Shield,
+            "Administrators",
+            "Make the Administrators group the owner",
+        )
+        .clicked()
+        {
+            edit.owner_text = "BUILTIN\\Administrators".into();
         }
     });
+    let response = ui.add(
+        egui::TextEdit::singleline(&mut edit.owner_text)
+            .hint_text("Or type an account name")
+            .desired_width(f32::INFINITY),
+    );
+    response.widget_info(|| {
+        egui::WidgetInfo::text_edit(true, String::new(), edit.owner_text.as_str(), "New owner")
+    });
+    response.on_hover_text("For example DOMAIN\\name, or a name on this PC");
+    let typed = edit.owner_text.trim();
+    edit.owner = (!typed.is_empty()).then(|| Principal::Account(typed.to_string()));
+    if !typed.is_empty() {
+        crate::dialog_style::hint(
+            ui,
+            tokens,
+            "Changing the owner may need the app to run as administrator.",
+        );
+    }
 }
 
 #[cfg(test)]
