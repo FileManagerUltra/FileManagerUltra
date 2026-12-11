@@ -394,7 +394,7 @@ pub fn paint(painter: &Painter, rect: Rect, text: &str, color: Color32) -> bool 
                     QuadraticBezierShape::from_points_stroke(
                         [pt(from.0, from.1), pt(ctrl.0, ctrl.1), pt(to.0, to.1)],
                         false,
-                        Color32::TRANSPARENT,
+                        Default::default(),
                         Stroke::new(width / ppp, color),
                     ),
                 ));
