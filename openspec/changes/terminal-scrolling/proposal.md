@@ -22,6 +22,8 @@ Content pane and editor, which already scroll smoothly and speed up while select
   scroll bar and selection edge scrolling, so motion is fluid while reading and selecting. Keyboard
   paging (Shift+PageUp/PageDown) keeps jumping by whole pages; typing still returns to the live
   screen.
+- **Screen readers**: the terminal area, the scroll bar (position as a value, scroll actions) and
+  the new Preferences controls are exposed to screen readers.
 
 No existing behaviour is removed. Application mouse reporting and its Shift bypass are unchanged.
 
