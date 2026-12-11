@@ -17,4 +17,4 @@
 
 ## 4. Wrap-up
 
-- [ ] 4.1 CHANGELOG, devlog; Windows clippy/tests on the desktop
+- [x] 4.1 CHANGELOG, devlog; Windows clippy/tests on the desktop
