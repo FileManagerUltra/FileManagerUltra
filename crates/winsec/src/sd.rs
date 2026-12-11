@@ -13,7 +13,10 @@ use windows::Win32::Foundation::{
     ERROR_INVALID_PRIMARY_GROUP, ERROR_NOT_SUPPORTED, ERROR_PATH_NOT_FOUND,
     ERROR_PRIVILEGE_NOT_HELD, ERROR_SUCCESS, WIN32_ERROR,
 };
-use windows::Win32::Security::Authorization::{SE_FILE_OBJECT, SetNamedSecurityInfoW};
+use windows::Win32::Foundation::{HLOCAL, LocalFree};
+use windows::Win32::Security::Authorization::{
+    GetNamedSecurityInfoW, SE_FILE_OBJECT, SetNamedSecurityInfoW,
+};
 use windows::Win32::Security::{
     ACL, DACL_SECURITY_INFORMATION, GROUP_SECURITY_INFORMATION, GetFileSecurityW,
     GetSecurityDescriptorControl, GetSecurityDescriptorDacl, GetSecurityDescriptorGroup,
@@ -111,6 +114,42 @@ pub fn read(wide: &[u16]) -> Result<Security, SecError> {
         owner,
         group,
     })
+}
+
+/// The DACL as a self-relative descriptor, read with `GetNamedSecurityInfoW`, which (unlike
+/// `GetFileSecurityW`) reports which rules are inherited. For display only.
+pub fn read_dacl(wide: &[u16]) -> Result<Vec<u8>, SecError> {
+    let mut sd = PSECURITY_DESCRIPTOR::default();
+    // SAFETY: `wide` is NUL-terminated (checked by `wide_path`) and outlives the call; on
+    // success Windows stores a LocalAlloc'd self-relative descriptor in `sd`, freed below.
+    let code = unsafe {
+        GetNamedSecurityInfoW(
+            PCWSTR(wide.as_ptr()),
+            SE_FILE_OBJECT,
+            DACL_SECURITY_INFORMATION,
+            None,
+            None,
+            None,
+            None,
+            &mut sd,
+        )
+    };
+    if code != ERROR_SUCCESS {
+        return Err(map_error(code));
+    }
+    if sd.0.is_null() {
+        return Err(SecError::Invalid("empty descriptor"));
+    }
+    // SAFETY: `sd` is the valid descriptor Windows just returned; it is copied out before
+    // being freed exactly once, and not used afterwards.
+    let out = unsafe {
+        let len = GetSecurityDescriptorLength(sd) as usize;
+        let copied = (len > 0 && len <= MAX_SD_BYTES)
+            .then(|| std::slice::from_raw_parts(sd.0.cast::<u8>(), len).to_vec());
+        let _ = LocalFree(Some(HLOCAL(sd.0)));
+        copied
+    };
+    out.ok_or(SecError::Invalid("too large"))
 }
 
 /// Resolve owner and group to `DOMAIN\name`; unresolvable accounts just yield `None`.

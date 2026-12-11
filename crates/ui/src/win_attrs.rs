@@ -50,7 +50,7 @@ pub(crate) fn words(bits: u32, folder: bool) -> String {
 
 /// The header tooltip of the Attributes column.
 pub(crate) const HELP: &str = "Windows file attributes (local disks on Windows and SMB shares):\n\
-R  read-only: the file cannot be changed or deleted until this is turned off\n\
+R  read-only: the file cannot be changed until this is turned off\n\
 C  customized folder: Windows shows its own name or icon for it. Windows marks such \
 folders read-only, but that does not protect the folder: its contents can still be changed\n\
 H  hidden: not shown unless hidden items are shown\n\
@@ -88,8 +88,8 @@ on Access below.",
         (false, true) => Line {
             label: "Read-only",
             on: true,
-            explain: "The file can be opened but not changed or deleted until this mark is \
-turned off.",
+            explain: "The file can be opened but not changed until this mark is turned off. \
+Moving it to the Recycle Bin still works.",
         },
         (false, false) => Line {
             label: "Read-only",
