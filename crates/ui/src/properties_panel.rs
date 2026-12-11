@@ -219,7 +219,9 @@ pub fn show(ui: &mut Ui, tokens: &Tokens, now: &Current<'_>, edit: &mut Edit) ->
         .corner_radius(tokens.corner_radius)
         .inner_margin(egui::Margin::same((tokens.padding * 2.0) as i8))
         .show(ui, |ui| {
-            ui.set_min_width(tokens.font_size * 18.0);
+            // A fixed width: in a window sized to its content, the right-aligned hide button
+            // and the section lines would otherwise take the whole screen.
+            ui.set_width(tokens.font_size * 24.0);
             if header(ui, tokens, edit) {
                 shown.hide = true;
             }
