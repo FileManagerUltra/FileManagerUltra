@@ -1,0 +1,109 @@
+## ADDED Requirements
+
+### Requirement: Terminal scroll bar
+A Terminal pane SHALL show a vertical scroll bar on its right edge whenever its normal screen has
+retained history. The bar SHALL use the shared scroll-handle style of the Content pane and editor:
+a slim, rounded handle that stays faintly visible at rest and widens and strengthens under the
+pointer or while dragged, in theme colours, in both dark and light themes. It SHALL float over the
+pane's edge without changing the number of columns. The handle's size SHALL reflect the visible rows
+against the whole buffer (at least 24 points) and its position SHALL follow the view, including
+sub-line positions. Dragging the handle SHALL scroll the view with the pointer, keeping the point
+where it was grabbed; clicking the track SHALL move the view so the handle centres on the pointer.
+Pressing on the bar SHALL NOT start, extend or clear a text selection and SHALL NOT be reported to an
+application, whether or not it requested mouse input. The bar SHALL be hidden on the alternate
+screen and when there is no history.
+
+#### Scenario: Bar appears with history
+- **WHEN** a shell prints more lines than the pane shows
+- **THEN** a slim scroll handle appears at the right edge, at the bottom of its track
+
+#### Scenario: Drag through history
+- **WHEN** the user drags the handle to the middle of the track
+- **THEN** the view shows the middle of the buffer and the handle stays under the pointer at the point where it was grabbed
+
+#### Scenario: Click the track
+- **WHEN** the user clicks the track above the handle
+- **THEN** the view moves so the handle is centred on the click, and no selection starts
+
+#### Scenario: Full-screen application
+- **WHEN** vim, less or htop switches to the alternate screen
+- **THEN** no scroll bar is shown, and it returns when the application exits
+
+#### Scenario: Application with mouse reporting
+- **WHEN** an application on the normal screen enables mouse reporting and the user drags the scroll handle
+- **THEN** the view scrolls and the application receives no mouse report for that drag
+
+### Requirement: Smooth terminal scrolling
+Scrolling the terminal's history SHALL move the view by pixels, not whole lines, for the
+wheel, a trackpad, the scroll bar and selection edge scrolling: a partly scrolled view SHALL show the top
+row partly and the row above it partly, and text, selection, cursor and links SHALL move together.
+Pointer actions SHALL map to the row actually under the pointer, including the partly shown top row.
+The view SHALL stop exactly at the live screen and at the oldest retained row. Shift+PageUp and
+Shift+PageDown SHALL keep scrolling by whole pages; typing, pasting and clearing the scrollback SHALL
+return to the live screen with no partial row. Scrolling SHALL NOT change the buffer, the copied text
+or application mouse coordinates.
+
+#### Scenario: Slow trackpad scroll
+- **WHEN** the user moves two fingers slowly on a trackpad over a terminal with history, by less than half a line per frame
+- **THEN** the view moves gradually by those pixels instead of staying put
+
+#### Scenario: Select on a partly shown row
+- **WHEN** the view is scrolled half a line and the user double-clicks a word on the partly shown top row
+- **THEN** that word is selected, and copying gives that word
+
+#### Scenario: Back to live output
+- **WHEN** the view is scrolled back by a fraction of a line and the user types a character
+- **THEN** the view returns to the live screen with whole rows and the character is sent to the shell
+
+### Requirement: Terminal wheel speed and acceleration
+One mouse-wheel notch SHALL scroll 3 lines over a terminal without application mouse reporting
+(or with Shift held), scaled by the Terminal scroll speed preference (Preferences › Terminal,
+50–300 %, default 100 %, key `terminal_scroll_speed_pct`), eased over about a tenth of a second.
+Trackpad pixel deltas SHALL be scaled by the same preference and applied as they arrive. Fractions of
+a line SHALL accumulate rather than be dropped. When wheel acceleration is on (Preferences ›
+Terminal, key `terminal_wheel_acceleration`, default on), wheel notches arriving in quick succession
+in the same direction SHALL scroll progressively further per notch, up to 4 times the base distance;
+a pause or a change of direction SHALL return to the base distance. Trackpad input SHALL NOT be
+accelerated. Both settings SHALL be changeable only in the Preferences dialog, not from the
+terminal pane's header, context menu or a shortcut. `prefs.set` SHALL refuse out-of-range, fractional or wrong-typed values for these keys
+without changing preferences; hand-edited out-of-range values SHALL be clamped when read. Wheel input
+reported to applications SHALL keep its existing behaviour.
+
+#### Scenario: Faster wheel
+- **WHEN** the user sets Terminal scroll speed to 200 % and turns the wheel one notch
+- **THEN** the terminal scrolls 6 lines
+
+#### Scenario: Accelerated wheel
+- **WHEN** acceleration is on and the user spins the wheel quickly in one direction
+- **THEN** each later notch scrolls further than the first, never more than 4 times as far
+- **AND** after a short pause the next notch scrolls the base distance again
+
+#### Scenario: Acceleration off
+- **WHEN** acceleration is off and the user spins the wheel quickly
+- **THEN** every notch scrolls the same distance
+
+#### Scenario: Settings live in Preferences only
+- **WHEN** the user looks at a Terminal pane's header and context menu
+- **THEN** neither scroll speed nor wheel acceleration is offered there; both are on Preferences › Terminal
+
+#### Scenario: Bad preference values
+- **WHEN** `prefs.set` is given `terminal_scroll_speed_pct` 10, 301, 1.5 or "fast", or `terminal_wheel_acceleration` "yes"
+- **THEN** it returns an error and the previous values stay
+
+### Requirement: Accelerating edge scroll while selecting
+Selection dragging SHALL scroll the terminal's history while the pointer is held within 24 points
+of the top or bottom edge, or past it (outside the pane or the window), in that direction, slowly at the edge and faster the further the pointer is past it, up to about ten times
+the edge speed, using the same speed curve as the Content pane's preview and editor. Scrolling SHALL
+continue smoothly while the pointer is held still, and the selection's moving end SHALL follow the
+row under the pointer as the view scrolls; the anchor SHALL stay on its original buffer text.
+Scrolling SHALL stop at the live screen and at the oldest retained row, and when the button is
+released.
+
+#### Scenario: Select a long output quickly
+- **WHEN** the user starts a selection and drags the pointer far above the top of the terminal
+- **THEN** the history scrolls up quickly and keeps going while the pointer is held still
+- **AND** moving the pointer back towards the edge slows the scrolling down
+
+#### Scenario: Selection follows the scroll
+- **WHEN** the selection drag scrolls the view by 50 rows and the user releases the button
+- **THEN** the selection spans from the original anchor to the row under the pointer, and copying includes all those rows
