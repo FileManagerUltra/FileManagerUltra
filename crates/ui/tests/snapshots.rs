@@ -7852,14 +7852,22 @@ fn properties_shots() {
             // opening and hiding it twice (the window must not grow from that).
             if std::env::var("FM_SHOTS_PANEL").is_ok() {
                 for _ in 0..2 {
-                    harness.get_by_label_contains("Permissions ").click();
+                    harness
+                        .query_by_label_contains("Permissions ")
+                        .or_else(|| harness.query_by_label_contains("Owner "))
+                        .expect("the Permissions row")
+                        .click();
                     harness.run_steps(10);
                     harness
                         .get_by_label("Hide the permissions, owner and group")
                         .click();
                     harness.run_steps(10);
                 }
-                harness.get_by_label_contains("Permissions ").click();
+                harness
+                    .query_by_label_contains("Permissions ")
+                    .or_else(|| harness.query_by_label_contains("Owner "))
+                    .expect("the Permissions row")
+                    .click();
                 harness.run_steps(10);
             }
             harness.snapshot_options(

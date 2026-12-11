@@ -240,7 +240,7 @@ fn header(ui: &mut Ui, tokens: &Tokens, edit: &Edit) -> bool {
             RichText::new(if edit.mode.is_some() {
                 "Permissions"
             } else {
-                "Owner"
+                "Ownership"
             })
             .size(tokens.font_size + 2.0)
             .strong()

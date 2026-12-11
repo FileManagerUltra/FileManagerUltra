@@ -364,13 +364,21 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
 /// The Permissions row in the main column: the item's saved mode (or owner) and a chevron. The whole row is one button that opens
 /// or closes the side panel. Returns whether it was clicked.
 fn permissions_row(ui: &mut egui::Ui, tokens: &Tokens, now: &Current<'_>, open: bool) -> bool {
-    let summary = match now.mode {
-        Some(mode) => format!("{}  ({mode:04o})", mode_string(mode)),
-        None => now
-            .owner
-            .map(Account::shown)
-            .filter(|s| !s.is_empty())
-            .map_or_else(|| "Owner".into(), |o| format!("Owner: {o}")),
+    // Unix-like items: the mode (monospace, like the Details view); Windows: the owner.
+    let (label, summary, mono) = match now.mode {
+        Some(mode) => (
+            "Permissions",
+            format!("{}  ({mode:04o})", mode_string(mode)),
+            true,
+        ),
+        None => (
+            "Owner",
+            now.owner
+                .map(Account::shown)
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| "unknown".into()),
+            false,
+        ),
     };
     let tip = if open {
         "Hide the permissions, owner and group"
@@ -414,7 +422,7 @@ fn permissions_row(ui: &mut egui::Ui, tokens: &Tokens, now: &Current<'_>, open: 
     let words = painter.text(
         egui::pos2(left, rect.center().y),
         egui::Align2::LEFT_CENTER,
-        "Permissions",
+        label,
         font,
         muted,
     );
@@ -422,7 +430,11 @@ fn permissions_row(ui: &mut egui::Ui, tokens: &Tokens, now: &Current<'_>, open: 
         egui::pos2(words.right() + pad * 2.0, rect.center().y),
         egui::Align2::LEFT_CENTER,
         &summary,
-        egui::FontId::monospace(tokens.font_size),
+        if mono {
+            egui::FontId::monospace(tokens.font_size)
+        } else {
+            egui::FontId::proportional(tokens.font_size)
+        },
         text,
     );
     // A chevron at the end: › to open, ‹ to close.
@@ -447,7 +459,7 @@ fn permissions_row(ui: &mut egui::Ui, tokens: &Tokens, now: &Current<'_>, open: 
         ],
         stroke,
     );
-    let name = format!("Permissions {summary}");
+    let name = format!("{label} {summary}");
     response.widget_info(|| {
         egui::WidgetInfo::selected(egui::accesskit::Role::Button, true, open, &name)
     });
