@@ -25,7 +25,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- Properties: the permission checkboxes are folded under their summary line (for example "Permissions rwxr-xr-x (0755)"); click it to change them.
+- Properties: the permission checkboxes are folded under their summary line (for example "Permissions rwxr-xr-x (0755)"); click it to change them. A dot next to it shows changes you have not applied yet.
+- Properties shows setuid, setgid and sticky in the permission letters (s, S, t, T), like the Details view.
+- Properties counts "1 file" and "1 folder" instead of "1 files" and "1 folders".
 - Revert, Reset and Clear buttons show a clearer undo arrow.
 - Dialogs center themselves again when the app window changes size, for example after moving it to a smaller screen, instead of staying pushed against an edge.
 - Details view on Windows: a folder's read-only flag now shows as C (customized folder). Windows sets it on folders with their own name or icon, such as Pictures and Screenshots; it never made the folder read-only.

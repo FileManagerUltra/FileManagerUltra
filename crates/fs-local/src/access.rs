@@ -57,26 +57,20 @@ fn platform(path: &Path, meta: &fs::Metadata, info: &mut AccessInfo) {
 #[cfg(windows)]
 fn platform(path: &Path, meta: &fs::Metadata, info: &mut AccessInfo) {
     use fm_vfs::access::rights;
-    use std::os::windows::fs::MetadataExt;
     const FILE_ADD_FILE: u32 = 0x2;
     const FILE_ADD_SUBDIRECTORY: u32 = 0x4;
-    const READONLY: u32 = 0x1;
     let dir = meta.is_dir();
-    let read_only_file = !dir && meta.file_attributes() & READONLY != 0;
     let change = if dir {
         FILE_ADD_FILE | FILE_ADD_SUBDIRECTORY
     } else {
         rights::WRITE_DATA | rights::APPEND_DATA
     };
+    // A read-only file fails the change probe (Windows refuses write access); deleting it
+    // through the Recycle Bin still works, so the delete probe asks only for the right.
     info.you = YourAccess {
         read: probe(path, rights::READ_DATA, dir),
         change: probe(path, change, dir),
-        // Windows refuses to delete a read-only file even when the rules allow it.
-        delete: if read_only_file {
-            Some(false)
-        } else {
-            probe(path, rights::DELETE, dir)
-        },
+        delete: probe(path, rights::DELETE, dir),
         permissions: probe(path, rights::WRITE_DAC, dir),
     };
     rules(path, info);
@@ -105,10 +99,10 @@ fn probe(path: &Path, access: u32, dir: bool) -> Option<bool> {
 /// The item's DACL as display rows.
 #[cfg(windows)]
 fn rules(path: &Path, info: &mut AccessInfo) {
-    let Ok(sec) = fm_winsec::read(path) else {
+    let Ok(descriptor) = fm_winsec::read_dacl(path) else {
         return;
     };
-    let Ok(dacl) = fm_winsec::parse_dacl(&sec.descriptor) else {
+    let Ok(dacl) = fm_winsec::parse_dacl(&descriptor) else {
         return;
     };
     info.inherits = Some(!dacl.protected);

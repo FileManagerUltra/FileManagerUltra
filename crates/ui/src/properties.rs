@@ -28,15 +28,10 @@ const SPECIAL: [(&str, u32, &str); 3] = [
     ),
 ];
 
-/// Permission bits as `rwxr-xr-x`.
+/// Permission bits as `rwxr-xr-x`, with setuid/setgid/sticky as `s`/`S` and `t`/`T`
+/// (the same string as the Details view).
 pub fn mode_string(mode: u32) -> String {
-    let mut out = String::with_capacity(9);
-    for (_, shift) in CLASSES {
-        for (bit, ch) in [(4, 'r'), (2, 'w'), (1, 'x')] {
-            out.push(if mode >> shift & bit != 0 { ch } else { '-' });
-        }
-    }
-    out
+    crate::listing_details::permission_string(mode)
 }
 
 fn edit_id() -> Id {
@@ -161,9 +156,9 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
                             ui,
                             "Contains",
                             format!(
-                                "{} files, {} folders{more}",
-                                group_digits(info.files),
-                                group_digits(info.dirs)
+                                "{}, {}{more}",
+                                counted(info.files, "file", "files"),
+                                counted(info.dirs, "folder", "folders")
                             ),
                         );
                     }
@@ -212,44 +207,73 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
                 // arrow already shows what belongs to it, so no indent line.
                 ui.visuals_mut().indent_has_left_vline = false;
                 let changed = Some(*mode) != current;
-                let pending = if changed { "  · not applied yet" } else { "" };
-                let header = RichText::new(format!(
-                    "Permissions  {}  ({:04o}){pending}",
-                    mode_string(*mode),
-                    *mode
-                ))
-                .color(tokens.text);
-                egui::CollapsingHeader::new(header)
-                    .id_salt("fm-properties-perms-fold")
-                    .default_open(false)
-                    .show(ui, |ui| {
-                        permissions(ui, tokens, mode);
-                        ui.horizontal(|ui| {
-                            let changed = Some(*mode) != current;
-                            if crate::kit::primary(
-                                ui,
-                                changed,
-                                crate::kit::Glyph::Check,
-                                "Apply",
-                                "Change the permissions",
-                            )
-                            .clicked()
-                            {
-                                apply = Some(*mode);
-                            }
-                            if crate::kit::button_enabled(
-                                ui,
-                                changed,
-                                crate::kit::Glyph::Reset,
-                                "Revert",
-                                "Undo the unapplied changes",
-                            )
-                            .clicked()
-                            {
-                                *mode = current.unwrap_or(*mode);
-                            }
-                        });
+                let fold = egui::collapsing_header::CollapsingState::load_with_default_open(
+                    ui.ctx(),
+                    ui.make_persistent_id("fm-properties-perms-fold"),
+                    false,
+                );
+                let clicked = std::cell::Cell::new(false);
+                let mut header = fold.show_header(ui, |ui| {
+                    // The words toggle the fold too, not only the arrow.
+                    let words = ui.add(
+                        egui::Label::new(RichText::new("Permissions").color(tokens.text))
+                            .sense(egui::Sense::click()),
+                    );
+                    let value = ui.add(
+                        egui::Label::new(
+                            RichText::new(format!("{}  ({:04o})", mode_string(*mode), *mode))
+                                .strong()
+                                .color(tokens.text),
+                        )
+                        .sense(egui::Sense::click()),
+                    );
+                    if words.clicked() || value.clicked() {
+                        clicked.set(true);
+                    }
+                    // The slot is always there, so the dot never resizes the window.
+                    changed_dot(ui, tokens, changed);
+                });
+                if clicked.get() {
+                    header.toggle();
+                }
+                header.body(|ui| {
+                    permissions(ui, tokens, mode);
+                    ui.horizontal(|ui| {
+                        let changed = Some(*mode) != current;
+                        if crate::kit::primary(
+                            ui,
+                            changed,
+                            crate::kit::Glyph::Check,
+                            "Apply",
+                            "Change the permissions",
+                        )
+                        .clicked()
+                        {
+                            apply = Some(*mode);
+                        }
+                        if crate::kit::button_enabled(
+                            ui,
+                            changed,
+                            crate::kit::Glyph::Reset,
+                            "Revert",
+                            "Undo the unapplied changes",
+                        )
+                        .clicked()
+                        {
+                            *mode = current.unwrap_or(*mode);
+                        }
                     });
+                    // Shown only while something is changed; its space stays so the window
+                    // does not jump when it appears.
+                    let changed = Some(*mode) != current;
+                    ui.horizontal(|ui| {
+                        if !changed {
+                            ui.set_invisible();
+                        }
+                        changed_dot(ui, tokens, true);
+                        crate::dialog_style::hint(ui, tokens, "Changed, not applied yet");
+                    });
+                });
             } else if items.len() == 1 && info.access.is_none() {
                 crate::dialog_style::hint(ui, tokens, "Permissions are not available here.");
             }
@@ -280,6 +304,25 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
     }
     if close || !open {
         s.dispatch_or_notice("file.properties.close", &serde_json::Value::Null);
+    }
+}
+
+/// The "changed, not applied" dot (the app's unsaved-changes dot); its space is taken
+/// even when hidden so nothing shifts when it appears.
+fn changed_dot(ui: &mut egui::Ui, tokens: &Tokens, shown: bool) {
+    let side = 10.0 * tokens.zoom;
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(side, side), egui::Sense::hover());
+    if shown {
+        ui.painter()
+            .circle_filled(rect.center(), side * 0.32, tokens.warning);
+        response.widget_info(|| {
+            egui::WidgetInfo::labeled(
+                egui::accesskit::Role::Label,
+                true,
+                "Changed, not applied yet",
+            )
+        });
+        response.on_hover_text("Changed, not applied yet");
     }
 }
 
@@ -320,6 +363,11 @@ fn permissions(ui: &mut egui::Ui, tokens: &Tokens, mode: &mut u32) {
     });
 }
 
+/// `1 file`, `2,048 files`.
+fn counted(n: u64, one: &str, many: &str) -> String {
+    format!("{} {}", group_digits(n), if n == 1 { one } else { many })
+}
+
 /// `1234567` → `1,234,567`.
 fn group_digits(n: u64) -> String {
     let digits = n.to_string();
@@ -342,6 +390,16 @@ mod tests {
         assert_eq!(mode_string(0o755), "rwxr-xr-x");
         assert_eq!(mode_string(0o640), "rw-r-----");
         assert_eq!(mode_string(0), "---------");
+        assert_eq!(mode_string(0o4755), "rwsr-xr-x");
+        assert_eq!(mode_string(0o2644), "rw-r-Sr--");
+        assert_eq!(mode_string(0o1777), "rwxrwxrwt");
+    }
+
+    #[test]
+    fn counts_use_the_singular_for_one() {
+        assert_eq!(counted(1, "folder", "folders"), "1 folder");
+        assert_eq!(counted(0, "file", "files"), "0 files");
+        assert_eq!(counted(2048, "file", "files"), "2,048 files");
     }
 
     #[test]

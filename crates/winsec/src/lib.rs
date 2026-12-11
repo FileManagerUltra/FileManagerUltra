@@ -74,6 +74,14 @@ pub fn account_name(sid: &[u8]) -> Option<String> {
     account_name_impl(sid)
 }
 
+/// The DACL of `path` as a self-relative descriptor for [`parse_dacl`], with the
+/// "inherited" mark on each rule (which [`read`]'s descriptor may lack). For display; sync
+/// keeps using [`read`].
+pub fn read_dacl(path: &Path) -> Result<Vec<u8>, SecError> {
+    let wide = wide_path(path)?;
+    read_dacl_impl(&wide)
+}
+
 /// Which parts of a descriptor to apply.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Parts {
@@ -115,6 +123,16 @@ fn account_name_impl(sid: &[u8]) -> Option<String> {
     sd::account_name(sid)
 }
 
+#[cfg(windows)]
+fn read_dacl_impl(wide: &[u16]) -> Result<Vec<u8>, SecError> {
+    sd::read_dacl(wide)
+}
+
+#[cfg(not(windows))]
+fn read_dacl_impl(_: &[u16]) -> Result<Vec<u8>, SecError> {
+    Err(SecError::Unsupported)
+}
+
 #[cfg(not(windows))]
 fn account_name_impl(_: &[u8]) -> Option<String> {
     None
@@ -138,6 +156,7 @@ mod tests {
     fn every_call_is_unsupported_off_windows() {
         let p = Path::new("/tmp/x");
         assert_eq!(read(p), Err(SecError::Unsupported));
+        assert_eq!(read_dacl(p), Err(SecError::Unsupported));
     }
 
     #[test]
@@ -177,6 +196,24 @@ mod windows_tests {
         let again = read(&b).unwrap();
         assert_eq!(again.owner, sec.owner);
         assert_eq!(again.group, sec.group);
+    }
+
+    #[test]
+    fn rules_from_the_folder_above_are_marked_inherited() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a");
+        std::fs::write(&file, b"x").unwrap();
+        let sd = match read_dacl(&file) {
+            Ok(sd) => sd,
+            Err(SecError::Unsupported) => return,
+            Err(e) => panic!("read_dacl failed: {e}"),
+        };
+        let dacl = parse_dacl(&sd).unwrap();
+        assert!(!dacl.aces.is_empty());
+        assert!(
+            dacl.aces.iter().any(|a| a.flags & 0x10 != 0),
+            "a new temp file inherits its rules: {dacl:?}"
+        );
     }
 
     #[test]

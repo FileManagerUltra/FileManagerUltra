@@ -121,9 +121,9 @@ pub(crate) fn why_not(
     if you.change != Some(false) && you.delete != Some(false) {
         return None;
     }
-    Some(if file_read_only {
-        "It cannot be changed or deleted because its Read-only mark is on (see Attributes). \
-Turn the mark off first, for example in Explorer's Properties."
+    Some(if file_read_only && you.change == Some(false) {
+        "It cannot be changed because its Read-only mark is on (see Attributes). Turn the \
+mark off first, for example in Explorer's Properties."
     } else if windows_rules {
         "Its security settings do not allow this for your account. The owner or an \
 administrator can change that in Explorer (Properties, Security)."
