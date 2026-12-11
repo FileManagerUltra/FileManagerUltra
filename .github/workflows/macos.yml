@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
   # Also when this file changes in a push, so a new or edited workflow checks itself (and
   # can run on a branch before it reaches main, where manual runs become available). Until
-# then, a branch re-runs it with any edit to this file.
+# then, a branch re-runs it with any edit to this file (such as this line).
   push:
     paths:
       - .github/workflows/macos.yml
