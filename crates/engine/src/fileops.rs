@@ -957,8 +957,9 @@ fn run(
     }
 }
 
-/// What an elevated job changes.
+/// What an elevated job changes (read only where elevation exists: Linux/macOS).
 #[derive(Clone, Copy)]
+#[cfg_attr(not(unix), allow(dead_code))]
 enum Elevation {
     Chmod(u32),
     Chown(Option<u32>, Option<u32>, bool),

@@ -7926,3 +7926,55 @@ fn properties_panel_owner_change_dark_light() {
         results.extend_harness(&mut harness);
     }
 }
+
+#[test]
+fn properties_panel_windows_owner_dark_light() {
+    use fm_ui::properties_panel::{Current, Edit, Location};
+    use fm_vfs::{Account, Principals};
+    let _gpu = lock_gpu();
+    let mut results = SnapshotResults::new();
+    for (tokens, theme) in [(Tokens::dark(), "dark"), (Tokens::light(), "light")] {
+        let Some(renderer) = renderer_or_skip() else {
+            return;
+        };
+        let principals = Principals {
+            me_name: Some("PC\\alice".into()),
+            ..Principals::default()
+        };
+        let owner = Account {
+            name: Some("PC\\alice".into()),
+            id: None,
+            sid: None,
+        };
+        let none = Account {
+            name: Some("PC\\None".into()),
+            id: None,
+            sid: None,
+        };
+        let mut edit = Edit::default();
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(380.0, 240.0))
+            .renderer(renderer)
+            .build_ui(move |ui| {
+                theme::apply_to(ui.ctx(), &tokens);
+                ui.ctx().set_theme(if tokens.dark {
+                    egui::Theme::Dark
+                } else {
+                    egui::Theme::Light
+                });
+                let now = Current {
+                    mode: None,
+                    owner: Some(&owner),
+                    group: Some(&none),
+                    folder: true,
+                    location: Location::Windows,
+                    access: None,
+                    principals: Some(&principals),
+                };
+                fm_ui::properties_panel::show(ui, &tokens, &now, &mut edit);
+            });
+        harness.run();
+        harness.snapshot(format!("properties_panel_windows_{theme}"));
+        results.extend_harness(&mut harness);
+    }
+}
