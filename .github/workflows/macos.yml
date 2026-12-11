@@ -8,6 +8,11 @@ name: macos
 # macOS minutes cost more than Linux ones: run it when macOS code changed.
 on:
   workflow_dispatch:
+  # Also when this file changes in a push, so a new or edited workflow checks itself (and
+  # can run on a branch before it reaches main, where manual runs become available).
+  push:
+    paths:
+      - .github/workflows/macos.yml
 
 permissions:
   contents: read
