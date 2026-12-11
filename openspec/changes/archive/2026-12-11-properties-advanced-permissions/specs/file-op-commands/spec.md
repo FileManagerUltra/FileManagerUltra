@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Properties Advanced panel
-Clicking the Permissions line in Properties SHALL open an Advanced panel to the right of the dialog and clicking it again SHALL close it. The panel SHALL show, as the location allows: the permission grid with setuid/setgid/sticky, the Owner and Group with a way to change them, an "Also apply to everything inside" checkbox for folders (off by default), Apply and Revert, and the changed dot with its explanation only while something is changed. Where something cannot be changed, the panel SHALL say why in plain words.
+Clicking the Permissions row in Properties (one full-width button showing the item's saved mode, or on Windows its owner, and a chevron) SHALL open a panel to the right of the dialog, and clicking it again or the panel's hide button SHALL close it; the dialog SHALL grow to the right and return to its earlier size when the panel closes. The panel SHALL show, as the location allows: the mode as edited, the permission grid with setuid/setgid/sticky, the Owner and Group with a way to change them, an "Also apply to everything inside" checkbox for folders (off by default), and Apply and Revert, enabled only while something is changed. The row and the panel SHALL show the new values once a change is saved. Where something cannot be changed, the panel SHALL say why in plain words.
 
 #### Scenario: Linux folder
 - **WHEN** the user opens Properties on a local folder they own and clicks Permissions

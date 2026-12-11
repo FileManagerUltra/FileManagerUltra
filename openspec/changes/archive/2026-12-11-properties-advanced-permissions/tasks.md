@@ -22,4 +22,4 @@
 
 ## 4. Wrap-up
 
-- [ ] 4.1 Docs (architecture: elevation), CHANGELOG, devlog; Windows + macOS checks
+- [x] 4.1 Docs (architecture: elevation), CHANGELOG, devlog; Windows check (macOS not yet tried: dscl, osascript)
