@@ -27,7 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- Properties: click the Permissions line (for example "Permissions rwxr-xr-x (0755)") to open a panel beside the window with the permission checkboxes, the owner and the group. A dot next to the line shows changes you have not applied yet.
+- Properties: click the Permissions line (for example "Permissions rwxr-xr-x (0755)") to open a panel beside the window with the permission checkboxes, the owner and the group.
 - Properties shows setuid, setgid and sticky in the permission letters (s, S, t, T), like the Details view.
 - Properties counts "1 file" and "1 folder" instead of "1 files" and "1 folders".
 - Revert, Reset and Clear buttons show a clearer undo arrow.

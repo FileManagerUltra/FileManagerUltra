@@ -51,6 +51,9 @@ pub struct Edit {
     /// The items this edit belongs to (a new selection starts a new edit).
     pub key: String,
     pub mode: Option<u32>,
+    /// The mode `mode` started from: while they are equal (untouched), the edit follows
+    /// the item, so a saved change shows up.
+    pub base_mode: Option<u32>,
     pub owner: Option<Principal>,
     pub group: Option<Principal>,
     /// Typed owner/group (SFTP numbers, a Windows account).
@@ -217,7 +220,7 @@ pub fn show(ui: &mut Ui, tokens: &Tokens, now: &Current<'_>, edit: &mut Edit) ->
         .inner_margin(egui::Margin::same((tokens.padding * 2.0) as i8))
         .show(ui, |ui| {
             ui.set_min_width(tokens.font_size * 18.0);
-            if header(ui, tokens, now, edit) {
+            if header(ui, tokens, edit) {
                 shown.hide = true;
             }
             ui.add_space(tokens.padding);
@@ -226,9 +229,9 @@ pub fn show(ui: &mut Ui, tokens: &Tokens, now: &Current<'_>, edit: &mut Edit) ->
     shown
 }
 
-/// Title, the mode as edited (with the changed dot) and the hide button.
+/// Title, the mode as edited and the hide button.
 /// Returns whether hide was pressed.
-fn header(ui: &mut Ui, tokens: &Tokens, now: &Current<'_>, edit: &Edit) -> bool {
+fn header(ui: &mut Ui, tokens: &Tokens, edit: &Edit) -> bool {
     let mut hide = false;
     ui.horizontal(|ui| {
         ui.label(
@@ -257,7 +260,6 @@ fn header(ui: &mut Ui, tokens: &Tokens, now: &Current<'_>, edit: &Edit) -> bool 
                 .strong()
                 .color(tokens.text),
             );
-            changed_dot(ui, tokens, edit.changed(now));
         });
     }
     hide
@@ -373,38 +375,12 @@ fn body(ui: &mut Ui, tokens: &Tokens, now: &Current<'_>, edit: &mut Edit) -> Opt
             *edit = Edit {
                 key: std::mem::take(&mut edit.key),
                 mode: now.mode,
+                base_mode: now.mode,
                 ..Edit::default()
             };
         }
     });
-    // Shown only while something is changed; its space stays so the window does not jump.
-    ui.horizontal(|ui| {
-        if !changed {
-            ui.set_invisible();
-        }
-        changed_dot(ui, tokens, true);
-        crate::dialog_style::hint(ui, tokens, "Changed, not applied yet");
-    });
     out
-}
-
-/// The "changed, not applied" dot (the app's unsaved-changes dot); its space is taken
-/// even when hidden so nothing shifts when it appears.
-pub fn changed_dot(ui: &mut Ui, tokens: &Tokens, shown: bool) {
-    let side = 10.0 * tokens.zoom;
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(side, side), egui::Sense::hover());
-    if shown {
-        ui.painter()
-            .circle_filled(rect.center(), side * 0.32, tokens.warning);
-        response.widget_info(|| {
-            egui::WidgetInfo::labeled(
-                egui::accesskit::Role::Label,
-                true,
-                "Changed, not applied yet",
-            )
-        });
-        response.on_hover_text("Changed, not applied yet");
-    }
 }
 
 /// The rwx checkbox grid and the special bits, editing `mode`.
