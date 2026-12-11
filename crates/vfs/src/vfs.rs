@@ -114,6 +114,22 @@ pub trait Vfs: Send + Sync {
         Ok(None)
     }
 
+    /// The users and groups this location knows, for choosing an owner or group. `None`
+    /// when the backend cannot list them (Windows: accounts are typed by name).
+    fn principals(&self, uri: &VfsUri) -> Result<Option<crate::Principals>, FmError> {
+        let _ = uri;
+        Ok(None)
+    }
+
+    /// Change the owner and/or group of one item, never following a final symlink.
+    /// Backends that cannot keep this default.
+    fn set_owner(&self, uri: &VfsUri, change: &crate::OwnerChange) -> Result<(), FmError> {
+        let _ = (uri, change);
+        Err(FmError::Unsupported(
+            "the owner cannot be changed on this kind of location",
+        ))
+    }
+
     /// Every attribute the backend can read for one item (a final symlink is not followed).
     /// Backends without attribute support keep this default.
     fn stat_full(&self, uri: &VfsUri) -> Result<Attrs, FmError> {

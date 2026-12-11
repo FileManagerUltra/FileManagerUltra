@@ -132,6 +132,46 @@ fn valid_name(name: &str) -> bool {
         || name.len() > MAX_COMPONENT_BYTES)
 }
 
+/// A share's security descriptor as display data: owner, group and the allow/deny rules
+/// (capped like the local list), the rest counted.
+fn security_info(sd: &smb::SecurityDescriptor) -> fm_vfs::AccessInfo {
+    let account = |sid: &Option<smb::SID>| {
+        sid.as_ref().map(|sid| fm_vfs::Account {
+            sid: Some(sid.to_string()),
+            ..fm_vfs::Account::default()
+        })
+    };
+    let mut info = fm_vfs::AccessInfo {
+        owner: account(&sd.owner_sid),
+        group: account(&sd.group_sid),
+        inherits: Some(!sd.control.dacl_protected()),
+        open_to_everyone: sd.dacl.is_none(),
+        ..fm_vfs::AccessInfo::default()
+    };
+    for ace in sd.dacl.iter().flat_map(|acl| acl.ace.iter()) {
+        let (allow, rule) = match &ace.value {
+            smb::AceValue::AccessAllowed(rule) => (true, rule),
+            smb::AceValue::AccessDenied(rule) => (false, rule),
+            _ => {
+                info.more_entries += 1;
+                continue;
+            }
+        };
+        let sid = rule.sid.to_string();
+        info.push_entry(fm_vfs::AccessEntry {
+            well_known: fm_vfs::WellKnown::from_sid(&sid),
+            who: sid,
+            allow,
+            mask: u32::from_le_bytes(smb::AccessMask::into_bytes(rule.access_mask)),
+            flags: smb::AceFlags::into_bytes(ace.ace_flags)
+                .first()
+                .copied()
+                .unwrap_or(0),
+        });
+    }
+    info
+}
+
 fn read_access() -> FileAccessMask {
     FileAccessMask::new()
         .with_file_read_attributes(true)
@@ -511,6 +551,29 @@ impl Vfs for SmbFs {
                 *info.last_access_time,
             ],
         ))
+    }
+
+    /// Owner, group and access rules from the share's security descriptor (read-only;
+    /// what the user may do is not asked here). `None` for the server root.
+    fn access(&self, uri: &VfsUri) -> Result<Option<fm_vfs::AccessInfo>, FmError> {
+        let Some(loc) = self.locate(uri)? else {
+            return Ok(None);
+        };
+        let display = uri.path_str();
+        let args = FileCreateArgs::make_open_existing(read_access().with_read_control(true));
+        let res = self.open(&loc, &args, display)?;
+        let wanted = smb::AdditionalInfo::new()
+            .with_owner_security_information(true)
+            .with_group_security_information(true)
+            .with_dacl_security_information(true);
+        let sd = match &res {
+            Resource::File(f) => f.query_security_info(wanted),
+            Resource::Directory(d) => d.query_security_info(wanted),
+            Resource::Pipe(_) => return Err(FmError::Unsupported("pipes are not browsable")),
+        }
+        .map_err(|e| map_err(&e, display));
+        close_res(res);
+        Ok(Some(security_info(&self.mark(sd)?)))
     }
 
     fn stat_full(&self, uri: &VfsUri) -> Result<Attrs, FmError> {

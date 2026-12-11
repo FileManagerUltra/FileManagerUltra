@@ -1,11 +1,11 @@
 ## 1. Data and backends
 
-- [ ] 1.1 `fm-vfs`: `Principals`, `Vfs::principals`, owner/group on `AccessInfo`; tests
-- [ ] 1.2 Local Unix: principals (Linux files, macOS `dscl`), lchown path, recursive walk
-- [ ] 1.3 Elevation runner (Linux `pkexec`, macOS `osascript`): fixed argv, hostile-name tests
-- [ ] 1.4 `fm-winsec`: `lookup_account`, `set_owner`; Windows tests
-- [ ] 1.5 SFTP: chown by id, principals from listing; testserver round trip
-- [ ] 1.6 SMB: read owner/group/DACL into `AccessInfo`; Samba integration test (skips without Docker)
+- [x] 1.1 `fm-vfs`: `Principals`, `Vfs::principals`, owner/group on `AccessInfo`; tests
+- [x] 1.2 Local Unix: principals (Linux files, macOS `dscl`), lchown path, recursive walk
+- [x] 1.3 Elevation runner (Linux `pkexec`, macOS `osascript`): fixed argv, hostile-name tests
+- [x] 1.4 `fm-winsec`: `lookup_account`, `set_owner`; Windows tests
+- [x] 1.5 SFTP: chown by id, principals from listing; testserver round trip
+- [x] 1.6 SMB: read owner/group/DACL into `AccessInfo`; Samba integration test (skips without Docker)
 
 ## 2. Engine
 

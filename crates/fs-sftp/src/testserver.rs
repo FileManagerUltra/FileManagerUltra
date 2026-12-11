@@ -431,6 +431,9 @@ impl russh_sftp::server::Handler for Sftp {
                 fs::set_permissions(&p, fs::Permissions::from_mode(mode & 0o7777))
                     .map_err(|e| code(&e))?;
             }
+            if attrs.uid.is_some() || attrs.gid.is_some() {
+                std::os::unix::fs::chown(&p, attrs.uid, attrs.gid).map_err(|e| code(&e))?;
+            }
             if let (Some(a), Some(m)) = (attrs.atime, attrs.mtime) {
                 let at = |s: u32| std::time::UNIX_EPOCH + Duration::from_secs(s.into());
                 let f = fs::File::options()

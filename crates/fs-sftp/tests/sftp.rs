@@ -350,6 +350,38 @@ fn set_permissions_changes_the_remote_mode() {
 }
 
 #[test]
+fn set_owner_changes_the_group_and_keeps_the_owner() {
+    use std::os::unix::fs::MetadataExt;
+    let (dir, _server, fs) = setup();
+    let file = dir.path().join("o.txt");
+    std::fs::write(&file, b"x").unwrap();
+    let before = std::fs::metadata(&file).unwrap();
+    // The test runs as a normal user: its own group is the one change that is always allowed.
+    let change = fm_vfs::OwnerChange {
+        owner: None,
+        group: Some(fm_vfs::Principal::Id(before.gid())),
+    };
+    fs.set_owner(&uri(&fs, "/o.txt"), &change).unwrap();
+    let after = std::fs::metadata(&file).unwrap();
+    assert_eq!((after.uid(), after.gid()), (before.uid(), before.gid()));
+    let names = fm_vfs::OwnerChange {
+        owner: Some(fm_vfs::Principal::Account("alice".into())),
+        group: None,
+    };
+    assert!(fs.set_owner(&uri(&fs, "/o.txt"), &names).is_err());
+    if before.uid() != 0 {
+        let to_root = fm_vfs::OwnerChange {
+            owner: Some(fm_vfs::Principal::Id(0)),
+            group: None,
+        };
+        assert!(
+            fs.set_owner(&uri(&fs, "/o.txt"), &to_root).is_err(),
+            "server refuses"
+        );
+    }
+}
+
+#[test]
 fn set_attrs_round_trips_times_and_mode_and_reports_the_rest() {
     use fm_vfs::{AttrFailKind, AttrGroup, AttrSet, Attrs};
     use std::time::{Duration, UNIX_EPOCH};

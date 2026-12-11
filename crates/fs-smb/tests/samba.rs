@@ -342,3 +342,30 @@ fn attributes_round_trip_times_and_dos_flags() {
             .is_err()
     );
 }
+
+#[test]
+fn owner_and_access_rules_are_read_from_the_share() {
+    let (_g, s) = server_or_skip!();
+    let fs = connect(&params(s, PASS)).unwrap();
+    let f = uri(&fs, "/owned.txt");
+    let mut w = fs.open_write(&f, WriteOpts::default()).unwrap();
+    w.write_all(b"x").unwrap();
+    drop(w);
+    let info = fs
+        .access(&f)
+        .unwrap()
+        .expect("a share item has security info");
+    let owner = info.owner.expect("owner");
+    assert!(
+        owner.sid.as_deref().is_some_and(|s| s.starts_with("S-1-")),
+        "{owner:?}"
+    );
+    assert!(
+        !info.entries.is_empty() || info.open_to_everyone,
+        "Samba maps the mode to access rules"
+    );
+    assert!(
+        fs.access(&uri(&fs, "/")).ok().flatten().is_some(),
+        "the share root too"
+    );
+}

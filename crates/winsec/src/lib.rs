@@ -19,7 +19,7 @@ mod validate;
 #[cfg(windows)]
 mod sd;
 
-pub use acl::{Ace, Dacl, MAX_ACES, parse_dacl, sid_string};
+pub use acl::{Ace, Dacl, MAX_ACES, parse_dacl, sid_from_string, sid_string};
 pub use validate::{MAX_SD_BYTES, validate_descriptor, wide_path};
 
 /// A security descriptor read from a path.
@@ -82,6 +82,29 @@ pub fn read_dacl(path: &Path) -> Result<Vec<u8>, SecError> {
     read_dacl_impl(&wide)
 }
 
+/// The binary SID of an account: a SID string (`S-1-5-32-544`), `DOMAIN\name` or a name
+/// Windows can resolve. Names are bounded and NUL-free before Windows sees them.
+pub fn lookup_account(name: &str) -> Result<Vec<u8>, SecError> {
+    let name = name.trim();
+    if let Some(sid) = sid_from_string(name) {
+        return Ok(sid);
+    }
+    if name.is_empty() || name.chars().count() > 256 || name.contains('\0') {
+        return Err(SecError::Invalid("bad account name"));
+    }
+    let mut wide: Vec<u16> = name.encode_utf16().collect();
+    wide.push(0);
+    lookup_account_impl(&wide)
+}
+
+/// Make the account `sid` (as [`lookup_account`] returns it) the owner of `path`; the
+/// group and access rules are left alone.
+pub fn set_owner(path: &Path, sid: &[u8]) -> Result<(), SecError> {
+    sid_string(sid).ok_or(SecError::Invalid("malformed SID"))?;
+    let wide = wide_path(path)?;
+    set_owner_impl(&wide, sid)
+}
+
 /// Which parts of a descriptor to apply.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Parts {
@@ -133,6 +156,26 @@ fn read_dacl_impl(_: &[u16]) -> Result<Vec<u8>, SecError> {
     Err(SecError::Unsupported)
 }
 
+#[cfg(windows)]
+fn lookup_account_impl(wide: &[u16]) -> Result<Vec<u8>, SecError> {
+    sd::lookup_account(wide)
+}
+
+#[cfg(not(windows))]
+fn lookup_account_impl(_: &[u16]) -> Result<Vec<u8>, SecError> {
+    Err(SecError::Unsupported)
+}
+
+#[cfg(windows)]
+fn set_owner_impl(wide: &[u16], sid: &[u8]) -> Result<(), SecError> {
+    sd::set_owner(wide, sid)
+}
+
+#[cfg(not(windows))]
+fn set_owner_impl(_: &[u16], _: &[u8]) -> Result<(), SecError> {
+    Err(SecError::Unsupported)
+}
+
 #[cfg(not(windows))]
 fn account_name_impl(_: &[u8]) -> Option<String> {
     None
@@ -157,6 +200,13 @@ mod tests {
         let p = Path::new("/tmp/x");
         assert_eq!(read(p), Err(SecError::Unsupported));
         assert_eq!(read_dacl(p), Err(SecError::Unsupported));
+        assert_eq!(lookup_account("alice"), Err(SecError::Unsupported));
+        assert_eq!(
+            lookup_account("S-1-5-18").as_deref().map(sid_string),
+            Ok(Some("S-1-5-18".to_string()))
+        );
+        assert!(matches!(lookup_account("a\0b"), Err(SecError::Invalid(_))));
+        assert!(matches!(set_owner(p, &[1, 2]), Err(SecError::Invalid(_))));
     }
 
     #[test]
@@ -214,6 +264,21 @@ mod windows_tests {
             dacl.aces.iter().any(|a| a.flags & 0x10 != 0),
             "a new temp file inherits its rules: {dacl:?}"
         );
+    }
+
+    #[test]
+    fn taking_ownership_of_my_own_file_works() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a");
+        std::fs::write(&file, b"x").unwrap();
+        let me = format!(
+            "{}\\{}",
+            std::env::var("USERDOMAIN").unwrap_or_default(),
+            std::env::var("USERNAME").unwrap()
+        );
+        let sid = lookup_account(&me).unwrap();
+        set_owner(&file, &sid).unwrap();
+        assert!(lookup_account("no-such-account-fm-test").is_err());
     }
 
     #[test]

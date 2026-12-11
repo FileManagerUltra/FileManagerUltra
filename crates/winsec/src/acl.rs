@@ -82,6 +82,26 @@ pub fn sid_string(sid: &[u8]) -> Option<String> {
     Some(out)
 }
 
+/// The binary SID for `S-1-5-21-…`, or `None` when `text` is not a well-formed SID string.
+pub fn sid_from_string(text: &str) -> Option<Vec<u8>> {
+    let rest = text.strip_prefix("S-1-")?;
+    let mut parts = rest.split('-');
+    let authority: u64 = parts.next()?.parse().ok()?;
+    if authority >= 1 << 48 {
+        return None;
+    }
+    let subs: Vec<u32> = parts.map(|p| p.parse().ok()).collect::<Option<_>>()?;
+    if subs.len() > MAX_SUB_AUTHORITIES {
+        return None;
+    }
+    let mut sid = vec![1, subs.len() as u8];
+    sid.extend_from_slice(authority.to_be_bytes().get(2..)?);
+    for s in subs {
+        sid.extend_from_slice(&s.to_le_bytes());
+    }
+    Some(sid)
+}
+
 /// The DACL rules of `sd`.
 pub fn parse_dacl(sd: &[u8]) -> Result<Dacl, SecError> {
     validate_descriptor(sd)?;
@@ -186,6 +206,26 @@ pub(crate) mod tests {
         assert_eq!(sid_string(&sid(1, &[0])).as_deref(), Some("S-1-1-0"));
         assert_eq!(sid_string(&[2, 1, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0]), None);
         assert_eq!(sid_string(&[1, 3, 0, 0, 0, 0, 0, 5]), None);
+    }
+
+    #[test]
+    fn sid_strings_round_trip() {
+        for text in ["S-1-5-18", "S-1-5-32-544", "S-1-1-0", "S-1-5-21-1-2-3-1001"] {
+            let sid = sid_from_string(text).unwrap();
+            assert_eq!(sid_string(&sid).as_deref(), Some(text));
+        }
+        for bad in [
+            "",
+            "S-1",
+            "S-1-5-x",
+            "S-2-5-18",
+            "alice",
+            "S-1-281474976710656-1",
+        ] {
+            assert_eq!(sid_from_string(bad), None, "{bad}");
+        }
+        let long = format!("S-1-5{}", "-1".repeat(16));
+        assert_eq!(sid_from_string(&long), None);
     }
 
     #[test]

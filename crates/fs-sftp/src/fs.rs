@@ -559,6 +559,40 @@ impl SftpFs {
         })?
     }
 
+    /// SETSTAT with uid and gid (the protocol sets both together: the one not asked for
+    /// keeps its current value). It follows symlinks, so a link is refused instead.
+    fn set_owner_raw(
+        &self,
+        uri: &VfsUri,
+        uid: Option<u32>,
+        gid: Option<u32>,
+    ) -> Result<(), FmError> {
+        let path = self.path(uri)?.to_string();
+        let inner = self.inner.clone();
+        block_on_timeout(async move {
+            let current = inner
+                .sftp
+                .symlink_metadata(path.clone())
+                .await
+                .map_err(|e| map_err(e, &path))?;
+            if current.is_symlink() {
+                return Err(FmError::Unsupported(
+                    "the owner of a symbolic link cannot be changed over SFTP",
+                ));
+            }
+            let attrs = FileAttributes {
+                uid: uid.or(current.uid),
+                gid: gid.or(current.gid),
+                ..FileAttributes::empty()
+            };
+            inner
+                .sftp
+                .set_metadata(path.clone(), attrs)
+                .await
+                .map_err(|e| map_err(e, &path))
+        })?
+    }
+
     fn stat_full_raw(&self, uri: &VfsUri) -> Result<Attrs, FmError> {
         let path = self.path(uri)?.to_string();
         let inner = self.inner.clone();
@@ -792,6 +826,20 @@ impl Vfs for SftpFs {
             link,
             |()| "ok".into(),
             || self.create_symlink_raw(target, link),
+        )
+    }
+
+    fn set_owner(&self, uri: &VfsUri, change: &fm_vfs::OwnerChange) -> Result<(), FmError> {
+        let (uid, gid) = change.ids()?;
+        if uid.is_none() && gid.is_none() {
+            return Err(FmError::InvalidParams("nothing to change".into()));
+        }
+        let op = format!("SSH_FXP_SETSTAT uid {uid:?} gid {gid:?}");
+        self.traced(
+            &op,
+            uri,
+            |()| "ok".into(),
+            || self.set_owner_raw(uri, uid, gid),
         )
     }
 

@@ -9,6 +9,7 @@ pub mod access;
 pub mod attrs;
 pub mod entry;
 pub mod error;
+pub mod owner;
 pub mod redact;
 pub mod uri;
 pub mod vfs;
@@ -25,6 +26,7 @@ pub use entry::{
     is_bidi_control,
 };
 pub use error::FmError;
+pub use owner::{Account, MAX_PRINCIPALS, OwnerChange, Principal, Principals};
 pub use uri::{
     ARCHIVE_HANDLE_LEN, Authority, Scheme, VfsUri, display_form, is_archive_handle, native_path,
 };
