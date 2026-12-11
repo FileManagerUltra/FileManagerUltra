@@ -11,6 +11,10 @@ focus to the focused control.
 - **WHEN** Orca is running on a Linux desktop (X11 or Wayland) and the app starts
 - **THEN** Orca announces the window title and, on Tab, the name and role of each focused control
 
+#### Scenario: Narrator and NVDA see the app on Windows
+- **WHEN** Narrator or NVDA is running on Windows and the app starts
+- **THEN** the window title and, on Tab, the name and role of each focused control are announced
+
 #### Scenario: No screen reader
 - **WHEN** no assistive technology is running
 - **THEN** no accessibility tree is built and frame times are unchanged

@@ -25,8 +25,15 @@
 - [ ] 4.1 `egui_kittest` snapshots, dark and light: prompt + output at 110 %, selection across rows at 130 %, box/double/heavy/block test pattern at 150 % (no gaps); update existing terminal snapshots for the new default
 - [ ] 4.2 Manual check: mc, dialog, htop/btop, a Powerline prompt at 100/110/150 % and with terminal zoom; note results in `docs/development.md`
 
-## 5. Wrap-up
+## 5. Windows
 
-- [ ] 5.1 `CHANGELOG.md` `[Unreleased]`: Added: Line spacing setting for terminals (default 110 %); Changed: terminal rows are slightly roomier; box and block characters join at any spacing
-- [ ] 5.2 `cargo test -p fm-engine -p fm-ui --lib --tests`, snapshots; clippy `-D warnings`; `cargo xtask layers`; `cargo xtask brand-check`; `cargo fmt --all -- --check`
-- [ ] 5.3 Append to `log/devlog.md`; archive (syncs the `terminal-pane` delta)
+- [ ] 5.1 Settle-then-resize: preview the spacing while the slider moves, send the pty resize once stable ~150 ms or on release; test that intermediate values do not resize the session
+- [ ] 5.2 Geometry/snapshot tests at `pixels_per_point` 1.25 and 1.5: whole-pixel rows, seam-free double box and blocks
+- [ ] 5.3 Clippy and tests on Windows (Windows desktop session when reachable, otherwise CI)
+- [ ] 5.4 Manual check on Windows 11 at 100/125/150 % scaling: PowerShell with oh-my-posh, cmd, WSL with mc and btop, slider drag with PowerShell open; add the steps to `docs/development.md`
+
+## 6. Wrap-up
+
+- [ ] 6.1 `CHANGELOG.md` `[Unreleased]`: Added: Line spacing setting for terminals (default 110 %); Changed: terminal rows are slightly roomier; box and block characters join at any spacing
+- [ ] 6.2 `cargo test -p fm-engine -p fm-ui --lib --tests`, snapshots; clippy `-D warnings`; `cargo xtask layers`; `cargo xtask brand-check`; `cargo fmt --all -- --check`
+- [ ] 6.3 Append to `log/devlog.md`; archive (syncs the `terminal-pane` delta)
