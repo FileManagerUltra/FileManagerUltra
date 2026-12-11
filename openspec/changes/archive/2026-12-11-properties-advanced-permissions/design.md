@@ -8,16 +8,21 @@ crate offers `query_security_info`.
 ## Decisions
 
 1. **Panel layout.** The Properties window gets a second column, shown while the panel is
-   open; the window grows to the right (it is re-centred only on screen-size changes, so
-   it does not jump). The Permissions line in the main column becomes a toggle with a ▸/◂
-   arrow. The panel has its own Apply/Revert, the changed dot and its footer (shown only
-   while changed, space kept).
+   open; the window grows to the right (its left edge is pinned for a few frames by writing
+   the area state, because a title-bar-dragged egui window ignores `current_pos`) and is
+   sized to its content every frame, so it shrinks back when the panel closes. Both
+   columns have fixed widths scaled with the font size (in a content-sized window,
+   separators and right-aligned widgets would otherwise take the screen). The Permissions
+   line is one full-width button with the saved mode and a chevron; the panel is a card
+   whose header shows the edited mode and a hide chevron, and whose bottom lines up with
+   that row. No changed dot: Apply/Revert are enabled only while something changed.
 2. **Principals.** New `Vfs::principals(uri) -> Option<Principals>` (users, groups, the
    current user's groups, whether the current user is root/admin), read off the UI thread
    on the Properties thread and capped (16 384 each, as the name cache). Linux: `/etc/passwd`
    and `/etc/group` (existing cache). macOS: `dscl . -list /Users UniqueID` and
-   `/Groups PrimaryGroupID` run without a shell, bounded output. SFTP: names seen in the
-   current listing (from longnames) plus a numeric field. Windows: no list; an account name
+   `/Groups PrimaryGroupID` run without a shell, bounded output. SFTP: the server's
+   `/etc/passwd` and `/etc/group` read over SFTP (4 MiB cap) plus names seen in listings;
+   the picker also takes a typed number. Windows: no list; an account name
    field resolved with `LookupAccountNameW` before applying.
 3. **Changing.** `file.chown {owner?, group?, sources?, recursive?, elevate?}`; owner/group
    are numeric ids on Unix/SFTP (names resolved in the UI from the list), `DOMAIN\name` or
