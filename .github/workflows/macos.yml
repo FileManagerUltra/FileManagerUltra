@@ -1,0 +1,70 @@
+name: macos
+
+# Manual macOS check of a branch: lint, layers and tests on a macOS runner, for the code
+# only macOS builds (`cfg(target_os = "macos")`: accounts via `dscl`, administrator rights
+# via `osascript`, native audio, Now Playing media keys). Start it from the Actions tab
+# or with `gh workflow run macos.yml --ref <branch>`. The password dialog of an elevated
+# change cannot be answered on a runner; its command line is unit-tested instead.
+# macOS minutes cost more than Linux ones: run it when macOS code changed.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer run on the same branch cancels the one still going.
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  # No debug info in CI test builds: much less to write and link.
+  CARGO_PROFILE_DEV_DEBUG: 0
+
+jobs:
+  test:
+    name: test (macos-15)
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: macos-test
+          # Save the build even when a test fails, so the next run is not a cold build.
+          cache-on-failure: true
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
+      - name: Tool versions
+        run: |
+          rustc --version
+          sw_vers
+      - name: Format
+        run: cargo fmt --all -- --check
+      - name: Clippy (macOS-only code paths included)
+        run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+      - name: Layers and branding
+        run: |
+          cargo xtask layers
+          cargo xtask brand-check
+      # One workspace build serves both test steps (selecting single packages resolves
+      # features differently and rebuilds much of the tree).
+      - name: Tests (UI included, without pixel snapshots)
+        run: cargo nextest run --workspace --locked --no-fail-fast -E "not binary_id(fm-ui::snapshots) and not (binary_id(fm-ui::editor) and test(/_dark_light$|_snapshot$/))"
+      # Baselines are rendered on Linux; another rasterizer may differ by a few pixels, so
+      # this step reports without failing the run.
+      - name: UI pixel snapshots (informational)
+        continue-on-error: true
+        run: cargo test --workspace --locked --test snapshots --test editor
+      - name: Upload snapshot diffs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: snapshot-diffs-macos
+          path: crates/ui/tests/snapshots/*.diff.png
+          if-no-files-found: ignore
