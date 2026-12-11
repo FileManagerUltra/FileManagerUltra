@@ -5,7 +5,8 @@ name: macos
 # via `osascript`, native audio, Now Playing media keys). Start it from the Actions tab
 # or with `gh workflow run macos.yml --ref <branch>`. The password dialog of an elevated
 # change cannot be answered on a runner; its command line is unit-tested instead.
-# macOS minutes cost more than Linux ones: run it when macOS code changed.
+# macOS minutes cost more than Linux ones: run it when macOS code changed. Tests that rely
+# on Linux behaviour (non-UTF-8 names, inotify) adapt rather than being skipped wholesale.
 on:
   workflow_dispatch:
   # Also when this file changes in a push, so a new or edited workflow checks itself (and

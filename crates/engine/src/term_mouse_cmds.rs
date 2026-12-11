@@ -154,10 +154,10 @@ mod tests {
             while Instant::now() < deadline {
                 s.poll();
                 let snap = s.terminal_snapshot(pane).expect("snapshot");
-                if snap
-                    .text_between((0, 0), (snap.rows - 1, snap.cols - 1))
-                    .contains(expected)
-                {
+                // GNU od separates bytes with one space, BSD od (macOS) pads wider.
+                let text = snap.text_between((0, 0), (snap.rows - 1, snap.cols - 1));
+                let words: Vec<&str> = text.split_whitespace().collect();
+                if words.join(" ").contains(expected) {
                     received = true;
                     break;
                 }

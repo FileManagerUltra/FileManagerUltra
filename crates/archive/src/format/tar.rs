@@ -115,6 +115,7 @@ impl TarReader {
                 let counting = Counting {
                     inner: SourceReader::new(src.clone()),
                     read: read.clone(),
+                    cancelled: progress.cancelled,
                 };
                 let mut archive = tar::Archive::new(decoder(codec, counting)?);
                 let entries = archive.entries().map_err(tar_err)?;
@@ -194,13 +195,20 @@ fn build<R: Read>(
     let mut data: HashMap<Vec<String>, (u64, u64, Meta)> = HashMap::new();
     let mut data_end = 0u64;
     for (n, entry) in entries.enumerate() {
+        // Every entry: an atomic load, so leaving stops at once even for small members.
+        if (progress.cancelled)() {
+            return Err(FmError::Cancelled);
+        }
         if n.is_multiple_of(256) {
-            if (progress.cancelled)() {
-                return Err(FmError::Cancelled);
-            }
             (progress.report)(done(), total);
         }
-        let entry = entry.map_err(tar_err)?;
+        let entry = entry.map_err(|err| {
+            if (progress.cancelled)() {
+                FmError::Cancelled
+            } else {
+                tar_err(err)
+            }
+        })?;
         let header = entry.header();
         let raw = String::from_utf8_lossy(&entry.path_bytes()).into_owned();
         let size = entry.size();
@@ -314,13 +322,19 @@ impl Reader for TarReader {
     }
 }
 
-struct Counting<R> {
+/// Counts the compressed bytes read (for progress) and stops at the next read once the
+/// open is cancelled, however large the member being read through.
+struct Counting<'a, R> {
     inner: R,
     read: Arc<AtomicU64>,
+    cancelled: &'a (dyn Fn() -> bool + Sync),
 }
 
-impl<R: Read> Read for Counting<R> {
+impl<R: Read> Read for Counting<'_, R> {
     fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        if (self.cancelled)() {
+            return Err(io::Error::other("cancelled"));
+        }
         let n = self.inner.read(out)?;
         self.read.fetch_add(n as u64, Ordering::Relaxed);
         Ok(n)
@@ -499,6 +513,48 @@ pub(crate) mod tests {
         let seen = seen.lock().expect("lock");
         let last = seen.last().expect("reported");
         assert!(last.0 > 0 && last.0 <= last.1);
+    }
+
+    #[test]
+    fn cancel_stops_inside_a_large_member() {
+        use std::io::Write as _;
+        use std::sync::atomic::AtomicUsize;
+        // One 8 MiB member of noise (it does not compress): reading through it takes many
+        // reads, and cancel must not wait for the next member.
+        let mut seed = 0x2545_f491_u32;
+        let data: Vec<u8> = (0..8 << 20)
+            .map(|_| {
+                seed ^= seed << 13;
+                seed ^= seed >> 17;
+                seed ^= seed << 5;
+                seed.to_le_bytes()[0]
+            })
+            .collect();
+        let mut b = tar::Builder::new(Vec::new());
+        for name in ["big.bin", "after.bin"] {
+            let mut h = tar::Header::new_gnu();
+            h.set_size(data.len() as u64);
+            h.set_mode(0o644);
+            h.set_cksum();
+            b.append_data(&mut h, name, &data[..]).expect("append");
+        }
+        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        gz.write_all(&b.into_inner().expect("tar")).expect("gz");
+        let bytes = gz.finish().expect("gz");
+        let asked = AtomicUsize::new(0);
+        let cancelled = || asked.fetch_add(1, Ordering::Relaxed) > 8;
+        let p = Progress {
+            report: &|_, _| {},
+            cancelled: &cancelled,
+            live: None,
+        };
+        let src: Arc<dyn Source> = Arc::new(MemSource::new(bytes));
+        assert!(matches!(
+            TarReader::open(src, FormatId::TarGz, &p),
+            Err(FmError::Cancelled)
+        ));
+        // Stopped after a few reads, not after reading through the member.
+        assert!(asked.load(Ordering::Relaxed) < 100);
     }
 
     #[test]

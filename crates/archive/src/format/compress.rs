@@ -28,10 +28,10 @@ impl Codec {
 const ZSTD_MAX_WINDOW: u64 = 128 << 20;
 
 /// A decoder over `inner` that reads every concatenated stream/frame to the end.
-pub fn decoder<R: Read + Send + 'static>(
+pub fn decoder<'a, R: Read + Send + 'a>(
     codec: Codec,
     inner: R,
-) -> Result<Box<dyn Read + Send>, FmError> {
+) -> Result<Box<dyn Read + Send + 'a>, FmError> {
     Ok(match codec {
         Codec::Gzip => Box::new(flate2::read::MultiGzDecoder::new(inner)),
         Codec::Bzip2 => Box::new(bzip2::read::MultiBzDecoder::new(inner)),
