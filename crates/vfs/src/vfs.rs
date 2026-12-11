@@ -6,6 +6,7 @@
 
 use std::io::{Read, Write};
 
+use crate::access::AccessInfo;
 use crate::attrs::{AttrCaps, AttrReport, AttrSet, Attrs};
 use crate::entry::Entry;
 use crate::error::FmError;
@@ -103,6 +104,14 @@ pub trait Vfs: Send + Sync {
             .ok()?
             .permissions
             .map(|mode| mode & 0o222 != 0)
+    }
+
+    /// What the user running the app may do with one item and, where the platform has
+    /// them, the item's access rules. `None` when the backend cannot tell. Must never
+    /// change the item (no writes, no truncation, no time updates).
+    fn access(&self, uri: &VfsUri) -> Result<Option<AccessInfo>, FmError> {
+        let _ = uri;
+        Ok(None)
     }
 
     /// Every attribute the backend can read for one item (a final symlink is not followed).

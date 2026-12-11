@@ -131,7 +131,7 @@ pub(crate) fn cell_text(s: &Session, entry: &Entry, id: ColumnId) -> String {
         ColumnId::Attributes => entry
             .meta
             .attributes
-            .map(attribute_string)
+            .map(|bits| crate::win_attrs::letters(bits, entry.kind == EntryKind::Dir))
             .unwrap_or_default(),
         other => fm_engine::props::text(s, entry, other).unwrap_or_default(),
     }
@@ -160,14 +160,6 @@ pub(crate) fn permission_string(mode: u32) -> String {
     ]
     .into_iter()
     .collect()
-}
-
-/// Read-only, Hidden, System, Archive as `RHSA`, `-` where clear.
-pub(crate) fn attribute_string(bits: u32) -> String {
-    [(0x1, 'R'), (0x2, 'H'), (0x4, 'S'), (0x20, 'A')]
-        .into_iter()
-        .map(|(b, c)| if bits & b != 0 { c } else { '-' })
-        .collect()
 }
 
 #[derive(Clone)]
@@ -762,20 +754,16 @@ const OCTAL_HELP: &str = "The permissions as digits: owner, group, everyone else
 sum of 4 read, 2 write and 1 execute (755 = rwxr-xr-x). A leading digit adds 4 setuid, \
 2 setgid and 1 sticky.";
 
-const ATTRIBUTES_HELP: &str = "Windows file attributes (local disks on Windows and SMB shares):\n\
-R  read-only: the file cannot be changed or deleted without clearing this first\n\
-H  hidden: not shown unless hidden items are shown\n\
-S  system: belongs to the operating system\n\
-A  archive: changed since the last backup, for backup programs\n\
--  not set";
-
 /// A permission or attribute cell spelled out, for its tooltip.
 pub(crate) fn explain_cell(entry: &Entry, id: ColumnId) -> Option<String> {
     match id {
         ColumnId::Permissions | ColumnId::PermissionsOctal => {
             entry.permissions.map(permission_words)
         }
-        ColumnId::Attributes => entry.meta.attributes.map(attribute_words),
+        ColumnId::Attributes => entry
+            .meta
+            .attributes
+            .map(|bits| crate::win_attrs::words(bits, entry.kind == EntryKind::Dir)),
         _ => None,
     }
 }
@@ -814,25 +802,6 @@ fn permission_words(mode: u32) -> String {
     )
 }
 
-/// `Read-only, Archive`, or that none are set.
-fn attribute_words(bits: u32) -> String {
-    let set: Vec<&str> = [
-        (0x1, "Read-only"),
-        (0x2, "Hidden"),
-        (0x4, "System"),
-        (0x20, "Archive"),
-    ]
-    .into_iter()
-    .filter(|(b, _)| bits & b != 0)
-    .map(|(_, w)| w)
-    .collect();
-    if set.is_empty() {
-        "No attributes set".to_string()
-    } else {
-        set.join(", ")
-    }
-}
-
 /// The header's tooltip for the hovered column.
 fn header_tip(
     hovered: Option<ColumnId>,
@@ -854,7 +823,7 @@ fn header_tip(
         }
         Some(ColumnId::Permissions) => format!("{PERMISSIONS_HELP}\n\n{base}"),
         Some(ColumnId::PermissionsOctal) => format!("{OCTAL_HELP}\n\n{base}"),
-        Some(ColumnId::Attributes) => format!("{ATTRIBUTES_HELP}\n\n{base}"),
+        Some(ColumnId::Attributes) => format!("{}\n\n{base}", crate::win_attrs::HELP),
         _ => base.to_string(),
     }
 }
@@ -1087,8 +1056,6 @@ mod tests {
             "rwsr-xr--  (4754)\nOwner: read, write, execute\nGroup: read, execute\nOthers: read\nRuns as its owner (setuid)"
         );
         assert!(permission_words(0).contains("Others: nothing"));
-        assert_eq!(attribute_words(0x1 | 0x20), "Read-only, Archive");
-        assert_eq!(attribute_words(0), "No attributes set");
         let local = VfsUri::parse("/photos").expect("uri");
         for id in [
             ColumnId::Permissions,
@@ -1112,12 +1079,5 @@ mod tests {
         assert_eq!(permission_string(0o2644), "rw-r-Sr--");
         assert_eq!(permission_string(0o1777), "rwxrwxrwt");
         assert_eq!(permission_string(0), "---------");
-    }
-
-    #[test]
-    fn attribute_strings() {
-        assert_eq!(attribute_string(0x1 | 0x20), "R--A");
-        assert_eq!(attribute_string(0), "----");
-        assert_eq!(attribute_string(0x27), "RHSA");
     }
 }

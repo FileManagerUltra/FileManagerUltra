@@ -97,6 +97,13 @@ pub struct Tokens {
     pub action_save_as: Color32,
     pub action_replace: Color32,
     pub action_discard: Color32,
+    /// Properties › Access icons, one colour per kind of right so each line is known at a
+    /// glance: open/read (eye), change (pencil), delete (bin), who has access (key). Each
+    /// keeps 4.5:1 contrast on `bg`, `panel` and `hover_bg` and differs from `error` (tested).
+    pub access_read: Color32,
+    pub access_change: Color32,
+    pub access_delete: Color32,
+    pub access_admin: Color32,
     /// "High contrast" PDF pages: text colour and page colour.
     pub pdf_contrast_fg: Color32,
     pub pdf_contrast_bg: Color32,
@@ -452,6 +459,10 @@ impl Tokens {
             action_save_as: Color32::from_rgb(0xa5, 0xd8, 0x8a),
             action_replace: Color32::from_rgb(0xff, 0xc8, 0x57),
             action_discard: Color32::from_rgb(0xff, 0x8a, 0x8a),
+            access_read: Color32::from_rgb(0x6c, 0xb6, 0xff),
+            access_change: Color32::from_rgb(0xff, 0xa6, 0x57),
+            access_delete: Color32::from_rgb(0xff, 0x7e, 0xb6),
+            access_admin: Color32::from_rgb(0xc4, 0x9b, 0xff),
             pdf_contrast_fg: Color32::from_rgb(0xff, 0xff, 0x00),
             pdf_contrast_bg: Color32::from_rgb(0x00, 0x00, 0x00),
             row_height: 24.0,
@@ -564,6 +575,10 @@ impl Tokens {
             action_save_as: Color32::from_rgb(0x2c, 0x5e, 0x3c),
             action_replace: Color32::from_rgb(0x8f, 0x55, 0x00),
             action_discard: Color32::from_rgb(0xc2, 0x2b, 0x2b),
+            access_read: Color32::from_rgb(0x0a, 0x55, 0xb8),
+            access_change: Color32::from_rgb(0x9a, 0x48, 0x00),
+            access_delete: Color32::from_rgb(0xa8, 0x1c, 0x6a),
+            access_admin: Color32::from_rgb(0x6b, 0x3f, 0xc4),
             pdf_contrast_fg: Color32::from_rgb(0x00, 0x00, 0x00),
             pdf_contrast_bg: Color32::from_rgb(0xff, 0xff, 0xff),
             row_height: 24.0,
@@ -1468,6 +1483,10 @@ mod tests {
                 action_save_as,
                 action_replace,
                 action_discard,
+                access_read,
+                access_change,
+                access_delete,
+                access_admin,
                 pdf_contrast_fg,
                 pdf_contrast_bg,
                 row_height,
@@ -1542,6 +1561,10 @@ mod tests {
                 ("action_save_as", action_save_as),
                 ("action_replace", action_replace),
                 ("action_discard", action_discard),
+                ("access_read", access_read),
+                ("access_change", access_change),
+                ("access_delete", access_delete),
+                ("access_admin", access_admin),
                 ("pdf_contrast_fg", pdf_contrast_fg),
                 ("pdf_contrast_bg", pdf_contrast_bg),
             ] {
@@ -1559,6 +1582,33 @@ mod tests {
         }
         check(Tokens::dark());
         check(Tokens::light());
+    }
+
+    #[test]
+    fn access_icon_colours_are_readable_and_distinct() {
+        for t in [Tokens::dark(), Tokens::light()] {
+            let colours = [
+                t.access_read,
+                t.access_change,
+                t.access_delete,
+                t.access_admin,
+            ];
+            for (i, c) in colours.iter().enumerate() {
+                for surface in [t.bg, t.panel, t.hover_bg] {
+                    assert!(
+                        contrast(*c, surface) >= 4.5,
+                        "access colour {i} on {surface:?}"
+                    );
+                }
+                assert!(
+                    [t.error, t.success, t.text]
+                        .iter()
+                        .chain(colours.iter().skip(i + 1))
+                        .all(|other| other != c),
+                    "access colour {i} must stand apart"
+                );
+            }
+        }
     }
 
     /// The archive colour is a variant of the accent that stays readable and clearly apart

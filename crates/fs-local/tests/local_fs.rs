@@ -448,3 +448,53 @@ fn unusable_names_are_listed_and_flagged() {
     let fine = entries.iter().find(|e| e.name == "fine.txt").expect("fine");
     assert!(fine.meta.unusable.is_none() && fine.label.is_none());
 }
+
+#[test]
+fn access_reports_what_this_user_may_do_and_changes_nothing() {
+    let tmp = tempdir();
+    let file = tmp.path().join("notes.txt");
+    fs::write(&file, b"keep").expect("write");
+    let before = fs::metadata(&file).expect("meta").modified().ok();
+    let fs_ = LocalFs::new();
+
+    let info = fs_
+        .access(&uri(&file))
+        .expect("access")
+        .expect("local answers");
+    assert_eq!(info.you.read, Some(true));
+    assert_eq!(info.you.change, Some(true));
+    assert_eq!(info.you.delete, Some(true));
+    assert_eq!(info.you.permissions, Some(true));
+    let dir = fs_
+        .access(&uri(tmp.path()))
+        .expect("access")
+        .expect("local answers");
+    assert_eq!(dir.you.read, Some(true));
+    assert_eq!(dir.you.change, Some(true));
+    #[cfg(windows)]
+    assert!(!info.entries.is_empty(), "a temp file has access rules");
+
+    let mut perms = fs::metadata(&file).expect("meta").permissions();
+    perms.set_readonly(true);
+    fs::set_permissions(&file, perms.clone()).expect("read-only");
+    let locked = fs_
+        .access(&uri(&file))
+        .expect("access")
+        .expect("local answers");
+    #[allow(clippy::permissions_set_readonly_false)]
+    perms.set_readonly(false);
+    let _ = fs::set_permissions(&file, perms);
+    assert_eq!(
+        fs::read(&file).expect("read"),
+        b"keep",
+        "probes never write"
+    );
+    assert_eq!(fs::metadata(&file).expect("meta").modified().ok(), before);
+    assert!(fs_.access(&uri(&tmp.path().join("gone"))).is_err());
+    if locked.you.change == Some(true) && cfg!(unix) {
+        eprintln!("skipping: running with privileges that ignore mode bits");
+        return;
+    }
+    assert_eq!(locked.you.change, Some(false));
+    assert_eq!(locked.you.read, Some(true));
+}

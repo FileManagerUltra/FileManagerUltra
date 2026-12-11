@@ -37,6 +37,8 @@ pub struct PropsInfo {
     pub note: Option<String>,
     /// Free and total space where a single item lives, as its backend reports it.
     pub space: Option<fm_vfs::SpaceInfo>,
+    /// What the user may do with a single item, and its access rules (local items).
+    pub access: Option<fm_vfs::AccessInfo>,
 }
 
 #[derive(Debug)]
@@ -202,6 +204,8 @@ fn start(s: &mut Session, items: Vec<VfsUri>) -> Result<(), FmError> {
                 if single && let Some((vfs, uri)) = walkable.first() {
                     let space = vfs.space(uri).ok().flatten();
                     lock(&thread_shared).space = space;
+                    let access = vfs.access(uri).ok().flatten();
+                    lock(&thread_shared).access = access;
                 }
                 for (vfs, uri) in walkable {
                     if thread_cancel.load(Ordering::Relaxed) {
@@ -369,6 +373,9 @@ mod tests {
             "the link counts, its target not"
         );
         assert_eq!(s.properties_entry().map(|e| e.kind), Some(EntryKind::Dir));
+        let access = info.access.expect("a local folder reports access");
+        assert_eq!(access.you.read, Some(true));
+        assert_eq!(access.you.change, Some(true));
         s.dispatch("file.properties.close", &Params::Null)
             .expect("close");
         assert!(s.properties.is_none());

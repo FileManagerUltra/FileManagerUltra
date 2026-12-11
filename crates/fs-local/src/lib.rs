@@ -4,6 +4,7 @@
 //! never calls this directly. Errors map to typed [`FmError`]s; listings are capped
 //! at [`fm_vfs::MAX_DIR_ENTRIES`] (configurable per instance for tests).
 
+mod access;
 mod attrs;
 mod principals;
 
@@ -466,6 +467,11 @@ impl Vfs for LocalFs {
         }
         fs::set_permissions(&path, fs::Permissions::from_mode(mode & 0o7777))
             .map_err(|e| map_io(e, display))
+    }
+
+    fn access(&self, uri: &VfsUri) -> Result<Option<fm_vfs::AccessInfo>, FmError> {
+        let path = self.path(uri)?;
+        access::read(&path, &shown(uri))
     }
 
     fn stat_full(&self, uri: &VfsUri) -> Result<fm_vfs::Attrs, FmError> {
