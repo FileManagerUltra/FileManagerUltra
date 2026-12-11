@@ -1,32 +1,19 @@
 //! The Properties window: what the selection is, how big it is (counted live on a background
 //! walk) and, for one item, its Windows attributes and access in plain words
-//! (`properties_access`) and, on a backend that supports it, its permissions. Applying
-//! permissions dispatches `file.chmod`; closing dispatches `file.properties.close`.
+//! (`properties_access`). The Permissions line opens a side panel (`properties_panel`)
+//! with the permission bits, owner and group; applying dispatches `file.chmod` and
+//! `file.chown`, closing dispatches `file.properties.close`.
 
 use egui::{Context, Id, RichText};
 use fm_engine::Session;
 use fm_engine::item_cmds::display_path;
-use fm_vfs::EntryKind;
+use fm_vfs::{Account, EntryKind, Scheme};
 use serde_json::json;
+
+use crate::properties_panel::{Current, Edit, Location, Request};
 
 use crate::listing::{format_mtime, human_size};
 use crate::theme::Tokens;
-
-/// The rwx grid in display order: (label, owner/group/other bit triples).
-const CLASSES: [(&str, u32); 3] = [("Owner", 6), ("Group", 3), ("Others", 0)];
-const SPECIAL: [(&str, u32, &str); 3] = [
-    ("setuid", 0o4000, "Run as the file's owner"),
-    (
-        "setgid",
-        0o2000,
-        "Run as the file's group; new files inherit a folder's group",
-    ),
-    (
-        "sticky",
-        0o1000,
-        "In a folder, only owners may delete their files",
-    ),
-];
 
 /// Permission bits as `rwxr-xr-x`, with setuid/setgid/sticky as `s`/`S` and `t`/`T`
 /// (the same string as the Details view).
@@ -35,13 +22,38 @@ pub fn mode_string(mode: u32) -> String {
 }
 
 fn edit_id() -> Id {
-    Id::NULL.with("fm-properties-mode")
+    Id::NULL.with("fm-properties-edit")
+}
+
+fn panel_id() -> Id {
+    Id::NULL.with("fm-properties-panel")
+}
+
+fn window_id() -> Id {
+    Id::NULL.with("fm-properties")
+}
+
+/// Frames the window keeps its left edge after the panel opens or closes, so it grows and
+/// shrinks to the right instead of around its centre.
+const PIN_FRAMES: u8 = 6;
+
+/// Where the item lives, for what the side panel offers.
+fn location(uri: &fm_vfs::VfsUri) -> Location {
+    match uri.scheme() {
+        Scheme::File if cfg!(windows) => Location::Windows,
+        Scheme::File => Location::Unix,
+        Scheme::Sftp => Location::Sftp,
+        _ => Location::ReadOnly,
+    }
 }
 
 /// Render the window while `s.properties` is open. Call once per frame.
 pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
     let Some(props) = s.properties.as_ref() else {
-        ctx.data_mut(|d| d.remove_temp::<(String, u32)>(edit_id()));
+        ctx.data_mut(|d| {
+            d.remove_temp::<Edit>(edit_id());
+            d.remove_temp::<bool>(panel_id());
+        });
         return;
     };
     let items = props.items.clone();
@@ -62,21 +74,91 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
         .as_ref()
         .and_then(|e| e.permissions)
         .map(|m| m & 0o7777);
-    let mut edited = ctx
-        .data_mut(|d| d.get_temp::<(String, u32)>(edit_id()))
-        .filter(|(k, _)| *k == key)
-        .map(|(_, m)| m)
-        .or(current);
-    if !info.done {
-        ctx.request_repaint_after(std::time::Duration::from_millis(100));
+    let mut edit = ctx
+        .data_mut(|d| d.get_temp::<Edit>(edit_id()))
+        .filter(|e| e.key == key)
+        .unwrap_or_else(|| Edit {
+            key: key.clone(),
+            mode: current,
+            ..Edit::default()
+        });
+    // A mode read later (the stat arrives after the first frame) fills an untouched edit.
+    if edit.mode.is_none() {
+        edit.mode = current;
     }
+    // The owner and group as the backend reports them, else from the listing entry.
+    let from_entry = |name: &Option<std::sync::Arc<str>>, id: Option<u32>| {
+        (name.is_some() || id.is_some()).then(|| Account {
+            name: name.as_deref().map(str::to_string),
+            id,
+            sid: None,
+        })
+    };
+    let owner = info
+        .access
+        .as_ref()
+        .and_then(|a| a.owner.clone())
+        .or_else(|| {
+            entry
+                .as_ref()
+                .and_then(|e| from_entry(&e.meta.owner, e.meta.uid))
+        });
+    let group = info
+        .access
+        .as_ref()
+        .and_then(|a| a.group.clone())
+        .or_else(|| {
+            entry
+                .as_ref()
+                .and_then(|e| from_entry(&e.meta.group, e.meta.gid))
+        });
+    let single = match items.as_slice() {
+        [one] => Some(one.clone()),
+        _ => None,
+    };
+    let now = Current {
+        mode: current,
+        owner: owner.as_ref(),
+        group: group.as_ref(),
+        folder: entry.as_ref().is_some_and(|e| e.kind == EntryKind::Dir),
+        location: single.as_ref().map_or(Location::ReadOnly, location),
+        access: info.access.as_ref(),
+        principals: info.principals.as_deref(),
+    };
+    // The panel needs one item and something to show.
+    let can_panel = single.is_some() && (current.is_some() || owner.is_some() || group.is_some());
+    let mut panel = can_panel
+        && ctx
+            .data_mut(|d| d.get_temp::<bool>(panel_id()))
+            .unwrap_or(false);
+    let toggled = std::cell::Cell::new(false);
+    let pin = ctx.data_mut(|d| d.get_temp::<(f32, u8)>(panel_id().with("pin")));
+    let pinned_at = pin.and_then(|(left, _)| {
+        let state = egui::AreaState::load(ctx, window_id())?;
+        let size = state.size?;
+        ((state.rect().left() - left).abs() > 0.5)
+            .then(|| egui::pos2(left + size.x / 2.0, state.rect().center().y))
+    });
     let mut open = true;
     let mut close = false;
     let mut apply = None;
-    crate::dialog_style::window(ctx, tokens, "Properties", &mut open)
-        .id(Id::NULL.with("fm-properties"))
-        .show(ctx, |ui| {
-            crate::dialog_style::apply(ui, tokens);
+    let window = crate::dialog_style::window(ctx, tokens, "Properties", &mut open).id(window_id());
+    // Written into the stored state: a title-bar-dragged window ignores `current_pos`.
+    if let Some(pos) = pinned_at
+        && let Some(mut state) = egui::AreaState::load(ctx, window_id())
+    {
+        state.pivot_pos = Some(pos);
+        let layer = egui::LayerId::new(egui::Order::Middle, window_id());
+        ctx.memory_mut(|m| m.areas_mut().set_state(layer, state));
+    }
+    // The main column's own width, measured while the panel is closed; with the panel open
+    // the column keeps it (in a row it would otherwise stretch to the screen).
+    let width_id = panel_id().with("main-width");
+    let (edit_mode, edit_changed) = (edit.mode, edit.changed(&now));
+    let main_width = ctx.data_mut(|d| d.get_temp::<f32>(width_id));
+    let shown = window.show(ctx, |ui| {
+        crate::dialog_style::apply(ui, tokens);
+        let mut main = |ui: &mut egui::Ui| {
             egui::Grid::new("fm-properties-grid")
                 .num_columns(2)
                 .spacing([tokens.padding * 3.0, tokens.padding])
@@ -201,79 +283,11 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
                     }
                 });
             }
-            if let Some(mode) = edited.as_mut() {
+            if can_panel {
                 ui.add_space(tokens.padding);
-                // Folded by default: the summary line says it all for most people. The
-                // arrow already shows what belongs to it, so no indent line.
-                ui.visuals_mut().indent_has_left_vline = false;
-                let changed = Some(*mode) != current;
-                let fold = egui::collapsing_header::CollapsingState::load_with_default_open(
-                    ui.ctx(),
-                    ui.make_persistent_id("fm-properties-perms-fold"),
-                    false,
-                );
-                let clicked = std::cell::Cell::new(false);
-                let mut header = fold.show_header(ui, |ui| {
-                    // The words toggle the fold too, not only the arrow.
-                    let words = ui.add(
-                        egui::Label::new(RichText::new("Permissions").color(tokens.text))
-                            .sense(egui::Sense::click()),
-                    );
-                    let value = ui.add(
-                        egui::Label::new(
-                            RichText::new(format!("{}  ({:04o})", mode_string(*mode), *mode))
-                                .strong()
-                                .color(tokens.text),
-                        )
-                        .sense(egui::Sense::click()),
-                    );
-                    if words.clicked() || value.clicked() {
-                        clicked.set(true);
-                    }
-                    // The slot is always there, so the dot never resizes the window.
-                    changed_dot(ui, tokens, changed);
-                });
-                if clicked.get() {
-                    header.toggle();
+                if permissions_line(ui, tokens, &now, (edit_mode, edit_changed), panel) {
+                    toggled.set(true);
                 }
-                header.body(|ui| {
-                    permissions(ui, tokens, mode);
-                    ui.horizontal(|ui| {
-                        let changed = Some(*mode) != current;
-                        if crate::kit::primary(
-                            ui,
-                            changed,
-                            crate::kit::Glyph::Check,
-                            "Apply",
-                            "Change the permissions",
-                        )
-                        .clicked()
-                        {
-                            apply = Some(*mode);
-                        }
-                        if crate::kit::button_enabled(
-                            ui,
-                            changed,
-                            crate::kit::Glyph::Reset,
-                            "Revert",
-                            "Undo the unapplied changes",
-                        )
-                        .clicked()
-                        {
-                            *mode = current.unwrap_or(*mode);
-                        }
-                    });
-                    // Shown only while something is changed; its space stays so the window
-                    // does not jump when it appears.
-                    let changed = Some(*mode) != current;
-                    ui.horizontal(|ui| {
-                        if !changed {
-                            ui.set_invisible();
-                        }
-                        changed_dot(ui, tokens, true);
-                        crate::dialog_style::hint(ui, tokens, "Changed, not applied yet");
-                    });
-                });
             } else if items.len() == 1 && info.access.is_none() {
                 crate::dialog_style::hint(ui, tokens, "Permissions are not available here.");
             }
@@ -283,84 +297,161 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
                     close = true;
                 }
             });
+        };
+        match main_width.filter(|_| panel) {
+            Some(width) => {
+                ui.horizontal_top(|ui| {
+                    let left = ui
+                        .vertical(|ui| {
+                            ui.set_width(width);
+                            main(ui);
+                        })
+                        .response
+                        .rect;
+                    // A divider as tall as the content (a separator would take the whole
+                    // screen height and stretch the window).
+                    let gap = tokens.padding * 4.0;
+                    ui.add_space(gap);
+                    let right = ui
+                        .vertical(|ui| {
+                            apply = crate::properties_panel::show(ui, tokens, &now, &mut edit);
+                        })
+                        .response
+                        .rect;
+                    let x = left.right() + gap / 2.0;
+                    ui.painter().vline(
+                        x,
+                        left.top()..=left.bottom().max(right.bottom()),
+                        ui.visuals().widgets.noninteractive.bg_stroke,
+                    );
+                });
+            }
+            None => {
+                main(ui);
+                let width = ui.min_rect().width();
+                ui.ctx().data_mut(|d| d.insert_temp(width_id, width));
+            }
+        }
+    });
+    if toggled.get() {
+        panel = !panel;
+        // Keep the left edge where it is while the window grows or shrinks.
+        if let Some(rect) = shown.as_ref().map(|r| r.response.rect) {
+            ctx.data_mut(|d| d.insert_temp(panel_id().with("pin"), (rect.left(), PIN_FRAMES)));
+        }
+    } else if let Some((left, frames)) = pin {
+        ctx.data_mut(|d| match frames.checked_sub(1).filter(|f| *f > 0) {
+            Some(f) => {
+                d.insert_temp(panel_id().with("pin"), (left, f));
+            }
+            None => {
+                d.remove_temp::<(f32, u8)>(panel_id().with("pin"));
+            }
         });
+    }
+    if toggled.get() || pin.is_some() {
+        ctx.request_repaint();
+    }
     if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
         close = true;
     }
-    ctx.data_mut(|d| match edited {
-        Some(m) => {
-            d.insert_temp(edit_id(), (key.clone(), m));
-        }
-        None => {
-            d.remove_temp::<(String, u32)>(edit_id());
-        }
-    });
-    if let Some(mode) = apply.filter(|_| open && !close) {
+    if let Some(request) = apply.filter(|_| open && !close) {
         let sources: Vec<String> = items.iter().map(|u| u.to_string()).collect();
-        s.dispatch_or_notice(
-            "file.chmod",
-            &json!({"mode": format!("{mode:o}"), "sources": sources}),
-        );
+        dispatch(s, &request, &sources);
+        // Applied: the dialog shows the new values once they are read back.
+        edit = Edit {
+            key,
+            ..Edit::default()
+        };
     }
+    ctx.data_mut(|d| {
+        d.insert_temp(edit_id(), edit);
+        d.insert_temp(panel_id(), panel);
+    });
     if close || !open {
         s.dispatch_or_notice("file.properties.close", &serde_json::Value::Null);
     }
 }
 
-/// The "changed, not applied" dot (the app's unsaved-changes dot); its space is taken
-/// even when hidden so nothing shifts when it appears.
-fn changed_dot(ui: &mut egui::Ui, tokens: &Tokens, shown: bool) {
-    let side = 10.0 * tokens.zoom;
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(side, side), egui::Sense::hover());
-    if shown {
-        ui.painter()
-            .circle_filled(rect.center(), side * 0.32, tokens.warning);
-        response.widget_info(|| {
-            egui::WidgetInfo::labeled(
-                egui::accesskit::Role::Label,
-                true,
-                "Changed, not applied yet",
+/// The Permissions line in the main column: the mode (bold), the changed dot and an arrow;
+/// clicking it opens or closes the side panel. Returns whether it was clicked.
+fn permissions_line(
+    ui: &mut egui::Ui,
+    tokens: &Tokens,
+    now: &Current<'_>,
+    (mode, changed): (Option<u32>, bool),
+    open: bool,
+) -> bool {
+    let mut clicked = false;
+    ui.horizontal(|ui| {
+        let words = ui.add(
+            egui::Label::new(RichText::new("Permissions").color(tokens.text))
+                .sense(egui::Sense::click()),
+        );
+        let summary = match mode {
+            Some(mode) => format!("{}  ({mode:04o})", mode_string(mode)),
+            None => now
+                .owner
+                .map(Account::shown)
+                .filter(|s| !s.is_empty())
+                .map_or_else(|| "Owner and group".into(), |o| format!("Owner: {o}")),
+        };
+        let value = ui.add(
+            egui::Label::new(RichText::new(summary).strong().color(tokens.text))
+                .sense(egui::Sense::click()),
+        );
+        // The slot is always there, so the dot never resizes the window.
+        crate::properties_panel::changed_dot(ui, tokens, changed);
+        let (glyph, tip) = if open {
+            (
+                crate::kit::Glyph::Back,
+                "Hide the permissions, owner and group",
             )
-        });
-        response.on_hover_text("Changed, not applied yet");
-    }
+        } else {
+            (
+                crate::kit::Glyph::Forward,
+                "Show and change the permissions, owner and group",
+            )
+        };
+        let arrow = crate::kit::icon_only(ui, true, glyph, tip);
+        for r in [&words, &value] {
+            r.widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::Button, true, tip));
+        }
+        clicked = words.clicked() || value.clicked() || arrow.clicked();
+    });
+    clicked
 }
 
-/// The rwx checkbox grid and the special bits, editing `mode`.
-fn permissions(ui: &mut egui::Ui, tokens: &Tokens, mode: &mut u32) {
-    egui::Grid::new("fm-properties-perms")
-        .num_columns(4)
-        .show(ui, |ui| {
-            ui.label("");
-            for h in ["Read", "Write", "Execute"] {
-                crate::dialog_style::hint(ui, tokens, h);
-            }
-            ui.end_row();
-            for (label, shift) in CLASSES {
-                ui.label(label);
-                for (bit, right) in [(4u32, "read"), (2, "write"), (1, "execute")] {
-                    let mask = bit << shift;
-                    let mut on = *mode & mask != 0;
-                    let name = format!("{label}: {right}");
-                    let response = ui.add(egui::Checkbox::without_text(&mut on));
-                    response.widget_info(|| {
-                        egui::WidgetInfo::selected(egui::accesskit::Role::CheckBox, true, on, &name)
-                    });
-                    if response.on_hover_text(&name).changed() {
-                        *mode = if on { *mode | mask } else { *mode & !mask };
-                    }
-                }
-                ui.end_row();
-            }
-        });
-    ui.horizontal(|ui| {
-        for (label, mask, tip) in SPECIAL {
-            let mut on = *mode & mask != 0;
-            if ui.checkbox(&mut on, label).on_hover_text(tip).changed() {
-                *mode = if on { *mode | mask } else { *mode & !mask };
-            }
-        }
-    });
+/// Dispatch what Apply asked for: the mode and the owner as separate jobs.
+fn dispatch(s: &mut Session, request: &Request, sources: &[String]) {
+    if let Some(mode) = request.mode {
+        s.dispatch_or_notice(
+            "file.chmod",
+            &json!({
+                "mode": format!("{mode:o}"),
+                "sources": sources,
+                "recursive": request.recursive,
+                "elevate": request.elevate,
+            }),
+        );
+    }
+    if !request.owner.is_empty() {
+        let part = |p: &Option<fm_vfs::Principal>| match p {
+            Some(fm_vfs::Principal::Id(id)) => json!(id),
+            Some(fm_vfs::Principal::Account(name)) => json!(name),
+            None => serde_json::Value::Null,
+        };
+        s.dispatch_or_notice(
+            "file.chown",
+            &json!({
+                "owner": part(&request.owner.owner),
+                "group": part(&request.owner.group),
+                "sources": sources,
+                "recursive": request.recursive,
+                "elevate": request.elevate,
+            }),
+        );
+    }
 }
 
 /// `1 file`, `2,048 files`.

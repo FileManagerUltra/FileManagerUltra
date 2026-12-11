@@ -7835,7 +7835,7 @@ fn properties_shots() {
                 return;
             };
             let mut harness = Harness::builder()
-                .with_size(egui::vec2(620.0, 1500.0))
+                .with_size(egui::vec2(1100.0, 1500.0))
                 .renderer(renderer)
                 .build_ui(move |ui| {
                     theme::apply_to(ui.ctx(), &tokens);
@@ -7848,11 +7848,81 @@ fn properties_shots() {
                 });
             harness.run();
             harness.run_steps(3);
+            // FM_SHOTS_PANEL: open the side panel (permissions, owner, group) first.
+            if std::env::var("FM_SHOTS_PANEL").is_ok() {
+                harness
+                    .get_all_by_label("Show and change the permissions, owner and group")
+                    .next()
+                    .expect("permissions toggle")
+                    .click();
+                harness.run_steps(10);
+            }
             harness.snapshot_options(
                 format!("properties_{}_{theme}", n + 1),
                 &egui_kittest::SnapshotOptions::new().output_path(&dir),
             );
             results.extend_harness(&mut harness);
         }
+    }
+}
+
+#[test]
+fn properties_panel_owner_change_dark_light() {
+    use fm_ui::properties_panel::{Current, Edit, Location};
+    use fm_vfs::{Account, Principal, Principals};
+    let _gpu = lock_gpu();
+    let mut results = SnapshotResults::new();
+    for (tokens, theme) in [(Tokens::dark(), "dark"), (Tokens::light(), "light")] {
+        let Some(renderer) = renderer_or_skip() else {
+            return;
+        };
+        let mut principals = Principals {
+            me: Some(1000),
+            me_name: Some("alice".into()),
+            my_groups: vec![1000],
+            ..Principals::default()
+        };
+        for (id, name) in [(0, "root"), (1000, "alice"), (1001, "bob")] {
+            principals.push_user(id, name);
+        }
+        for (id, name) in [(0, "root"), (1000, "alice"), (27, "sudo")] {
+            principals.push_group(id, name);
+        }
+        principals.finish();
+        let owner = Account {
+            name: Some("alice".into()),
+            id: Some(1000),
+            sid: None,
+        };
+        let mut edit = Edit {
+            mode: Some(0o750),
+            owner: Some(Principal::Id(0)),
+            recursive: true,
+            ..Edit::default()
+        };
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(420.0, 470.0))
+            .renderer(renderer)
+            .build_ui(move |ui| {
+                theme::apply_to(ui.ctx(), &tokens);
+                ui.ctx().set_theme(if tokens.dark {
+                    egui::Theme::Dark
+                } else {
+                    egui::Theme::Light
+                });
+                let now = Current {
+                    mode: Some(0o755),
+                    owner: Some(&owner),
+                    group: Some(&owner),
+                    folder: true,
+                    location: Location::Unix,
+                    access: None,
+                    principals: Some(&principals),
+                };
+                fm_ui::properties_panel::show(ui, &tokens, &now, &mut edit);
+            });
+        harness.run();
+        harness.snapshot(format!("properties_panel_{theme}"));
+        results.extend_harness(&mut harness);
     }
 }

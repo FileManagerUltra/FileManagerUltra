@@ -701,6 +701,18 @@ Standing rules (checked in review and by the `security` spec's tests):
 - **Bounded everything.** Any allocation sized by input (params, listings, path length, prefs file) has an explicit cap with a test at the cap and above it.
 - **Errors are data.** Messages shown to the user or written to logs go through `FmError`, whose formatting redacts credential shapes — a panic-free app that leaks a password in a toast is still a security bug.
 
+**Administrator rights (`properties-advanced-permissions`).** The app itself never runs
+elevated. When a local Linux/macOS owner or permission change needs root, the engine's
+file job runs one fixed program per item through `fm_fs_local::elevate`: on Linux
+`/usr/bin/pkexec /usr/bin/chown -h [-R] -- UID:GID PATH` (or `chmod -- MODE PATH`), on
+macOS `osascript` with a constant script that receives the path and numbers as arguments
+and quotes them with `quoted form of`. No shell ever sees a file name; ids are numeric;
+the path is made absolute and canonical (its last part not followed); root and links are
+refused for `chmod`. A dismissed password dialog cancels the job. Recursive changes as
+administrator exist only for owner/group (`chown -R` changes links, never follows them).
+Windows only changes the owner, with the privileges the app's own token already holds
+(`fm_winsec::set_owner`); it never asks for elevation.
+
 Change 3 extends `security` with drag & drop and `ops` rules (destination containment, overwrite policy); change 4 extends it with credential storage, host-key handling and remote listing caps.
 
 ---

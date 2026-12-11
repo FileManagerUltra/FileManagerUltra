@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Properties can change who owns a file or folder. On Linux and macOS choose the owner and group from a list; a change only an administrator may make is applied with "Apply as administrator…", and the system asks for your password. On SFTP servers type the owner and group numbers. On Windows take ownership, give it to Administrators, or type an account name. For a folder you can also apply the change to everything inside it; files only stay or become programs (Execute) if they already were. You are warned before you give away your own ownership.
+- Properties shows the owner, the group and who has access for files on network shares (SMB).
 - Properties explains, in plain words, what you can do with an item: open it, change it, delete it and change who has access, with the reason when something is not allowed (the Read-only mark, or the item's permissions or security settings). On Windows it also lists who has access (for example "Administrators of this PC: Full control"), whether that comes from the folder above, and the item's attributes (Read-only, Hidden, System, Archive) with what each means. Each kind of right has its own coloured icon (eye: open, pencil: change, bin: delete, key: who has access) so you can see it at a glance.
 - Git pane: an Ignore button (and Add to .gitignore when you right-click an unversioned file or folder) adds it to the nearest .gitignore file, creating one in the repository root if there is none, so git stops listing it.
 - Details view: point at the Permissions or Attributes header to see what each letter means, and at a cell to have it spelled out (for example "Owner: read, write · Group: read" or "Read-only, Archive").
@@ -25,7 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- Properties: the permission checkboxes are folded under their summary line (for example "Permissions rwxr-xr-x (0755)"); click it to change them. A dot next to it shows changes you have not applied yet.
+- Properties: click the Permissions line (for example "Permissions rwxr-xr-x (0755)") to open a panel beside the window with the permission checkboxes, the owner and the group. A dot next to the line shows changes you have not applied yet.
 - Properties shows setuid, setgid and sticky in the permission letters (s, S, t, T), like the Details view.
 - Properties counts "1 file" and "1 folder" instead of "1 files" and "1 folders".
 - Revert, Reset and Clear buttons show a clearer undo arrow.
@@ -43,6 +45,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Content pane: choosing a numbered pane in the source list ("Pane 1", "Pane 2") works again; before, the choice was ignored and the pane kept following focus.
 - Details view: double-clicking the line after a column fits that column to its values again, as in Regular view; before, the click sorted the column instead.
 - Details view: dragging the line between two columns now resizes like Regular view: the line stays under the pointer, the columns on either side give and take width, and Name keeps its size, also when the columns are wider than the pane. The edge between Name and the first column now shows a line too.
 - Terminal: a long link that a program such as a chat assistant wrapped onto the next line itself now opens in full when you Ctrl+click it, instead of stopping at the end of the first line.

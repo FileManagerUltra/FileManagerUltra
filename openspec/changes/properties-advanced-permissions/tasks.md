@@ -15,10 +15,10 @@
 
 ## 3. UI
 
-- [ ] 3.1 Properties side panel toggle; window grows right; snapshots
-- [ ] 3.2 Panel: rwx grid, owner/group pickers, recursive checkbox, Apply/Revert/dot
-- [ ] 3.3 Windows owner (take ownership / Administrators / by name), confirm on giving away
-- [ ] 3.4 Elevation prompt flow and explanations; SMB read-only display
+- [x] 3.1 Properties side panel toggle; window grows right; snapshots
+- [x] 3.2 Panel: rwx grid, owner/group pickers, recursive checkbox, Apply/Revert/dot
+- [x] 3.3 Windows owner (take ownership / Administrators / by name), confirm on giving away
+- [x] 3.4 Elevation prompt flow and explanations; SMB read-only display
 
 ## 4. Wrap-up
 
