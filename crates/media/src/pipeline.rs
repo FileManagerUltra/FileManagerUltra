@@ -1,6 +1,8 @@
 use fm_vfs::FmError;
+use rubato::audioadapter_buffers::direct::{InterleavedSlice, SequentialSliceOfVecs};
 use rubato::{
-    Resampler, SincFixedIn, SincInterpolationParameters, SincInterpolationType, WindowFunction,
+    Async, FixedAsync, Resampler, SincInterpolationParameters, SincInterpolationType,
+    WindowFunction,
 };
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -138,7 +140,9 @@ pub(crate) fn limit(sample: f32) -> f32 {
 pub struct Pipeline {
     input: AudioFormat,
     output: AudioFormat,
-    resampler: Option<SincFixedIn<f32>>,
+    resampler: Option<Async<f32>>,
+    /// Interleaved output of one resampled chunk, reused (sized for the largest chunk).
+    resampled: Vec<f32>,
     pending: Vec<Vec<f32>>,
     skip: usize,
     input_frames: u64,
@@ -157,27 +161,35 @@ impl Pipeline {
             None
         } else {
             Some(
-                SincFixedIn::new(
+                Async::new_sinc(
                     f64::from(output.rate) / f64::from(input.rate),
                     1.0,
-                    SincInterpolationParameters {
+                    &SincInterpolationParameters {
                         sinc_len: 256,
-                        f_cutoff: 0.95,
+                        f_cutoff: Some(0.95),
                         interpolation: SincInterpolationType::Cubic,
                         oversampling_factor: 128,
                         window: WindowFunction::BlackmanHarris2,
                     },
                     CHUNK_FRAMES,
                     output.channels,
+                    FixedAsync::Input,
                 )
                 .map_err(|e| crate::error(format!("Cannot initialize audio resampling: {e}")))?,
             )
         };
         let skip = resampler.as_ref().map_or(0, |r| r.output_delay());
+        let resampled = vec![
+            0.0;
+            resampler
+                .as_ref()
+                .map_or(0, |r| r.output_frames_max() * output.channels)
+        ];
         Ok(Self {
             input,
             output,
             resampler,
+            resampled,
             pending: vec![Vec::with_capacity(CHUNK_FRAMES); output.channels],
             skip,
             input_frames: 0,
@@ -245,26 +257,49 @@ impl Pipeline {
     }
 
     fn flush_chunk(&mut self, out: &mut Vec<f32>) -> Result<(), FmError> {
-        let result = if let Some(resampler) = &mut self.resampler {
-            resampler
-                .process(&self.pending, None)
-                .map_err(|e| crate::error(format!("Audio resampling failed: {e}")))?
-        } else {
-            self.pending.clone()
+        let channels = self.output.channels;
+        let frames = self.pending.first().map_or(0, Vec::len);
+        // Interleaved output of this chunk, and how many frames it holds.
+        let (interleaved, frames) = match &mut self.resampler {
+            Some(resampler) => {
+                let failed = |e: &dyn std::fmt::Display| {
+                    crate::error(format!("Audio resampling failed: {e}"))
+                };
+                let input = SequentialSliceOfVecs::new(&self.pending, channels, frames)
+                    .map_err(|e| failed(&e))?;
+                let room = self.resampled.len() / channels.max(1);
+                let mut output = InterleavedSlice::new_mut(&mut self.resampled, channels, room)
+                    .map_err(|e| failed(&e))?;
+                let (_, written) = resampler
+                    .process_into_buffer(&input, &mut output, None)
+                    .map_err(|e| failed(&e))?;
+                (
+                    std::borrow::Cow::Borrowed(self.resampled.as_slice()),
+                    written,
+                )
+            }
+            None => {
+                let mut copy = Vec::with_capacity(frames * channels);
+                for frame in 0..frames {
+                    for ch in &self.pending {
+                        copy.push(
+                            *ch.get(frame)
+                                .ok_or_else(|| crate::error("Incomplete audio frame"))?,
+                        );
+                    }
+                }
+                (std::borrow::Cow::Owned(copy), frames)
+            }
         };
-        for ch in &mut self.pending {
-            ch.clear();
-        }
-        let frames = result.first().map_or(0, Vec::len);
         let start = self.skip.min(frames);
         self.skip -= start;
-        for frame in start..frames {
-            for ch in &result {
-                out.push(
-                    *ch.get(frame)
-                        .ok_or_else(|| crate::error("Incomplete resampled frame"))?,
-                );
-            }
+        out.extend_from_slice(
+            interleaved
+                .get(start * channels..frames * channels)
+                .ok_or_else(|| crate::error("Incomplete resampled frame"))?,
+        );
+        for ch in &mut self.pending {
+            ch.clear();
         }
         self.output_frames += (frames - start) as u64;
         Ok(())
