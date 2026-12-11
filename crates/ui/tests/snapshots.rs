@@ -7835,7 +7835,7 @@ fn properties_shots() {
                 return;
             };
             let mut harness = Harness::builder()
-                .with_size(egui::vec2(1100.0, 1500.0))
+                .with_size(egui::vec2(2400.0, 1300.0))
                 .renderer(renderer)
                 .build_ui(move |ui| {
                     theme::apply_to(ui.ctx(), &tokens);
@@ -8004,7 +8004,7 @@ fn properties_panel_hides_back_to_size_and_follows_a_saved_mode() {
     let tokens = Tokens::dark();
     let shared = session.clone();
     let mut harness = Harness::builder()
-        .with_size(egui::vec2(1200.0, 900.0))
+        .with_size(egui::vec2(2400.0, 900.0))
         .build_ui(move |ui| {
             shared.borrow_mut().poll();
             fm_ui::properties::show(ui.ctx(), &mut shared.borrow_mut(), &tokens);
@@ -8028,9 +8028,11 @@ fn properties_panel_hides_back_to_size_and_follows_a_saved_mode() {
     for _ in 0..2 {
         harness.get_by_label_contains("Permissions ").click();
         harness.run_steps(10);
+        let open = width(&harness);
+        assert!(open > closed + 50.0, "the panel widens the window");
         assert!(
-            width(&harness) > closed + 50.0,
-            "the panel widens the window"
+            open < closed * 2.5,
+            "the panel keeps its own width, not the screen's: {open}"
         );
         harness
             .get_by_label("Hide the permissions, owner and group")
