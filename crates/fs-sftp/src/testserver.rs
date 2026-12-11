@@ -291,10 +291,12 @@ fn attrs_of(m: &fs::Metadata) -> FileAttributes {
         size: Some(m.len()),
         uid: Some(m.uid()),
         gid: Some(m.gid()),
+        // Names as a server shows them in listings (fixed: the test does not read /etc).
+        user: Some("tester".into()),
+        group: Some("testers".into()),
         permissions: Some(m.mode()),
         atime: Some(u32::try_from(m.atime()).unwrap_or(0)),
         mtime: Some(u32::try_from(m.mtime()).unwrap_or(0)),
-        ..Default::default()
     }
 }
 

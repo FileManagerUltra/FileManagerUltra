@@ -36,7 +36,37 @@ struct Inner {
     home: String,
     max_entries: usize,
     trace: Trace,
+    /// Owner and group names seen in listings (long names), for the owner pickers when the
+    /// server's account files cannot be read. Capped per kind.
+    seen: std::sync::Mutex<Seen>,
 }
+
+/// uid/gid → name, as listings showed them.
+#[derive(Default)]
+struct Seen {
+    users: std::collections::BTreeMap<u32, Arc<str>>,
+    groups: std::collections::BTreeMap<u32, Arc<str>>,
+}
+
+impl Seen {
+    fn remember(&mut self, entries: &[Entry]) {
+        for e in entries {
+            for (id, name, map) in [
+                (e.meta.uid, &e.meta.owner, &mut self.users),
+                (e.meta.gid, &e.meta.group, &mut self.groups),
+            ] {
+                if let (Some(id), Some(name)) = (id, name)
+                    && (map.len() < fm_vfs::MAX_PRINCIPALS || map.contains_key(&id))
+                {
+                    map.insert(id, name.clone());
+                }
+            }
+        }
+    }
+}
+
+/// Largest account file (`/etc/passwd`, `/etc/group`) read from a server.
+const MAX_ACCOUNT_FILE: u64 = 4 * 1024 * 1024;
 
 /// One connection to one server. Cheap to clone; all clones share the session.
 #[derive(Clone)]
@@ -70,6 +100,7 @@ impl SftpFs {
                 home,
                 trace,
                 max_entries: MAX_DIR_ENTRIES,
+                seen: std::sync::Mutex::new(Seen::default()),
             }),
         }
     }
@@ -404,8 +435,23 @@ impl SftpFs {
             }
             .await;
             let _ = inner.dir.close(handle).await;
-            result.map(|()| out)
+            result?;
+            if let Ok(mut seen) = inner.seen.lock() {
+                seen.remember(&out);
+            }
+            Ok(out)
         })?
+    }
+
+    /// A small text file from the server (capped), or `None` when it cannot be read.
+    fn read_text(&self, path: &str) -> Option<String> {
+        let mut text = String::new();
+        let reader = self.open_read(&self.uri_for(path).ok()?).ok()?;
+        reader
+            .take(MAX_ACCOUNT_FILE)
+            .read_to_string(&mut text)
+            .ok()?;
+        Some(text)
     }
 
     fn stat_raw(&self, uri: &VfsUri) -> Result<Entry, FmError> {
@@ -827,6 +873,40 @@ impl Vfs for SftpFs {
             |()| "ok".into(),
             || self.create_symlink_raw(target, link),
         )
+    }
+
+    /// Users and groups for the owner pickers: the server's `/etc/passwd` and `/etc/group`
+    /// when it lets us read them, plus every name a listing showed (chrooted servers).
+    /// Whether a change is allowed stays the server's decision.
+    fn principals(&self, _uri: &VfsUri) -> Result<Option<fm_vfs::Principals>, FmError> {
+        let mut p = fm_vfs::Principals::default();
+        if let Some(text) = self.read_text("/etc/passwd") {
+            p.push_users_db(&text);
+        }
+        if let Some(text) = self.read_text("/etc/group") {
+            p.push_groups_db(&text);
+        }
+        if let Ok(seen) = self.inner.seen.lock() {
+            for (id, name) in &seen.users {
+                p.push_user(*id, name);
+            }
+            for (id, name) in &seen.groups {
+                p.push_group(*id, name);
+            }
+        }
+        // Who we are: the owner of the folder the connection opened in.
+        p.me = self
+            .uri_for(&self.inner.home)
+            .and_then(|home| self.stat(&home))
+            .ok()
+            .and_then(|e| e.meta.uid);
+        p.admin = p.me == Some(0);
+        p.finish();
+        p.me_name = p.me.and_then(|me| p.user_name(me)).map(str::to_string);
+        if p.users.is_empty() && p.groups.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(p))
     }
 
     fn set_owner(&self, uri: &VfsUri, change: &fm_vfs::OwnerChange) -> Result<(), FmError> {

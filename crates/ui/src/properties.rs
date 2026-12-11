@@ -161,6 +161,8 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
     // widths would follow the window, which only grows (dividers fill what they are given).
     let main_width = tokens.font_size * 26.0;
     let mut hide_panel = false;
+    // Where the Permissions row ends: the panel card ends there too, for balance.
+    let row_bottom = std::cell::Cell::new(None::<f32>);
     let shown = window.show(ctx, |ui| {
         crate::dialog_style::apply(ui, tokens);
         let mut main = |ui: &mut egui::Ui| {
@@ -290,9 +292,11 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
             }
             if can_panel {
                 ui.add_space(tokens.padding);
-                if permissions_row(ui, tokens, &now, panel) {
+                let (clicked, bottom) = permissions_row(ui, tokens, &now, panel);
+                if clicked {
                     toggled.set(true);
                 }
+                row_bottom.set(Some(bottom));
             } else if items.len() == 1 && info.access.is_none() {
                 crate::dialog_style::hint(ui, tokens, "Permissions are not available here.");
             }
@@ -311,7 +315,13 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
             if panel {
                 ui.add_space(tokens.padding * 2.0);
                 ui.vertical(|ui| {
-                    let out = crate::properties_panel::show(ui, tokens, &now, &mut edit);
+                    let out = crate::properties_panel::show(
+                        ui,
+                        tokens,
+                        &now,
+                        &mut edit,
+                        row_bottom.get(),
+                    );
                     apply = out.apply;
                     hide_panel = out.hide;
                 });
@@ -362,8 +372,13 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
 }
 
 /// The Permissions row in the main column: the item's saved mode (or owner) and a chevron. The whole row is one button that opens
-/// or closes the side panel. Returns whether it was clicked.
-fn permissions_row(ui: &mut egui::Ui, tokens: &Tokens, now: &Current<'_>, open: bool) -> bool {
+/// or closes the side panel. Returns whether it was clicked, and where the row ends.
+fn permissions_row(
+    ui: &mut egui::Ui,
+    tokens: &Tokens,
+    now: &Current<'_>,
+    open: bool,
+) -> (bool, f32) {
     // Unix-like items: the mode (monospace, like the Details view); Windows: the owner.
     let (label, summary, mono) = match now.mode {
         Some(mode) => (
@@ -467,7 +482,7 @@ fn permissions_row(ui: &mut egui::Ui, tokens: &Tokens, now: &Current<'_>, open: 
     if response.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
-    response.clicked()
+    (response.clicked(), rect.bottom())
 }
 
 /// Dispatch what Apply asked for: the mode and the owner as separate jobs.

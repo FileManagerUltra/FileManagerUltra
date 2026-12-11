@@ -350,6 +350,33 @@ fn set_permissions_changes_the_remote_mode() {
 }
 
 #[test]
+fn principals_come_from_account_files_and_listings() {
+    use std::os::unix::fs::MetadataExt;
+    let (dir, _server, fs) = setup();
+    let me = std::fs::metadata(dir.path()).unwrap().uid();
+    std::fs::create_dir(dir.path().join("etc")).unwrap();
+    std::fs::write(
+        dir.path().join("etc/passwd"),
+        "root:x:0:0:root:/root:/bin/sh\nzed:x:4242:4242::/:/bin/sh\n",
+    )
+    .unwrap();
+    std::fs::write(dir.path().join("etc/group"), "zedgrp:x:4242:\n").unwrap();
+    let root = uri(&fs, "/");
+    fs.read_dir(&root).unwrap();
+    let p = fs.principals(&root).unwrap().expect("principals");
+    assert_eq!(p.user_name(4242), Some("zed"), "from /etc/passwd");
+    assert_eq!(p.group_name(4242), Some("zedgrp"), "from /etc/group");
+    assert_eq!(p.user_name(me), Some("tester"), "from the listing");
+    assert_eq!(p.me, Some(me));
+
+    // A server that hides its account files: the listing names still count.
+    std::fs::remove_dir_all(dir.path().join("etc")).unwrap();
+    let p = fs.principals(&root).unwrap().expect("principals");
+    assert_eq!(p.user_name(4242), None);
+    assert_eq!(p.user_name(me), Some("tester"));
+}
+
+#[test]
 fn set_owner_changes_the_group_and_keeps_the_owner() {
     use std::os::unix::fs::MetadataExt;
     let (dir, _server, fs) = setup();
