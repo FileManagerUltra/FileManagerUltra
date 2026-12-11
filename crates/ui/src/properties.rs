@@ -151,11 +151,11 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
         let layer = egui::LayerId::new(egui::Order::Middle, window_id());
         ctx.memory_mut(|m| m.areas_mut().set_state(layer, state));
     }
-    // The main column's own width, measured while the panel is closed; with the panel open
-    // the column keeps it (in a row it would otherwise stretch to the screen).
-    let width_id = panel_id().with("main-width");
-    let (edit_mode, edit_changed) = (edit.mode, edit.changed(&now));
-    let main_width = ctx.data_mut(|d| d.get_temp::<f32>(width_id));
+    // The main column has a fixed width (scaled with the text), open panel or not: measured
+    // widths would follow the window, which only grows (dividers fill what they are given).
+    let main_width = tokens.font_size * 26.0;
+    let edit_changed = edit.changed(&now);
+    let mut hide_panel = false;
     let shown = window.show(ctx, |ui| {
         crate::dialog_style::apply(ui, tokens);
         let mut main = |ui: &mut egui::Ui| {
@@ -285,7 +285,7 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
             }
             if can_panel {
                 ui.add_space(tokens.padding);
-                if permissions_line(ui, tokens, &now, (edit_mode, edit_changed), panel) {
+                if permissions_row(ui, tokens, &now, edit_changed, panel) {
                     toggled.set(true);
                 }
             } else if items.len() == 1 && info.access.is_none() {
@@ -298,41 +298,24 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
                 }
             });
         };
-        match main_width.filter(|_| panel) {
-            Some(width) => {
-                ui.horizontal_top(|ui| {
-                    let left = ui
-                        .vertical(|ui| {
-                            ui.set_width(width);
-                            main(ui);
-                        })
-                        .response
-                        .rect;
-                    // A divider as tall as the content (a separator would take the whole
-                    // screen height and stretch the window).
-                    let gap = tokens.padding * 4.0;
-                    ui.add_space(gap);
-                    let right = ui
-                        .vertical(|ui| {
-                            apply = crate::properties_panel::show(ui, tokens, &now, &mut edit);
-                        })
-                        .response
-                        .rect;
-                    let x = left.right() + gap / 2.0;
-                    ui.painter().vline(
-                        x,
-                        left.top()..=left.bottom().max(right.bottom()),
-                        ui.visuals().widgets.noninteractive.bg_stroke,
-                    );
+        ui.horizontal_top(|ui| {
+            ui.vertical(|ui| {
+                ui.set_width(main_width);
+                main(ui);
+            });
+            if panel {
+                ui.add_space(tokens.padding * 2.0);
+                ui.vertical(|ui| {
+                    let out = crate::properties_panel::show(ui, tokens, &now, &mut edit);
+                    apply = out.apply;
+                    hide_panel = out.hide;
                 });
             }
-            None => {
-                main(ui);
-                let width = ui.min_rect().width();
-                ui.ctx().data_mut(|d| d.insert_temp(width_id, width));
-            }
-        }
+        });
     });
+    if hide_panel {
+        toggled.set(true);
+    }
     if toggled.get() {
         panel = !panel;
         // Keep the left edge where it is while the window grows or shrinks.
@@ -373,53 +356,122 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
     }
 }
 
-/// The Permissions line in the main column: the mode (bold), the changed dot and an arrow;
-/// clicking it opens or closes the side panel. Returns whether it was clicked.
-fn permissions_line(
+/// The Permissions row in the main column: the item's current mode (or owner), a dot while
+/// the panel holds unapplied changes, and a chevron. The whole row is one button that opens
+/// or closes the side panel. Returns whether it was clicked.
+fn permissions_row(
     ui: &mut egui::Ui,
     tokens: &Tokens,
     now: &Current<'_>,
-    (mode, changed): (Option<u32>, bool),
+    changed: bool,
     open: bool,
 ) -> bool {
-    let mut clicked = false;
-    ui.horizontal(|ui| {
-        let words = ui.add(
-            egui::Label::new(RichText::new("Permissions").color(tokens.text))
-                .sense(egui::Sense::click()),
+    let summary = match now.mode {
+        Some(mode) => format!("{}  ({mode:04o})", mode_string(mode)),
+        None => now
+            .owner
+            .map(Account::shown)
+            .filter(|s| !s.is_empty())
+            .map_or_else(|| "Owner".into(), |o| format!("Owner: {o}")),
+    };
+    let tip = if open {
+        "Hide the permissions, owner and group"
+    } else {
+        "Show and change the permissions, owner and group"
+    };
+    let pad = tokens.padding;
+    let height = ui.spacing().interact_size.y + pad * 2.0;
+    let (rect, response) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width(), height),
+        egui::Sense::click(),
+    );
+    let fill = if open {
+        tokens.selection_bg
+    } else if response.hovered() {
+        tokens.hover_bg
+    } else {
+        tokens.bg
+    };
+    let painter = ui.painter();
+    let radius = tokens.corner_radius;
+    painter.rect(
+        rect,
+        radius,
+        fill,
+        egui::Stroke::new(tokens.border_width, tokens.border),
+        egui::StrokeKind::Inside,
+    );
+    let text = if open {
+        tokens.selection_text
+    } else {
+        tokens.text
+    };
+    let muted = if open {
+        tokens.selection_text
+    } else {
+        tokens.text_muted
+    };
+    let font = egui::FontId::proportional(tokens.font_size);
+    let left = rect.left() + pad * 2.0;
+    let words = painter.text(
+        egui::pos2(left, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        "Permissions",
+        font,
+        muted,
+    );
+    let value = painter.text(
+        egui::pos2(words.right() + pad * 2.0, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        &summary,
+        egui::FontId::monospace(tokens.font_size),
+        text,
+    );
+    if changed {
+        painter.circle_filled(
+            egui::pos2(value.right() + pad * 2.0, rect.center().y),
+            3.2 * tokens.zoom,
+            tokens.warning,
         );
-        let summary = match mode {
-            Some(mode) => format!("{}  ({mode:04o})", mode_string(mode)),
-            None => now
-                .owner
-                .map(Account::shown)
-                .filter(|s| !s.is_empty())
-                .map_or_else(|| "Owner and group".into(), |o| format!("Owner: {o}")),
-        };
-        let value = ui.add(
-            egui::Label::new(RichText::new(summary).strong().color(tokens.text))
-                .sense(egui::Sense::click()),
-        );
-        // The slot is always there, so the dot never resizes the window.
-        crate::properties_panel::changed_dot(ui, tokens, changed);
-        let (glyph, tip) = if open {
-            (
-                crate::kit::Glyph::Back,
-                "Hide the permissions, owner and group",
-            )
+    }
+    // A chevron at the end: › to open, ‹ to close.
+    let c = egui::pos2(rect.right() - pad * 3.0, rect.center().y);
+    let h = 4.0 * tokens.zoom;
+    let dir = if open { -1.0 } else { 1.0 };
+    let stroke = egui::Stroke::new(
+        1.6 * tokens.zoom,
+        if response.hovered() { text } else { muted },
+    );
+    painter.line_segment(
+        [
+            c + egui::vec2(-dir * h / 2.0, -h),
+            c + egui::vec2(dir * h / 2.0, 0.0),
+        ],
+        stroke,
+    );
+    painter.line_segment(
+        [
+            c + egui::vec2(dir * h / 2.0, 0.0),
+            c + egui::vec2(-dir * h / 2.0, h),
+        ],
+        stroke,
+    );
+    let name = format!(
+        "Permissions {summary}{}",
+        if changed {
+            ", changed, not applied yet"
         } else {
-            (
-                crate::kit::Glyph::Forward,
-                "Show and change the permissions, owner and group",
-            )
-        };
-        let arrow = crate::kit::icon_only(ui, true, glyph, tip);
-        for r in [&words, &value] {
-            r.widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::Button, true, tip));
+            ""
         }
-        clicked = words.clicked() || value.clicked() || arrow.clicked();
+    );
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::accesskit::Role::Button, true, open, &name)
     });
-    clicked
+    let response = response.on_hover_text(tip);
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    response.clicked()
 }
 
 /// Dispatch what Apply asked for: the mode and the owner as separate jobs.

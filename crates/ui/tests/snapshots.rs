@@ -7848,13 +7848,18 @@ fn properties_shots() {
                 });
             harness.run();
             harness.run_steps(3);
-            // FM_SHOTS_PANEL: open the side panel (permissions, owner, group) first.
+            // FM_SHOTS_PANEL: open the side panel (permissions, owner, group), after
+            // opening and hiding it twice (the window must not grow from that).
             if std::env::var("FM_SHOTS_PANEL").is_ok() {
-                harness
-                    .get_all_by_label("Show and change the permissions, owner and group")
-                    .next()
-                    .expect("permissions toggle")
-                    .click();
+                for _ in 0..2 {
+                    harness.get_by_label_contains("Permissions ").click();
+                    harness.run_steps(10);
+                    harness
+                        .get_by_label("Hide the permissions, owner and group")
+                        .click();
+                    harness.run_steps(10);
+                }
+                harness.get_by_label_contains("Permissions ").click();
                 harness.run_steps(10);
             }
             harness.snapshot_options(
