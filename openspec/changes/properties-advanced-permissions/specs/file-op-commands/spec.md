@@ -12,7 +12,7 @@ Clicking the Permissions line in Properties SHALL open an Advanced panel to the 
 - **THEN** owner and group are shown read-only with the reason
 
 ### Requirement: Change owner and group
-`file.chown {owner?, group?, sources?, recursive?, elevate?}` SHALL change the owner and/or group of the items as a file job (numeric ids on Unix and SFTP; an account name or SID on Windows), never following symlinks, recursively when asked, reporting per-item failures and stoppable with Cancel. `file.chmod` SHALL accept `recursive`, keeping each file's execute bits unless the new mode clears them. Bad parameters SHALL return `Err`.
+`file.chown {owner?, group?, sources?, recursive?, elevate?}` SHALL change the owner and/or group of the items as a file job (numeric ids on Unix and SFTP; an account name or SID on Windows), never following symlinks, recursively when asked, reporting per-item failures and stoppable with Cancel. `file.chmod` SHALL accept `recursive`, giving files execute bits only if they were executable before (like `chmod`'s capital `X`). Bad parameters SHALL return `Err`.
 
 #### Scenario: Bad chown params
 - **WHEN** `file.chown` is dispatched with no owner and no group, or an owner that is neither a number nor a name

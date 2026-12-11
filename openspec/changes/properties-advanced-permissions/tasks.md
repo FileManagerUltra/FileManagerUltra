@@ -4,13 +4,14 @@
 - [x] 1.2 Local Unix: principals (Linux files, macOS `dscl`), lchown path, recursive walk
 - [x] 1.3 Elevation runner (Linux `pkexec`, macOS `osascript`): fixed argv, hostile-name tests
 - [x] 1.4 `fm-winsec`: `lookup_account`, `set_owner`; Windows tests
-- [x] 1.5 SFTP: chown by id, principals from listing; testserver round trip
+- [x] 1.5 SFTP: chown by id; testserver round trip
+- [ ] 1.7 SFTP: principals (names from the long listing), so the pickers offer names
 - [x] 1.6 SMB: read owner/group/DACL into `AccessInfo`; Samba integration test (skips without Docker)
 
 ## 2. Engine
 
-- [ ] 2.1 `OpRequest::Chown`, recursive chmod (keep file x bits), progress/cancel/failures
-- [ ] 2.2 `file.chown` command, `file.chmod recursive`; fuzz + bad-params tests
+- [x] 2.1 `OpRequest::Chown`, recursive chmod (keep file x bits), progress/cancel/failures
+- [x] 2.2 `file.chown` command, `file.chmod recursive`; fuzz + bad-params tests
 
 ## 3. UI
 
