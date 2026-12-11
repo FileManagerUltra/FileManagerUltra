@@ -7722,3 +7722,137 @@ fn listing_rows_have_accessible_names() {
         harness.get_by_label("raw/");
     }
 }
+
+/// The Windows Attributes and Access sections, from fixed data so every platform renders
+/// the same: a customized folder (read-only flag) the user fully controls, plus a deny rule.
+#[test]
+fn properties_access_sections_dark_light() {
+    use fm_vfs::{AccessEntry, AccessInfo, WellKnown, YourAccess};
+    let _gpu = lock_gpu();
+    let mut results = SnapshotResults::new();
+    let mut info = AccessInfo {
+        you: YourAccess {
+            read: Some(true),
+            change: Some(true),
+            delete: Some(true),
+            permissions: Some(true),
+        },
+        inherits: Some(true),
+        ..AccessInfo::default()
+    };
+    for (who, known, allow, mask, flags) in [
+        (
+            "NT AUTHORITY\\SYSTEM",
+            Some(WellKnown::System),
+            true,
+            0x001F_01FFu32,
+            0x13u8,
+        ),
+        (
+            "BUILTIN\\Administrators",
+            Some(WellKnown::Administrators),
+            true,
+            0x001F_01FF,
+            0x13,
+        ),
+        ("PC\\alice", None, true, 0x001F_01FF, 0x13),
+        ("PC\\guest", None, false, 0x0001_0000, 0x01),
+    ] {
+        info.push_entry(AccessEntry {
+            who: who.into(),
+            well_known: known,
+            allow,
+            mask,
+            flags,
+        });
+    }
+    for (tokens, theme) in [(Tokens::dark(), "dark"), (Tokens::light(), "light")] {
+        let Some(renderer) = renderer_or_skip() else {
+            return;
+        };
+        let info = info.clone();
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(560.0, 700.0))
+            .renderer(renderer)
+            .build_ui(move |ui| {
+                theme::apply_to(ui.ctx(), &tokens);
+                ui.ctx().set_theme(if tokens.dark {
+                    egui::Theme::Dark
+                } else {
+                    egui::Theme::Light
+                });
+                fm_ui::properties_access::attributes(ui, &tokens, 0x1, true);
+                fm_ui::properties_access::access(
+                    ui,
+                    &tokens,
+                    &info,
+                    "Screenshots",
+                    true,
+                    Some(0x1),
+                );
+            });
+        harness.run();
+        harness.snapshot(format!("properties_access_{theme}"));
+        results.extend_harness(&mut harness);
+    }
+}
+
+/// Manual check, not a baseline: renders the real Properties window (dark and light) for
+/// each path in `FM_SHOTS` (separated by `;`) into `FM_SHOTS_DIR` (default `target/shots`).
+/// Run with `UPDATE_SNAPSHOTS=1 cargo test -p fm-ui --test snapshots properties_shots --
+/// --ignored`, for example on Windows to see real attributes and access rules.
+#[test]
+#[ignore = "manual: needs FM_SHOTS"]
+fn properties_shots() {
+    let _gpu = lock_gpu();
+    let Ok(paths) = std::env::var("FM_SHOTS") else {
+        return;
+    };
+    let mut results = SnapshotResults::new();
+    let dir = std::env::var("FM_SHOTS_DIR").unwrap_or_else(|_| "target/shots".into());
+    for (n, path) in paths
+        .split(';')
+        .filter(|p| !p.trim().is_empty())
+        .enumerate()
+    {
+        let uri = VfsUri::parse(path.trim()).expect("path");
+        for (tokens, theme) in [(Tokens::dark(), "dark"), (Tokens::light(), "light")] {
+            let mut session = Session::new().expect("session");
+            session
+                .dispatch(
+                    "file.properties",
+                    &serde_json::json!({"sources": [uri.as_str()]}),
+                )
+                .expect("properties");
+            let deadline = Instant::now() + Duration::from_secs(60);
+            while !session.properties.as_ref().is_some_and(|p| p.info().done)
+                && Instant::now() < deadline
+            {
+                session.poll();
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            let Some(renderer) = renderer_or_skip() else {
+                return;
+            };
+            let mut harness = Harness::builder()
+                .with_size(egui::vec2(620.0, 1500.0))
+                .renderer(renderer)
+                .build_ui(move |ui| {
+                    theme::apply_to(ui.ctx(), &tokens);
+                    ui.ctx().set_theme(if tokens.dark {
+                        egui::Theme::Dark
+                    } else {
+                        egui::Theme::Light
+                    });
+                    fm_ui::properties::show(ui.ctx(), &mut session, &tokens);
+                });
+            harness.run();
+            harness.run_steps(3);
+            harness.snapshot_options(
+                format!("properties_{}_{theme}", n + 1),
+                &egui_kittest::SnapshotOptions::new().output_path(&dir),
+            );
+            results.extend_harness(&mut harness);
+        }
+    }
+}

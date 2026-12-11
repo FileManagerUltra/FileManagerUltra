@@ -132,6 +132,14 @@ fn names(buf: &mut [u64]) -> (Option<String>, Option<String>) {
     )
 }
 
+/// Name of a SID already validated by `acl::sid_string` (revision 1, its sub-authority
+/// count matching its length), so `LookupAccountSidW` reads only inside `words`, which
+/// outlives the call.
+pub fn account_name(sid: &[u8]) -> Option<String> {
+    let mut words = aligned(sid);
+    lookup(PSID(words.as_mut_ptr().cast::<c_void>()))
+}
+
 fn lookup(sid: PSID) -> Option<String> {
     if sid.0.is_null() {
         return None;
@@ -141,7 +149,7 @@ fn lookup(sid: PSID) -> Option<String> {
     let (mut nl, mut dl) = (NAME_UNITS as u32, NAME_UNITS as u32);
     let mut kind = SID_NAME_USE::default();
     // SAFETY: both buffers are `NAME_UNITS` long and their lengths are passed alongside;
-    // `sid` points into a live, valid descriptor.
+    // `sid` points into a live, valid descriptor or a live, validated SID copy.
     let ok = unsafe {
         LookupAccountSidW(
             PCWSTR::null(),

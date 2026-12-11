@@ -4,9 +4,19 @@ use egui::{Context, FontFamily, FontId, RichText, Ui, Window};
 
 use crate::theme::Tokens;
 
-/// Center initially, but retain the user's dragged position afterwards.
+/// Center initially, but retain the user's dragged position afterwards, until the app
+/// window changes size (another screen, maximize, restore): then the dialog is centered
+/// again instead of staying where the old layout put it.
 pub fn window<'a>(ctx: &Context, tokens: &Tokens, title: &str, open: &'a mut bool) -> Window<'a> {
-    Window::new(RichText::new(title).font(FontId::proportional(tokens.font_size + 2.0)))
+    let screen = ctx.content_rect();
+    let window =
+        Window::new(RichText::new(title).font(FontId::proportional(tokens.font_size + 2.0)));
+    let window = if screen_changed(ctx, title, screen.size()) {
+        window.current_pos(screen.center())
+    } else {
+        window
+    };
+    window
         .open(open)
         .collapsible(false)
         .resizable(false)
@@ -14,6 +24,18 @@ pub fn window<'a>(ctx: &Context, tokens: &Tokens, title: &str, open: &'a mut boo
         .pivot(egui::Align2::CENTER_CENTER)
         .default_pos(ctx.content_rect().center())
         .frame(crate::dialogs::frame(tokens))
+}
+
+/// Whether the app window's size differs from the last frame `title` was shown (kept with
+/// the saved window positions, so it also holds across restarts). Records the new size.
+fn screen_changed(ctx: &Context, title: &str, size: egui::Vec2) -> bool {
+    let key = egui::Id::NULL.with("fm-dialog-screen").with(title);
+    let now = (size.x.round(), size.y.round());
+    let before = ctx.data_mut(|d| d.get_persisted::<(f32, f32)>(key));
+    if before != Some(now) {
+        ctx.data_mut(|d| d.insert_persisted(key, now));
+    }
+    before.is_some_and(|b| b != now)
 }
 
 /// Esc closes the dialog (clearing `open`), unless an open drop-down or menu needs the key
@@ -113,6 +135,32 @@ pub fn section_heading(ui: &mut Ui, tokens: &Tokens, title: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_resized_app_window_recenters_dialogs_once() {
+        let ctx = Context::default();
+        let big = egui::vec2(1920.0, 1080.0);
+        assert!(
+            !screen_changed(&ctx, "Properties", big),
+            "first sight records only"
+        );
+        assert!(!screen_changed(&ctx, "Properties", big));
+        assert!(screen_changed(
+            &ctx,
+            "Properties",
+            egui::vec2(1280.0, 800.0)
+        ));
+        assert!(!screen_changed(
+            &ctx,
+            "Properties",
+            egui::vec2(1280.0, 800.0)
+        ));
+        assert!(!screen_changed(
+            &ctx,
+            "Find Files",
+            egui::vec2(1280.0, 800.0)
+        ));
+    }
 
     fn run_with_escape(open: &mut bool) {
         let ctx = Context::default();

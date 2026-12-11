@@ -13,11 +13,13 @@
 use std::fmt;
 use std::path::Path;
 
+mod acl;
 mod validate;
 
 #[cfg(windows)]
 mod sd;
 
+pub use acl::{Ace, Dacl, MAX_ACES, parse_dacl, sid_string};
 pub use validate::{MAX_SD_BYTES, validate_descriptor, wide_path};
 
 /// A security descriptor read from a path.
@@ -65,6 +67,13 @@ pub fn read(path: &Path) -> Result<Security, SecError> {
     read_impl(&wide)
 }
 
+/// `DOMAIN\name` of a binary SID (as [`parse_dacl`] returns it), when it resolves. A
+/// malformed SID is never handed to Windows.
+pub fn account_name(sid: &[u8]) -> Option<String> {
+    sid_string(sid)?;
+    account_name_impl(sid)
+}
+
 /// Which parts of a descriptor to apply.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Parts {
@@ -99,6 +108,16 @@ fn read_impl(wide: &[u16]) -> Result<Security, SecError> {
 #[cfg(windows)]
 fn write_impl(wide: &[u16], descriptor: &[u8], parts: Parts) -> Result<(), SecError> {
     sd::write(wide, descriptor, parts)
+}
+
+#[cfg(windows)]
+fn account_name_impl(sid: &[u8]) -> Option<String> {
+    sd::account_name(sid)
+}
+
+#[cfg(not(windows))]
+fn account_name_impl(_: &[u8]) -> Option<String> {
+    None
 }
 
 #[cfg(not(windows))]

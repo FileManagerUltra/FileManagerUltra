@@ -1,5 +1,6 @@
 //! The Properties window: what the selection is, how big it is (counted live on a background
-//! walk) and, for one item on a backend that supports it, its permissions. Applying
+//! walk) and, for one item, its Windows attributes and access in plain words
+//! (`properties_access`) and, on a backend that supports it, its permissions. Applying
 //! permissions dispatches `file.chmod`; closing dispatches `file.properties.close`.
 
 use egui::{Context, Id, RichText};
@@ -192,35 +193,64 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
             if info.truncated {
                 ui.label(RichText::new("Stopped counting: too many items").color(tokens.warning));
             }
-            if let Some(mode) = edited.as_mut() {
-                ui.separator();
-                permissions(ui, tokens, mode);
-                ui.horizontal(|ui| {
-                    let changed = Some(*mode) != current;
-                    if crate::kit::primary(
-                        ui,
-                        changed,
-                        crate::kit::Glyph::Check,
-                        "Apply",
-                        "Change the permissions",
-                    )
-                    .clicked()
-                    {
-                        apply = Some(*mode);
+            let folder = entry.as_ref().is_some_and(|e| e.kind == EntryKind::Dir);
+            let bits = entry.as_ref().and_then(|e| e.meta.attributes);
+            if items.len() == 1 && (bits.is_some() || info.access.is_some()) {
+                crate::dialog_style::body(ui, |ui| {
+                    if let Some(bits) = bits {
+                        crate::properties_access::attributes(ui, tokens, bits, folder);
                     }
-                    if crate::kit::button_enabled(
-                        ui,
-                        changed,
-                        crate::kit::Glyph::Reset,
-                        "Revert",
-                        "Undo the unapplied changes",
-                    )
-                    .clicked()
-                    {
-                        *mode = current.unwrap_or(*mode);
+                    if let Some(access) = &info.access {
+                        let name = items.first().and_then(|u| u.file_name()).unwrap_or("/");
+                        crate::properties_access::access(ui, tokens, access, name, folder, bits);
                     }
                 });
-            } else if items.len() == 1 {
+            }
+            if let Some(mode) = edited.as_mut() {
+                ui.add_space(tokens.padding);
+                // Folded by default: the summary line says it all for most people. The
+                // arrow already shows what belongs to it, so no indent line.
+                ui.visuals_mut().indent_has_left_vline = false;
+                let changed = Some(*mode) != current;
+                let pending = if changed { "  · not applied yet" } else { "" };
+                let header = RichText::new(format!(
+                    "Permissions  {}  ({:04o}){pending}",
+                    mode_string(*mode),
+                    *mode
+                ))
+                .color(tokens.text);
+                egui::CollapsingHeader::new(header)
+                    .id_salt("fm-properties-perms-fold")
+                    .default_open(false)
+                    .show(ui, |ui| {
+                        permissions(ui, tokens, mode);
+                        ui.horizontal(|ui| {
+                            let changed = Some(*mode) != current;
+                            if crate::kit::primary(
+                                ui,
+                                changed,
+                                crate::kit::Glyph::Check,
+                                "Apply",
+                                "Change the permissions",
+                            )
+                            .clicked()
+                            {
+                                apply = Some(*mode);
+                            }
+                            if crate::kit::button_enabled(
+                                ui,
+                                changed,
+                                crate::kit::Glyph::Reset,
+                                "Revert",
+                                "Undo the unapplied changes",
+                            )
+                            .clicked()
+                            {
+                                *mode = current.unwrap_or(*mode);
+                            }
+                        });
+                    });
+            } else if items.len() == 1 && info.access.is_none() {
                 crate::dialog_style::hint(ui, tokens, "Permissions are not available here.");
             }
             ui.separator();
@@ -255,11 +285,6 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
 
 /// The rwx checkbox grid and the special bits, editing `mode`.
 fn permissions(ui: &mut egui::Ui, tokens: &Tokens, mode: &mut u32) {
-    crate::dialog_style::hint(
-        ui,
-        tokens,
-        format!("Permissions  {}  ({:04o})", mode_string(*mode), *mode),
-    );
     egui::Grid::new("fm-properties-perms")
         .num_columns(4)
         .show(ui, |ui| {
@@ -270,10 +295,15 @@ fn permissions(ui: &mut egui::Ui, tokens: &Tokens, mode: &mut u32) {
             ui.end_row();
             for (label, shift) in CLASSES {
                 ui.label(label);
-                for bit in [4u32, 2, 1] {
+                for (bit, right) in [(4u32, "read"), (2, "write"), (1, "execute")] {
                     let mask = bit << shift;
                     let mut on = *mode & mask != 0;
-                    if ui.checkbox(&mut on, "").changed() {
+                    let name = format!("{label}: {right}");
+                    let response = ui.add(egui::Checkbox::without_text(&mut on));
+                    response.widget_info(|| {
+                        egui::WidgetInfo::selected(egui::accesskit::Role::CheckBox, true, on, &name)
+                    });
+                    if response.on_hover_text(&name).changed() {
                         *mode = if on { *mode | mask } else { *mode & !mask };
                     }
                 }

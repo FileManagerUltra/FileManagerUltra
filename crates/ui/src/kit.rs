@@ -277,16 +277,24 @@ pub fn paint(p: &Painter, glyph: Glyph, c: Pos2, size: f32, color: Color32) {
             line(&[(-1.5, -1.0), (-1.5, 3.5)]);
             line(&[(1.5, -1.0), (1.5, 3.5)]);
         }
-        Glyph::Restore | Glyph::Reset => {
+        Glyph::Restore => {
             p.add(Shape::line(
                 arc(at(0.5, 0.5), 5.5 * k, -PI * 0.15, -PI * 1.6 + TAU),
                 st,
             ));
             line(&[(-6.5, -1.0), (-5.0, -5.5), (-1.0, -3.5)]);
-            if glyph == Glyph::Restore {
-                line(&[(0.5, -2.0), (0.5, 3.0)]);
-                line(&[(-1.8, 0.5), (0.5, -2.0), (2.8, 0.5)]);
-            }
+            line(&[(0.5, -2.0), (0.5, 3.0)]);
+            line(&[(-1.8, 0.5), (0.5, -2.0), (2.8, 0.5)]);
+        }
+        Glyph::Reset => {
+            // Undo arrow: points left, then curves round and back underneath.
+            line(&[(-2.5, -7.5), (-6.5, -3.5), (-2.5, 0.5)]);
+            line(&[(-6.5, -3.5), (1.5, -3.5)]);
+            p.add(Shape::line(
+                arc(at(1.5, 1.0), 4.5 * k, -PI * 0.5, PI * 0.5),
+                st,
+            ));
+            line(&[(1.5, 5.5), (-3.5, 5.5)]);
         }
         Glyph::Refresh => {
             p.add(Shape::line(arc(c, 6.0 * k, -PI * 0.9, PI * 0.45), st));

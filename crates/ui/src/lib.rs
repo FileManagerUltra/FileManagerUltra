@@ -53,6 +53,7 @@ mod player_controls;
 pub mod preferences;
 pub mod progress_meter;
 pub mod properties;
+pub mod properties_access;
 pub mod ref_picker;
 pub mod remote;
 pub mod search;
@@ -72,6 +73,7 @@ mod tool_icons;
 pub mod trash;
 pub mod tree;
 pub mod updates;
+mod win_attrs;
 pub mod workspaces;
 
 pub use theme::{Tokens, apply_to};

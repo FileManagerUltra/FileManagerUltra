@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Properties explains, in plain words, what you can do with an item: open it, change it, delete it and change who has access, with the reason when something is not allowed (the Read-only mark, or the item's permissions or security settings). On Windows it also lists who has access (for example "Administrators of this PC: Full control"), whether that comes from the folder above, and the item's attributes (Read-only, Hidden, System, Archive) with what each means. Each kind of right has its own coloured icon (eye: open, pencil: change, bin: delete, key: who has access) so you can see it at a glance.
 - Git pane: an Ignore button (and Add to .gitignore when you right-click an unversioned file or folder) adds it to the nearest .gitignore file, creating one in the repository root if there is none, so git stops listing it.
 - Details view: point at the Permissions or Attributes header to see what each letter means, and at a cell to have it spelled out (for example "Owner: read, write · Group: read" or "Read-only, Archive").
 - Git pane: an Add button (and Add to Git when you right-click an unversioned file or folder) puts new files under version control without staging them, so they move to Changes and you stage them when you are ready.
@@ -24,6 +25,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Properties: the permission checkboxes are folded under their summary line (for example "Permissions rwxr-xr-x (0755)"); click it to change them.
+- Revert, Reset and Clear buttons show a clearer undo arrow.
+- Dialogs center themselves again when the app window changes size, for example after moving it to a smaller screen, instead of staying pushed against an edge.
+- Details view on Windows: a folder's read-only flag now shows as C (customized folder). Windows sets it on folders with their own name or icon, such as Pictures and Screenshots; it never made the folder read-only.
 - Details view on Windows shows Attributes (read-only, hidden, system, archive) instead of the Permissions column, which Windows files do not have. Panes still on the old default switch over by themselves; Permissions stays available for SFTP folders in the column chooser.
 - "Zoom Pane" in the Panes menu is now called "Maximize Pane", so it is no longer confused with zooming a pane's text. The shortcut is still Ctrl+Shift+X.
 - The close button in pane headers is larger and easier to hit, and Ctrl+Shift+W now closes the focused pane.
