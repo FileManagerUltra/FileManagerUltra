@@ -80,11 +80,14 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
         .unwrap_or_else(|| Edit {
             key: key.clone(),
             mode: current,
+            base_mode: current,
             ..Edit::default()
         });
-    // A mode read later (the stat arrives after the first frame) fills an untouched edit.
-    if edit.mode.is_none() {
+    // An untouched edit follows the item: a mode read later (the stat arrives after the
+    // first frame) or a change that was saved shows up.
+    if edit.mode == edit.base_mode && edit.base_mode != current {
         edit.mode = current;
+        edit.base_mode = current;
     }
     // The owner and group as the backend reports them, else from the listing entry.
     let from_entry = |name: &Option<std::sync::Arc<str>>, id: Option<u32>| {
@@ -142,7 +145,10 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
     let mut open = true;
     let mut close = false;
     let mut apply = None;
-    let window = crate::dialog_style::window(ctx, tokens, "Properties", &mut open).id(window_id());
+    // Sized to its content every frame, so hiding the panel shrinks it back.
+    let window = crate::dialog_style::window(ctx, tokens, "Properties", &mut open)
+        .id(window_id())
+        .auto_sized();
     // Written into the stored state: a title-bar-dragged window ignores `current_pos`.
     if let Some(pos) = pinned_at
         && let Some(mut state) = egui::AreaState::load(ctx, window_id())
@@ -154,7 +160,6 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
     // The main column has a fixed width (scaled with the text), open panel or not: measured
     // widths would follow the window, which only grows (dividers fill what they are given).
     let main_width = tokens.font_size * 26.0;
-    let edit_changed = edit.changed(&now);
     let mut hide_panel = false;
     let shown = window.show(ctx, |ui| {
         crate::dialog_style::apply(ui, tokens);
@@ -285,7 +290,7 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
             }
             if can_panel {
                 ui.add_space(tokens.padding);
-                if permissions_row(ui, tokens, &now, edit_changed, panel) {
+                if permissions_row(ui, tokens, &now, panel) {
                     toggled.set(true);
                 }
             } else if items.len() == 1 && info.access.is_none() {
@@ -356,16 +361,9 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
     }
 }
 
-/// The Permissions row in the main column: the item's current mode (or owner), a dot while
-/// the panel holds unapplied changes, and a chevron. The whole row is one button that opens
+/// The Permissions row in the main column: the item's saved mode (or owner) and a chevron. The whole row is one button that opens
 /// or closes the side panel. Returns whether it was clicked.
-fn permissions_row(
-    ui: &mut egui::Ui,
-    tokens: &Tokens,
-    now: &Current<'_>,
-    changed: bool,
-    open: bool,
-) -> bool {
+fn permissions_row(ui: &mut egui::Ui, tokens: &Tokens, now: &Current<'_>, open: bool) -> bool {
     let summary = match now.mode {
         Some(mode) => format!("{}  ({mode:04o})", mode_string(mode)),
         None => now
@@ -420,20 +418,13 @@ fn permissions_row(
         font,
         muted,
     );
-    let value = painter.text(
+    painter.text(
         egui::pos2(words.right() + pad * 2.0, rect.center().y),
         egui::Align2::LEFT_CENTER,
         &summary,
         egui::FontId::monospace(tokens.font_size),
         text,
     );
-    if changed {
-        painter.circle_filled(
-            egui::pos2(value.right() + pad * 2.0, rect.center().y),
-            3.2 * tokens.zoom,
-            tokens.warning,
-        );
-    }
     // A chevron at the end: › to open, ‹ to close.
     let c = egui::pos2(rect.right() - pad * 3.0, rect.center().y);
     let h = 4.0 * tokens.zoom;
@@ -456,14 +447,7 @@ fn permissions_row(
         ],
         stroke,
     );
-    let name = format!(
-        "Permissions {summary}{}",
-        if changed {
-            ", changed, not applied yet"
-        } else {
-            ""
-        }
-    );
+    let name = format!("Permissions {summary}");
     response.widget_info(|| {
         egui::WidgetInfo::selected(egui::accesskit::Role::Button, true, open, &name)
     });

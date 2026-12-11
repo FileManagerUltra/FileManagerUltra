@@ -7983,3 +7983,89 @@ fn properties_panel_windows_owner_dark_light() {
         results.extend_harness(&mut harness);
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn properties_panel_hides_back_to_size_and_follows_a_saved_mode() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::tempdir().expect("tmp");
+    let file = tmp.path().join("run.sh");
+    std::fs::write(&file, b"x").expect("w");
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).expect("chmod");
+    let uri = VfsUri::parse(file.to_str().expect("utf8")).expect("uri");
+    let session = std::rc::Rc::new(std::cell::RefCell::new(Session::new().expect("session")));
+    session
+        .borrow_mut()
+        .dispatch(
+            "file.properties",
+            &serde_json::json!({"sources": [uri.as_str()]}),
+        )
+        .expect("properties");
+    let tokens = Tokens::dark();
+    let shared = session.clone();
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1200.0, 900.0))
+        .build_ui(move |ui| {
+            shared.borrow_mut().poll();
+            fm_ui::properties::show(ui.ctx(), &mut shared.borrow_mut(), &tokens);
+        });
+    let width = |h: &Harness<'_>| {
+        egui::AreaState::load(&h.ctx, egui::Id::NULL.with("fm-properties"))
+            .and_then(|s| s.size)
+            .map(|s| s.x)
+            .expect("window")
+    };
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while harness
+        .query_by_label_contains("Permissions rw-r--r--")
+        .is_none()
+    {
+        assert!(Instant::now() < deadline, "mode never shown");
+        harness.run_steps(2);
+    }
+    harness.run_steps(4);
+    let closed = width(&harness);
+    for _ in 0..2 {
+        harness.get_by_label_contains("Permissions ").click();
+        harness.run_steps(10);
+        assert!(
+            width(&harness) > closed + 50.0,
+            "the panel widens the window"
+        );
+        harness
+            .get_by_label("Hide the permissions, owner and group")
+            .click();
+        harness.run_steps(10);
+        assert!(
+            (width(&harness) - closed).abs() < 1.0,
+            "back to {closed}, not {}",
+            width(&harness)
+        );
+    }
+    // Saved elsewhere (a job): the row and the panel show the new mode.
+    harness.get_by_label_contains("Permissions ").click();
+    harness.run_steps(4);
+    session
+        .borrow_mut()
+        .dispatch(
+            "file.chmod",
+            &serde_json::json!({"mode": "600", "sources": [uri.as_str()]}),
+        )
+        .expect("chmod");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while harness
+        .query_by_label_contains("Permissions rw-------")
+        .is_none()
+    {
+        assert!(
+            Instant::now() < deadline,
+            "the row never showed the saved mode"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+        harness.run_steps(2);
+    }
+    assert!(
+        harness.query_by_label_contains("rw-------  0600").is_some(),
+        "panel follows"
+    );
+}

@@ -231,7 +231,7 @@ fn start(s: &mut Session, items: Vec<VfsUri>) -> Result<(), FmError> {
 }
 
 /// A file job touched `uris`: when the open Properties shows one of them (or something
-/// inside one), read its owner and access again, off the UI thread.
+/// inside one), read its entry, owner and access again, off the UI thread.
 pub(crate) fn items_changed(s: &mut Session, uris: &[VfsUri]) {
     let Some(props) = &s.properties else {
         return;
@@ -249,8 +249,14 @@ pub(crate) fn items_changed(s: &mut Session, uris: &[VfsUri]) {
     let _ = std::thread::Builder::new()
         .name("fm-props-access".into())
         .spawn(move || {
+            // The entry too: it is what the dialog shows when the parent is not listed.
+            let stat = vfs.stat(&item).ok();
             let access = vfs.access(&item).ok().flatten();
-            lock(&shared).access = access;
+            let mut info = lock(&shared);
+            if stat.is_some() {
+                info.stat = stat;
+            }
+            info.access = access;
         });
 }
 
