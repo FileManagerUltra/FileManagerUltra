@@ -60,7 +60,7 @@ struct Db {
 static DB: std::sync::Mutex<Option<Db>> = std::sync::Mutex::new(None);
 
 #[cfg(unix)]
-fn names(uid: u32, gid: u32) -> (Option<Arc<str>>, Option<Arc<str>>) {
+pub(crate) fn names(uid: u32, gid: u32) -> (Option<Arc<str>>, Option<Arc<str>>) {
     let Ok(mut guard) = DB.lock() else {
         return (None, None);
     };
@@ -79,7 +79,7 @@ fn names(uid: u32, gid: u32) -> (Option<Arc<str>>, Option<Arc<str>>) {
 }
 
 #[cfg(unix)]
-fn read_db(path: &str) -> String {
+pub(crate) fn read_db(path: &str) -> String {
     use std::io::Read;
     let mut text = String::new();
     if let Ok(file) = std::fs::File::open(path) {
@@ -90,7 +90,7 @@ fn read_db(path: &str) -> String {
 
 /// `name:password:id:…` lines; the first name for an id wins, malformed lines are skipped.
 #[cfg(unix)]
-fn parse_db(text: &str) -> std::collections::HashMap<u32, Arc<str>> {
+pub(crate) fn parse_db(text: &str) -> std::collections::HashMap<u32, Arc<str>> {
     let mut map = std::collections::HashMap::new();
     for line in text.lines() {
         if map.len() >= MAX_IDS {

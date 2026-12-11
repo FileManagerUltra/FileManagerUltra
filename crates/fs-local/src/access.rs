@@ -46,6 +46,17 @@ fn platform(path: &Path, meta: &fs::Metadata, info: &mut AccessInfo) {
         }
         Some(allowed)
     });
+    let (owner, group) = crate::principals::names(meta.uid(), meta.gid());
+    info.owner = Some(fm_vfs::Account {
+        name: owner.map(|n| n.to_string()),
+        id: Some(meta.uid()),
+        sid: None,
+    });
+    info.group = Some(fm_vfs::Account {
+        name: group.map(|n| n.to_string()),
+        id: Some(meta.gid()),
+        sid: None,
+    });
     info.you = YourAccess {
         read: ask(path, Access::READ_OK | search),
         change: ask(path, Access::WRITE_OK | search),
@@ -99,6 +110,14 @@ fn probe(path: &Path, access: u32, dir: bool) -> Option<bool> {
 /// The item's DACL as display rows.
 #[cfg(windows)]
 fn rules(path: &Path, info: &mut AccessInfo) {
+    if let Ok(sec) = fm_winsec::read(path) {
+        let account = |name: Option<String>| fm_vfs::Account {
+            name,
+            ..fm_vfs::Account::default()
+        };
+        info.owner = Some(account(sec.owner));
+        info.group = Some(account(sec.group));
+    }
     let Ok(descriptor) = fm_winsec::read_dacl(path) else {
         return;
     };

@@ -6,6 +6,9 @@
 
 mod access;
 mod attrs;
+#[cfg(unix)]
+pub mod elevate;
+mod owners;
 mod principals;
 
 use std::fs;
@@ -472,6 +475,15 @@ impl Vfs for LocalFs {
     fn access(&self, uri: &VfsUri) -> Result<Option<fm_vfs::AccessInfo>, FmError> {
         let path = self.path(uri)?;
         access::read(&path, &shown(uri))
+    }
+
+    fn principals(&self, _uri: &VfsUri) -> Result<Option<fm_vfs::Principals>, FmError> {
+        Ok(owners::principals())
+    }
+
+    fn set_owner(&self, uri: &VfsUri, change: &fm_vfs::OwnerChange) -> Result<(), FmError> {
+        let path = self.path(uri)?;
+        owners::set_owner(&path, change, &shown(uri))
     }
 
     fn stat_full(&self, uri: &VfsUri) -> Result<fm_vfs::Attrs, FmError> {

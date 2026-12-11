@@ -8,23 +8,26 @@
 
 use std::ffi::c_void;
 
+use windows::Win32::Foundation::{CloseHandle, HANDLE, HLOCAL, LUID, LocalFree};
 use windows::Win32::Foundation::{
     ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND, ERROR_INSUFFICIENT_BUFFER, ERROR_INVALID_OWNER,
-    ERROR_INVALID_PRIMARY_GROUP, ERROR_NOT_SUPPORTED, ERROR_PATH_NOT_FOUND,
+    ERROR_INVALID_PRIMARY_GROUP, ERROR_NONE_MAPPED, ERROR_NOT_SUPPORTED, ERROR_PATH_NOT_FOUND,
     ERROR_PRIVILEGE_NOT_HELD, ERROR_SUCCESS, WIN32_ERROR,
 };
-use windows::Win32::Foundation::{HLOCAL, LocalFree};
 use windows::Win32::Security::Authorization::{
     GetNamedSecurityInfoW, SE_FILE_OBJECT, SetNamedSecurityInfoW,
 };
 use windows::Win32::Security::{
-    ACL, DACL_SECURITY_INFORMATION, GROUP_SECURITY_INFORMATION, GetFileSecurityW,
-    GetSecurityDescriptorControl, GetSecurityDescriptorDacl, GetSecurityDescriptorGroup,
-    GetSecurityDescriptorLength, GetSecurityDescriptorOwner, IsValidSecurityDescriptor,
-    LookupAccountSidW, OBJECT_SECURITY_INFORMATION, OWNER_SECURITY_INFORMATION,
-    PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SID_NAME_USE,
-    UNPROTECTED_DACL_SECURITY_INFORMATION,
+    ACL, AdjustTokenPrivileges, DACL_SECURITY_INFORMATION, GROUP_SECURITY_INFORMATION,
+    GetFileSecurityW, GetSecurityDescriptorControl, GetSecurityDescriptorDacl,
+    GetSecurityDescriptorGroup, GetSecurityDescriptorLength, GetSecurityDescriptorOwner,
+    IsValidSecurityDescriptor, LUID_AND_ATTRIBUTES, LookupAccountNameW, LookupAccountSidW,
+    LookupPrivilegeValueW, OBJECT_SECURITY_INFORMATION, OWNER_SECURITY_INFORMATION,
+    PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SE_PRIVILEGE_ENABLED,
+    SE_RESTORE_NAME, SE_TAKE_OWNERSHIP_NAME, SID_NAME_USE, TOKEN_ADJUST_PRIVILEGES,
+    TOKEN_PRIVILEGES, TOKEN_PRIVILEGES_ATTRIBUTES, UNPROTECTED_DACL_SECURITY_INFORMATION,
 };
+use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 use windows::core::{BOOL, PCWSTR, PWSTR};
 
 use crate::validate::MAX_SD_BYTES;
@@ -39,7 +42,7 @@ fn map_error(code: WIN32_ERROR) -> SecError {
         | ERROR_PRIVILEGE_NOT_HELD
         | ERROR_INVALID_OWNER
         | ERROR_INVALID_PRIMARY_GROUP => SecError::PermissionDenied,
-        ERROR_FILE_NOT_FOUND | ERROR_PATH_NOT_FOUND => SecError::NotFound,
+        ERROR_FILE_NOT_FOUND | ERROR_PATH_NOT_FOUND | ERROR_NONE_MAPPED => SecError::NotFound,
         ERROR_NOT_SUPPORTED => SecError::Unsupported,
         other => SecError::Os(other.0),
     }
@@ -150,6 +153,114 @@ pub fn read_dacl(wide: &[u16]) -> Result<Vec<u8>, SecError> {
         copied
     };
     out.ok_or(SecError::Invalid("too large"))
+}
+
+/// Largest SID (`SECURITY_MAX_SID_SIZE` is 68 bytes), rounded up to whole words.
+const SID_WORDS: usize = 9;
+
+/// The binary SID of an account name (`DOMAIN\name` or `name`); `wide` is NUL-terminated.
+pub fn lookup_account(wide: &[u16]) -> Result<Vec<u8>, SecError> {
+    let mut sid = [0u64; SID_WORDS];
+    let mut sid_len = (SID_WORDS * 8) as u32;
+    let mut domain = [0u16; NAME_UNITS];
+    let mut domain_len = NAME_UNITS as u32;
+    let mut kind = SID_NAME_USE::default();
+    // SAFETY: `wide` is NUL-terminated (checked by `wide_path`'s rules in the caller) and
+    // outlives the call; `sid` and `domain` are local buffers whose sizes are passed with them.
+    let found = unsafe {
+        LookupAccountNameW(
+            PCWSTR::null(),
+            PCWSTR(wide.as_ptr()),
+            Some(PSID(sid.as_mut_ptr().cast::<c_void>())),
+            &mut sid_len,
+            Some(PWSTR(domain.as_mut_ptr())),
+            &mut domain_len,
+            &mut kind,
+        )
+    };
+    if found.is_err() {
+        return Err(last_error());
+    }
+    let mut bytes: Vec<u8> = sid.iter().flat_map(|w| w.to_ne_bytes()).collect();
+    bytes.truncate((sid_len as usize).min(SID_WORDS * 8));
+    Ok(bytes)
+}
+
+/// Make `sid` (validated by `acl::sid_string`) the owner of `wide`. Taking ownership and
+/// giving it to another account need `SeTakeOwnershipPrivilege` / `SeRestorePrivilege`:
+/// they are switched on only for this call and only if the token already holds them (an
+/// elevated session); they are switched off again afterwards.
+pub fn set_owner(wide: &[u16], sid: &[u8]) -> Result<(), SecError> {
+    let mut words = aligned(sid);
+    let privileged = Privileges::enable();
+    // SAFETY: `wide` is NUL-terminated and outlives the call; the SID points into `words`,
+    // a private aligned copy of a validated SID, alive until the end of this function.
+    let code = unsafe {
+        SetNamedSecurityInfoW(
+            PCWSTR(wide.as_ptr()),
+            SE_FILE_OBJECT,
+            OWNER_SECURITY_INFORMATION,
+            Some(PSID(words.as_mut_ptr().cast::<c_void>())),
+            None,
+            None,
+            None,
+        )
+    };
+    drop(privileged);
+    if code == ERROR_SUCCESS {
+        Ok(())
+    } else {
+        Err(map_error(code))
+    }
+}
+
+/// Ownership privileges switched on for the lifetime of the value (best effort).
+struct Privileges {
+    token: Option<HANDLE>,
+}
+
+impl Privileges {
+    fn enable() -> Self {
+        let mut token = HANDLE::default();
+        // SAFETY: the pseudo handle of this process needs no closing; `token` is a live local.
+        let opened =
+            unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES, &mut token) };
+        if opened.is_err() {
+            return Self { token: None };
+        }
+        Self::set(token, SE_PRIVILEGE_ENABLED);
+        Self { token: Some(token) }
+    }
+
+    fn set(token: HANDLE, attributes: TOKEN_PRIVILEGES_ATTRIBUTES) {
+        for name in [SE_TAKE_OWNERSHIP_NAME, SE_RESTORE_NAME] {
+            let mut luid = LUID::default();
+            // SAFETY: `name` is a static NUL-terminated constant; `luid` is a live local.
+            if unsafe { LookupPrivilegeValueW(PCWSTR::null(), name, &mut luid) }.is_err() {
+                continue;
+            }
+            let wanted = TOKEN_PRIVILEGES {
+                PrivilegeCount: 1,
+                Privileges: [LUID_AND_ATTRIBUTES {
+                    Luid: luid,
+                    Attributes: attributes,
+                }],
+            };
+            // SAFETY: `token` is open with TOKEN_ADJUST_PRIVILEGES; `wanted` outlives the
+            // call. A privilege the token does not hold is simply not assigned.
+            let _ = unsafe { AdjustTokenPrivileges(token, false, Some(&wanted), 0, None, None) };
+        }
+    }
+}
+
+impl Drop for Privileges {
+    fn drop(&mut self) {
+        if let Some(token) = self.token.take() {
+            Self::set(token, TOKEN_PRIVILEGES_ATTRIBUTES(0));
+            // SAFETY: `token` was opened by `enable` and is closed exactly once here.
+            let _ = unsafe { CloseHandle(token) };
+        }
+    }
 }
 
 /// Resolve owner and group to `DOMAIN\name`; unresolvable accounts just yield `None`.

@@ -213,6 +213,10 @@ pub struct AccessInfo {
     pub inherits: Option<bool>,
     /// The item has no rule list at all, so everyone may do everything (Windows null DACL).
     pub open_to_everyone: bool,
+    /// Who owns the item, when the backend reads it here (Windows, SMB, Unix).
+    pub owner: Option<crate::Account>,
+    /// The item's group (Unix group, or Windows' primary group).
+    pub group: Option<crate::Account>,
 }
 
 impl AccessInfo {
