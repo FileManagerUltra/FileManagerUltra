@@ -282,11 +282,13 @@ fn a_compressed_tar_shows_progress_and_stops_when_the_pane_leaves_it() {
                     .count();
                 format!(
                     "panes {panes:?}, subjects {subjects:?}, running jobs {jobs}, path edit {}, \
-                 opening {:?}, read so far {:?}, state {:?}",
+                 opening {:?}, read so far {:?}, stop asked {:?}, state {:?}\n  {}",
                     s.path_edit.is_some(),
                     mount.and_then(|m| m.opening_for()),
                     mount.and_then(|m| m.read_so_far()),
+                    mount.map(|m| m.cancel_requested()),
                     s.dirs.state(&root),
+                    fm_engine::archive_cmds::cancel_trace(&s),
                 )
             }
         );
@@ -343,9 +345,25 @@ fn an_archive_entered_while_stopping_waits_still_stops_when_left() {
     assert!(s.path_edit.is_none());
     s.dispatch("nav.open", &json!(folder.to_string()))
         .expect("leave");
-    poll_until(&mut s, "the open to stop", Duration::from_secs(5), |s| {
-        matches!(s.dirs.state(&root), DirState::Failed { .. })
-    });
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        s.poll();
+        if matches!(s.dirs.state(&root), DirState::Failed { .. }) {
+            break;
+        }
+        let mount = s.archives.for_uri(&root);
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for the open to stop: opening {:?}, read so far {:?}, \
+             stop asked {:?}, state {:?}\n  {}",
+            mount.and_then(|m| m.opening_for()),
+            mount.and_then(|m| m.read_so_far()),
+            mount.map(|m| m.cancel_requested()),
+            s.dirs.state(&root),
+            fm_engine::archive_cmds::cancel_trace(&s),
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }
 
 #[test]

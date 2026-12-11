@@ -177,6 +177,11 @@ impl LazyArchive {
         self.cancel.store(true, Ordering::Relaxed);
     }
 
+    /// Whether a stop of the open in progress was asked for (diagnostics).
+    pub fn cancel_requested(&self) -> bool {
+        self.cancel.load(Ordering::Relaxed)
+    }
+
     /// Free the opened archive's memory but keep its passwords; the next use opens it
     /// again (idle release, design 4.1).
     pub fn release(&self) {

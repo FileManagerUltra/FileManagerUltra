@@ -62,6 +62,9 @@ pub struct Mounts {
     last_idle_check: Option<std::time::Instant>,
     /// Archives being opened that a pane has been inside meanwhile (`cancel_tick`).
     entered_while_opening: std::collections::HashSet<String>,
+    /// What `cancel_tick` saw, one line per change, newest last (bounded; diagnostics for
+    /// an open that was not stopped on a macOS runner).
+    cancel_trace: std::collections::VecDeque<String>,
     /// Paces the copies of what an archive being read has found (`archive_fill`).
     pub(crate) fill: crate::archive_fill::Pacer,
 }
@@ -160,6 +163,19 @@ pub(crate) fn idle_tick(s: &mut Session, now: std::time::Instant) {
     }
 }
 
+const CANCEL_TRACE_LINES: usize = 32;
+
+/// What `cancel_tick` saw lately, one line per change (diagnostics for tests).
+#[doc(hidden)]
+pub fn cancel_trace(s: &Session) -> String {
+    s.archives
+        .cancel_trace
+        .iter()
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .join("\n  ")
+}
+
 /// Stop opening an archive the user has left: a pane was inside it while it was being
 /// opened and now none is ("leave the folder to stop", `archive-browsing`). An archive
 /// opened only for the folder tree (expanded there, never entered) keeps opening.
@@ -184,12 +200,28 @@ pub(crate) fn cancel_tick(s: &mut Session) {
     // while a job ran was never stopped once the pane left.
     let hold = s.path_edit.is_some() || s.fileops.jobs().iter().any(|j| j.state.is_running());
     let used = handles_in_use(s);
+    let mut cancelled = Vec::new();
     for (mount, h) in opening.iter().zip(&handles) {
         if used.contains(h) {
             s.archives.entered_while_opening.insert(h.clone());
         } else if !hold && s.archives.entered_while_opening.remove(h) {
             mount.cancel();
+            cancelled.push(h.clone());
         }
+    }
+    let mut used: Vec<&String> = used.iter().collect();
+    used.sort();
+    let mut entered: Vec<&String> = s.archives.entered_while_opening.iter().collect();
+    entered.sort();
+    let line = format!(
+        "opening {handles:?} used {used:?} entered {entered:?} hold {hold} cancelled {cancelled:?}"
+    );
+    let trace = &mut s.archives.cancel_trace;
+    if trace.back() != Some(&line) {
+        if trace.len() >= CANCEL_TRACE_LINES {
+            trace.pop_front();
+        }
+        trace.push_back(line);
     }
 }
 
