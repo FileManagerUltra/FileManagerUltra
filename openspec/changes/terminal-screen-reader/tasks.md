@@ -32,11 +32,19 @@
 - [ ] 4.6 Preferences › Terminal: "Announce new output" checkbox (labelled, keyboard operable); not in the pane header or context menu
 - [ ] 4.7 `egui_kittest` tests: terminal role/label; run text per row incl. wrapped and wide characters; caret position; selection; live-region text after output; nothing on the alternate screen; exit announcement; Preferences checkbox by label
 
-## 5. Docs and wrap-up
+## 5. Windows
 
-- [ ] 5.1 `docs/development.md`: manual screen-reader checks (Orca, Narrator, VoiceOver) for the terminal: read prompt, review by word/line, select, run `ls`, flood, htop, `term.read_output`, exit
-- [ ] 5.2 `docs/architecture.md`: accessibility bridge and the terminal's accessibility nodes
-- [ ] 5.3 `CHANGELOG.md` `[Unreleased]`: Added: screen-reader support (whole app), terminal readable by screen readers with new output announced, "Read last output"
-- [ ] 5.4 `cargo test -p fm-term -p fm-engine -p fm-ui --lib --tests`, snapshots; clippy `-D warnings` on those crates and `fm-app`; `cargo xtask layers`; `cargo xtask brand-check`; `cargo fmt --all -- --check`; `cargo deny check`
-- [ ] 5.5 Manual run with Orca on Linux, and on Windows with Narrator (Windows desktop when reachable)
-- [ ] 5.6 Append to `log/devlog.md`; archive (syncs `accessibility`, `terminal-pane` and `security` deltas)
+- [ ] 5.1 Spike on Windows 11 with NVDA and Narrator: window and controls announced, terminal text reviewable, live-region announcement spoken; record results (and JAWS if available)
+- [ ] 5.2 ConPTY: re-arm `announced_through` after resizes and skip rows equal to their last announcement; tests with recorded ConPTY output of PowerShell (PSReadLine), cmd and WSL: no repeats after resize/clear, command echo skipped
+- [ ] 5.3 `cfg(windows)` smoke test: run `cmd /c echo` in a real ConPTY terminal and check one announcement
+- [ ] 5.4 Build, clippy and tests on Windows (wgpu target; Windows desktop session when reachable, otherwise CI)
+- [ ] 5.5 Add Windows steps (NVDA, Narrator) to the manual checks in `docs/development.md`
+
+## 6. Docs and wrap-up
+
+- [ ] 6.1 `docs/development.md`: manual screen-reader checks (Orca, Narrator, VoiceOver) for the terminal: read prompt, review by word/line, select, run `ls`, flood, htop, `term.read_output`, exit
+- [ ] 6.2 `docs/architecture.md`: accessibility bridge and the terminal's accessibility nodes
+- [ ] 6.3 `CHANGELOG.md` `[Unreleased]`: Added: screen-reader support (whole app), terminal readable by screen readers with new output announced, "Read last output"
+- [ ] 6.4 `cargo test -p fm-term -p fm-engine -p fm-ui --lib --tests`, snapshots; clippy `-D warnings` on those crates and `fm-app`; `cargo xtask layers`; `cargo xtask brand-check`; `cargo fmt --all -- --check`; `cargo deny check`
+- [ ] 6.5 Manual run with Orca on Linux, and NVDA and Narrator on Windows
+- [ ] 6.6 Append to `log/devlog.md`; archive (syncs `accessibility`, `terminal-pane` and `security` deltas)

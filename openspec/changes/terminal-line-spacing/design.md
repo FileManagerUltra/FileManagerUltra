@@ -62,6 +62,22 @@ The slider carries its name and value; nothing else changes for screen readers. 
 more spacing; the default stays modest so density-preferring users are not surprised much, and
 100 % restores the old look.
 
+### D5. Windows
+
+- **Pixel rounding:** Windows laptops commonly run at 125/150/175 % (`pixels_per_point` 1.25–1.75).
+  Row height and text offset are rounded to *physical* pixels and the cell width is not rounded, as
+  today; app-drawn strokes snap to physical pixels so double lines and blocks have no seams. Tests
+  run at 1.0, 1.25 and 1.5.
+- **ConPTY resizes:** every pty resize makes ConPTY repaint the whole screen (and briefly reflow
+  PowerShell's prompt). While the slider is dragged the terminal paints with the new spacing but
+  keeps the previous rows; the new size is sent once the value has been stable ~150 ms or the slider
+  is released. (Splitter drags have the same issue today; not changed here.)
+- **Fonts:** the terminal uses the app's own monospace font on every platform, so metrics match
+  across systems; drawing box and block characters in the app also avoids gaps and missing glyphs
+  from Windows fonts when a program's output falls back to them.
+- **Prompts:** oh-my-posh/Starship prompts in PowerShell use Powerline and block characters; blocks
+  join (D3), Powerline arrows come from the font (non-goal) and may show a small gap at > 100 %.
+
 ## Risks / Trade-offs
 
 - [Default changes everybody's terminal (≈ 9 % fewer rows)] → modest default, 100 % in Preferences

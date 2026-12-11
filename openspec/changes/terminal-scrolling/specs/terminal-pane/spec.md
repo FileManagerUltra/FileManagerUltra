@@ -59,7 +59,11 @@ or application mouse coordinates.
 One mouse-wheel notch SHALL scroll 3 lines over a terminal without application mouse reporting
 (or with Shift held), scaled by the Terminal scroll speed preference (Preferences › Terminal,
 50–300 %, default 100 %, key `terminal_scroll_speed_pct`), eased over about a tenth of a second.
-Trackpad pixel deltas SHALL be scaled by the same preference and applied as they arrive. Fractions of
+Trackpad pixel deltas SHALL be scaled by the same preference and applied as they arrive. Wheel
+input that arrives in fractions of a line (Windows precision touchpads and high-resolution or
+free-spinning wheels, which Windows reports as partial wheel steps) SHALL be treated like trackpad
+input: scaled and applied as it arrives, not eased and not accelerated; only whole wheel steps count
+as notches. Fractions of
 a line SHALL accumulate rather than be dropped. When wheel acceleration is on (Preferences ›
 Terminal, key `terminal_wheel_acceleration`, default on), wheel notches arriving in quick succession
 in the same direction SHALL scroll progressively further per notch, up to 4 times the base distance;
@@ -135,3 +139,25 @@ labelled slider (with its value in percent) and a labelled checkbox, operable by
 #### Scenario: Preferences with a screen reader
 - **WHEN** a screen-reader user tabs through Preferences › Terminal
 - **THEN** the scroll speed slider is announced with its name and percentage, and wheel acceleration as a checkbox with its state, and both can be changed from the keyboard
+
+### Requirement: Terminal scrolling on Windows
+Terminal scrolling SHALL behave the same on Windows as on Linux and macOS, with mouse wheels,
+precision touchpads and high-resolution wheels, at display scaling of 100, 125, 150 and 175 %. The
+scroll bar, row positions and the partly shown top row SHALL stay sharp at fractional scaling.
+Selection edge scrolling SHALL continue while the pointer is outside the window during a drag.
+
+#### Scenario: Precision touchpad on Windows
+- **WHEN** a Windows user scrolls a terminal with a precision touchpad
+- **THEN** the view follows the fingers smoothly, small movements add up, and no acceleration is applied
+
+#### Scenario: Notched mouse wheel on Windows
+- **WHEN** a Windows user turns a notched mouse wheel one step
+- **THEN** the terminal scrolls 3 lines (at 100 %), eased, and quick steps accelerate as on other platforms
+
+#### Scenario: Fractional display scaling
+- **WHEN** Windows display scaling is 125 % or 150 %
+- **THEN** the scroll handle and text are drawn without blur, and a half-line scroll shows no seams between rows
+
+#### Scenario: Selecting past the window edge on Windows
+- **WHEN** a Windows user drags a selection above the window and holds the pointer there
+- **THEN** the history keeps scrolling faster the further away the pointer is, and the selection follows

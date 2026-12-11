@@ -98,6 +98,28 @@ U+2066–U+2069, U+200E/U+200F; cap each run at the terminal's column bound, eac
 terminal. Output cannot reach the node's name, role or actions: the label is built by the app,
 output only appears in run values and the live region's text.
 
+### D7. Windows
+
+- **Adapter:** `accesskit_windows` serves UI Automation: text runs become a UIA TextPattern (NVDA and
+  Narrator review by character/word/line), live-region label changes raise `LiveRegionChanged`,
+  which NVDA and Narrator speak (JAWS support varies; best effort). The spike (task 1.3) covers NVDA
+  and Narrator explicitly; if live regions prove unreliable, fall back to UIA notification events if
+  AccessKit offers them, otherwise to the terminal's value change.
+- **Renderer:** Windows builds use wgpu (change `windows-wgpu`) and the vendored `egui-winit`; the
+  adapter is created by eframe with the window, independent of the renderer. Re-check that the
+  vendored move-repaint patch does not interfere (the tree updates on the next frame anyway).
+- **ConPTY repaints:** ConPTY does not stream the program's bytes; it renders its own buffer and
+  re-sends whole screens after resizes, clears and on start-up, and may move rows into scrollback
+  while doing so. Because announcements are taken from the grid (D3), only rows past
+  `announced_through` count; additionally, for ~300 ms after a resize the engine re-arms
+  `announced_through` to the cursor's absolute row so repainted rows are not read again, and a row
+  whose sanitised text equals the last announced text at that absolute row is skipped.
+- **Echo:** PSReadLine redraws the input line with colours and cursor moves; the submitted line is
+  still the cursor row at Enter, so the skip rule holds. Tests use recorded ConPTY output of
+  PowerShell, cmd and `wsl` sessions (fixtures), plus a live `cfg(windows)` smoke test.
+- **Line ends:** ConPTY ends lines with CRLF and sometimes wraps itself; soft-wrap flags from the
+  grid decide joins, never raw bytes.
+
 ## Risks / Trade-offs
 
 - [New dependencies with platform FFI and a D-Bus connection on Linux] → user approval, deny check;

@@ -141,6 +141,25 @@ Not in scope: exposing the terminal's text itself (rows, cursor, new output) to 
 Today the terminal publishes no text to the accessibility tree at all; that needs its own change
 (text runs per row, live-region announcements for new output, bounded for large outputs).
 
+### D9. Windows
+
+- **Wheel classification:** winit on Windows reports *every* wheel source, including precision
+  touchpads, as `LineDelta` (`WM_MOUSEWHEEL` / 120); touchpads and high-resolution wheels send
+  fractions. Classify per event, not per unit: a `Line` delta that is a whole number of steps is a
+  notch (eased, accelerated); a fractional `Line` delta is smooth input (converted to pixels with the
+  3-lines-per-step factor, applied directly, never accelerated). The same rule covers Linux
+  high-resolution wheels. `Point` deltas (macOS/Wayland touchpads, momentum) stay smooth input.
+- **System wheel setting:** Windows' "lines per notch" setting is not read (it would need Win32 FFI
+  in workspace code); the Terminal scroll speed preference covers it. Note this in the Preferences
+  help text.
+- **Pointer outside the window:** winit captures the mouse while a button is held on Windows, so
+  positions outside the window still arrive; `drag_pos` keeps its last-position fallback for other
+  platforms.
+- **Rendering:** Windows uses wgpu (D3D flip model) and the vendored `egui-winit` move patch; the
+  continuous repaint while easing or edge scrolling only runs while needed, which keeps window drags
+  unaffected. Row offsets, the lead row and the handle are rounded to physical pixels
+  (`pixels_per_point` of 1.25/1.5/1.75 is common on Windows laptops) to avoid seams and blur.
+
 ## Risks / Trade-offs
 
 - [Output arriving while scrolled back with full history shifts buffer rows] → unchanged from today:

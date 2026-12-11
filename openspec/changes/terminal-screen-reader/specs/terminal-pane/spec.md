@@ -70,6 +70,25 @@ announced, and the exit banner's Restart button SHALL be reachable by keyboard w
 - **WHEN** the shell in the last remaining terminal exits
 - **THEN** the screen reader announces "Process exited (code N)" and Tab reaches the Restart button
 
+### Requirement: Terminal screen-reader support on Windows
+The terminal's screen-reader support SHALL work on Windows with NVDA and Narrator (JAWS on a best
+effort basis): the terminal text SHALL be readable and navigable through UI Automation, and new
+output SHALL be announced. Output that ConPTY redraws (after a resize, a clear or a font, zoom or
+line-spacing change) SHALL NOT be announced again. Command-line echo SHALL be skipped for PowerShell
+(including PSReadLine's coloured redraws), cmd and WSL shells as for other shells.
+
+#### Scenario: NVDA reads a command's output
+- **WHEN** an NVDA user runs `dir` in a PowerShell terminal
+- **THEN** NVDA reads the listing once, without the typed command line
+
+#### Scenario: Narrator reviews the screen
+- **WHEN** a Narrator user moves by line and word through a cmd terminal
+- **THEN** Narrator reads the visible text in order
+
+#### Scenario: ConPTY redraw after resize
+- **WHEN** the terminal is resized and ConPTY repaints the whole screen
+- **THEN** no output that was already announced is announced again
+
 ## MODIFIED Requirements
 
 ### Requirement: Terminal commands

@@ -49,10 +49,17 @@
 - [ ] 7.5 `egui_kittest` tests: roles, labels, value/min/max at top, middle and live screen; action requests scroll and update the value; no bar node on the alternate screen; Preferences controls found by label
 - [ ] 7.6 Manual check with Orca (and Narrator/VoiceOver when available); add the steps to the manual checks in `docs/development.md`
 
-## 8. Docs and wrap-up
+## 8. Windows
 
-- [ ] 8.1 Update `docs/architecture.md` if the shared scroll helpers or `Snapshot` change is worth a line
-- [ ] 8.2 `CHANGELOG.md` under `[Unreleased]` → Added: terminal scroll bar, smooth scrolling, scroll speed and wheel acceleration settings; Changed: selecting past the edge scrolls faster the further you drag
-- [ ] 8.3 `cargo test -p fm-term -p fm-engine -p fm-ui --lib --tests`, snapshots, `cargo clippy` for those crates with `-D warnings`, `cargo xtask layers`, `cargo xtask brand-check`, `cargo fmt --all -- --check`
-- [ ] 8.4 Try it in the app: long `seq 1 100000` output, select across thousands of lines, trackpad and mouse wheel, vim/less (no bar), mc with Shift
-- [ ] 8.5 Append to `log/devlog.md`; archive with the archive workflow (syncs the delta into `openspec/specs/terminal-pane/spec.md`)
+- [ ] 8.1 Wheel classification by whole vs fractional steps; unit tests for 1.0, 3.0, 0.25, −0.1 and mixed sequences (fractional input never accelerates)
+- [ ] 8.2 Snapshot/geometry tests at `pixels_per_point` 1.25 and 1.5: half-line offset without seams, crisp handle
+- [ ] 8.3 Run clippy and the `fm-ui`/`fm-term`/`fm-engine` tests on Windows (Windows desktop session when reachable, otherwise CI)
+- [ ] 8.4 Manual check on Windows 11: notched mouse wheel, precision touchpad, high-resolution wheel if available, 125 %/150 % scaling, selection past the window edge, PowerShell and cmd with long output; add the steps to `docs/development.md`
+
+## 9. Docs and wrap-up
+
+- [ ] 9.1 Update `docs/architecture.md` if the shared scroll helpers or `Snapshot` change is worth a line
+- [ ] 9.2 `CHANGELOG.md` under `[Unreleased]` → Added: terminal scroll bar, smooth scrolling, scroll speed and wheel acceleration settings; Changed: selecting past the edge scrolls faster the further you drag
+- [ ] 9.3 `cargo test -p fm-term -p fm-engine -p fm-ui --lib --tests`, snapshots, `cargo clippy` for those crates with `-D warnings`, `cargo xtask layers`, `cargo xtask brand-check`, `cargo fmt --all -- --check`
+- [ ] 9.4 Try it in the app: long `seq 1 100000` output, select across thousands of lines, trackpad and mouse wheel, vim/less (no bar), mc with Shift
+- [ ] 9.5 Append to `log/devlog.md`; archive with the archive workflow (syncs the delta into `openspec/specs/terminal-pane/spec.md`)

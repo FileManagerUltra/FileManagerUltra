@@ -32,6 +32,20 @@ percentage and be operable from the keyboard.
 - **WHEN** `prefs.set` is given `terminal_line_spacing_pct` 95, 155, 112, 1.1 or "wide"
 - **THEN** it returns an error and the previous value stays
 
+### Requirement: Terminal line spacing on Windows
+Line spacing SHALL look and behave the same on Windows as on Linux and macOS: text and app-drawn box
+and block characters SHALL stay sharp and join without seams at display scaling of 100, 125, 150 and
+175 %, and changing the setting SHALL resize each Windows shell (ConPTY) once when the value
+settles, not for every intermediate slider position.
+
+#### Scenario: Fractional scaling
+- **WHEN** Windows display scaling is 125 % and line spacing is 110 %
+- **THEN** rows have a whole number of pixels, text is not blurred and double-line boxes have no seams
+
+#### Scenario: Dragging the slider with PowerShell open
+- **WHEN** the user drags Line spacing from 100 % to 150 % while a PowerShell terminal is open
+- **THEN** the terminal previews the spacing while dragging and PowerShell is resized once when the slider is released or stops moving
+
 ## MODIFIED Requirements
 
 ### Requirement: Rendering
