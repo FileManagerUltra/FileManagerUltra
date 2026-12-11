@@ -588,6 +588,13 @@ and redraw themselves after the pty resize. Grid-size changes still clear select
 (default 10 000); new/restarted `TermSession`s capture that capacity, and selection
 eviction checks use each session's limit. History allocation remains lazy.
 
+Terminal scrolling is smooth below one line: the scroll position is vt100's whole-line
+`scrollback_offset` plus a per-pane fraction kept by `fm-ui` (`terminal_scroll.rs`).
+`Snapshot.lead` carries the history row just above the view so a shifted grid has no gap;
+hit-testing, selection and links see it as an ordinary first row. The wheel, the scroll
+bar and the edge-scroll while selecting all feed `scroll_by_px`; the thumb and edge-speed
+helpers are shared with the editor and previews (`scrollkit.rs`).
+
 Accent text uses a separate `Tokens::accent_text` colour: custom accents are blended
 toward the theme foreground only as needed for WCAG 4.5:1 contrast against normal,
 panel and hover surfaces. Sidebar headings instead retain the original accent and

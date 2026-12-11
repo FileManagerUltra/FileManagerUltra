@@ -65,6 +65,11 @@ pub struct Snapshot {
     pub mouse: MouseProtocol,
     /// Per visible row: its text continues on the next row (a soft wrap, not a newline).
     pub wrapped: Vec<bool>,
+    /// The history row just above the view, drawn partly while the UI scrolls by fractions
+    /// of a line; empty at the top of history, with no history and on the alternate screen.
+    pub lead: Vec<Cell>,
+    /// The lead row's text continues on the first visible row.
+    pub lead_wrapped: bool,
 }
 
 impl Snapshot {
@@ -118,6 +123,21 @@ impl Snapshot {
             }
         }
         out
+    }
+}
+
+fn to_cell(cell: &vt100::Cell) -> Cell {
+    Cell {
+        text: cell.contents().to_string(),
+        fg: cell.fgcolor().into(),
+        bg: cell.bgcolor().into(),
+        bold: cell.bold(),
+        dim: cell.dim(),
+        italic: cell.italic(),
+        underline: cell.underline(),
+        inverse: cell.inverse(),
+        wide: cell.is_wide(),
+        wide_continuation: cell.is_wide_continuation(),
     }
 }
 
@@ -219,6 +239,10 @@ impl Emulator {
             .set_size(dim(rows, MAX_ROWS), dim(cols, MAX_COLS));
     }
 
+    pub(crate) fn screen(&self) -> &vt100::Screen {
+        self.parser.screen()
+    }
+
     pub fn size(&self) -> (u16, u16) {
         let (r, c) = self.parser.screen().size();
         (r.get(), c.get())
@@ -248,6 +272,12 @@ impl Emulator {
         self.parser
             .screen_mut()
             .set_scrollback(next.min(self.scrollback_capacity));
+    }
+
+    /// `(scrollback offset, retained history rows)`, without building a snapshot.
+    pub fn scroll_extent(&self) -> (usize, usize) {
+        let screen = self.parser.screen();
+        (screen.scrollback(), screen.scrollback_len())
     }
 
     pub fn scroll_to_bottom(&mut self) {
@@ -315,24 +345,22 @@ impl Emulator {
         let mut cells = Vec::with_capacity(usize::from(rows) * usize::from(cols));
         for r in 0..rows {
             for c in 0..cols {
-                cells.push(match screen.cell(r, c) {
-                    Some(cell) => Cell {
-                        text: cell.contents().to_string(),
-                        fg: cell.fgcolor().into(),
-                        bg: cell.bgcolor().into(),
-                        bold: cell.bold(),
-                        dim: cell.dim(),
-                        italic: cell.italic(),
-                        underline: cell.underline(),
-                        inverse: cell.inverse(),
-                        wide: cell.is_wide(),
-                        wide_continuation: cell.is_wide_continuation(),
-                    },
-                    None => Cell::default(),
-                });
+                cells.push(screen.cell(r, c).map(to_cell).unwrap_or_default());
             }
         }
         let offset = screen.scrollback();
+        let history = screen.scrollback_len();
+        let lead_index = history.checked_sub(offset + 1);
+        let lead = lead_index.map_or_else(Vec::new, |i| {
+            (0..cols)
+                .map(|c| {
+                    screen
+                        .scrollback_cell(i, c)
+                        .map(to_cell)
+                        .unwrap_or_default()
+                })
+                .collect()
+        });
         Snapshot {
             rows,
             cols,
@@ -345,6 +373,8 @@ impl Emulator {
             alternate_screen: screen.alternate_screen(),
             mouse: self.mouse_protocol(),
             wrapped: (0..rows).map(|r| screen.row_wrapped(r)).collect(),
+            lead,
+            lead_wrapped: lead_index.is_some_and(|i| screen.scrollback_row_wrapped(i)),
         }
     }
 }
@@ -781,5 +811,85 @@ mod tests {
             e.resize(12, 40);
             let _ = e.snapshot();
         }
+    }
+
+    fn numbered(rows: u16, cols: u16, lines: usize) -> Emulator {
+        let mut e = Emulator::new(rows, cols);
+        for n in 0..lines {
+            e.feed(format!("line {n:03}\r\n").as_bytes());
+        }
+        e
+    }
+
+    fn row_text(cells: &[Cell]) -> String {
+        cells
+            .iter()
+            .map(|c| {
+                if c.text.is_empty() {
+                    " "
+                } else {
+                    c.text.as_str()
+                }
+            })
+            .collect()
+    }
+
+    #[test]
+    fn lead_row_is_the_row_shown_after_scrolling_one_more_line() {
+        let mut e = numbered(5, 20, 40);
+        for offset in [0, 1, 7, 20] {
+            e.scroll_to_bottom();
+            e.scroll(offset);
+            let lead = e.snapshot();
+            assert_eq!(lead.lead.len(), 20, "offset {offset}");
+            e.scroll(1);
+            let next = e.snapshot();
+            let first_row: Vec<Cell> = (0..20)
+                .map(|c| next.cell(0, c).cloned().unwrap_or_default())
+                .collect();
+            assert_eq!(
+                row_text(&lead.lead),
+                row_text(&first_row),
+                "offset {offset}"
+            );
+        }
+    }
+
+    #[test]
+    fn lead_row_is_empty_without_history_at_the_top_and_on_the_alternate_screen() {
+        let e = Emulator::new(5, 20);
+        assert!(e.snapshot().lead.is_empty(), "no history");
+        let mut e = numbered(5, 20, 40);
+        e.scroll(10_000);
+        let top = e.snapshot();
+        assert_eq!(top.scrollback_offset, top.scrollback_len);
+        assert!(top.lead.is_empty(), "top of history");
+        assert!(!top.lead_wrapped);
+        e.scroll_to_bottom();
+        e.feed(b"\x1b[?1049h");
+        assert!(e.snapshot().lead.is_empty(), "alternate screen");
+    }
+
+    #[test]
+    fn lead_row_follows_soft_wraps_and_survives_reflow() {
+        let mut e = Emulator::new(3, 10);
+        e.feed(b"abcdefghijklmnopqrstuvwxyz\r\n1\r\n2\r\n3\r\n4\r\n");
+        e.scroll(10_000);
+        let top = e.snapshot().scrollback_len;
+        e.scroll_to_bottom();
+        e.scroll(i32::try_from(top - 1).unwrap_or(0));
+        let snap = e.snapshot();
+        assert_eq!(row_text(&snap.lead), "abcdefghij");
+        assert!(snap.lead_wrapped, "the alphabet wraps onto the next row");
+        assert_eq!(snap.cell(0, 0).map(|c| c.text.as_str()), Some("k"));
+        e.resize(3, 14);
+        e.scroll_to_bottom();
+        e.scroll(2);
+        let wider = e.snapshot();
+        assert_eq!(wider.lead.len(), 14, "lead row follows the new width");
+        e.resize(3, 6);
+        let narrower = e.snapshot();
+        assert!(narrower.lead.is_empty() || narrower.lead.len() == 6);
+        assert_eq!(narrower.cols, 6);
     }
 }

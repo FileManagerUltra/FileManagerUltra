@@ -21,7 +21,16 @@ Source: <https://github.com/doy/vt100-rust>, crates.io release 0.18.1.
 Includes the upstream source, manifests, license, README and changelog.
 
 Local changes are confined to `src/grid.rs`, `src/reflow.rs`, `src/screen.rs`,
-`src/lib.rs` and the resize documentation in `src/parser.rs`. Width changes reflow
+`src/lib.rs` and the resize documentation in `src/parser.rs`. Read-only accessors
+`Grid::scrollback_row`, `Screen::scrollback_cell` and `Screen::scrollback_row_wrapped` return
+one retained history row by index (0 = oldest) without touching the scrollback offset; the
+terminal UI uses them for the row just above a partly scrolled view (`Snapshot::lead`).
+`Screen::live_cell` and `Screen::live_row_wrapped` read a live screen row whatever the
+scrollback offset is. `Grid::rows_scrolled_total` (`Screen::rows_scrolled_total`) counts every
+row that scrolled off the top of the normal screen, evicted ones included (saturating `u64`;
+rows pulled back on a height increase subtract, reflow adjusts it by the change in history
+length, clearing the history keeps it): with the screen row it numbers rows stably so
+`fm-term` can find output that completed since it last announced. Width changes reflow
 normal-screen soft wraps and retained history, preserving hard newlines, cell
 attributes, wide/combining characters, cursor/saved cursor and the scrolled view's
 logical-line anchor. Packing streams rows with a history-capacity-plus-screen

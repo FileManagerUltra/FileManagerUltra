@@ -82,6 +82,7 @@ pub fn specs() -> Vec<CommandSpec> {
     specs.extend(crate::content_order_cmds::specs());
     specs.extend(crate::content_reload_cmds::specs());
     specs.extend(term_cmds::specs());
+    specs.extend(crate::term_a11y_cmds::specs());
     specs.extend(crate::term_mouse_cmds::specs());
     specs.extend(crate::term_link_cmds::specs());
     specs.extend(nav_cmds::specs());

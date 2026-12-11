@@ -230,12 +230,19 @@ pub fn show(
         .show(ui, |ui| {
             // A fixed width: in a window sized to its content, the right-aligned hide button
             // and the section lines would otherwise take the whole screen.
-            ui.set_width(tokens.font_size * 24.0);
-            if header(ui, tokens, edit) {
+            let rules = now
+                .access
+                .filter(|a| crate::properties_access::has_rules(a));
+            ui.set_width(tokens.font_size * if rules.is_some() { 32.0 } else { 24.0 });
+            if header(ui, tokens, edit, rules.is_some()) {
                 shown.hide = true;
             }
             ui.add_space(tokens.padding);
             shown.apply = body(ui, tokens, now, edit);
+            if let Some(access) = rules {
+                ui.add_space(tokens.padding);
+                crate::properties_access::who_has_access(ui, tokens, access, now.folder);
+            }
             if let Some(bottom) = align_bottom {
                 // The gap down to the row's bottom (inside the card's margin). Not
                 // `set_min_height`: that measures from the content's end, not its top.
@@ -252,14 +259,14 @@ pub fn show(
 
 /// Title, the mode as edited and the hide button.
 /// Returns whether hide was pressed.
-fn header(ui: &mut Ui, tokens: &Tokens, edit: &Edit) -> bool {
+fn header(ui: &mut Ui, tokens: &Tokens, edit: &Edit, rules: bool) -> bool {
     let mut hide = false;
     ui.horizontal(|ui| {
         ui.label(
-            RichText::new(if edit.mode.is_some() {
-                "Permissions"
-            } else {
-                "Ownership"
+            RichText::new(match (edit.mode.is_some(), rules) {
+                (true, _) => "Permissions",
+                (false, true) => "Ownership and access",
+                (false, false) => "Ownership",
             })
             .size(tokens.font_size + 2.0)
             .strong()

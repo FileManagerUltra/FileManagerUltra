@@ -1131,6 +1131,65 @@ fn settings(ui: &mut egui::Ui, s: &mut Session, tokens: &Tokens, topic: Topic) {
                 "terminal_font_size",
                 s.prefs.term_font_size(),
             );
+            let mut spacing = s.prefs.terminal_line_spacing_pct.clamp(
+                *fm_engine::prefs::TERMINAL_LINE_SPACING_RANGE.start(),
+                *fm_engine::prefs::TERMINAL_LINE_SPACING_RANGE.end(),
+            );
+            ui.horizontal(|ui| {
+                let caption = ui.label("Line spacing");
+                let response = ui
+                    .add(
+                        egui::Slider::new(
+                            &mut spacing,
+                            fm_engine::prefs::TERMINAL_LINE_SPACING_RANGE,
+                        )
+                        .step_by(fm_engine::prefs::TERMINAL_LINE_SPACING_STEP as f64)
+                        .suffix(" %"),
+                    )
+                    .labelled_by(caption.id)
+                    .on_hover_text("Row height as a percentage of the font's line height");
+                if response.changed() {
+                    set(s, "terminal_line_spacing_pct", json!(spacing));
+                }
+            });
+            hint(
+                ui,
+                tokens,
+                "Applies to every terminal. 100 % packs rows as tightly as the font allows.",
+            );
+            ui.add_space(18.0);
+            section_heading(ui, tokens, "Scrolling");
+            let mut speed = s.prefs.terminal_scroll_speed_pct.clamp(
+                *fm_engine::prefs::SCROLL_SPEED_RANGE.start(),
+                *fm_engine::prefs::SCROLL_SPEED_RANGE.end(),
+            );
+            ui.horizontal(|ui| {
+                let caption = ui.label("Scroll speed");
+                let response = ui
+                    .add(
+                        egui::Slider::new(&mut speed, fm_engine::prefs::SCROLL_SPEED_RANGE)
+                            .step_by(25.0)
+                            .suffix(" %"),
+                    )
+                    .labelled_by(caption.id)
+                    .on_hover_text("How far the mouse wheel and trackpad scroll a terminal");
+                if response.changed() {
+                    set(s, "terminal_scroll_speed_pct", json!(speed));
+                }
+            });
+            let mut accelerate = s.prefs.terminal_wheel_acceleration;
+            if ui
+                .checkbox(&mut accelerate, "Accelerate the mouse wheel")
+                .on_hover_text("Quick turns of the wheel scroll progressively further")
+                .changed()
+            {
+                set(s, "terminal_wheel_acceleration", json!(accelerate));
+            }
+            hint(
+                ui,
+                tokens,
+                "One wheel notch scrolls 3 lines at 100 %. Windows' own lines-per-notch setting is not used; adjust the speed here.",
+            );
         }
         Topic::Connections => {
             section(ui, tokens, "SMB", None, |ui| {

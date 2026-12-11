@@ -7756,6 +7756,29 @@ fn properties_access_sections_dark_light() {
             0x13,
         ),
         ("PC\\alice", None, true, 0x001F_01FF, 0x13),
+        // Stored twice (the folder, then what is inside): shown as one line.
+        (
+            "BUILTIN\\Users",
+            Some(WellKnown::Users),
+            true,
+            0x0012_00A9,
+            0x10,
+        ),
+        (
+            "BUILTIN\\Users",
+            Some(WellKnown::Users),
+            true,
+            0x0012_00A9,
+            0x1B,
+        ),
+        // This folder only.
+        (
+            "NT AUTHORITY\\Authenticated Users",
+            Some(WellKnown::AuthenticatedUsers),
+            true,
+            0x0013_01BF,
+            0x10,
+        ),
         ("PC\\guest", None, false, 0x0001_0000, 0x01),
     ] {
         info.push_entry(AccessEntry {
@@ -7790,6 +7813,7 @@ fn properties_access_sections_dark_light() {
                     true,
                     Some(0x1),
                 );
+                fm_ui::properties_access::who_has_access(ui, &tokens, &info, true);
             });
         harness.run();
         harness.snapshot(format!("properties_access_{theme}"));
@@ -7964,9 +7988,68 @@ fn properties_panel_windows_owner_dark_light() {
             id: None,
             sid: None,
         };
+        // As on a drive's folder: each rule stored twice (the folder, then what is inside),
+        // shown once; one rule for the folder only; a deny rule set on the item.
+        let mut access = fm_vfs::AccessInfo {
+            inherits: Some(true),
+            ..fm_vfs::AccessInfo::default()
+        };
+        for (who, known, allow, mask, flags) in [
+            ("PC\\guest", None, false, 0x0001_0000u32, 0x03u8),
+            (
+                "BUILTIN\\Administrators",
+                Some(fm_vfs::WellKnown::Administrators),
+                true,
+                0x001F_01FF,
+                0x10,
+            ),
+            (
+                "BUILTIN\\Administrators",
+                Some(fm_vfs::WellKnown::Administrators),
+                true,
+                0x1000_0000,
+                0x1B,
+            ),
+            (
+                "NT AUTHORITY\\SYSTEM",
+                Some(fm_vfs::WellKnown::System),
+                true,
+                0x001F_01FF,
+                0x10,
+            ),
+            (
+                "NT AUTHORITY\\SYSTEM",
+                Some(fm_vfs::WellKnown::System),
+                true,
+                0x1000_0000,
+                0x1B,
+            ),
+            (
+                "NT AUTHORITY\\Authenticated Users",
+                Some(fm_vfs::WellKnown::AuthenticatedUsers),
+                true,
+                0x0013_01BF,
+                0x10,
+            ),
+            (
+                "BUILTIN\\Users",
+                Some(fm_vfs::WellKnown::Users),
+                true,
+                0x0012_00A9,
+                0x1B,
+            ),
+        ] {
+            access.push_entry(fm_vfs::AccessEntry {
+                who: who.into(),
+                well_known: known,
+                allow,
+                mask,
+                flags,
+            });
+        }
         let mut edit = Edit::default();
         let mut harness = Harness::builder()
-            .with_size(egui::vec2(380.0, 240.0))
+            .with_size(egui::vec2(520.0, 560.0))
             .renderer(renderer)
             .build_ui(move |ui| {
                 theme::apply_to(ui.ctx(), &tokens);
@@ -7981,7 +8064,7 @@ fn properties_panel_windows_owner_dark_light() {
                     group: Some(&none),
                     folder: true,
                     location: Location::Windows,
-                    access: None,
+                    access: Some(&access),
                     principals: Some(&principals),
                 };
                 fm_ui::properties_panel::show(ui, &tokens, &now, &mut edit, None);
@@ -8135,4 +8218,237 @@ fn properties_panel_sftp_picker_takes_a_typed_number() {
     harness.get_by_label("Owner: 4242").click();
     harness.run_steps(3);
     assert!(harness.query_by_label("root (0)").is_some());
+}
+
+/// Render a terminal pane showing `scene` (written by `cat` so the output is deterministic)
+/// at the given line spacing, optionally with a selection from `select.0` to `select.1`
+/// (screen cells), and snapshot it dark and light.
+#[cfg(unix)]
+fn terminal_scene(name: &str, spacing: f32, scene: &str, select: Option<((u16, u16), (u16, u16))>) {
+    use fm_layout::PaneKind;
+    let _gpu = lock_gpu();
+    let mut results = SnapshotResults::new();
+    let tmp = tempfile::tempdir().expect("tmp");
+    let file = tmp.path().join("scene.txt");
+    // The final escape hides the cursor so the picture is stable.
+    std::fs::write(&file, format!("{scene}\x1b[?25l")).expect("scene");
+    let first = scene
+        .chars()
+        .next()
+        .map(|c| c.to_string())
+        .unwrap_or_default();
+    for (tokens, theme) in [(Tokens::dark(), "dark"), (Tokens::light(), "light")] {
+        let Some(renderer) = renderer_or_skip() else {
+            return;
+        };
+        let mut tokens = tokens;
+        tokens.term_line_spacing = spacing;
+        let mut session = test_session();
+        session.registry = Session::new().expect("session").registry;
+        session.layout.state_mut(1).expect("pane").kind = PaneKind::Terminal;
+        session.ensure_terminal(1).expect("shell");
+        let mut harness = Harness::builder()
+            .renderer(renderer)
+            .with_accessibility_check(false)
+            .with_size(egui::vec2(640.0, 340.0))
+            .build_ui_state(
+                move |ui, s: &mut Session| {
+                    theme::apply_to(ui.ctx(), &tokens);
+                    ui.ctx().set_theme(if tokens.dark {
+                        egui::Theme::Dark
+                    } else {
+                        egui::Theme::Light
+                    });
+                    fm_ui::terminal::show(ui, s, 1, &tokens, true);
+                },
+                session,
+            );
+        // Nothing is rendered until the scene is complete: the shell's own prompt may use
+        // glyphs the test fonts lack. The scene lines are shorter than the pane is wide.
+        let command = format!("clear; cat '{}'; exec sleep 1000\n", file.display());
+        harness
+            .state_mut()
+            .dispatch_or_notice("term.input", &serde_json::json!({ "data": command }));
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            harness.state_mut().poll();
+            let snap = harness.state().terminal_snapshot(1).expect("terminal");
+            let drawn = snap.cursor.is_none() && snap.cell(0, 0).is_some_and(|c| c.text == first);
+            if drawn {
+                break;
+            }
+            assert!(Instant::now() < deadline, "scene never appeared");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        if let Some((a, b)) = select {
+            let snap = harness.state().terminal_snapshot(1).expect("terminal");
+            let (anchor, head) = (snap.buffer_cell(a), snap.buffer_cell(b));
+            harness
+                .state_mut()
+                .terminal_select(Some(fm_engine::term_cmds::TermSelection {
+                    pane: 1,
+                    anchor,
+                    head,
+                }));
+        }
+        harness.run();
+        harness.snapshot(format!("{name}_{theme}"));
+        results.extend_harness(&mut harness);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn terminal_prompt_and_output_at_default_spacing() {
+    terminal_scene(
+        "terminal_default_spacing",
+        1.3,
+        "$ ls -l\r\n\
+         total 12\r\n\
+         drwxr-xr-x 2 user user 4096 Dec 12 10:00 \x1b[1;34mdocs\x1b[0m\r\n\
+         -rw-r--r-- 1 user user  812 Dec 12 10:01 README.md\r\n\
+         -rwxr-xr-x 1 user user 2210 Dec 12 10:02 \x1b[1;32mbuild.sh\x1b[0m\r\n\
+         \x1b[1;32muser@host\x1b[0m:\x1b[1;34m~/src\x1b[0m$ ",
+        None,
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn terminal_selection_across_rows_at_wide_spacing() {
+    terminal_scene(
+        "terminal_selection_wide_spacing",
+        1.3,
+        "first line of output\r\nsecond line of output\r\nthird line of output\r\nfourth line of output",
+        Some(((0, 6), (2, 10))),
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn terminal_box_and_block_characters_join_at_largest_spacing() {
+    terminal_scene(
+        "terminal_box_blocks_spacing",
+        2.0,
+        "┌─┬─┐ ╔═╦═╗ ┏━┳━┓ ╭──╮ ┌┄┬┄┐\r\n\
+         │ │ │ ║ ║ ║ ┃ ┃ ┃ │  │ ╎ ╎ ╎\r\n\
+         ├─┼─┤ ╠═╬═╣ ┣━╋━┫ ├──┤ └┄┴┄┘\r\n\
+         │ │ │ ║ ║ ║ ┃ ┃ ┃ │  │\r\n\
+         └─┴─┘ ╚═╩═╝ ┗━┻━┛ ╰──╯\r\n\
+         ╟─╢ ╤═╧ ╒═╕ ╓─╖ ╳ ╱╲\r\n\
+         ██████ ▀▀▄▄ ▌▐ ░▒▓█ ▖▗▘▙▚▛▜▝▞▟\r\n\
+         ████▏▎▍▌▋▊▉█ ▁▂▃▄▅▆▇█",
+        None,
+    );
+}
+
+/// A terminal pane with a hundred lines of history, scrolled to `position` lines from the
+/// oldest row (fractions allowed), optionally with the pointer on the scroll bar, snapshot
+/// dark and light.
+#[cfg(unix)]
+fn terminal_history_scene(name: &str, position: f64, hover_bar: bool, ppp: Option<f32>) {
+    use egui::accesskit::{Action, ActionData, ActionRequest, TreeId};
+    use fm_layout::PaneKind;
+    let _gpu = lock_gpu();
+    let mut results = SnapshotResults::new();
+    let pane: fm_layout::PaneId = 1;
+    let bar = egui::Id::NULL
+        .with(("fm-terminal", pane))
+        .with("history-bar");
+    for (tokens, theme) in [(Tokens::dark(), "dark"), (Tokens::light(), "light")] {
+        let Some(renderer) = renderer_or_skip() else {
+            return;
+        };
+        let mut session = test_session();
+        session.registry = Session::new().expect("session").registry;
+        session.layout.state_mut(1).expect("pane").kind = PaneKind::Terminal;
+        session.ensure_terminal(1).expect("shell");
+        let mut builder = Harness::builder()
+            .renderer(renderer)
+            .with_accessibility_check(false)
+            .with_size(egui::vec2(640.0, 340.0));
+        if let Some(ppp) = ppp {
+            builder = builder.with_pixels_per_point(ppp);
+        }
+        let mut harness = builder.build_ui_state(
+            move |ui, s: &mut Session| {
+                theme::apply_to(ui.ctx(), &tokens);
+                ui.ctx().set_theme(if tokens.dark {
+                    egui::Theme::Dark
+                } else {
+                    egui::Theme::Light
+                });
+                fm_ui::terminal::show(ui, s, 1, &tokens, true);
+            },
+            session,
+        );
+        // Nothing is rendered until the output is complete (the shell's prompt may use glyphs
+        // the test fonts lack).
+        harness.state_mut().dispatch_or_notice(
+            "term.input",
+            &serde_json::json!({ "data": "clear; seq 1 100; printf 'DO%sE' N; exec sleep 1000\n" }),
+        );
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            harness.state_mut().poll();
+            let snap = harness.state().terminal_snapshot(1).expect("terminal");
+            if snap.scrollback_len > 70
+                && (0..snap.rows).any(|r| {
+                    ["D", "O", "N", "E"]
+                        .iter()
+                        .enumerate()
+                        .all(|(i, ch)| snap.cell(r, i as u16).is_some_and(|x| x.text == *ch))
+                })
+            {
+                break;
+            }
+            assert!(Instant::now() < deadline, "output never appeared");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        harness.run_steps(3);
+        harness.event(egui::Event::AccessKitActionRequest(ActionRequest {
+            action: Action::SetValue,
+            target_tree: TreeId::ROOT,
+            target_node: bar.accesskit_id(),
+            data: Some(ActionData::NumericValue(position)),
+        }));
+        harness.run_steps(3);
+        if hover_bar {
+            let track = harness.get_by_label("Terminal history").rect();
+            harness.hover_at(track.center());
+            harness.run_steps(3);
+        }
+        harness.snapshot(format!("{name}_{theme}"));
+        results.extend_harness(&mut harness);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn terminal_scroll_bar_at_rest_mid_history() {
+    terminal_history_scene("terminal_scroll_bar_rest", 40.0, false, None);
+}
+
+#[cfg(unix)]
+#[test]
+fn terminal_scroll_bar_hovered() {
+    terminal_history_scene("terminal_scroll_bar_hover", 40.0, true, None);
+}
+
+#[cfg(unix)]
+#[test]
+fn terminal_partly_scrolled_view_shows_the_row_above() {
+    terminal_history_scene("terminal_scrolled_half_line", 40.5, false, None);
+}
+
+#[cfg(unix)]
+#[test]
+fn terminal_half_line_offset_is_seamless_at_125_percent_scaling() {
+    terminal_history_scene("terminal_scrolled_half_line_125", 40.5, false, Some(1.25));
+}
+
+#[cfg(unix)]
+#[test]
+fn terminal_half_line_offset_is_seamless_at_150_percent_scaling() {
+    terminal_history_scene("terminal_scrolled_half_line_150", 40.5, false, Some(1.5));
 }

@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Preferences › Terminal › Line spacing sets how roomy terminal rows are (100–200 %, default 130 %) for every terminal.
+- Terminals have a scroll bar on the right edge when there is history: drag the handle or click the track. Scrolling with the mouse wheel or a touchpad is now smooth, line by line and below. Preferences › Terminal sets the scroll speed (50–300 %) and whether quick wheel turns accelerate. The bar is announced to screen readers as "Terminal history".
 - Properties can change who owns a file or folder. On Linux and macOS choose the owner and group from a list; a change only an administrator may make is applied with "Apply as administrator…", and the system asks for your password. On SFTP servers choose from the server's users and groups (or type a number the server does not name). On Windows take ownership, give it to Administrators, or type an account name. For a folder you can also apply the change to everything inside it; files only stay or become programs (Execute) if they already were. You are warned before you give away your own ownership.
 - Properties shows the owner, the group and who has access for files on network shares (SMB).
 - Properties explains, in plain words, what you can do with an item: open it, change it, delete it and change who has access, with the reason when something is not allowed (the Read-only mark, or the item's permissions or security settings). On Windows it also lists who has access (for example "Administrators of this PC: Full control"), whether that comes from the folder above, and the item's attributes (Read-only, Hidden, System, Archive) with what each means. Each kind of right has its own coloured icon (eye: open, pencil: change, bin: delete, key: who has access) so you can see it at a glance.
@@ -27,6 +29,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Selecting text in a terminal past its top or bottom edge scrolls faster the further you drag.
+- Terminal rows are slightly roomier, and the box, double-line, heavy and block characters that programs such as mc and btop draw now join without gaps at any line spacing and display scaling.
+- Properties is shorter: what you can do with an item is shown two by two, and on Windows (and network shares) the list of who has access moved into the panel of the Owner line. Each access rule takes one line (who, what they may do and, for a folder, where it applies), grouped into rules set on the item and rules from the folder above, and a rule Windows stores twice for a folder (once for the folder, once for what is inside) is shown once.
 - Properties: click the Permissions line (for example "Permissions rwxr-xr-x (0755)") to open a panel beside the window with the permission checkboxes, the owner and the group.
 - Properties shows setuid, setgid and sticky in the permission letters (s, S, t, T), like the Details view.
 - Properties counts "1 file" and "1 folder" instead of "1 files" and "1 folders".

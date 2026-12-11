@@ -37,6 +37,9 @@ pub enum Status {
     Exited(i32),
 }
 
+/// Submitted lines remembered between two looks of the announcer.
+const MAX_SUBMITTED: usize = 16;
+
 fn io_err(e: impl std::fmt::Display) -> FmError {
     FmError::backend("term", e.to_string())
 }
@@ -54,6 +57,9 @@ pub struct TermSession {
     dialect: Dialect,
     /// The folder the shell started in, last reported, or was last sent to (`note_cwd`).
     known_dir: Option<String>,
+    /// Logical lines the user submitted (`(first row, last row)` absolute), oldest first,
+    /// so the announcer can skip the echo of the command line.
+    submitted: Vec<(u64, u64)>,
 }
 
 impl TermSession {
@@ -158,6 +164,7 @@ impl TermSession {
             reader: Some(reader),
             dialect,
             known_dir: cwd.map(str::to_string),
+            submitted: Vec::new(),
         })
     }
 
@@ -172,6 +179,14 @@ impl TermSession {
             return Ok(());
         }
         self.emulator.scroll_to_bottom();
+        if bytes.iter().any(|b| matches!(b, b'\r' | b'\n'))
+            && let Some(row) = self.emulator.cursor_abs_row()
+        {
+            if self.submitted.len() >= MAX_SUBMITTED {
+                self.submitted.remove(0);
+            }
+            self.submitted.push((self.emulator.line_start(row), row));
+        }
         match self.input.try_send(bytes.to_vec()) {
             Ok(()) => Ok(()),
             Err(TrySendError::Full(_)) => Err(FmError::backend("term", "input queue full")),
@@ -292,12 +307,47 @@ impl TermSession {
         self.emulator.scroll(lines);
     }
 
+    /// `(scrollback offset, retained history rows)`.
+    pub fn scroll_extent(&self) -> (usize, usize) {
+        self.emulator.scroll_extent()
+    }
+
     pub fn text_between(&mut self, a: (usize, u16), b: (usize, u16)) -> String {
         self.emulator.text_between(a, b)
     }
 
     pub fn clear_scrollback(&mut self) {
         self.emulator.clear_scrollback();
+    }
+
+    /// Rows that scrolled off the top of the normal screen since the start.
+    pub fn rows_scrolled_total(&self) -> u64 {
+        self.emulator.rows_scrolled_total()
+    }
+
+    /// The cursor's absolute row; `None` on the alternate screen.
+    pub fn cursor_abs_row(&self) -> Option<u64> {
+        self.emulator.cursor_abs_row()
+    }
+
+    /// Read absolute rows `[from, to)`, stopping after about `max_chars` characters.
+    pub fn read_rows(&self, from: u64, to: u64, max_chars: usize) -> crate::RowRead {
+        self.emulator.read_rows(from, to, max_chars)
+    }
+
+    /// One row's text by absolute number.
+    pub fn row_text(&self, abs: u64) -> Option<crate::RowText> {
+        self.emulator.row_text(abs)
+    }
+
+    /// The absolute row where the logical line containing `abs` starts.
+    pub fn line_start(&self, abs: u64) -> u64 {
+        self.emulator.line_start(abs)
+    }
+
+    /// The lines submitted with Enter since the last call, as `(first row, last row)`.
+    pub fn take_submitted(&mut self) -> Vec<(u64, u64)> {
+        std::mem::take(&mut self.submitted)
     }
 
     pub fn snapshot(&self) -> Snapshot {

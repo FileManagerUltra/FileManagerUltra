@@ -10,6 +10,7 @@ use fm_layout::PaneId;
 use fm_term::{MouseAction, MouseButton, MouseEvent, Snapshot};
 
 use crate::theme::Tokens;
+use crate::{terminal_glyphs, terminal_scroll};
 
 const PAD: f32 = 4.0;
 pub const MENU_PASTE_REQUESTED: &str = "fm-terminal-menu-paste-requested";
@@ -121,19 +122,69 @@ fn ctrl_byte(key: Key) -> Option<u8> {
     }
 }
 
+#[derive(Clone, Copy)]
 struct Metrics {
     cw: f32,
+    /// Row height: the glyph height times the line spacing, a whole number of physical pixels.
     ch: f32,
+    /// The font's own text height; the text sits centred in the taller row.
+    glyph: f32,
+    /// Where the first row of the drawn snapshot starts, below the pane's top: the padding,
+    /// plus the sub-line scroll shift, minus a row when the history row above the view is
+    /// part of the snapshot.
+    top: f32,
+}
+
+/// Row height for a glyph height and line spacing: whole physical pixels, never shorter than
+/// the glyph itself.
+fn row_height(glyph: f32, spacing: f32, ppp: f32) -> f32 {
+    let ppp = ppp.max(0.1);
+    let spaced = (glyph * spacing.max(1.0) * ppp).round();
+    spaced.max((glyph * ppp).ceil()).max(1.0) / ppp
 }
 
 fn metrics(ui: &Ui, tokens: &Tokens) -> Metrics {
     let galley = ui
         .painter()
         .layout_no_wrap("M".to_string(), tokens.term_font(), tokens.text);
+    let glyph = galley.size().y.max(1.0);
     Metrics {
         cw: galley.size().x.max(1.0),
-        ch: galley.size().y.max(1.0),
+        ch: row_height(glyph, tokens.term_line_spacing, ui.ctx().pixels_per_point()),
+        glyph,
+        top: PAD,
     }
+}
+
+/// How long a changed line spacing must stay put before the shell is resized for it.
+const SPACING_SETTLE: f64 = 0.15;
+
+/// The spacing the pty size was last computed for, per terminal.
+#[derive(Clone, Copy)]
+struct SpacingState {
+    applied: f32,
+    seen: f32,
+    since: f64,
+    was_down: bool,
+}
+
+/// The spacing to size the shell for: a changed value is previewed on screen at once but only
+/// applied (one pty resize) after the pointer is released or the value has been stable for
+/// [`SPACING_SETTLE`]. Returns it and whether a change is still waiting.
+fn settle_spacing(state: &mut SpacingState, wanted: f32, now: f64, down: bool) -> (f32, bool) {
+    if (wanted - state.seen).abs() > f32::EPSILON {
+        state.seen = wanted;
+        state.since = now;
+    }
+    let released = state.was_down && !down;
+    if (wanted - state.applied).abs() > f32::EPSILON
+        && !down
+        && (released || now - state.since >= SPACING_SETTLE)
+    {
+        state.applied = wanted;
+    }
+    state.was_down = down;
+    (state.applied, (wanted - state.applied).abs() > f32::EPSILON)
 }
 
 /// The pointer position for selecting. While a drag is held but the pointer has left the
@@ -155,11 +206,50 @@ fn drag_pos(ctx: &egui::Context, response: &egui::Response) -> Option<Pos2> {
 
 fn cell_at(rect: Rect, m: &Metrics, snap: &Snapshot, pos: Pos2) -> (u16, u16) {
     let col = ((pos.x - rect.left() - PAD) / m.cw).floor().max(0.0) as u16;
-    let row = ((pos.y - rect.top() - PAD) / m.ch).floor().max(0.0) as u16;
+    let row = ((pos.y - rect.top() - m.top) / m.ch).floor().max(0.0) as u16;
     (
         row.min(snap.rows.saturating_sub(1)),
         col.min(snap.cols.saturating_sub(1)),
     )
+}
+
+/// The snapshot to draw and hit-test, and the metrics for it. Scrolled a part of a line past
+/// a whole one, the grid is drawn lower by that part, and the history row above joins the
+/// snapshot as its first row.
+fn scrolled_view(
+    ctx: &egui::Context,
+    pane: PaneId,
+    m: &Metrics,
+    snap: &Snapshot,
+) -> (Snapshot, Metrics) {
+    let ppp = ctx.pixels_per_point();
+    let frac = terminal_scroll::frac(ctx, pane, snap);
+    let shift = terminal_scroll::shift_px(frac, m.ch, ppp);
+    if shift <= 0.0 || snap.lead.is_empty() {
+        return (snap.clone(), *m);
+    }
+    (
+        terminal_scroll::with_lead(snap),
+        Metrics {
+            top: PAD + shift - m.ch,
+            ..*m
+        },
+    )
+}
+
+/// The terminal's node for assistive technology.
+fn terminal_node(ctx: &egui::Context, s: &Session, pane: PaneId, id: Id) {
+    if ctx.accesskit_node_builder(id, |_| ()).is_none() {
+        return;
+    }
+    let label = match s.pane_dir(pane) {
+        Some(dir) => format!("Terminal, {dir}"),
+        None => "Terminal".to_string(),
+    };
+    ctx.accesskit_node_builder(id, |node| {
+        node.set_role(egui::accesskit::Role::Terminal);
+        node.set_label(label);
+    });
 }
 
 /// Render the pane's terminal and forward input. Call only for `PaneKind::Terminal`.
@@ -177,8 +267,29 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens, focused
     let tokens = &scaled;
     let m = metrics(ui, tokens);
 
+    let ctx = ui.ctx().clone();
+    let spacing_id = id.with("line-spacing");
+    let mut spacing = ctx
+        .data(|d| d.get_temp::<SpacingState>(spacing_id))
+        .unwrap_or(SpacingState {
+            applied: tokens.term_line_spacing,
+            seen: tokens.term_line_spacing,
+            since: 0.0,
+            was_down: false,
+        });
+    let (applied, pending) = settle_spacing(
+        &mut spacing,
+        tokens.term_line_spacing,
+        ctx.input(|i| i.time),
+        ctx.input(|i| i.pointer.any_down()),
+    );
+    ctx.data_mut(|d| d.insert_temp(spacing_id, spacing));
+    if pending {
+        ctx.request_repaint_after(std::time::Duration::from_millis(60));
+    }
+    let resize_ch = row_height(m.glyph, applied, ctx.pixels_per_point());
     let cols = ((rect.width() - 2.0 * PAD) / m.cw).floor().max(2.0) as u16;
-    let rows = ((rect.height() - 2.0 * PAD) / m.ch).floor().max(2.0) as u16;
+    let rows = ((rect.height() - 2.0 * PAD) / resize_ch).floor().max(2.0) as u16;
     // Restored workspaces carry terminal panes without a shell; start it on first render.
     if s.terminal(pane).is_none()
         && let Err(err) = s.ensure_terminal(pane)
@@ -218,25 +329,50 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens, focused
             snap = updated;
         }
     }
-    if exited.is_none() && s.pending_kind.is_none() {
+    let interactive = exited.is_none() && s.pending_kind.is_none();
+    let bar = if interactive {
+        terminal_scroll::bar(ui, s, pane, rect, m.ch, id, &snap)
+    } else {
+        None
+    };
+    if interactive {
         handle_pointer(ui, s, pane, &response, rect, &m, &snap);
-        if let Some(updated) = s.terminal_snapshot(pane) {
-            snap = updated;
-        }
     }
+    if let Some(updated) = s.terminal_snapshot(pane) {
+        snap = updated;
+    }
+    let (view, vm) = scrolled_view(ui.ctx(), pane, &m, &snap);
     paint(
         ui,
         s,
         pane,
         tokens,
         rect,
-        &m,
-        &snap,
+        &vm,
+        &view,
         focused && exited.is_none(),
     );
-    if exited.is_none() && s.pending_kind.is_none() {
-        link_under_pointer(ui, s, pane, tokens, &response, rect, &m, &snap);
+    if let Some(bar) = &bar {
+        terminal_scroll::paint_bar(ui, rect, bar, tokens);
     }
+    if snap.scrollback_offset > 0 {
+        let right = if bar.is_some() {
+            crate::theme::SCROLL_BAR_WIDE
+        } else {
+            0.0
+        };
+        ui.painter().with_clip_rect(rect).text(
+            rect.right_top() + vec2(-PAD - 2.0 - right, PAD),
+            Align2::RIGHT_TOP,
+            format!("scrollback -{} (type to return)", snap.scrollback_offset),
+            tokens.term_font(),
+            tokens.warning,
+        );
+    }
+    if interactive {
+        link_under_pointer(ui, s, pane, tokens, &response, rect, &vm, &view);
+    }
+    terminal_node(ui.ctx(), s, pane, id);
 
     if let Some(code) = exited {
         banner(ui, s, pane, &ui_tokens, rect, code);
@@ -250,6 +386,7 @@ fn forward_input(ui: &Ui, s: &mut Session, pane: PaneId, snap: &Snapshot) {
     let (events, mods) = ui.input(|i| (i.events.clone(), i.modifiers));
     let mut data = String::new();
     let mut scroll = 0i32;
+    let mut pasted = false;
     let flush = |s: &mut Session, data: &mut String| {
         if !data.is_empty() {
             s.dispatch_or_notice(
@@ -318,6 +455,7 @@ fn forward_input(ui: &Ui, s: &mut Session, pane: PaneId, snap: &Snapshot) {
                     requested
                 });
                 if cfg!(target_os = "macos") || menu_requested {
+                    pasted = true;
                     flush(s, &mut data);
                     s.dispatch_or_notice(
                         "term.paste",
@@ -330,7 +468,11 @@ fn forward_input(ui: &Ui, s: &mut Session, pane: PaneId, snap: &Snapshot) {
             _ => {}
         }
     }
+    let typed = !data.is_empty() || pasted;
     flush(s, &mut data);
+    if typed || scroll != 0 {
+        terminal_scroll::reset_frac(ui.ctx(), pane);
+    }
     if scroll != 0 {
         s.terminal_scroll(pane, scroll);
     }
@@ -521,15 +663,17 @@ fn handle_pointer(
         }
     }
     ui.ctx().data_mut(|d| d.insert_temp(state_id, state));
-    if snap.mouse.enabled() && !mods.shift {
+    let app_owns_mouse = snap.mouse.enabled() && !mods.shift;
+    terminal_scroll::wheel_scroll(
+        ui,
+        s,
+        pane,
+        response.hovered(),
+        !app_owns_mouse,
+        (m.ch, snap.rows),
+    );
+    if app_owns_mouse {
         return;
-    }
-    if response.hovered() {
-        let wheel = ui.input(|i| i.smooth_scroll_delta.y);
-        let lines = (wheel / m.ch).round() as i32;
-        if lines != 0 {
-            s.terminal_scroll(pane, lines);
-        }
     }
     let Some(pos) = drag_pos(ui.ctx(), response) else {
         if response.clicked() {
@@ -537,29 +681,24 @@ fn handle_pointer(
         }
         return;
     };
-    let mut snap = s.terminal_snapshot(pane).unwrap_or_else(|| snap.clone());
-    if response.dragged() && (pos.y < rect.top() + m.ch || pos.y > rect.bottom() - m.ch) {
-        let id = response.id.with("selection-scroll");
-        let now = ui.input(|i| i.time);
-        let last = ui
-            .ctx()
-            .data(|d| d.get_temp::<f64>(id))
-            .unwrap_or(now - 1.0);
-        if now - last >= 0.05 {
-            s.terminal_scroll(pane, if pos.y < rect.center().y { 1 } else { -1 });
-            ui.ctx().data_mut(|d| d.insert_temp(id, now));
-            if let Some(updated) = s.terminal_snapshot(pane) {
-                snap = updated;
-            }
+    // A selection dragged to or past the top or bottom edge scrolls, faster the further the
+    // pointer is past it, even when it is held still or outside the window.
+    if response.dragged() {
+        let speed = crate::scrollkit::edge_speed(rect.top() - pos.y, pos.y - rect.bottom());
+        if speed != 0.0 {
+            let dt = ui.input(|i| i.stable_dt).min(0.1);
+            terminal_scroll::scroll_by_px(ui.ctx(), s, pane, -speed * dt, m.ch);
+            ui.ctx().request_repaint();
         }
-        ui.ctx()
-            .request_repaint_after(std::time::Duration::from_millis(50));
     }
-    let cell = snap.buffer_cell(cell_at(rect, m, &snap, pos));
+    let fresh = s.terminal_snapshot(pane).unwrap_or_else(|| snap.clone());
+    let (snap, m) = scrolled_view(ui.ctx(), pane, m, &fresh);
+    let (snap, m) = (&snap, &m);
+    let cell = snap.buffer_cell(cell_at(rect, m, snap, pos));
     if response.drag_started() {
         let anchor = ui
             .input(|i| i.pointer.press_origin())
-            .map_or(cell, |pos| snap.buffer_cell(cell_at(rect, m, &snap, pos)));
+            .map_or(cell, |pos| snap.buffer_cell(cell_at(rect, m, snap, pos)));
         s.terminal_select(Some(TermSelection {
             pane,
             anchor,
@@ -570,11 +709,11 @@ fn handle_pointer(
     {
         s.terminal_select(Some(TermSelection { head: cell, ..sel }));
     } else if response.triple_clicked() {
-        let (row, _) = cell_at(rect, m, &snap, pos);
-        select_line(s, &snap, pane, row);
+        let (row, _) = cell_at(rect, m, snap, pos);
+        select_line(s, snap, pane, row);
     } else if response.double_clicked() {
-        let (row, col) = cell_at(rect, m, &snap, pos);
-        let (from, to) = word_span(&snap, row, col);
+        let (row, col) = cell_at(rect, m, snap, pos);
+        let (from, to) = word_span(snap, row, col);
         let word = TermSelection {
             pane,
             anchor: snap.buffer_cell((row, from)),
@@ -591,7 +730,7 @@ fn handle_pointer(
             .is_some_and(|(prev, at)| prev == word && now - at < 3.0);
         if again {
             ui.ctx().data_mut(|d| d.insert_temp(memo, (word, f64::MIN)));
-            select_line(s, &snap, pane, row);
+            select_line(s, snap, pane, row);
         } else {
             ui.ctx().data_mut(|d| d.insert_temp(memo, (word, now)));
             s.terminal_select(Some(word));
@@ -670,7 +809,7 @@ fn link_under_pointer(
     // A link the terminal wrapped is underlined on every row it covers.
     let painter = ui.painter().with_clip_rect(rect);
     for span in &link.spans {
-        let y = rect.top() + PAD + f32::from(span.row + 1) * m.ch - 1.0;
+        let y = rect.top() + m.top + f32::from(span.row) * m.ch + (m.ch + m.glyph) / 2.0 - 1.0;
         let x0 = rect.left() + PAD + f32::from(span.start) * m.cw;
         let x1 = rect.left() + PAD + f32::from(span.end + 1) * m.cw;
         painter.line_segment(
@@ -700,7 +839,11 @@ fn paint(
 ) {
     let painter = ui.painter().with_clip_rect(rect);
     painter.rect_filled(rect, 0.0, tokens.term_bg);
-    let origin = rect.min + vec2(PAD, PAD);
+    let ppp = ui.ctx().pixels_per_point().max(0.1);
+    let snap_px = |v: f32| (v * ppp).round() / ppp;
+    let origin = Pos2::new(snap_px(rect.left() + PAD), snap_px(rect.top() + m.top));
+    // The text sits centred in the (taller) row.
+    let text_dy = snap_px((m.ch - m.glyph) / 2.0);
     let font = tokens.term_font();
     let selection = s.terminal_selection.filter(|x| x.pane == pane).map(|x| {
         if x.anchor <= x.head {
@@ -719,7 +862,7 @@ fn paint(
             if let Some((fg, bold, underline)) = style
                 && !text.trim().is_empty()
             {
-                let pos = Pos2::new(origin.x + f32::from(start) * m.cw, y);
+                let pos = Pos2::new(origin.x + f32::from(start) * m.cw, y + text_dy);
                 painter.text(pos, Align2::LEFT_TOP, text.as_str(), font.clone(), fg);
                 if bold {
                     painter.text(
@@ -732,7 +875,7 @@ fn paint(
                 }
                 if underline {
                     let w = text.chars().count() as f32 * m.cw;
-                    let uy = y + m.ch - 1.5;
+                    let uy = pos.y + m.glyph - 1.5;
                     painter.line_segment(
                         [Pos2::new(pos.x, uy), Pos2::new(pos.x + w, uy)],
                         Stroke::new(1.0, fg),
@@ -756,7 +899,8 @@ fn paint(
                 fg = fg.gamma_multiply(0.6);
             }
             let x = origin.x + f32::from(col) * m.cw;
-            let cell_rect = Rect::from_min_size(Pos2::new(x, y), vec2(m.cw, m.ch));
+            let x_end = origin.x + f32::from(col + 1) * m.cw;
+            let cell_rect = Rect::from_min_max(Pos2::new(x, y), Pos2::new(x_end, y + m.ch));
             if bg != tokens.term_bg {
                 painter.rect_filled(cell_rect, 0.0, bg);
             }
@@ -785,27 +929,13 @@ fn paint(
                 run_style = Some(style);
                 run_start = col;
             }
-            if cell.text.is_empty() {
-                run.push(' ');
-            } else if let Some(arms) = box_arms(&cell.text) {
-                paint_box(&painter, cell_rect, arms, fg);
+            if cell.text.is_empty() || terminal_glyphs::paint(&painter, cell_rect, &cell.text, fg) {
                 run.push(' ');
             } else {
                 run.push_str(&cell.text);
             }
         }
         flush(&mut run, run_start, run_style);
-    }
-
-    if snap.scrollback_offset > 0 {
-        let label = format!("scrollback -{} (type to return)", snap.scrollback_offset);
-        painter.text(
-            rect.right_top() + vec2(-PAD - 2.0, PAD),
-            Align2::RIGHT_TOP,
-            label,
-            tokens.term_font(),
-            tokens.warning,
-        );
     }
 }
 
@@ -834,77 +964,6 @@ fn banner(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens, rect: Rec
     );
     if restart {
         s.dispatch_or_notice("term.restart", &serde_json::json!({ "pane": pane }));
-    }
-}
-
-/// Which arms (up, down, left, right) a light box-drawing character has.
-fn box_arms(text: &str) -> Option<[bool; 4]> {
-    let mut chars = text.chars();
-    let c = chars.next()?;
-    if chars.next().is_some() {
-        return None;
-    }
-    Some(match c {
-        '─' => [false, false, true, true],
-        '│' => [true, true, false, false],
-        '┌' => [false, true, false, true],
-        '┐' => [false, true, true, false],
-        '└' => [true, false, false, true],
-        '┘' => [true, false, true, false],
-        '├' => [true, true, false, true],
-        '┤' => [true, true, true, false],
-        '┬' => [false, true, true, true],
-        '┴' => [true, false, true, true],
-        '┼' => [true, true, true, true],
-        _ => return None,
-    })
-}
-
-/// Paint a box-drawing cell edge to edge so borders join without font gaps.
-fn paint_box(
-    painter: &egui::Painter,
-    rect: Rect,
-    [up, down, left, right]: [bool; 4],
-    color: Color32,
-) {
-    let c = rect.center().round();
-    let stroke = Stroke::new(1.0, color);
-    let half = 0.5;
-    if up {
-        painter.line_segment(
-            [
-                Pos2::new(c.x + half, rect.top()),
-                Pos2::new(c.x + half, c.y + half),
-            ],
-            stroke,
-        );
-    }
-    if down {
-        painter.line_segment(
-            [
-                Pos2::new(c.x + half, c.y + half),
-                Pos2::new(c.x + half, rect.bottom()),
-            ],
-            stroke,
-        );
-    }
-    if left {
-        painter.line_segment(
-            [
-                Pos2::new(rect.left(), c.y + half),
-                Pos2::new(c.x + half, c.y + half),
-            ],
-            stroke,
-        );
-    }
-    if right {
-        painter.line_segment(
-            [
-                Pos2::new(c.x + half, c.y + half),
-                Pos2::new(rect.right(), c.y + half),
-            ],
-            stroke,
-        );
     }
 }
 
@@ -1234,7 +1293,12 @@ mod tests {
                         1,
                         &response,
                         rect,
-                        &Metrics { cw: 8.0, ch: 16.0 },
+                        &Metrics {
+                            cw: 8.0,
+                            ch: 16.0,
+                            glyph: 16.0,
+                            top: PAD,
+                        },
                         &snap,
                     );
                 });
@@ -1290,6 +1354,55 @@ mod tests {
             Some(selection),
             "selection survives releasing Shift"
         );
+    }
+
+    #[test]
+    fn hits_follow_the_sub_line_shift_including_the_lead_row() {
+        let mut emulator = fm_term::Emulator::new(5, 20);
+        emulator.feed(b"a\r\nb\r\nc\r\nd\r\ne\r\nf\r\ng\r\nh\r\ni\r\nj\r\n");
+        emulator.scroll(2);
+        let snap = emulator.snapshot();
+        let m = Metrics {
+            cw: 8.0,
+            ch: 16.0,
+            glyph: 16.0,
+            top: PAD,
+        };
+        let rect = Rect::from_min_size(Pos2::ZERO, vec2(400.0, 300.0));
+        let ctx = egui::Context::default();
+        let first = snap.buffer_cell((0, 0)).0;
+        let hit = |frac: f32, y: f32| {
+            terminal_scroll::set_frac(&ctx, 1, frac);
+            let (view, vm) = scrolled_view(&ctx, 1, &m, &snap);
+            view.buffer_cell(cell_at(rect, &vm, &view, egui::pos2(PAD + 10.0, y)))
+                .0
+        };
+        // Whole lines: rows start under the padding, nothing above them.
+        assert_eq!(hit(0.0, PAD + 1.0), first);
+        assert_eq!(hit(0.0, PAD + 17.0), first + 1);
+        assert_eq!(
+            hit(0.0, 0.0),
+            first,
+            "above the grid still hits the first row"
+        );
+        // Half a line down: the strip above the grid is the history row just above the view,
+        // the rows below sit half a row lower.
+        assert_eq!(hit(0.5, PAD + 2.0), first - 1);
+        assert_eq!(hit(0.5, PAD + 9.0), first);
+        assert_eq!(hit(0.5, PAD + 8.0 + 16.0 + 1.0), first + 1);
+        // The drawn rows are the view's rows after the lead row.
+        terminal_scroll::set_frac(&ctx, 1, 0.5);
+        let (view, vm) = scrolled_view(&ctx, 1, &m, &snap);
+        assert_eq!(view.rows, snap.rows + 1);
+        assert_eq!(vm.top, PAD + 8.0 - 16.0);
+        // At the live screen the fraction is ignored.
+        let live = Snapshot {
+            scrollback_offset: 0,
+            lead: Vec::new(),
+            ..snap.clone()
+        };
+        let (view, vm) = scrolled_view(&ctx, 1, &m, &live);
+        assert_eq!((view.rows, vm.top), (live.rows, PAD));
     }
 
     fn bytes(key: Key, m: Modifiers) -> Option<String> {
@@ -1654,11 +1767,74 @@ mod tests {
     }
 
     #[test]
-    fn box_characters_map_to_arms_and_others_do_not() {
-        assert_eq!(box_arms("┌"), Some([false, true, false, true]));
-        assert_eq!(box_arms("┼"), Some([true; 4]));
-        assert_eq!(box_arms("x"), None);
-        assert_eq!(box_arms("──"), None);
-        assert_eq!(box_arms(""), None);
+    fn row_height_is_whole_pixels_and_never_below_the_glyph() {
+        for ppp in [1.0_f32, 1.25, 1.5, 1.75] {
+            for spacing in [1.0_f32, 1.1, 1.3, 1.5, 2.0] {
+                let glyph = 15.3;
+                let ch = row_height(glyph, spacing, ppp);
+                assert!(ch >= glyph, "{ppp} {spacing}");
+                assert!(
+                    (ch * ppp - (ch * ppp).round()).abs() < 1e-3,
+                    "{ppp} {spacing}: {ch}"
+                );
+                assert!(ch <= glyph * spacing + 1.0 / ppp + 1e-3);
+            }
+        }
+        // 100 % keeps the glyph height; 150 % is half as tall again, 200 % twice as tall.
+        assert_eq!(row_height(16.0, 1.0, 1.0), 16.0);
+        assert_eq!(row_height(16.0, 1.5, 1.0), 24.0);
+        assert_eq!(row_height(16.0, 2.0, 1.0), 32.0);
+    }
+
+    #[test]
+    fn rows_follow_the_spacing_and_hits_land_on_row_boundaries() {
+        let height = 2.0 * PAD + 480.0;
+        let rows_at = |spacing: f32| {
+            let ch = row_height(16.0, spacing, 1.0);
+            ((height - 2.0 * PAD) / ch).floor() as u16
+        };
+        assert_eq!(rows_at(1.0), 30);
+        assert_eq!(rows_at(1.1), 26);
+        assert_eq!(rows_at(1.5), 20);
+
+        let m = Metrics {
+            cw: 8.0,
+            ch: row_height(16.0, 1.5, 1.0),
+            glyph: 16.0,
+            top: PAD,
+        };
+        let snap = mouse_snapshot();
+        let rect = Rect::from_min_size(Pos2::ZERO, vec2(400.0, height));
+        let at = |y: f32| cell_at(rect, &m, &snap, Pos2::new(PAD + 1.0, y)).0;
+        assert_eq!(at(PAD), 0);
+        assert_eq!(at(PAD + 23.9), 0);
+        assert_eq!(at(PAD + 24.0), 1);
+        assert_eq!(at(PAD + 47.9), 1);
+        assert_eq!(at(PAD + 48.0), 2.min(snap.rows.saturating_sub(1)));
+    }
+
+    #[test]
+    fn spacing_changes_are_previewed_but_resize_once_when_settled() {
+        let mut st = SpacingState {
+            applied: 1.1,
+            seen: 1.1,
+            since: 0.0,
+            was_down: false,
+        };
+        // Dragging: every step differs, nothing is applied while the pointer is down.
+        for (i, v) in [1.15_f32, 1.2, 1.3, 1.5].into_iter().enumerate() {
+            let (applied, pending) = settle_spacing(&mut st, v, 1.0 + i as f64 * 0.5, true);
+            assert_eq!(applied, 1.1, "step {i}");
+            assert!(pending);
+        }
+        // Release applies the final value once.
+        assert_eq!(settle_spacing(&mut st, 1.5, 3.1, false), (1.5, false));
+        // Without a pointer (keyboard) the value waits to be stable.
+        assert_eq!(settle_spacing(&mut st, 1.4, 4.0, false), (1.5, true));
+        assert_eq!(settle_spacing(&mut st, 1.4, 4.1, false), (1.5, true));
+        assert_eq!(settle_spacing(&mut st, 1.4, 4.2, false), (1.4, false));
+        // Moving again restarts the wait.
+        assert_eq!(settle_spacing(&mut st, 1.3, 4.3, false), (1.4, true));
+        assert_eq!(settle_spacing(&mut st, 1.2, 4.4, false), (1.4, true));
     }
 }

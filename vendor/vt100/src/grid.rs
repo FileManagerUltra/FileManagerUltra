@@ -22,6 +22,10 @@ struct ScrollbackState {
     /// The number of rows of scrollback there *would* be if the scrollback
     /// capacity were unlimited.
     unbounded_len: usize,
+    /// Rows scrolled off the top of the normal screen, evicted ones included
+    /// (fm-term addition: `scrolled_total - rows.len()` rows were evicted, so
+    /// `scrolled_total + screen row` numbers rows stably while output scrolls).
+    scrolled_total: u64,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -39,6 +43,7 @@ impl Grid {
                 capacity,
                 offset: 0,
                 unbounded_len: 0,
+                scrolled_total: 0,
             }),
         };
         Self {
@@ -93,6 +98,7 @@ impl Grid {
             return;
         };
         let history_len = history.rows.len();
+        let old_history_len = history_len;
         let old_offset = history.offset;
         let old_top = history_len.saturating_sub(old_offset);
         let cursor = (history_len + usize::from(self.pos.row), self.pos.col);
@@ -248,6 +254,14 @@ impl Grid {
             row.trim();
         }
         history.rows = packed.rows;
+        // Reflow changes how many rows the history has; keep the evicted count.
+        let new_len = u64::try_from(history.rows.len()).unwrap_or(u64::MAX);
+        let old_len = u64::try_from(old_history_len).unwrap_or(u64::MAX);
+        history.scrolled_total = if new_len >= old_len {
+            history.scrolled_total.saturating_add(new_len - old_len)
+        } else {
+            history.scrolled_total.saturating_sub(old_len - new_len)
+        };
         // Evicted rows have no recoverable logical width after reflow.
         history.unbounded_len = history.rows.len();
         history.offset = if old_offset == 0 {
@@ -322,6 +336,9 @@ impl Grid {
             self.rows.splice(0..0, pulled);
             self.rows.resize_with(size.rows().into(), new_row);
             scrollback.unbounded_len -= usize::from(num_pulled);
+            scrollback.scrolled_total = scrollback
+                .scrolled_total
+                .saturating_sub(u64::from(num_pulled));
             num_pulled
         } else {
             self.rows.resize_with(size.rows().into(), new_row);
@@ -458,12 +475,23 @@ impl Grid {
         self.scrollback.as_ref().map_or(0, |s| s.capacity)
     }
 
+    /// Rows that ever scrolled off the top of the normal screen (fm-term addition).
+    pub fn rows_scrolled_total(&self) -> u64 {
+        self.scrollback.as_ref().map_or(0, |s| s.scrolled_total)
+    }
+
     pub fn scrollback_len(&self) -> usize {
         self.scrollback.as_ref().map_or(0, |s| s.rows.len())
     }
 
     pub fn scrollback(&self) -> usize {
         self.scrollback.as_ref().map_or(0, |s| s.offset)
+    }
+
+    /// A retained history row by index, 0 the oldest and `scrollback_len() - 1` the newest
+    /// (fm-term addition: read-only, leaves the scrollback offset alone).
+    pub fn scrollback_row(&self, index: usize) -> Option<&crate::row::Row> {
+        self.scrollback.as_ref().and_then(|s| s.rows.get(index))
     }
 
     /// Ensures every visible row of scrollback is at least the width of the
@@ -900,6 +928,9 @@ impl Grid {
         {
             scrollback.unbounded_len =
                 scrollback.unbounded_len.saturating_add(num_removed);
+            scrollback.scrolled_total = scrollback
+                .scrolled_total
+                .saturating_add(u64::try_from(num_removed).unwrap_or(u64::MAX));
 
             // Number of rows that will be pushed to the scrollback.
             let num_pushed = count.min(scrollback.capacity);

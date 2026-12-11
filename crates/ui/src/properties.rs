@@ -129,7 +129,12 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
         principals: info.principals.as_deref(),
     };
     // The panel needs one item and something to show.
-    let can_panel = single.is_some() && (current.is_some() || owner.is_some() || group.is_some());
+    let rules = info
+        .access
+        .as_ref()
+        .is_some_and(crate::properties_access::has_rules);
+    let can_panel =
+        single.is_some() && (current.is_some() || owner.is_some() || group.is_some() || rules);
     let mut panel = can_panel
         && ctx
             .data_mut(|d| d.get_temp::<bool>(panel_id()))

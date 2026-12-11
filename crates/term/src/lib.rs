@@ -3,6 +3,7 @@
 //! No UI types and no filesystem access: the engine owns sessions, the UI paints
 //! [`Snapshot`]s and sends bytes back. All pty I/O runs on helper threads.
 
+mod a11y;
 mod charset;
 mod clip;
 mod cwd;
@@ -14,6 +15,7 @@ mod quote;
 mod session;
 mod shell;
 
+pub use a11y::{MAX_SCAN_ROWS, RowRead, RowText, join_rows, sanitize};
 pub use emulator::{Cell, Color, Emulator, MAX_COLS, MAX_ROWS, MIN_SIZE, SCROLLBACK, Snapshot};
 pub use links::{Link, LinkSpan, link_at};
 pub use mouse::{

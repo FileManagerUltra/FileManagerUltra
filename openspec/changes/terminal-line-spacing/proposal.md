@@ -6,8 +6,8 @@ how much is a personal choice.
 
 ## What Changes
 
-- A **Line spacing** setting for terminals: 100–150 % of the font's line height in 5 % steps,
-  default **110 %** (so every user sees slightly roomier terminals after the update). It is only on
+- A **Line spacing** setting for terminals: 100–200 % of the font's line height in 5 % steps,
+  default **130 %** (so every user sees slightly roomier terminals after the update). It is only on
   Preferences › Terminal, not in the pane header, context menu or a shortcut. It applies to all
   terminals at once, live, on top of each terminal's own zoom.
 - Text is centred vertically in the taller rows; cell backgrounds, selection and cursor fill the

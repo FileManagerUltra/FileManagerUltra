@@ -10,7 +10,7 @@ use crate::kit::Glyph;
 use crate::theme::Tokens;
 
 /// Widest the explanations grow before wrapping, in multiples of the font size.
-const TEXT_EMS: f32 = 30.0;
+const TEXT_EMS: f32 = 32.0;
 
 /// One "what you can do" line.
 #[derive(Debug, PartialEq, Eq)]
@@ -88,7 +88,7 @@ pub(crate) fn can_lines(you: &YourAccess, folder: bool, windows_rules: bool) -> 
         Can {
             right: Right::Change,
             what: if folder {
-                "Add or change items in it"
+                "Add or change items"
             } else {
                 "Change it"
             },
@@ -213,6 +213,190 @@ pub(crate) fn scope_words(applies: AppliesTo) -> Option<&'static str> {
     }
 }
 
+/// One rule as shown: Windows often stores a folder's rule twice (once for the folder,
+/// once for what is inside, with the same person and rights); those become one line.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Rule<'a> {
+    pub entry: &'a AccessEntry,
+    pub applies: AppliesTo,
+}
+
+/// Where a rule reaches: (the folder itself, subfolders, files).
+fn reach(applies: AppliesTo) -> (bool, bool, bool) {
+    match applies {
+        AppliesTo::ThisOnly => (true, false, false),
+        AppliesTo::ThisSubfoldersAndFiles => (true, true, true),
+        AppliesTo::ThisAndSubfolders => (true, true, false),
+        AppliesTo::ThisAndFiles => (true, false, true),
+        AppliesTo::SubfoldersAndFilesOnly => (false, true, true),
+        AppliesTo::SubfoldersOnly => (false, true, false),
+        AppliesTo::FilesOnly => (false, false, true),
+    }
+}
+
+fn applies_of(reach: (bool, bool, bool)) -> AppliesTo {
+    match reach {
+        (true, true, true) => AppliesTo::ThisSubfoldersAndFiles,
+        (true, true, false) => AppliesTo::ThisAndSubfolders,
+        (true, false, true) => AppliesTo::ThisAndFiles,
+        (false, true, true) => AppliesTo::SubfoldersAndFilesOnly,
+        (false, true, false) => AppliesTo::SubfoldersOnly,
+        (false, false, true) => AppliesTo::FilesOnly,
+        (true, false, false) | (false, false, false) => AppliesTo::ThisOnly,
+    }
+}
+
+/// The rules with the same account, kind (allow or deny), rights and origin joined into
+/// one, in the order they were first seen.
+pub(crate) fn merged(entries: &[AccessEntry]) -> Vec<Rule<'_>> {
+    use fm_vfs::access::rights::map_generic;
+    let mut out: Vec<Rule<'_>> = Vec::new();
+    for entry in entries {
+        let same = |r: &&mut Rule<'_>| {
+            r.entry.who == entry.who
+                && r.entry.allow == entry.allow
+                && r.entry.inherited() == entry.inherited()
+                && map_generic(r.entry.mask) == map_generic(entry.mask)
+        };
+        match out.iter_mut().find(same) {
+            Some(rule) => {
+                let (a, b) = (reach(rule.applies), reach(entry.applies_to()));
+                rule.applies = applies_of((a.0 || b.0, a.1 || b.1, a.2 || b.2));
+            }
+            None => out.push(Rule {
+                entry,
+                applies: entry.applies_to(),
+            }),
+        }
+    }
+    out
+}
+
+/// A rule's level in one or two words, for the table (the full words are its tooltip).
+pub(crate) fn short_level(level: AccessLevel) -> &'static str {
+    match level {
+        AccessLevel::FullControl => "Full control",
+        AccessLevel::Modify => "Change",
+        AccessLevel::ReadExecute => "Open and run",
+        AccessLevel::Read => "Read",
+        AccessLevel::Write => "Write",
+        AccessLevel::Special => "Special",
+    }
+}
+
+/// Where a folder's rule reaches, short for the table and long for its tooltip; `None`
+/// when it is everywhere (the usual case) or the item is a file.
+pub(crate) fn reach_words(rule: &Rule<'_>, folder: bool) -> Option<(&'static str, &'static str)> {
+    let long = scope_words(rule.applies).filter(|_| folder)?;
+    Some((short_scope(rule.applies), long))
+}
+
+fn short_scope(applies: AppliesTo) -> &'static str {
+    match applies {
+        AppliesTo::ThisSubfoldersAndFiles => "everywhere",
+        AppliesTo::ThisOnly => "folder only",
+        AppliesTo::ThisAndSubfolders => "no files",
+        AppliesTo::ThisAndFiles => "no subfolders",
+        AppliesTo::SubfoldersAndFilesOnly => "inside only",
+        AppliesTo::SubfoldersOnly => "subfolders only",
+        AppliesTo::FilesOnly => "files only",
+    }
+}
+
+/// Who has access, one line per rule (who, what they may do and, for a folder, where it
+/// applies when that is not everywhere), grouped by where the rules come from.
+fn rules_table(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    rules: &[Rule<'_>],
+    folder: bool,
+    me: Option<(&str, &str)>,
+) {
+    if rules.is_empty() {
+        return;
+    }
+    let who_width = tokens.font_size * 12.0;
+    let reaches = folder && rules.iter().any(|r| reach_words(r, folder).is_some());
+    let columns = if reaches { 3 } else { 2 };
+    egui::Grid::new("fm-access-rules")
+        .num_columns(columns)
+        .spacing([tokens.padding * 2.0, tokens.padding * 0.75])
+        .show(ui, |ui| {
+            for title in ["Who", "May", "Applies to"].into_iter().take(columns) {
+                crate::dialog_style::hint(ui, tokens, title);
+            }
+            ui.end_row();
+            // Rules set on the item come first, as Windows weighs them first.
+            for (inherited, group) in [(false, "Set on this item"), (true, "From the folder above")]
+            {
+                let mut in_group = rules
+                    .iter()
+                    .filter(|r| r.entry.inherited() == inherited)
+                    .peekable();
+                if in_group.peek().is_none() {
+                    continue;
+                }
+                ui.label(RichText::new(group).strong().color(tokens.text_muted));
+                ui.end_row();
+                for rule in in_group {
+                    rule_row(ui, tokens, rule, folder, reaches, who_width, me);
+                    ui.end_row();
+                }
+            }
+        });
+}
+
+fn rule_row(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    rule: &Rule<'_>,
+    folder: bool,
+    reaches: bool,
+    who_width: f32,
+    me: Option<(&str, &str)>,
+) {
+    let entry = rule.entry;
+    let (name, mine) = who(entry, me);
+    ui.scope(|ui| {
+        ui.set_max_width(who_width);
+        ui.add(egui::Label::new(RichText::new(name).color(tokens.text)).truncate())
+            .on_hover_text(if mine {
+                format!("{} (the account running this app)", entry.who)
+            } else {
+                entry.who.clone()
+            });
+    });
+    ui.horizontal(|ui| {
+        if entry.allow {
+            let level = entry.level();
+            let (glyph, colour) = match Right::of_level(level) {
+                Some(right) => (right.glyph(), right.colour(tokens)),
+                None => (Glyph::Shield, tokens.text_muted),
+            };
+            right_icon(ui, tokens, glyph, colour);
+            ui.label(RichText::new(short_level(level)).color(tokens.text))
+                .on_hover_text(level_words(level));
+        } else {
+            right_icon(ui, tokens, Glyph::Lock, tokens.error);
+            let words = rights_words(entry.mask);
+            let short = words.strip_suffix(" it").unwrap_or(&words);
+            ui.label(RichText::new(format!("Denied: {short}")).color(tokens.error))
+                .on_hover_text(format!("Not allowed to {words}"));
+        }
+    });
+    if reaches {
+        match reach_words(rule, folder) {
+            Some((short, long)) => {
+                ui.label(RichText::new(short).color(tokens.text_muted))
+                    .on_hover_text(long);
+            }
+            None => {
+                ui.label("");
+            }
+        }
+    }
+}
+
 /// The account running the app (`DOMAIN`, `name`), to mark "You" in the rules.
 fn me() -> Option<(String, String)> {
     let name = std::env::var("USERNAME").ok()?;
@@ -282,33 +466,58 @@ pub fn access(
     attribute_bits: Option<u32>,
 ) {
     // Rules, inheritance or a null DACL are only reported on Windows.
-    let windows_rules =
-        !info.entries.is_empty() || info.inherits.is_some() || info.open_to_everyone;
+    let windows_rules = has_rules(info);
     crate::dialog_style::section_heading(ui, tokens, "Access");
     ui.scope(|ui| {
         ui.set_max_width(tokens.font_size * TEXT_EMS);
         crate::dialog_style::hint(ui, tokens, can_heading(name, folder));
-        for can in can_lines(&info.you, folder, windows_rules) {
-            ui.horizontal(|ui| {
-                mark(ui, tokens, can.allowed);
-                right_icon(ui, tokens, can.right.glyph(), can.right.colour(tokens));
-                let suffix = match can.allowed {
-                    Some(true) => "",
-                    Some(false) => "  (not allowed)",
-                    None => "  (could not check)",
-                };
-                ui.label(RichText::new(format!("{}{suffix}", can.what)).color(tokens.text));
+        // Two by two: read and change, then delete and who has access.
+        let lines = can_lines(&info.you, folder, windows_rules);
+        for pair in lines.chunks(2) {
+            ui.columns(2, |columns| {
+                for (column, can) in columns.iter_mut().zip(pair) {
+                    can_line(column, tokens, can);
+                }
             });
         }
         let read_only = attribute_bits.is_some_and(|b| crate::win_attrs::file_read_only(b, folder));
         if let Some(why) = why_not(&info.you, read_only, windows_rules) {
             wrapped(ui, why, tokens.warning);
         }
-        if !windows_rules {
-            return;
+        if windows_rules {
+            crate::dialog_style::hint(
+                ui,
+                tokens,
+                "Who has access is listed in the panel the line below opens.",
+            );
         }
-        ui.add_space(tokens.padding);
-        crate::dialog_style::hint(ui, tokens, "Who has access");
+    });
+}
+
+/// Whether there is a "Who has access" section to show (Windows rules, also from SMB).
+pub fn has_rules(info: &AccessInfo) -> bool {
+    !info.entries.is_empty() || info.inherits.is_some() || info.open_to_everyone
+}
+
+/// One "what you can do" line: allowed mark, the right's icon and the words.
+fn can_line(ui: &mut Ui, tokens: &Tokens, can: &Can) {
+    ui.horizontal(|ui| {
+        mark(ui, tokens, can.allowed);
+        right_icon(ui, tokens, can.right.glyph(), can.right.colour(tokens));
+        let suffix = match can.allowed {
+            Some(true) => "",
+            Some(false) => " (not allowed)",
+            None => " (could not check)",
+        };
+        wrapped(ui, format!("{}{suffix}", can.what), tokens.text);
+    });
+}
+
+/// The "Who has access" section, for the Permissions panel: one line per rule, grouped by
+/// where the rules come from.
+pub fn who_has_access(ui: &mut Ui, tokens: &Tokens, info: &AccessInfo, folder: bool) {
+    crate::dialog_style::section_heading(ui, tokens, "Who has access");
+    ui.vertical(|ui| {
         if info.open_to_everyone {
             wrapped(
                 ui,
@@ -318,42 +527,12 @@ pub fn access(
         }
         let me = me();
         let me = me.as_ref().map(|(d, n)| (d.as_str(), n.as_str()));
-        for entry in &info.entries {
-            let (name, mine) = who(entry, me);
-            let name = RichText::new(name).strong().color(tokens.text);
-            ui.label(name).on_hover_text(if mine {
-                format!("{} (the account running this app)", entry.who)
-            } else {
-                entry.who.clone()
+        // A long list scrolls rather than stretching the window.
+        egui::ScrollArea::vertical()
+            .max_height(tokens.font_size * 24.0)
+            .show(ui, |ui| {
+                rules_table(ui, tokens, &merged(&info.entries), folder, me);
             });
-            ui.horizontal(|ui| {
-                if entry.allow {
-                    let (glyph, colour) = match Right::of_level(entry.level()) {
-                        Some(right) => (right.glyph(), right.colour(tokens)),
-                        None => (Glyph::Shield, tokens.text_muted),
-                    };
-                    right_icon(ui, tokens, glyph, colour);
-                    wrapped(ui, level_words(entry.level()), tokens.text);
-                } else {
-                    right_icon(ui, tokens, Glyph::Lock, tokens.error);
-                    wrapped(
-                        ui,
-                        format!("Not allowed to {}", rights_words(entry.mask)),
-                        tokens.error,
-                    );
-                }
-            });
-            let mut detail = vec![if entry.inherited() {
-                "from the folder above"
-            } else {
-                "set on this item"
-            }];
-            if folder && let Some(scope) = scope_words(entry.applies_to()) {
-                detail.push(scope);
-            }
-            crate::dialog_style::hint(ui, tokens, detail.join(" · "));
-            ui.add_space(tokens.padding);
-        }
         if info.more_entries > 0 {
             crate::dialog_style::hint(
                 ui,
@@ -407,7 +586,7 @@ mod tests {
         );
         let folder = can_lines(&you, true, true);
         assert_eq!(folder[0].what, "See what is inside");
-        assert_eq!(folder[1].what, "Add or change items in it");
+        assert_eq!(folder[1].what, "Add or change items");
         assert_eq!(folder[3].what, "Change who has access");
         let file = can_lines(&you, false, false);
         assert_eq!(file[0].what, "Open and read it");
@@ -477,6 +656,44 @@ mod tests {
         );
         assert_eq!(Right::of_level(AccessLevel::Read), Some(Right::Read));
         assert_eq!(Right::of_level(AccessLevel::Special), None);
+    }
+
+    #[test]
+    fn a_folder_rule_stored_twice_is_one_line() {
+        use fm_vfs::access::ace_flags as f;
+        let rule = |who: &str, mask: u32, flags: u8| AccessEntry {
+            who: who.into(),
+            well_known: None,
+            allow: true,
+            mask,
+            flags,
+        };
+        let inside = f::INHERITED | f::INHERIT_ONLY | f::OBJECT_INHERIT | f::CONTAINER_INHERIT;
+        let entries = vec![
+            // Full control on the folder, and GENERIC_ALL on what is inside: the same rights.
+            rule("PC\\admins", 0x001F_01FF, f::INHERITED),
+            rule("PC\\admins", 0x1000_0000, inside),
+            rule("PC\\users", 0x0012_00A9, f::INHERITED),
+            // Set here rather than inherited: its own line.
+            rule("PC\\admins", 0x001F_01FF, 0),
+        ];
+        let rules = merged(&entries);
+        assert_eq!(rules.len(), 3);
+        assert_eq!(rules[0].applies, AppliesTo::ThisSubfoldersAndFiles);
+        assert_eq!(rules[1].applies, AppliesTo::ThisOnly);
+        assert_eq!(reach_words(&rules[0], true), None);
+        assert_eq!(
+            reach_words(&rules[1], true).map(|w| w.0),
+            Some("folder only")
+        );
+        assert_eq!(reach_words(&rules[1], false), None);
+        assert!(!rules[2].entry.inherited());
+        let deny = AccessEntry {
+            allow: false,
+            ..rule("PC\\admins", 0x001F_01FF, f::INHERITED)
+        };
+        assert_eq!(merged(&[entries[0].clone(), deny]).len(), 2);
+        assert_eq!(short_level(AccessLevel::FullControl), "Full control");
     }
 
     #[test]

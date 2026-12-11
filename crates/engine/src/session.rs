@@ -100,6 +100,8 @@ pub struct Session {
     pub last_files_dir: Option<VfsUri>,
     /// One shell per Terminal pane (capability `terminal-pane`).
     pub terminals: HashMap<PaneId, fm_term::TermSession>,
+    /// Per terminal: what is new for screen readers (capability `accessibility`).
+    pub(crate) announcers: HashMap<PaneId, crate::term_a11y_cmds::Announcer>,
     /// Current terminal text selection; cleared on scroll/resize.
     pub terminal_selection: Option<crate::term_cmds::TermSelection>,
     /// Content pane contents and their background jobs (capability `preview-pane`).
@@ -248,6 +250,7 @@ impl Default for Session {
             path_history: Vec::new(),
             last_files_dir: None,
             terminals: HashMap::new(),
+            announcers: HashMap::new(),
             terminal_selection: None,
             contents: Default::default(),
             editors: Default::default(),
@@ -484,6 +487,7 @@ impl Session {
     pub fn poll(&mut self) -> bool {
         let events = self.jobs.poll();
         let (term_changed, _) = self.pump_terminals();
+        self.pump_announcements(std::time::Instant::now());
         let term_changed = self.close_exited_terminals() || term_changed;
         let mut changed = !events.is_empty() || term_changed;
         changed |= self.console.drain_trace();

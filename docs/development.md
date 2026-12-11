@@ -254,6 +254,17 @@ Ctrl+Shift+Tab outside such a walk opens the Pane Switcher (`pane.switcher`):
 letters open a new pane of a kind, digits switch workspace, `W`/`+` adds one; it
 owns every key while open. Dialogs, text fields and terminals otherwise keep
 their keyboard ownership.
+Terminal scrolling: run `seq 1 100000` in a terminal pane. A thin bar appears on the
+right edge; drag its handle and click the track (no selection change, also inside an
+app that reports the mouse). Mouse wheel scrolls 3 lines per notch (quick turns
+accelerate; Preferences › Terminal sets speed and acceleration); a precision touchpad
+follows the fingers pixel by pixel. Drag a selection past the top or bottom edge,
+holding the pointer still or outside the window: it scrolls faster the further you go.
+`vim`, `less` and `mc` (hold Shift to select) show no bar. With Orca (Linux; Narrator on
+Windows and VoiceOver on macOS when available) the bar is announced as "Terminal
+history" with a position, and Page Up/Down on it scrolls. On Windows 11 also try a
+notched wheel, a precision touchpad, a high-resolution wheel, 125 %/150 % display
+scaling (no seams between rows while scrolling), and PowerShell and cmd with long output.
 Check proportional typography, left-aligned navigation and flat, divider-separated sections
 with aligned controls; the file listing keeps its existing typography. Connections separates SMB
 security, remote timing and a bordered trusted-host list with aligned Forget buttons.
