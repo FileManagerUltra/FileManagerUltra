@@ -39,6 +39,8 @@ pub struct PropsInfo {
     pub space: Option<fm_vfs::SpaceInfo>,
     /// What the user may do with a single item, and its access rules (local items).
     pub access: Option<fm_vfs::AccessInfo>,
+    /// Users and groups the owner pickers offer (shared: the dialog copies this every frame).
+    pub principals: Option<Arc<fm_vfs::Principals>>,
 }
 
 #[derive(Debug)]
@@ -206,6 +208,8 @@ fn start(s: &mut Session, items: Vec<VfsUri>) -> Result<(), FmError> {
                     lock(&thread_shared).space = space;
                     let access = vfs.access(uri).ok().flatten();
                     lock(&thread_shared).access = access;
+                    let principals = vfs.principals(uri).ok().flatten().map(Arc::new);
+                    lock(&thread_shared).principals = principals;
                 }
                 for (vfs, uri) in walkable {
                     if thread_cancel.load(Ordering::Relaxed) {
@@ -224,6 +228,30 @@ fn start(s: &mut Session, items: Vec<VfsUri>) -> Result<(), FmError> {
         cancel,
     });
     Ok(())
+}
+
+/// A file job touched `uris`: when the open Properties shows one of them (or something
+/// inside one), read its owner and access again, off the UI thread.
+pub(crate) fn items_changed(s: &mut Session, uris: &[VfsUri]) {
+    let Some(props) = &s.properties else {
+        return;
+    };
+    let [item] = props.items.as_slice() else {
+        return;
+    };
+    if !uris.iter().any(|u| item.is_same_or_descendant_of(u)) {
+        return;
+    }
+    let Some(vfs) = s.backends.get_for(item) else {
+        return;
+    };
+    let (shared, item) = (props.shared.clone(), item.clone());
+    let _ = std::thread::Builder::new()
+        .name("fm-props-access".into())
+        .spawn(move || {
+            let access = vfs.access(&item).ok().flatten();
+            lock(&shared).access = access;
+        });
 }
 
 fn targets(s: &Session, params: &Params) -> Result<Vec<VfsUri>, FmError> {

@@ -1384,6 +1384,7 @@ impl Session {
             report.as_ref(),
         );
         let touched = std::mem::take(&mut job.touched);
+        let job_uris = job.uris.clone();
         // Only a delete that finished whole is known to have removed every source.
         let removed = if matches!(job.state, OpState::Finished) {
             std::mem::take(&mut job.removes)
@@ -1405,6 +1406,7 @@ impl Session {
         }
         self.leave_removed_folders(&removed);
         self.follow_moved_folders(&moved);
+        crate::props_cmds::items_changed(self, &job_uris);
         self.pdf_save_finished(id, &pdf_outcome.0, &pdf_outcome.1);
         if ask.is_some() {
             self.archives.password_ask = ask;

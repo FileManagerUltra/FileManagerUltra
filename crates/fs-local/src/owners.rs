@@ -33,12 +33,23 @@ pub fn principals() -> Option<Principals> {
         p.my_groups.extend(more.into_iter().map(|g| g.as_raw()));
     }
     p.finish();
+    p.me_name = p.user_name(me).map(str::to_string);
     Some(p)
 }
 
+/// Windows lists no accounts (there may be a whole domain); the owner is typed or chosen
+/// from shortcuts, so only the current account is known.
 #[cfg(not(unix))]
 pub fn principals() -> Option<Principals> {
-    None
+    let user = std::env::var("USERNAME").ok()?;
+    let name = match std::env::var("USERDOMAIN") {
+        Ok(domain) if !domain.is_empty() => format!("{domain}\\{user}"),
+        _ => user,
+    };
+    Some(Principals {
+        me_name: fm_vfs::owner::display_name(&name),
+        ..Principals::default()
+    })
 }
 
 /// (id, name) of users and groups.

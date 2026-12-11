@@ -36,6 +36,11 @@ impl Account {
     }
 }
 
+/// An account name cleaned for display (control characters dropped, length capped).
+pub fn display_name(name: &str) -> Option<String> {
+    display_text(name, MAX_ACCOUNT_NAME)
+}
+
 /// Who an owner or group should become.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Principal {
@@ -81,6 +86,9 @@ pub struct Principals {
     pub my_groups: Vec<u32>,
     /// The user running the app.
     pub me: Option<u32>,
+    /// The account name of the user running the app (Windows: `DOMAIN\name`), for
+    /// "take ownership".
+    pub me_name: Option<String>,
     /// Root: may change any owner without elevation.
     pub admin: bool,
     /// Some users or groups were left out ([`MAX_PRINCIPALS`]).

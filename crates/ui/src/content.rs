@@ -1070,7 +1070,9 @@ fn source_picker(ui: &mut Ui, s: &Session, pane: PaneId, actions: &mut Vec<Actio
                     .selectable_label(on, label)
                     .on_hover_text("Always show the selected file of this pane")
                     .clicked()
-                {}
+                {
+                    actions.push(("pane.content.source", json!({ "source": id })));
+                }
             }
             if s.editor(pane).is_none() {
                 for (id, name) in &editors {
@@ -4027,6 +4029,40 @@ mod tests {
                 assert_eq!(audio.position, 42.0);
             }
         }
+    }
+
+    /// Regression: picking a numbered pane in the source list must dispatch
+    /// `pane.content.source` with that pane (the click handler was once left empty).
+    #[test]
+    fn source_picker_dispatches_the_chosen_pane() {
+        use egui_kittest::{Harness, kittest::Queryable};
+        let mut s = Session::new().expect("session");
+        let files = s.layout.focused();
+        s.dispatch("pane.split.horizontal", &Value::Null)
+            .expect("split");
+        let pane = s.layout.focused();
+        assert_ne!(pane, files);
+        s.dispatch("pane.kind.set", &json!({"kind": "content"}))
+            .expect("content");
+        s.poll();
+        let mut harness = Harness::builder()
+            .with_size(vec2(400.0, 300.0))
+            .build_ui_state(
+                move |ui, (s, actions): &mut (Session, Vec<Action>)| {
+                    source_picker(ui, s, pane, actions);
+                },
+                (s, Vec::new()),
+            );
+        harness.run();
+        harness.get_by_label("Content source").click();
+        harness.run();
+        harness.get_by_label("Pane 1").click();
+        harness.run();
+        let actions = &harness.state().1;
+        assert!(
+            actions.contains(&("pane.content.source", json!({ "source": files }))),
+            "{actions:?}"
+        );
     }
 
     #[test]
