@@ -86,6 +86,9 @@ struct Phone {
     /// Every call that is not a streamed transfer (listings, small reads, spooled writes,
     /// renames): watched like a transfer, with progress reported by the device itself.
     calls: Flight,
+    /// The session failed (disconnected, or stopped responding) in a transfer thread; the
+    /// next use opens a new one.
+    broken: bool,
     stores: Vec<Store>,
     /// Folder path → its children as last listed.
     folders: HashMap<String, Vec<Item>>,
@@ -237,11 +240,13 @@ fn watched<R>(
     }
 }
 
+const STALLED: &str = "The phone stopped responding";
+
 /// What a transfer the watchdog stopped reports.
 fn stalled_error() -> FmError {
     FmError::backend(
         SCHEME,
-        "The phone stopped responding. Check that it is unlocked and still connected, then try again",
+        format!("{STALLED}. Check that it is unlocked and still connected, then try again"),
     )
 }
 
@@ -334,7 +339,10 @@ impl MtpFs {
             .ok_or_else(|| FmError::invalid_uri(uri.to_string()))?;
         let mut phones = self.phones.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(p) = phones.get(key) {
-            return Ok(Arc::clone(p));
+            if !lock(p).broken {
+                return Ok(Arc::clone(p));
+            }
+            phones.remove(key);
         }
         let mut session = (self.connect)(key).map_err(|e| map(e, ""))?;
         let interrupt = session.interrupter();
@@ -353,6 +361,7 @@ impl MtpFs {
             interrupt,
             stall: self.stall,
             calls,
+            broken: false,
             session,
             stores: Vec::new(),
             folders: HashMap::new(),
@@ -376,7 +385,7 @@ impl MtpFs {
         let phone = self.phone(uri)?;
         let result = watched(&mut lock(&phone), f);
         if let Err(e) = &result
-            && is_disconnected(e)
+            && session_lost(e)
         {
             self.forget(uri);
         }
@@ -448,6 +457,13 @@ fn map(e: MtpError, path: &str) -> FmError {
 
 fn is_disconnected(e: &FmError) -> bool {
     matches!(e, FmError::Backend { message, .. } if message.contains("disconnected"))
+}
+
+/// Whether the phone's session is no use any more: it was disconnected, or it stopped
+/// responding (a driver that was interrupted may not recover). The next use reconnects.
+fn session_lost(e: &FmError) -> bool {
+    is_disconnected(e)
+        || matches!(e, FmError::Backend { message, .. } if message.starts_with(STALLED))
 }
 
 fn segments(uri: &VfsUri) -> Vec<&str> {
@@ -955,6 +971,9 @@ impl PhoneReader {
                     } else {
                         map(e, &o.name)
                     };
+                    if session_lost(&e) {
+                        lock(&phone).broken = true;
+                    }
                     let _ = sink.tx.send(Err(io::Error::other(e.to_string())));
                 }
             });
@@ -994,6 +1013,13 @@ fn read_parts(
     ranges: bool,
     sink: &mut ChannelSink,
 ) -> Result<(), MtpError> {
+    let split = lock(phone).session.split_reads();
+    if !split && ranges {
+        // One call to the end (Windows: one stream, never abandoned between parts).
+        let mut p = lock(phone);
+        let _active = flight.enter();
+        return p.session.read_from(&o.id, offset, sink, &never).map(|_| ());
+    }
     if !ranges {
         let mut p = lock(phone);
         let _active = flight.enter();
@@ -1152,7 +1178,13 @@ impl StreamWriter {
                     current: Cursor::new(Vec::new()),
                     flight: target.flight.clone(),
                 };
-                target.upload(&mut src, size, false).map(|_| ())
+                let r = target.upload(&mut src, size, false).map(|_| ());
+                if let Err(e) = &r
+                    && session_lost(e)
+                {
+                    lock(&target.phone).broken = true;
+                }
+                r
             })
             .ok();
         if thread.is_some()
@@ -1542,6 +1574,14 @@ mod tests {
         quiet_list: bool,
         /// Listings take long but report progress all along.
         slow_list: bool,
+        /// Reads must go as one call to the end (like Windows Portable Devices).
+        one_stream: bool,
+        /// Reads fail with "disconnected" after their first buffer.
+        drop_reads: bool,
+        /// Read calls, in order: "from <offset>" or "range".
+        reads: Vec<String>,
+        /// Sessions opened.
+        connects: u32,
         progress: Option<Progress>,
         stalled: bool,
         interrupted: u32,
@@ -1648,6 +1688,22 @@ mod tests {
         fn ranges(&self, _: Option<u64>) -> bool {
             true
         }
+        fn split_reads(&self) -> bool {
+            !lock(&self.state.0).one_stream
+        }
+        fn read_from(
+            &mut self,
+            _: &Id,
+            offset: u64,
+            sink: &mut dyn Write,
+            _: &dyn Fn() -> bool,
+        ) -> Result<u64, MtpError> {
+            lock(&self.state.0).reads.push(format!("from {offset}"));
+            for _ in 0..STEADY {
+                sink.write_all(&vec![7u8; CHUNK]).map_err(MtpError::Io)?;
+            }
+            Ok((STEADY * CHUNK) as u64)
+        }
         fn download(
             &mut self,
             _: &Id,
@@ -1664,6 +1720,15 @@ mod tests {
             sink: &mut dyn Write,
             _: &dyn Fn() -> bool,
         ) -> Result<u64, MtpError> {
+            let drop_reads = {
+                let mut g = lock(&self.state.0);
+                g.reads.push("range".into());
+                g.drop_reads
+            };
+            if drop_reads {
+                sink.write_all(&vec![7u8; CHUNK]).map_err(MtpError::Io)?;
+                return Err(MtpError::Transport(TransportError::Disconnected));
+            }
             if self.steady {
                 for _ in 0..STEADY {
                     sink.write_all(&vec![7u8; CHUNK]).map_err(MtpError::Io)?;
@@ -1707,8 +1772,13 @@ mod tests {
     fn stalling_fs(dev: &Stalling) -> MtpFs {
         let dev = dev.clone();
         MtpFs::with_connector(Box::new(move |_| {
+            lock(&dev.state.0).connects += 1;
             Ok(Box::new(dev.clone()) as Box<dyn Device>)
         }))
+    }
+
+    fn connects(dev: &Stalling) -> u32 {
+        lock(&dev.state.0).connects
     }
 
     /// Run `f` on a thread; `None` if it did not finish in time (it hangs).
@@ -1813,6 +1883,11 @@ mod tests {
         let lister = Arc::clone(&fs);
         let listed = within(move || lister.read_dir(&at("/Internal")).map(|v| v.len()).ok());
         assert_eq!(listed, Some(Some(2)), "the phone is usable again");
+        assert_eq!(
+            connects(&dev),
+            2,
+            "on a new session: the stalled one may be wedged"
+        );
     }
 
     #[test]
@@ -1898,6 +1973,7 @@ mod tests {
         assert_eq!(dev.counts(), (1, 0));
         set(&dev, |s| s.quiet_list = false);
         assert_eq!(fs.read_dir(&at("/Internal")).map(|v| v.len()).ok(), Some(2));
+        assert_eq!(connects(&dev), 2, "a new session after the stall");
     }
 
     #[test]
@@ -1917,5 +1993,45 @@ mod tests {
         let fs = fs(&dev).stall_after(Duration::from_millis(10));
         std::thread::sleep(Duration::from_millis(50));
         assert!(fs.read_dir(&root()).is_ok());
+    }
+
+    #[test]
+    fn one_stream_devices_read_large_files_in_one_call() {
+        let dev = Stalling::default();
+        set(&dev, |s| s.one_stream = true);
+        let fs = stalling_fs(&dev);
+        let file = at("/Internal/big.mp4");
+        let mut all = Vec::new();
+        fs.open_read(&file)
+            .expect("open")
+            .read_to_end(&mut all)
+            .expect("read");
+        assert_eq!(all.len(), STEADY * CHUNK);
+        let mut tail = Vec::new();
+        fs.open_read_at(&file, 5000)
+            .expect("open mid-file")
+            .read_to_end(&mut tail)
+            .expect("read");
+        assert_eq!(
+            lock(&dev.state.0).reads,
+            ["from 0", "from 5000"],
+            "no ranged parts: each read is one stream, seeking only when asked to"
+        );
+    }
+
+    #[test]
+    fn a_phone_lost_during_a_read_gets_a_new_session_next_time() {
+        let dev = Stalling::default();
+        set(&dev, |s| s.drop_reads = true);
+        let fs = stalling_fs(&dev);
+        let mut r = fs.open_read(&at("/Internal/big.mp4")).expect("open");
+        let err = r
+            .read_to_end(&mut Vec::new())
+            .expect_err("the phone went away");
+        assert!(err.to_string().contains("disconnected"), "{err}");
+        assert_eq!(connects(&dev), 1);
+        set(&dev, |s| s.drop_reads = false);
+        assert_eq!(fs.read_dir(&at("/Internal")).map(|v| v.len()).ok(), Some(2));
+        assert_eq!(connects(&dev), 2, "the lost session was not reused");
     }
 }

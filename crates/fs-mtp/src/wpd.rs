@@ -116,6 +116,23 @@ impl Device for Wpd {
         true
     }
 
+    fn split_reads(&self) -> bool {
+        false
+    }
+
+    fn read_from(
+        &mut self,
+        id: &Id,
+        offset: u64,
+        sink: &mut dyn Write,
+        cancel: &dyn Fn() -> bool,
+    ) -> Result<u64, MtpError> {
+        // One stream for the whole read; it seeks once, only when starting mid-file.
+        self.0
+            .read(name(id)?, offset, u64::MAX, sink, cancel)
+            .map_err(error)
+    }
+
     fn download(
         &mut self,
         id: &Id,

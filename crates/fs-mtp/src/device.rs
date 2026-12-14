@@ -65,6 +65,32 @@ pub trait Device: Send {
     fn list(&mut self, place: Place<'_>) -> Result<Vec<Item>, MtpError>;
     /// Whether `download_range` works for an object of this size.
     fn ranges(&self, size: Option<u64>) -> bool;
+    /// Whether a long read may be split into ranged parts (so other calls can go between
+    /// them). Windows Portable Devices may not: each part would be a new stream that
+    /// abandons the previous one mid-file, which has crashed the phone's driver.
+    fn split_reads(&self) -> bool {
+        true
+    }
+    /// Read from `offset` to the end in one call.
+    fn read_from(
+        &mut self,
+        id: &Id,
+        offset: u64,
+        sink: &mut dyn Write,
+        cancel: &dyn Fn() -> bool,
+    ) -> Result<u64, MtpError> {
+        if offset == 0 {
+            return self.download(id, sink, cancel);
+        }
+        let mut at = offset;
+        loop {
+            let n = self.download_range(id, at, u32::MAX, sink, cancel)?;
+            at += n;
+            if n < u64::from(u32::MAX) {
+                return Ok(at - offset);
+            }
+        }
+    }
     fn download(
         &mut self,
         id: &Id,

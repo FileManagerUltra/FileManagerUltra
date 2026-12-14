@@ -94,10 +94,14 @@ fn error(hr: HRESULT) -> Error {
     match hr.0 as u32 {
         0x8007_0005 => Error::AccessDenied,
         0x8007_0002 | 0x8007_0003 | 0x8007_0490 => Error::NotFound,
-        0x8007_001F | 0x8007_0015 | 0x8007_048F | 0x8007_0651 | 0x8007_01B1 => Error::Disconnected,
+        // The device is gone, or its driver restarted under us (0x80070006, invalid
+        // handle: seen when the driver host crashed), or it stopped answering.
+        0x8007_001F | 0x8007_0015 | 0x8007_048F | 0x8007_0651 | 0x8007_01B1 | 0x8007_0006
+        | 0x8007_0016 | 0x8007_0079 => Error::Disconnected,
         0x8007_00AA | 0x8007_0020 => Error::Busy,
         0x8000_4001 | 0x8007_0032 => Error::Unsupported,
-        0x8007_04C7 => Error::Cancelled,
+        // Cancelled, or the I/O was aborted by our cancel.
+        0x8007_04C7 | 0x8007_03E3 => Error::Cancelled,
         code => Error::Other(format!("the phone reported an error (0x{code:08X})")),
     }
 }
