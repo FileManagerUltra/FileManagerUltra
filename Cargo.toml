@@ -17,6 +17,7 @@ fm-vfs = { path = "crates/vfs" }
 fm-fs-local = { path = "crates/fs-local" }
 fm-fs-smb = { path = "crates/fs-smb" }
 fm-fs-sftp = { path = "crates/fs-sftp" }
+fm-fs-mtp = { path = "crates/fs-mtp" }
 fm-discovery = { path = "crates/discovery" }
 fm-git = { path = "crates/git" }
 fm-testkit = { path = "crates/testkit" }
@@ -24,6 +25,7 @@ fm-dragout = { path = "crates/dragout" }
 fm-wayland = { path = "crates/wayland" }
 fm-winout = { path = "crates/winout" }
 fm-winsec = { path = "crates/winsec" }
+fm-winmtp = { path = "crates/winmtp" }
 fm-ops = { path = "crates/ops" }
 fm-sync = { path = "crates/sync" }
 fm-layout = { path = "crates/layout" }
@@ -146,6 +148,9 @@ rustix = "1"
 windows-core = "0.62"
 windows = "0.62"
 winresource = "0.1"
+
+# external — phones over USB (fm-fs-mtp only): pure-Rust USB, no libusb
+nusb = "0.2.9"
 
 # external — SFTP (fm-fs-sftp only; tokio never leaks to other crates)
 russh = "0.65"

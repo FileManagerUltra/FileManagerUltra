@@ -680,6 +680,7 @@ mod tests {
                     create: true,
                     truncate: false,
                     append: true,
+                    size: None,
                 },
             )
             .expect("open_write");

@@ -65,6 +65,7 @@ fn full_trait_walk_over_a_nested_tree() {
                 create: false,
                 truncate: false,
                 append: true,
+                size: None,
             },
         )
         .expect("append");
@@ -92,6 +93,7 @@ fn full_trait_walk_over_a_nested_tree() {
                 create: true,
                 truncate: true,
                 append: false,
+                size: None,
             },
         )
         .expect("create");
@@ -305,6 +307,7 @@ fn open_write_refuses_to_create_when_asked_not_to() {
             create: false,
             truncate: true,
             append: false,
+            size: None,
         },
     );
     assert!(err.is_err());

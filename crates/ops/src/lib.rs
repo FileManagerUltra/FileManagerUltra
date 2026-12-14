@@ -145,6 +145,7 @@ pub fn create_file(
         create: true,
         truncate: false,
         append: false,
+        size: None,
     };
     let mut writer = vfs.open_write(&target, opts)?;
     writer.flush().map_err(FmError::from)?;

@@ -77,13 +77,22 @@ pub fn make(vfs: &dyn Vfs, entry: &Entry, edge: u32) -> Option<Thumb> {
 
 /// Build a thumbnail with the configured media association; decoding remains bounded.
 pub fn make_as(vfs: &dyn Vfs, entry: &Entry, edge: u32, kind: ThumbKind) -> Option<Thumb> {
-    if !is_local(entry) || !entry.is_file() && !entry.is_symlink() {
-        return None;
-    }
     let limits = Limits {
         image_edge: edge,
         ..Limits::default()
     };
+    if !is_local(entry)
+        && entry.is_file()
+        && (matches!(kind, ThumbKind::Image | ThumbKind::Video) || is_heif(&entry.name))
+    {
+        // Remote photos and videos: only the backend's own small thumbnail (a phone's
+        // JPEG), never the whole file. That also covers HEIC photos, which we cannot
+        // decode ourselves.
+        return backend_thumbnail(vfs, entry, &limits);
+    }
+    if !is_local(entry) || !entry.is_file() && !entry.is_symlink() {
+        return None;
+    }
     let doc = match kind {
         ThumbKind::Image if crate::raw_prev::is_raw_name(&entry.name) => {
             // Only the directories and the embedded JPEG are read, not the whole RAW file.
@@ -109,6 +118,32 @@ pub fn make_as(vfs: &dyn Vfs, entry: &Entry, edge: u32, kind: ThumbKind) -> Opti
         ThumbKind::Svg => return crate::svg::thumbnail(vfs, entry, edge),
         ThumbKind::Pdf => return crate::pdf_prev::thumbnail(vfs, entry, edge),
         ThumbKind::Other => return None,
+    };
+    let (rgba, _) = doc.frames.into_iter().next()?;
+    let thumb = Thumb {
+        width: doc.width,
+        height: doc.height,
+        rgba,
+    };
+    thumb.valid().then_some(thumb)
+}
+
+/// HEIC/HEIF photos (phones save these); only a backend's own thumbnail shows them.
+fn is_heif(name: &str) -> bool {
+    name.rsplit_once('.')
+        .is_some_and(|(_, e)| e.eq_ignore_ascii_case("heic") || e.eq_ignore_ascii_case("heif"))
+}
+
+fn backend_thumbnail(vfs: &dyn Vfs, entry: &Entry, limits: &Limits) -> Option<Thumb> {
+    let bytes = vfs.thumbnail(&entry.uri).ok()??;
+    if bytes.len() as u64 > limits.image_bytes {
+        return None;
+    }
+    // Decoded as the JPEG it is, whatever the file it stands for is called.
+    let mut as_jpeg = entry.clone();
+    as_jpeg.name = "thumbnail.jpg".into();
+    let Content::Image(doc) = image_prev::decode_still(&as_jpeg, &bytes, limits) else {
+        return None;
     };
     let (rgba, _) = doc.frames.into_iter().next()?;
     let thumb = Thumb {
@@ -292,6 +327,70 @@ mod tests {
         let thumb = make(&fs, &entry, 160).expect("thumbnail");
         // Upright from the camera's orientation: 96×64 turned a quarter.
         assert_eq!((thumb.width, thumb.height), (64, 96));
+    }
+
+    /// A remote backend that has only thumbnails: reading a file fails.
+    struct ThumbsOnly(Vec<u8>);
+
+    impl Vfs for ThumbsOnly {
+        fn scheme(&self) -> Scheme {
+            Scheme::Mtp
+        }
+        fn read_dir(&self, _: &VfsUri) -> Result<Vec<Entry>, fm_vfs::FmError> {
+            Ok(Vec::new())
+        }
+        fn stat(&self, u: &VfsUri) -> Result<Entry, fm_vfs::FmError> {
+            Err(fm_vfs::FmError::NotFound(u.to_string()))
+        }
+        fn open_read(&self, _: &VfsUri) -> Result<Box<dyn std::io::Read + Send>, fm_vfs::FmError> {
+            Err(fm_vfs::FmError::Unsupported(
+                "whole files are never read for thumbnails",
+            ))
+        }
+        fn open_write(
+            &self,
+            _: &VfsUri,
+            _: fm_vfs::WriteOpts,
+        ) -> Result<Box<dyn std::io::Write + Send>, fm_vfs::FmError> {
+            Err(fm_vfs::FmError::Unsupported("read-only"))
+        }
+        fn create_dir(&self, _: &VfsUri) -> Result<(), fm_vfs::FmError> {
+            Err(fm_vfs::FmError::Unsupported("read-only"))
+        }
+        fn remove(&self, _: &VfsUri) -> Result<(), fm_vfs::FmError> {
+            Err(fm_vfs::FmError::Unsupported("read-only"))
+        }
+        fn rename(&self, _: &VfsUri, _: &VfsUri) -> Result<(), fm_vfs::FmError> {
+            Err(fm_vfs::FmError::Unsupported("read-only"))
+        }
+        fn same_device(&self, _: &VfsUri, _: &VfsUri) -> bool {
+            true
+        }
+        fn space(&self, _: &VfsUri) -> Result<Option<fm_vfs::SpaceInfo>, fm_vfs::FmError> {
+            Ok(None)
+        }
+        fn thumbnail(&self, _: &VfsUri) -> Result<Option<Vec<u8>>, fm_vfs::FmError> {
+            Ok((!self.0.is_empty()).then(|| self.0.clone()))
+        }
+    }
+
+    #[test]
+    fn remote_media_use_the_backends_own_thumbnail() {
+        let mut jpeg = Vec::new();
+        image::RgbImage::new(64, 48)
+            .write_to(&mut Cursor::new(&mut jpeg), image::ImageFormat::Jpeg)
+            .expect("jpeg");
+        let fs = ThumbsOnly(jpeg);
+        for name in ["IMG_0001.HEIC", "IMG_0002.jpg", "clip.mp4"] {
+            let e = entry(&format!("mtp://0123456789abcdef/Internal/{name}"), 9 << 20);
+            let t = make(&fs, &e, 160);
+            assert_eq!(t.map(|t| (t.width, t.height)), Some((64, 48)), "{name}");
+        }
+        // No thumbnail on the backend, or garbage: the type tile, nothing downloaded.
+        let none = ThumbsOnly(Vec::new());
+        let e = entry("mtp://0123456789abcdef/Internal/a.jpg", 10);
+        assert!(make(&none, &e, 160).is_none());
+        assert!(make(&ThumbsOnly(b"not a jpeg".to_vec()), &e, 160).is_none());
     }
 
     #[test]

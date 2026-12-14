@@ -29,9 +29,13 @@ pub enum JobLane {
     Archive,
     /// Archive saves and extraction.
     BulkArchive,
+    /// Phone listings and small reads (add-phone-backend design 7).
+    Mtp,
+    /// Phone copies.
+    BulkMtp,
 }
 
-const LANES: [JobLane; 8] = [
+const LANES: [JobLane; 10] = [
     JobLane::Local,
     JobLane::Smb,
     JobLane::Sftp,
@@ -40,6 +44,8 @@ const LANES: [JobLane; 8] = [
     JobLane::BulkSftp,
     JobLane::Archive,
     JobLane::BulkArchive,
+    JobLane::Mtp,
+    JobLane::BulkMtp,
 ];
 
 impl JobLane {
@@ -218,6 +224,8 @@ impl JobQueue {
                 JobLane::BulkSftp => "bulk-sftp",
                 JobLane::Archive => "archive",
                 JobLane::BulkArchive => "bulk-archive",
+                JobLane::Mtp => "mtp",
+                JobLane::BulkMtp => "bulk-mtp",
             }
         );
         // Archive opening can take minutes for a large solid 7z; more workers let another

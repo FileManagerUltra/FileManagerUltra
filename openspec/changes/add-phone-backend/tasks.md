@@ -1,0 +1,44 @@
+## 0. Decisions (user)
+
+- [x] 0.1 D1 Windows access: own WPD crate (`fm-winmtp`) with a scoped `unsafe` module (user-approved 2026-12-14)
+- [x] 0.2 D2 Protocol engine: own, on nusb (user-approved 2026-12-14)
+- [x] 0.3 D3 ADB fast path: in-memory key per app session, never stored (user-approved 2026-12-14)
+
+## 1. Protocol core
+
+- [ ] 1.1 Container codec (pure): command, data, response, event; PTP datasets (DeviceInfo, StorageInfo, ObjectInfo, property lists); fuzz targets
+- [ ] 1.2 Session engine: open/close, transaction ids, operation probe, quirk table, cancel and drain (done except the quirk table, which waits for real phones)
+- [x] 1.3 In-process fake device (responder over a channel transport) with fault injection; used by every test
+- [ ] 1.4 USB transport on nusb: interface discovery by class, queued bulk transfers, interrupt events, busy/held detection (done except interrupt events; needs a run against a real phone)
+
+## 2. Vfs
+
+- [x] 2.1 `mtp://` URIs, device keys, path → handle cache with event invalidation
+- [x] 2.2 read_dir (prop list / bulk, fallback), stat, space
+- [x] 2.3 open_read / open_read_at (single data phase; partial ranges), streaming with the buffer pool and writer thread
+- [x] 2.4 open_write (SendObjectInfo + SendObject, handle from response), create_dir, remove, rename/move; no partial files on cancel
+- [x] 2.5 Thumbnails via GetThumb into the existing thumbnail pipeline (new `Vfs::thumbnail`, used by `fm_content::thumbs::make_as` for remote photos and videos)
+
+## 3. Platforms
+
+- [ ] 3.1 Linux: GVFS-held detection and take-over action
+- [ ] 3.2 macOS: discovery and transport checks
+- [ ] 3.3 Windows transport per D1, with bulk-property listings and optimal buffer sizes (`fm-winmtp` with `unsafe` only in `com.rs`, the `wpd` adapter behind the new `device::Device` trait, device-suggested buffer sizes; compiles and passes clippy for Windows. listings read every child's properties in one queued bulk request, falling back to one read per object when the phone lacks bulk support; a reader or unfinished writer dropped mid-transfer interrupts the phone's pending call (`IPortableDevice::Cancel`), aimed only at its own transfer; a watchdog stops transfers whose phone moves no data for a minute (time waiting on our side excluded), and a per-phone watchdog does the same for listings, small reads, spooled writes and every other call, fed by progress reported from inside WPD calls. Still open: a run against the Pixel 7)
+
+## 4. Engine and UI
+
+- [ ] 4.1 Device discovery and hot-plug for phones; Devices entries per storage (phones listed by the Devices scan, every 2 s while focused; storages are the phone's folders; unplug drops the session. Native hot-plug events not yet)
+- [ ] 4.2 `mtp` lane per phone; listings between long-read parts (lanes `Mtp`/`BulkMtp` added and long reads split into 256 MiB parts; one lane for all phones so far)
+- [ ] 4.3 Messages: locked, held by another program, disconnected, read-only storage, Windows "waiting for the phone"
+- [ ] 4.4 AccessKit names for phone entries; Orca check
+
+## 5. ADB fast path (per D3)
+
+- [ ] 5.1 ADB transport over nusb (auth, streams), sync v2 with compression
+- [ ] 5.2 Tar streaming for many small files; parallel streams for large ones; per-phone switch
+
+## 6. Speed and wrap-up
+
+- [ ] 6.1 `cargo xtask bench mtp`; baselines with Explorer and GVFS on the Pixel 7; tune transfer sizes and queue depth
+- [ ] 6.2 Security tests (hostile device), fuzz run, layers/brand/deny, `docs/architecture.md` dependency table
+- [ ] 6.3 CHANGELOG, devlog with per-phone numbers

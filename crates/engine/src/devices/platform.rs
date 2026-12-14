@@ -6,6 +6,14 @@ use fm_vfs::{FmError, VfsUri};
 
 use super::{Device, Removal, Volume, display_text};
 
+pub(super) const TIMED_OUT: &str = "Volume tool timed out; check the mount in the OS or VeraCrypt";
+
+/// Whether a scan failed only because the volume tool timed out (a disk spinning up, a slow
+/// mount): reported on the console instead of in Activity.
+pub(super) fn is_timeout(error: &FmError) -> bool {
+    error.to_string().contains(TIMED_OUT)
+}
+
 fn error(message: impl Into<String>) -> FmError {
     FmError::backend("devices", message)
 }
@@ -67,7 +75,7 @@ fn output(command: &mut Command) -> Result<Vec<u8>, FmError> {
                 let _ = child.wait();
                 break Err(match other {
                     Err(e) => error(format!("Cannot wait for volume tool: {e}")),
-                    _ => error("Volume tool timed out; check the mount in the OS or VeraCrypt"),
+                    _ => error(TIMED_OUT),
                 });
             }
         }

@@ -16,6 +16,7 @@ pub fn lane_for(scheme: Scheme) -> JobLane {
         Scheme::Smb => JobLane::Smb,
         Scheme::Sftp => JobLane::Sftp,
         Scheme::Archive => JobLane::Archive,
+        Scheme::Mtp => JobLane::Mtp,
     }
 }
 
@@ -25,6 +26,7 @@ pub fn bulk_lane_for(scheme: Scheme) -> JobLane {
         JobLane::Smb => JobLane::BulkSmb,
         JobLane::Sftp => JobLane::BulkSftp,
         JobLane::Archive => JobLane::BulkArchive,
+        JobLane::Mtp => JobLane::BulkMtp,
         _ => JobLane::BulkLocal,
     }
 }
@@ -36,6 +38,8 @@ pub struct VfsRegistry {
     map: HashMap<(Scheme, String), Arc<dyn Vfs>>,
     /// The Network folder, kept typed so hosts reached by address can join it.
     network: Option<Arc<fm_discovery::NetworkFs>>,
+    /// Phones, kept typed so an unplugged phone's session can be dropped.
+    mtp: Option<Arc<fm_fs_mtp::MtpFs>>,
 }
 
 impl std::fmt::Debug for VfsRegistry {
@@ -62,7 +66,19 @@ impl VfsRegistry {
         let mut r = Self::new();
         r.register(Arc::new(LocalFs::new()));
         r.register_network(Arc::new(fm_discovery::NetworkFs::new()));
+        r.register_mtp(Arc::new(fm_fs_mtp::MtpFs::system()));
         r
+    }
+
+    /// Register the phone backend (the `mtp` scheme).
+    pub fn register_mtp(&mut self, mtp: Arc<fm_fs_mtp::MtpFs>) {
+        self.register(mtp.clone());
+        self.mtp = Some(mtp);
+    }
+
+    /// The phone backend, when one is registered.
+    pub fn mtp(&self) -> Option<&Arc<fm_fs_mtp::MtpFs>> {
+        self.mtp.as_ref()
     }
 
     /// Register the Network folder (also reachable as the `network` scheme backend).
@@ -80,6 +96,9 @@ impl VfsRegistry {
     pub fn register(&mut self, backend: Arc<dyn Vfs>) {
         if backend.scheme() == Scheme::Network {
             self.network = None;
+        }
+        if backend.scheme() == Scheme::Mtp {
+            self.mtp = None;
         }
         self.map.insert((backend.scheme(), String::new()), backend);
     }
@@ -156,5 +175,7 @@ mod tests {
         assert_eq!(lane_for(Scheme::Sftp), JobLane::Sftp);
         assert_eq!(lane_for(Scheme::Archive), JobLane::Archive);
         assert_eq!(bulk_lane_for(Scheme::Archive), JobLane::BulkArchive);
+        assert_eq!(lane_for(Scheme::Mtp), JobLane::Mtp);
+        assert_eq!(bulk_lane_for(Scheme::Mtp), JobLane::BulkMtp);
     }
 }

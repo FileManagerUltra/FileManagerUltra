@@ -436,7 +436,7 @@ impl<'a, 'b> Runner<'a, 'b> {
             Err(FmError::NotFound(_)) => {}
             Err(e) => return Outcome::Failed(e),
         }
-        match self.write_file(&*src_vfs, &*dst_vfs, &item.src, &dst, overwrite) {
+        match self.write_file(&*src_vfs, &*dst_vfs, &item.src, &dst, overwrite, item.size) {
             Ok(()) => {
                 self.copy_attrs(&item.src, &dst);
                 self.ctx.item(if overwrite {
@@ -486,6 +486,7 @@ impl<'a, 'b> Runner<'a, 'b> {
         src: &VfsUri,
         dst: &VfsUri,
         overwrite: bool,
+        size: u64,
     ) -> Result<(), FmError> {
         let parent = dst
             .parent()
@@ -493,7 +494,7 @@ impl<'a, 'b> Runner<'a, 'b> {
         if !self.direct_write {
             let tmp = parent.join(&temp_name(".fmpart"))?;
             let before = self.progress.bytes.done;
-            let streamed = self.stream(src_vfs, dst_vfs, src, &tmp);
+            let streamed = self.stream(src_vfs, dst_vfs, src, &tmp, size);
             let committed = streamed.and_then(|()| commit(dst_vfs, &tmp, dst, &parent, overwrite));
             match committed {
                 Ok(()) => return Ok(()),
@@ -509,7 +510,7 @@ impl<'a, 'b> Runner<'a, 'b> {
                 }
             }
         }
-        let result = self.stream(src_vfs, dst_vfs, src, dst);
+        let result = self.stream(src_vfs, dst_vfs, src, dst, size);
         if result.is_err() {
             let _ = dst_vfs.remove(dst);
         }
@@ -522,9 +523,14 @@ impl<'a, 'b> Runner<'a, 'b> {
         dst_vfs: &dyn Vfs,
         src: &VfsUri,
         to: &VfsUri,
+        size: u64,
     ) -> Result<(), FmError> {
         let mut reader = src_vfs.open_read(src)?;
-        let mut writer = dst_vfs.open_write(to, WriteOpts::default())?;
+        let opts = WriteOpts {
+            size: Some(size),
+            ..WriteOpts::default()
+        };
+        let mut writer = dst_vfs.open_write(to, opts)?;
         let mut buf = vec![0u8; BUF_BYTES];
         // A full disk names the folder, not the temporary file.
         let place = || {

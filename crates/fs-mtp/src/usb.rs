@@ -1,0 +1,396 @@
+//! The USB transport (Linux and macOS): the phone's MTP interface claimed through `nusb`.
+//! On Windows the phone's driver owns that interface; phones there go through Windows
+//! Portable Devices instead.
+//!
+//! Speed: bulk-in keeps [`DEPTH`] transfers of [`CHUNK`] bytes queued at all times, so the
+//! phone never waits for the host to ask for the next piece; bulk-out lets [`DEPTH`] transfers
+//! be in flight before waiting, so reading the next chunk from disk overlaps sending the
+//! previous one. Buffers are reused (zero-copy where the OS allows it).
+
+use std::collections::VecDeque;
+use std::time::{Duration, Instant};
+
+use nusb::descriptors::TransferType;
+use nusb::transfer::{Buffer, Bulk, ControlIn, ControlOut, ControlType, In, Out, Recipient};
+use nusb::{Endpoint, Interface, MaybeFuture};
+
+use crate::session::{CHUNK, Transport, TransportError};
+
+/// Transfers kept in flight in each direction.
+pub const DEPTH: usize = 4;
+/// How long one transfer may take before the phone counts as unresponsive. Generous: a phone
+/// may take a while to start a large file or to list a big folder.
+const TIMEOUT: Duration = Duration::from_secs(30);
+const CONTROL_TIMEOUT: Duration = Duration::from_secs(5);
+/// PTP class requests (Still Image Capture Device class, section 5).
+const CANCEL_REQUEST: u8 = 0x64;
+const GET_DEVICE_STATUS: u8 = 0x67;
+const CANCEL_CODE: u16 = 0x4001;
+const STATUS_OK: u16 = 0x2001;
+
+/// A USB device that offers an MTP interface.
+#[derive(Clone, Debug)]
+pub struct Candidate {
+    pub info: nusb::DeviceInfo,
+    pub interface: u8,
+}
+
+impl Candidate {
+    /// A stable, non-secret key: vendor, product and serial.
+    pub fn key(&self) -> String {
+        format!(
+            "{:04x}-{:04x}-{}",
+            self.info.vendor_id(),
+            self.info.product_id(),
+            self.info.serial_number().unwrap_or_default()
+        )
+    }
+
+    pub fn name(&self) -> String {
+        match (self.info.manufacturer_string(), self.info.product_string()) {
+            (_, Some(p)) if !p.trim().is_empty() => p.trim().to_owned(),
+            (Some(m), _) => m.trim().to_owned(),
+            _ => "Phone".to_owned(),
+        }
+    }
+}
+
+/// Whether an interface is MTP: the PTP class (6/1/1), or Android's vendor-specific MTP
+/// interface (0xFF/0xFF/0) named "MTP". ADB (0xFF/0x42/1) is not.
+pub fn is_mtp_interface(class: u8, subclass: u8, protocol: u8, name: Option<&str>) -> bool {
+    match (class, subclass, protocol) {
+        (6, 1, 1) => true,
+        (0xFF, 0xFF, 0) => name.is_some_and(|n| n.trim().eq_ignore_ascii_case("MTP")),
+        _ => false,
+    }
+}
+
+/// Connected devices with an MTP interface.
+pub fn candidates() -> Result<Vec<Candidate>, TransportError> {
+    let devices = nusb::list_devices()
+        .wait()
+        .map_err(|e| TransportError::Other(format!("cannot list USB devices: {e}")))?;
+    Ok(devices
+        .filter_map(|info| {
+            let interface = info
+                .interfaces()
+                .find(|i| {
+                    is_mtp_interface(i.class(), i.subclass(), i.protocol(), i.interface_string())
+                })?
+                .interface_number();
+            Some(Candidate { info, interface })
+        })
+        .collect())
+}
+
+fn transport_error(e: nusb::transfer::TransferError) -> TransportError {
+    match e {
+        nusb::transfer::TransferError::Disconnected => TransportError::Disconnected,
+        other => TransportError::Other(format!("USB transfer failed: {other}")),
+    }
+}
+
+fn open_error(e: nusb::Error) -> TransportError {
+    match e.kind() {
+        nusb::ErrorKind::Disconnected | nusb::ErrorKind::NotFound => TransportError::Disconnected,
+        nusb::ErrorKind::Busy => TransportError::Busy(String::new()),
+        nusb::ErrorKind::PermissionDenied => TransportError::Other(
+            "no permission to open the phone; on Linux, allow access with a udev rule".into(),
+        ),
+        _ => TransportError::Other(format!("cannot open the phone: {e}")),
+    }
+}
+
+/// Whether a container of `len` bytes needs a zero-length packet to end it.
+pub fn needs_zlp(len: u64, packet: usize) -> bool {
+    packet > 0 && len > 0 && len.is_multiple_of(packet as u64)
+}
+
+/// The open MTP interface of one phone.
+pub struct UsbTransport {
+    interface: Interface,
+    bulk_in: Endpoint<Bulk, In>,
+    bulk_out: Endpoint<Bulk, Out>,
+    /// Emptied out-buffers, reused for the next sends.
+    spare: Vec<Buffer>,
+    /// Bytes of the container being sent so far (for the zero-length packet rule).
+    sent: u64,
+    /// A received transfer not yet handed out completely (when the caller's buffer was
+    /// smaller than the transfer).
+    partial: VecDeque<u8>,
+}
+
+impl UsbTransport {
+    /// Claim the phone's MTP interface. Fails with [`TransportError::Busy`] while another
+    /// program (GVFS, a camera importer) holds it.
+    pub fn open(candidate: &Candidate) -> Result<Self, TransportError> {
+        let device = candidate.info.open().wait().map_err(open_error)?;
+        let interface = device
+            .claim_interface(candidate.interface)
+            .wait()
+            .map_err(open_error)?;
+        let (mut bulk_in_addr, mut bulk_out_addr) = (None, None);
+        if let Some(desc) = interface.descriptor() {
+            for ep in desc.endpoints() {
+                if ep.transfer_type() != TransferType::Bulk {
+                    continue;
+                }
+                if ep.address() & 0x80 != 0 {
+                    bulk_in_addr.get_or_insert(ep.address());
+                } else {
+                    bulk_out_addr.get_or_insert(ep.address());
+                }
+            }
+        }
+        let (Some(i), Some(o)) = (bulk_in_addr, bulk_out_addr) else {
+            return Err(TransportError::Other(
+                "the phone's MTP interface has no data endpoints".into(),
+            ));
+        };
+        let bulk_in = interface.endpoint::<Bulk, In>(i).map_err(open_error)?;
+        let bulk_out = interface.endpoint::<Bulk, Out>(o).map_err(open_error)?;
+        let mut t = Self {
+            interface,
+            bulk_in,
+            bulk_out,
+            spare: Vec::new(),
+            sent: 0,
+            partial: VecDeque::new(),
+        };
+        t.prime();
+        Ok(t)
+    }
+
+    /// Keep [`DEPTH`] reads queued.
+    fn prime(&mut self) {
+        while self.bulk_in.pending() < DEPTH {
+            let buf = self.bulk_in.allocate(CHUNK);
+            self.bulk_in.submit(buf);
+        }
+    }
+
+    fn reap_out(&mut self, keep: usize) -> Result<(), TransportError> {
+        while self.bulk_out.pending() > keep {
+            let Some(done) = self.bulk_out.wait_next_complete(TIMEOUT) else {
+                return Err(TransportError::Timeout);
+            };
+            done.status.map_err(transport_error)?;
+            let mut buf = done.buffer;
+            buf.clear();
+            self.spare.push(buf);
+        }
+        Ok(())
+    }
+
+    fn out_buffer(&mut self) -> Buffer {
+        self.spare
+            .pop()
+            .unwrap_or_else(|| self.bulk_out.allocate(CHUNK))
+    }
+
+    fn drain(&mut self) {
+        self.bulk_in.cancel_all();
+        self.bulk_out.cancel_all();
+        while self.bulk_in.pending() > 0 {
+            if self
+                .bulk_in
+                .wait_next_complete(Duration::from_secs(1))
+                .is_none()
+            {
+                break;
+            }
+        }
+        while self.bulk_out.pending() > 0 {
+            match self.bulk_out.wait_next_complete(Duration::from_secs(1)) {
+                Some(done) => {
+                    let mut buf = done.buffer;
+                    buf.clear();
+                    self.spare.push(buf);
+                }
+                None => break,
+            }
+        }
+        self.partial.clear();
+        self.sent = 0;
+    }
+}
+
+impl Transport for UsbTransport {
+    fn send(&mut self, bytes: &[u8], end_of_container: bool) -> Result<(), TransportError> {
+        for piece in bytes.chunks(CHUNK) {
+            self.reap_out(DEPTH - 1)?;
+            let mut buf = self.out_buffer();
+            buf.extend_from_slice(piece);
+            self.bulk_out.submit(buf);
+            self.sent += piece.len() as u64;
+        }
+        if end_of_container {
+            if needs_zlp(self.sent, self.bulk_out.max_packet_size()) {
+                self.reap_out(DEPTH - 1)?;
+                let buf = self.out_buffer();
+                self.bulk_out.submit(buf);
+            }
+            self.sent = 0;
+            // Wait for the whole container so a failure shows up here, not as a timeout
+            // on the answer.
+            self.reap_out(0)?;
+        }
+        Ok(())
+    }
+
+    fn receive(&mut self, buf: &mut [u8]) -> Result<usize, TransportError> {
+        if !self.partial.is_empty() {
+            let n = buf.len().min(self.partial.len());
+            for (dst, src) in buf.iter_mut().zip(self.partial.drain(..n)) {
+                *dst = src;
+            }
+            return Ok(n);
+        }
+        self.prime();
+        let Some(done) = self.bulk_in.wait_next_complete(TIMEOUT) else {
+            return Err(TransportError::Timeout);
+        };
+        if let Err(e) = done.status {
+            // Re-queue so the endpoint stays usable after a stall is cleared.
+            self.bulk_in.submit(done.buffer);
+            return Err(transport_error(e));
+        }
+        let data = done.buffer.get(..done.actual_len).unwrap_or_default();
+        let n = buf.len().min(data.len());
+        if let (Some(dst), Some(src)) = (buf.get_mut(..n), data.get(..n)) {
+            dst.copy_from_slice(src);
+        }
+        self.partial
+            .extend(data.get(n..).unwrap_or_default().iter().copied());
+        let mut again = done.buffer;
+        again.clear();
+        again.set_requested_len(CHUNK);
+        self.bulk_in.submit(again);
+        Ok(n)
+    }
+
+    fn cancel(&mut self, transaction: u32) -> Result<(), TransportError> {
+        self.drain();
+        let mut data = Vec::with_capacity(6);
+        data.extend_from_slice(&CANCEL_CODE.to_le_bytes());
+        data.extend_from_slice(&transaction.to_le_bytes());
+        let index = u16::from(self.interface.interface_number());
+        self.interface
+            .control_out(
+                ControlOut {
+                    control_type: ControlType::Class,
+                    recipient: Recipient::Interface,
+                    request: CANCEL_REQUEST,
+                    value: 0,
+                    index,
+                    data: &data,
+                },
+                CONTROL_TIMEOUT,
+            )
+            .wait()
+            .map_err(transport_error)?;
+        // Wait until the phone says it is ready again.
+        let deadline = Instant::now() + TIMEOUT;
+        loop {
+            let status = self
+                .interface
+                .control_in(
+                    ControlIn {
+                        control_type: ControlType::Class,
+                        recipient: Recipient::Interface,
+                        request: GET_DEVICE_STATUS,
+                        value: 0,
+                        index,
+                        length: 20,
+                    },
+                    CONTROL_TIMEOUT,
+                )
+                .wait()
+                .map_err(transport_error)?;
+            let code = status
+                .get(2..4)
+                .and_then(|c| <[u8; 2]>::try_from(c).ok())
+                .map(u16::from_le_bytes)
+                .unwrap_or(STATUS_OK);
+            if code == STATUS_OK {
+                break;
+            }
+            if Instant::now() > deadline {
+                return Err(TransportError::Timeout);
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let _ = self.bulk_in.clear_halt().wait();
+        let _ = self.bulk_out.clear_halt().wait();
+        self.prime();
+        Ok(())
+    }
+}
+
+impl Drop for UsbTransport {
+    fn drop(&mut self) {
+        self.drain();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recognises_mtp_interfaces() {
+        assert!(is_mtp_interface(6, 1, 1, None), "PTP class");
+        assert!(is_mtp_interface(0xFF, 0xFF, 0, Some("MTP")), "Android MTP");
+        assert!(
+            !is_mtp_interface(0xFF, 0xFF, 0, None),
+            "unnamed vendor interface"
+        );
+        assert!(
+            !is_mtp_interface(0xFF, 0x42, 1, Some("ADB Interface")),
+            "ADB"
+        );
+        assert!(!is_mtp_interface(8, 6, 0x50, None), "mass storage");
+    }
+
+    #[test]
+    fn zero_length_packets_end_exact_multiples() {
+        assert!(needs_zlp(512, 512));
+        assert!(needs_zlp(CHUNK as u64 * 3, 512));
+        assert!(!needs_zlp(12, 512));
+        assert!(!needs_zlp(0, 512));
+        assert!(!needs_zlp(1024, 0));
+    }
+
+    /// Manual: with a phone in File transfer mode plugged into this computer,
+    /// `cargo test -p fm-fs-mtp --lib usb::tests::real_phone -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "needs a phone on USB"]
+    fn real_phone() {
+        let found = candidates().unwrap_or_default();
+        let Some(c) = found.first() else {
+            println!("no MTP device found");
+            return;
+        };
+        println!("{} ({})", c.name(), c.key());
+        let t = match UsbTransport::open(c) {
+            Ok(t) => t,
+            Err(e) => panic!("open: {e}"),
+        };
+        let mut s = match crate::session::Session::open(t) {
+            Ok(s) => s,
+            Err(e) => panic!("session: {e}"),
+        };
+        println!("{:?}", s.device().model);
+        for (id, info) in s.storages().unwrap_or_default() {
+            let started = Instant::now();
+            let root = s.list(id, crate::ops::special::ROOT).unwrap_or_default();
+            println!(
+                "{} — {} entries in {:?}",
+                info.description,
+                root.len(),
+                started.elapsed()
+            );
+        }
+        s.close();
+    }
+}

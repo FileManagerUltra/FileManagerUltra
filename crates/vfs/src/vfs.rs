@@ -21,6 +21,10 @@ pub struct WriteOpts {
     pub truncate: bool,
     /// Append instead of overwriting.
     pub append: bool,
+    /// How many bytes will be written, when the caller knows. Backends that must announce
+    /// a file's size before its data (phones over MTP) stream with it; without it they
+    /// may hold the data until `flush`.
+    pub size: Option<u64>,
 }
 
 impl Default for WriteOpts {
@@ -29,6 +33,7 @@ impl Default for WriteOpts {
             create: true,
             truncate: true,
             append: false,
+            size: None,
         }
     }
 }
@@ -162,6 +167,14 @@ pub trait Vfs: Send + Sync {
 
     /// Disk usage of a volume, if the backend can tell.
     fn space(&self, uri: &VfsUri) -> Result<Option<SpaceInfo>, FmError>;
+
+    /// A small preview image the backend already has for this item (a phone's own JPEG
+    /// thumbnail of a photo or video), so a thumbnail grid need not download whole files.
+    /// `None` when there is none; the bytes are untrusted and decoded with the usual caps.
+    fn thumbnail(&self, uri: &VfsUri) -> Result<Option<Vec<u8>>, FmError> {
+        let _ = uri;
+        Ok(None)
+    }
 }
 
 #[cfg(test)]

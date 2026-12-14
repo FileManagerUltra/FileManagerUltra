@@ -29,6 +29,10 @@ pub enum Scheme {
     /// mount handle: 16 lowercase hex digits naming the archive file in the engine's
     /// mount table (change `add-archive-vfs`, design D1).
     Archive,
+    /// A phone or other MTP device (`mtp://<device>/<storage>/…`). The authority's host is
+    /// the device key: 16 lowercase hex digits derived from the USB ids and serial (not a
+    /// secret); the first path segment is the storage's name (change `add-phone-backend`).
+    Mtp,
 }
 
 impl Scheme {
@@ -40,6 +44,7 @@ impl Scheme {
             Self::Network => "network",
             Self::Servers => "servers",
             Self::Archive => "archive",
+            Self::Mtp => "mtp",
         }
     }
 
@@ -51,6 +56,7 @@ impl Scheme {
             "network" => Some(Self::Network),
             "servers" => Some(Self::Servers),
             "archive" => Some(Self::Archive),
+            "mtp" => Some(Self::Mtp),
             _ => None,
         }
     }
@@ -208,7 +214,7 @@ impl VfsUri {
                 }
                 return Err(FmError::invalid_uri(original));
             }
-            Scheme::Archive => {
+            Scheme::Archive | Scheme::Mtp => {
                 if !is_archive_handle(auth_part) {
                     return Err(FmError::invalid_uri(original));
                 }
@@ -429,6 +435,27 @@ impl VfsUri {
         (self.scheme == Scheme::Archive).then_some(self.authority.host.as_str())
     }
 
+    /// The root of the phone with device key `key` (16 lowercase hex digits).
+    pub fn mtp_root(key: &str) -> Result<Self, FmError> {
+        if !is_archive_handle(key) {
+            return Err(FmError::invalid_uri("bad device key"));
+        }
+        Ok(Self {
+            scheme: Scheme::Mtp,
+            authority: Authority {
+                user: None,
+                host: key.to_string(),
+                port: None,
+            },
+            path: "/".to_string(),
+        })
+    }
+
+    /// The device key of a phone location (`None` for other schemes).
+    pub fn mtp_device(&self) -> Option<&str> {
+        (self.scheme == Scheme::Mtp).then_some(self.authority.host.as_str())
+    }
+
     /// The same location with another `/`-separated absolute path (normalised).
     pub fn with_path(&self, path: &str) -> Result<Self, FmError> {
         Ok(Self {
@@ -453,6 +480,7 @@ impl fmt::Display for VfsUri {
             Scheme::Network => f.write_str("network:///"),
             Scheme::Servers => f.write_str("servers:///"),
             Scheme::Archive => write!(f, "archive://{}{}", self.authority.host, self.path),
+            Scheme::Mtp => write!(f, "mtp://{}{}", self.authority.host, self.path),
         }
     }
 }
@@ -595,6 +623,31 @@ pub fn display_form(uri: &VfsUri, windows: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn phone_locations_round_trip_and_reject_bad_keys() {
+        let uri =
+            VfsUri::parse("mtp://0123456789abcdef/Internal shared storage/DCIM").expect("uri");
+        assert_eq!(uri.scheme(), Scheme::Mtp);
+        assert_eq!(uri.mtp_device(), Some("0123456789abcdef"));
+        assert_eq!(uri.archive_handle(), None);
+        assert_eq!(VfsUri::parse(&uri.to_string()).expect("again"), uri);
+        let root = VfsUri::mtp_root("0123456789abcdef").expect("root");
+        assert_eq!(root.to_string(), "mtp://0123456789abcdef/");
+        assert!(root.is_ancestor_of(&uri));
+        let up = VfsUri::parse("mtp://0123456789abcdef/../../etc").expect("uri");
+        assert_eq!(up.path_str(), "/etc", "`..` stops at the phone");
+        for bad in [
+            "mtp:///x",
+            "mtp://Pixel 7/",
+            "mtp://u@0123456789abcdef/",
+            "mtp://0123456789abcdef:1/",
+        ] {
+            assert!(VfsUri::parse(bad).is_err(), "{bad}");
+        }
+        assert!(VfsUri::mtp_root("nothex!!nothex!!").is_err());
+        assert_eq!(VfsUri::root_file().mtp_device(), None);
+    }
 
     #[test]
     fn archive_locations_round_trip_and_reject_bad_handles() {

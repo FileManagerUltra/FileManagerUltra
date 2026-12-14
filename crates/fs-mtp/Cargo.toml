@@ -1,0 +1,22 @@
+[package]
+name = "fm-fs-mtp"
+description = "Phones and other MTP devices: protocol engine, transports and the Vfs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[features]
+# In-process MTP device, for tests (here and in fm-engine).
+fake = []
+
+[dependencies]
+fm-vfs.workspace = true
+nusb.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+fm-winmtp.workspace = true

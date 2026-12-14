@@ -1,0 +1,24 @@
+//! Phones and other MTP devices (OpenSpec change `add-phone-backend`).
+//!
+//! Layers, bottom up: [`codec`] (containers and primitive types, pure), [`dataset`] (device,
+//! storage and object info, property lists), [`ops`] (codes), [`session`] (transactions
+//! over a [`session::Transport`]), and [`fake`] (an in-process device for tests). The
+//! [`usb`] transport (nusb, Linux and macOS), and [`MtpFs`], the `Vfs` for `mtp://`.
+//! On Windows, phones go through Windows Portable Devices instead (`wpd`, over `fm-winmtp`);
+//! both sit behind [`device::Device`]. Optional ADB follows. Everything a device sends is untrusted: sizes are
+//! checked before use and nothing is allocated from a reported length.
+
+pub mod codec;
+pub mod dataset;
+pub mod device;
+mod fs;
+pub mod ops;
+pub mod session;
+pub mod usb;
+#[cfg(windows)]
+mod wpd;
+
+pub use fs::{Connector, MAX_SPOOL, MtpFs, PhoneInfo, TransportConnector, device_key, phones};
+
+#[cfg(any(test, feature = "fake"))]
+pub mod fake;

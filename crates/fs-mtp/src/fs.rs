@@ -1,0 +1,1921 @@
+//! The `Vfs` over MTP: `mtp://<device>/<storage>/<path>`.
+//!
+//! One [`MtpFs`] serves every phone. A phone is opened on first use (through the
+//! [`Connector`]) and kept until it fails with "disconnected". Each phone has one session
+//! behind a mutex: MTP runs one transaction at a time. Paths are resolved to object handles
+//! through a per-folder listing cache that our own operations keep up to date and that
+//! `read_dir` always refreshes.
+//!
+//! Reads of large files stream from a worker thread through a bounded channel (at most
+//! [`QUEUE`] buffers of [`CHUNK`] bytes), in parts of [`PART`] bytes so a listing can run
+//! between them. Writes with a known size stream the same way the other direction; without a
+//! size they are held in memory (at most [`MAX_SPOOL`]) and sent at `flush`. Dropping a reader
+//! cancels its transfer; dropping an unfinished writer leaves no file on the phone.
+
+use std::collections::HashMap;
+use std::io::{self, Cursor, Read, Write};
+use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant, SystemTime};
+
+use fm_vfs::{
+    Entry, EntryKind, FmError, MAX_DIR_ENTRIES, Scheme, SpaceInfo, Vfs, VfsUri, WriteOpts,
+};
+
+use crate::dataset::StorageInfo;
+use crate::device::{Device, Id, Interrupt, Item, Place, Progress};
+use crate::ops::rc;
+use crate::session::{CHUNK, MtpError, Session, Transport, TransportError, never};
+
+const SCHEME: &str = "mtp";
+/// Files up to this size are read in one transaction straight into memory.
+const SMALL: u64 = 4 << 20;
+/// Large reads are split into parts of this size.
+const PART: u32 = 256 << 20;
+/// Buffers queued between a transfer thread and its reader or writer.
+const QUEUE: usize = 8;
+/// A transfer whose phone moves no data for this long is stopped (devices that can be
+/// interrupted: Windows). Generous, so a phone finishing a large file is not cut off.
+const STALL: Duration = Duration::from_secs(60);
+/// Most data held for a write whose size was not given.
+pub const MAX_SPOOL: usize = 64 << 20;
+/// Folders kept in the listing cache of one phone.
+const CACHED_FOLDERS: usize = 256;
+
+/// Opens a phone by device key.
+pub type Connector = Box<dyn Fn(&str) -> Result<Box<dyn Device>, MtpError> + Send + Sync>;
+
+/// Opens the MTP transport to a phone by device key (a session is opened over it).
+pub type TransportConnector =
+    Box<dyn Fn(&str) -> Result<Box<dyn Transport>, TransportError> + Send + Sync>;
+
+impl Transport for Box<dyn Transport> {
+    fn send(&mut self, bytes: &[u8], end: bool) -> Result<(), TransportError> {
+        (**self).send(bytes, end)
+    }
+    fn receive(&mut self, buf: &mut [u8]) -> Result<usize, TransportError> {
+        (**self).receive(buf)
+    }
+    fn cancel(&mut self, transaction: u32) -> Result<(), TransportError> {
+        (**self).cancel(transaction)
+    }
+}
+
+/// The device key for a USB identity (`vendor-product-serial`): 16 lowercase hex digits
+/// (FNV-1a), stable across plug-ins, not a secret.
+pub fn device_key(identity: &str) -> String {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in identity.bytes() {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    format!("{h:016x}")
+}
+
+struct Store {
+    name: String,
+    id: Id,
+    info: StorageInfo,
+}
+
+struct Phone {
+    session: Box<dyn Device>,
+    interrupt: Option<Interrupt>,
+    stall: Duration,
+    /// Every call that is not a streamed transfer (listings, small reads, spooled writes,
+    /// renames): watched like a transfer, with progress reported by the device itself.
+    calls: Flight,
+    stores: Vec<Store>,
+    /// Folder path → its children as last listed.
+    folders: HashMap<String, Vec<Item>>,
+}
+
+type Shared = Arc<Mutex<Phone>>;
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// A reader's or writer's transfer: whether it is talking to the phone right now, and when
+/// the phone last moved data, so dropping the transfer can stop that call (and only that
+/// call), and a [watchdog](Flight::watch) can stop a phone that went silent.
+///
+/// The transfer thread enters while it holds the phone's lock and leaves before releasing
+/// it. Interrupts are sent while holding the flight's own lock, so the transfer cannot end
+/// and another caller's operation start in between: an interrupt never hits a listing that
+/// happens to run between two parts.
+#[derive(Clone, Default)]
+struct Flight(Arc<(Mutex<FlightState>, Condvar)>);
+
+#[derive(Default)]
+struct FlightState {
+    /// Holding the phone, in a transfer call.
+    active: bool,
+    /// Waiting on our own side (a slow reader or writer), not on the phone.
+    paused: bool,
+    /// When the phone last moved data (or the transfer last resumed).
+    last: Option<Instant>,
+    /// The watchdog gave up on the phone.
+    stalled: bool,
+    /// The transfer thread ended; the watchdog may stop.
+    done: bool,
+}
+
+struct InFlight<'a>(&'a Flight);
+
+impl Drop for InFlight<'_> {
+    fn drop(&mut self) {
+        lock(&self.0.0.0).active = false;
+    }
+}
+
+/// Time spent waiting on our side; the phone is not to blame for it.
+struct Paused<'a>(&'a Flight);
+
+impl Drop for Paused<'_> {
+    fn drop(&mut self) {
+        let mut g = lock(&self.0.0.0);
+        g.paused = false;
+        g.last = Some(Instant::now());
+    }
+}
+
+/// Marks the transfer thread's end, however it ends.
+struct Landed(Flight);
+
+impl Drop for Landed {
+    fn drop(&mut self) {
+        let (m, cv) = &*self.0.0;
+        lock(m).done = true;
+        cv.notify_all();
+    }
+}
+
+impl Flight {
+    /// Mark the transfer active; hold the result no longer than the phone's lock (declare it
+    /// after the lock guard, so it drops first).
+    fn enter(&self) -> InFlight<'_> {
+        let mut g = lock(&self.0.0);
+        g.active = true;
+        g.stalled = false;
+        g.last = Some(Instant::now());
+        InFlight(self)
+    }
+
+    /// The phone moved data.
+    fn touch(&self) {
+        lock(&self.0.0).last = Some(Instant::now());
+    }
+
+    fn pause(&self) -> Paused<'_> {
+        lock(&self.0.0).paused = true;
+        Paused(self)
+    }
+
+    fn stalled(&self) -> bool {
+        lock(&self.0.0).stalled
+    }
+
+    #[cfg(test)]
+    fn active(&self) -> bool {
+        lock(&self.0.0).active
+    }
+
+    fn abort(&self, interrupt: Option<&Interrupt>) {
+        let g = lock(&self.0.0);
+        if g.active
+            && let Some(stop) = interrupt
+        {
+            stop();
+        }
+    }
+
+    /// Watch until the transfer's thread ends, or everything holding the flight is gone (a
+    /// phone's call flight lives as long as the phone): when the phone answers nothing for
+    /// `limit` while a call holds it, interrupt the call. Only for devices that can be
+    /// interrupted; USB transfers time out in the transport.
+    fn watch(&self, interrupt: Interrupt, limit: Duration) {
+        let flight: Weak<(Mutex<FlightState>, Condvar)> = Arc::downgrade(&self.0);
+        let tick = (limit / 4).clamp(Duration::from_millis(10), Duration::from_secs(1));
+        let _ = std::thread::Builder::new()
+            .name("fm-mtp-watch".into())
+            .spawn(move || {
+                while let Some(f) = flight.upgrade() {
+                    let (m, cv) = &*f;
+                    let mut g = lock(m);
+                    if g.done {
+                        return;
+                    }
+                    let silent = g.last.is_some_and(|t| t.elapsed() >= limit);
+                    if g.active && !g.paused && !g.stalled && silent {
+                        g.stalled = true;
+                        interrupt();
+                    }
+                    // The strong reference lasts one tick, so the thread ends within a
+                    // tick of the flight's last holder going away.
+                    drop(cv.wait_timeout(g, tick));
+                }
+            });
+    }
+}
+
+/// Run `f` on the phone as one watched call: a phone that answers nothing for the stall
+/// limit is interrupted and the call reports so.
+fn watched<R>(
+    p: &mut Phone,
+    f: impl FnOnce(&mut Phone) -> Result<R, FmError>,
+) -> Result<R, FmError> {
+    let calls = p.calls.clone();
+    let result = {
+        let _call = calls.enter();
+        f(p)
+    };
+    match result {
+        Err(_) if calls.stalled() => Err(stalled_error()),
+        other => other,
+    }
+}
+
+/// What a transfer the watchdog stopped reports.
+fn stalled_error() -> FmError {
+    FmError::backend(
+        SCHEME,
+        "The phone stopped responding. Check that it is unlocked and still connected, then try again",
+    )
+}
+
+/// Every phone, as one backend for the `mtp` scheme.
+pub struct MtpFs {
+    connect: Connector,
+    stall: Duration,
+    phones: Mutex<HashMap<String, Shared>>,
+}
+
+/// A connected phone, for Devices.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PhoneInfo {
+    pub key: String,
+    pub name: String,
+}
+
+/// Connected phones: over USB on Linux and macOS, through Windows Portable Devices on
+/// Windows.
+pub fn phones() -> Result<Vec<PhoneInfo>, FmError> {
+    #[cfg(windows)]
+    {
+        crate::wpd::phones()
+    }
+    #[cfg(not(windows))]
+    {
+        let found =
+            crate::usb::candidates().map_err(|e| FmError::backend(SCHEME, e.to_string()))?;
+        Ok(found
+            .iter()
+            .map(|c| PhoneInfo {
+                key: device_key(&c.key()),
+                name: c.name(),
+            })
+            .collect())
+    }
+}
+
+impl Default for MtpFs {
+    fn default() -> Self {
+        Self::system()
+    }
+}
+
+impl MtpFs {
+    /// Phones the way this OS offers them: Windows Portable Devices on Windows, USB
+    /// elsewhere.
+    pub fn system() -> Self {
+        #[cfg(windows)]
+        {
+            Self::with_connector(Box::new(crate::wpd::open))
+        }
+        #[cfg(not(windows))]
+        {
+            Self::usb()
+        }
+    }
+
+    /// Phones over USB, with our own MTP session.
+    pub fn usb() -> Self {
+        Self::with_transport(Box::new(|key| {
+            let found = crate::usb::candidates()?;
+            let c = found
+                .iter()
+                .find(|c| device_key(&c.key()) == key)
+                .ok_or(TransportError::Disconnected)?;
+            Ok(Box::new(crate::usb::UsbTransport::open(c)?) as Box<dyn Transport>)
+        }))
+    }
+
+    /// Phones over MTP transports from `connect`, each with an MTP session.
+    pub fn with_transport(connect: TransportConnector) -> Self {
+        Self::with_connector(Box::new(move |key| {
+            let t = connect(key)?;
+            Ok(Box::new(Session::open(t)?) as Box<dyn Device>)
+        }))
+    }
+
+    pub fn with_connector(connect: Connector) -> Self {
+        Self {
+            connect,
+            stall: STALL,
+            phones: Mutex::new(HashMap::new()),
+        }
+    }
+
+    fn phone(&self, uri: &VfsUri) -> Result<Shared, FmError> {
+        let key = uri
+            .mtp_device()
+            .ok_or_else(|| FmError::invalid_uri(uri.to_string()))?;
+        let mut phones = self.phones.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(p) = phones.get(key) {
+            return Ok(Arc::clone(p));
+        }
+        let mut session = (self.connect)(key).map_err(|e| map(e, ""))?;
+        let interrupt = session.interrupter();
+        let calls = Flight::default();
+        if let Some(stop) = &interrupt {
+            let seen = Arc::downgrade(&calls.0);
+            let hook: Progress = Arc::new(move || {
+                if let Some(f) = seen.upgrade() {
+                    lock(&f.0).last = Some(Instant::now());
+                }
+            });
+            session.set_progress(hook);
+            calls.watch(Arc::clone(stop), self.stall);
+        }
+        let phone = Arc::new(Mutex::new(Phone {
+            interrupt,
+            stall: self.stall,
+            calls,
+            session,
+            stores: Vec::new(),
+            folders: HashMap::new(),
+        }));
+        phones.insert(key.to_owned(), Arc::clone(&phone));
+        Ok(phone)
+    }
+
+    /// Stop transfers whose phone moves no data for `limit` (default one minute).
+    pub fn stall_after(mut self, limit: Duration) -> Self {
+        self.stall = limit.max(Duration::from_millis(10));
+        self
+    }
+
+    /// Run `f` on the phone; a disconnected phone is forgotten so the next use reconnects.
+    fn with<R>(
+        &self,
+        uri: &VfsUri,
+        f: impl FnOnce(&mut Phone) -> Result<R, FmError>,
+    ) -> Result<R, FmError> {
+        let phone = self.phone(uri)?;
+        let result = watched(&mut lock(&phone), f);
+        if let Err(e) = &result
+            && is_disconnected(e)
+        {
+            self.forget(uri);
+        }
+        result
+    }
+
+    fn forget(&self, uri: &VfsUri) {
+        if let Some(key) = uri.mtp_device() {
+            self.phones
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .remove(key);
+        }
+    }
+
+    /// Forget one phone's session (it was unplugged); the next use opens a new one.
+    pub fn forget_device(&self, key: &str) {
+        self.phones
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(key);
+    }
+
+    /// Forget every phone (closing nothing: their sessions end when dropped or unplugged).
+    pub fn disconnect_all(&self) {
+        self.phones
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
+    }
+}
+
+fn transport_error(e: &TransportError) -> FmError {
+    FmError::backend(
+        SCHEME,
+        match e {
+            TransportError::Disconnected => "The phone was disconnected".to_owned(),
+            other => capitalised(&other.to_string()),
+        },
+    )
+}
+
+fn capitalised(s: &str) -> String {
+    let mut c = s.chars();
+    match c.next() {
+        Some(first) => first.to_uppercase().chain(c).collect(),
+        None => String::new(),
+    }
+}
+
+fn map(e: MtpError, path: &str) -> FmError {
+    match e {
+        MtpError::Cancelled => FmError::Cancelled,
+        MtpError::Io(e) => FmError::Io(e),
+        MtpError::Transport(t) => transport_error(&t),
+        MtpError::Refused { code, .. } => match code {
+            rc::INVALID_OBJECT_HANDLE | rc::INVALID_PARENT_OBJECT => {
+                FmError::NotFound(path.to_owned())
+            }
+            rc::ACCESS_DENIED | rc::STORE_READ_ONLY | rc::OBJECT_WRITE_PROTECTED => {
+                FmError::PermissionDenied(path.to_owned())
+            }
+            rc::OPERATION_NOT_SUPPORTED => FmError::Unsupported("the phone does not support this"),
+            _ => FmError::backend(SCHEME, capitalised(&e.to_string())),
+        },
+        other => FmError::backend(SCHEME, capitalised(&other.to_string())),
+    }
+}
+
+fn is_disconnected(e: &FmError) -> bool {
+    matches!(e, FmError::Backend { message, .. } if message.contains("disconnected"))
+}
+
+fn segments(uri: &VfsUri) -> Vec<&str> {
+    uri.path_str()
+        .split('/')
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
+fn time(secs: Option<i64>) -> Option<SystemTime> {
+    let secs = u64::try_from(secs?).ok()?;
+    SystemTime::UNIX_EPOCH.checked_add(Duration::from_secs(secs))
+}
+
+fn dir_entry(uri: VfsUri) -> Entry {
+    Entry::new(uri, EntryKind::Dir)
+}
+
+fn entry(uri: VfsUri, o: &Item) -> Entry {
+    let mut e = Entry::new(
+        uri,
+        if o.is_dir() {
+            EntryKind::Dir
+        } else {
+            EntryKind::File
+        },
+    );
+    e.size = if o.is_dir() { None } else { o.size };
+    e.modified = time(o.modified);
+    e
+}
+
+/// Whether `name` may stand in a path: the same rules as joining a URI.
+fn usable(name: &str) -> bool {
+    VfsUri::root_file().join(name).is_ok() && !name.contains('\\')
+}
+
+impl Phone {
+    fn refresh_stores(&mut self) -> Result<(), FmError> {
+        let list = self.session.storages().map_err(|e| map(e, "/"))?;
+        let mut stores: Vec<Store> = Vec::with_capacity(list.len());
+        for (i, (id, info)) in list.into_iter().enumerate() {
+            let base = [info.description.trim(), info.label.trim()]
+                .into_iter()
+                .find(|n| usable(n))
+                .map_or_else(|| format!("Storage {}", i + 1), str::to_owned);
+            let mut name = base.clone();
+            let mut n = 2;
+            while stores.iter().any(|s| s.name == name) {
+                name = format!("{base} ({n})");
+                n += 1;
+            }
+            stores.push(Store { name, id, info });
+        }
+        if stores.is_empty() {
+            return Err(FmError::backend(
+                SCHEME,
+                "Unlock your phone to allow access",
+            ));
+        }
+        self.stores = stores;
+        Ok(())
+    }
+
+    fn store(&mut self, name: &str) -> Result<(Id, usize), FmError> {
+        let find = |stores: &[Store]| stores.iter().position(|s| s.name == name);
+        let i = match find(&self.stores) {
+            Some(i) => i,
+            None => {
+                self.refresh_stores()?;
+                find(&self.stores).ok_or_else(|| FmError::NotFound(format!("/{name}")))?
+            }
+        };
+        let id = self
+            .stores
+            .get(i)
+            .map(|s| s.id.clone())
+            .ok_or_else(|| FmError::NotFound(format!("/{name}")))?;
+        Ok((id, i))
+    }
+
+    /// List a folder from the phone and remember it.
+    fn list(&mut self, path: &str, at: &Folder) -> Result<Vec<Item>, FmError> {
+        let list = self.session.list(at.place()).map_err(|e| map(e, path))?;
+        if list.len() > MAX_DIR_ENTRIES {
+            return Err(FmError::backend(
+                SCHEME,
+                format!("folder too large (> {MAX_DIR_ENTRIES} entries)"),
+            ));
+        }
+        if self.folders.len() >= CACHED_FOLDERS {
+            self.folders.clear();
+        }
+        self.folders.insert(path.to_owned(), list.clone());
+        Ok(list)
+    }
+
+    fn children(&mut self, path: &str, at: &Folder) -> Result<Vec<Item>, FmError> {
+        match self.folders.get(path) {
+            Some(list) => Ok(list.clone()),
+            None => self.list(path, at),
+        }
+    }
+
+    /// The storage and folder of a folder path below a storage.
+    fn folder(&mut self, uri: &VfsUri) -> Result<Folder, FmError> {
+        let segs = segments(uri);
+        let Some((store, rest)) = segs.split_first() else {
+            return Err(FmError::Unsupported("open a storage of the phone first"));
+        };
+        let (storage, _) = self.store(store)?;
+        if rest.is_empty() {
+            return Ok(Folder {
+                storage,
+                folder: None,
+            });
+        }
+        let o = self.object(uri)?;
+        if !o.is_dir() {
+            return Err(FmError::NotADirectory(uri.to_string()));
+        }
+        Ok(Folder {
+            storage,
+            folder: Some(o.id),
+        })
+    }
+
+    /// The object at a path below a storage, from the cache where it is fresh enough,
+    /// listing a folder again once when a name is missing.
+    fn object(&mut self, uri: &VfsUri) -> Result<Item, FmError> {
+        let segs = segments(uri);
+        let Some((store, rest)) = segs.split_first() else {
+            return Err(FmError::Unsupported("the phone itself is not a file"));
+        };
+        let (storage, _) = self.store(store)?;
+        let mut path = format!("/{store}");
+        let mut at = Folder {
+            storage,
+            folder: None,
+        };
+        let mut found = None;
+        for name in rest {
+            let pick = |list: &[Item]| list.iter().find(|o| o.name == *name).cloned();
+            let mut hit = pick(&self.children(&path, &at)?);
+            if hit.is_none() {
+                hit = pick(&self.list(&path, &at)?);
+            }
+            let o = hit.ok_or_else(|| FmError::NotFound(uri.to_string()))?;
+            path.push('/');
+            path.push_str(name);
+            at.folder = Some(o.id.clone());
+            found = Some(o);
+        }
+        found.ok_or(FmError::Unsupported("the storage itself is not a file"))
+    }
+
+    /// Drop the cached listing of `uri`'s folder and of everything below `uri`.
+    fn invalidate(&mut self, uri: &VfsUri) {
+        let path = uri.path_str().to_owned();
+        let below = format!("{path}/");
+        self.folders
+            .retain(|k, _| *k != path && !k.starts_with(&below));
+        if let Some(parent) = uri.parent() {
+            self.folders.remove(parent.path_str());
+        }
+    }
+}
+
+/// A file opened for reading: whole when small, else streamed.
+enum Opened {
+    Small(Vec<u8>),
+    Large(Item, bool),
+}
+
+/// A folder on a phone: its storage and, below the storage's root, its id.
+#[derive(Clone, Debug)]
+struct Folder {
+    storage: Id,
+    folder: Option<Id>,
+}
+
+impl Folder {
+    fn place(&self) -> Place<'_> {
+        Place {
+            storage: &self.storage,
+            folder: self.folder.as_ref(),
+        }
+    }
+}
+
+impl Vfs for MtpFs {
+    fn scheme(&self) -> Scheme {
+        Scheme::Mtp
+    }
+
+    fn read_dir(&self, uri: &VfsUri) -> Result<Vec<Entry>, FmError> {
+        self.with(uri, |p| {
+            if segments(uri).is_empty() {
+                p.refresh_stores()?;
+                return p
+                    .stores
+                    .iter()
+                    .filter_map(|s| uri.join(&s.name).ok())
+                    .map(|u| Ok(dir_entry(u)))
+                    .collect();
+            }
+            let at = p.folder(uri)?;
+            let list = p.list(uri.path_str(), &at)?;
+            let mut out: Vec<Entry> = Vec::with_capacity(list.len());
+            for o in &list {
+                // A name that cannot be a path segment is dropped, not trusted; of two
+                // objects with one name, the first is shown.
+                if !usable(&o.name) || out.iter().any(|e| e.name == o.name) {
+                    continue;
+                }
+                if let Ok(child) = uri.join(&o.name) {
+                    out.push(entry(child, o));
+                }
+            }
+            Ok(out)
+        })
+    }
+
+    fn stat(&self, uri: &VfsUri) -> Result<Entry, FmError> {
+        self.with(uri, |p| match segments(uri).len() {
+            0 => Ok(dir_entry(uri.clone())),
+            1 => {
+                p.folder(uri)?;
+                Ok(dir_entry(uri.clone()))
+            }
+            _ => Ok(entry(uri.clone(), &p.object(uri)?)),
+        })
+    }
+
+    fn open_read(&self, uri: &VfsUri) -> Result<Box<dyn Read + Send>, FmError> {
+        self.open_read_at(uri, 0)
+    }
+
+    fn open_read_at(&self, uri: &VfsUri, offset: u64) -> Result<Box<dyn Read + Send>, FmError> {
+        let opened = self.with(uri, |p| {
+            let o = p.object(uri)?;
+            if o.is_dir() {
+                return Err(FmError::NotADirectory(uri.to_string()));
+            }
+            let ranges = p.session.ranges(o.size);
+            if o.size.is_some_and(|s| s <= SMALL) && offset == 0 {
+                let mut data = Vec::new();
+                p.session
+                    .download(&o.id, &mut data, &never)
+                    .map_err(|e| map(e, uri.path_str()))?;
+                return Ok(Opened::Small(data));
+            }
+            Ok(Opened::Large(o, ranges))
+        })?;
+        let (o, ranges) = match opened {
+            Opened::Small(data) => return Ok(Box::new(Cursor::new(data))),
+            Opened::Large(o, ranges) => (o, ranges),
+        };
+        let phone = self.phone(uri)?;
+        if offset > 0 && !ranges {
+            // Without ranged reads, skip by reading from the start.
+            let mut r = self.open_read_at(uri, 0)?;
+            io::copy(&mut (&mut r).take(offset), &mut io::sink())?;
+            return Ok(r);
+        }
+        Ok(Box::new(PhoneReader::start(phone, o, offset, ranges)))
+    }
+
+    fn open_write(&self, uri: &VfsUri, opts: WriteOpts) -> Result<Box<dyn Write + Send>, FmError> {
+        if opts.append {
+            return Err(FmError::Unsupported("phones cannot append to a file"));
+        }
+        let name = uri
+            .file_name()
+            .filter(|_| segments(uri).len() >= 2)
+            .ok_or(FmError::Unsupported("choose a folder on the phone"))?
+            .to_owned();
+        let parent = uri
+            .parent()
+            .ok_or_else(|| FmError::NotFound(uri.to_string()))?;
+        let (at, existing) = self.with(uri, |p| {
+            let at = p.folder(&parent)?;
+            let list = p.list(parent.path_str(), &at)?;
+            let existing = list.into_iter().find(|o| o.name == name);
+            if existing.as_ref().is_some_and(Item::is_dir) {
+                return Err(FmError::NotADirectory(uri.to_string()));
+            }
+            if existing.is_none() && !opts.create {
+                return Err(FmError::NotFound(uri.to_string()));
+            }
+            Ok((at, existing.map(|o| o.id)))
+        })?;
+        let phone = self.phone(uri)?;
+        let target = Target {
+            phone,
+            uri: uri.clone(),
+            at,
+            name,
+            replaces: existing,
+            flight: Flight::default(),
+        };
+        Ok(match opts.size.filter(|s| *s > 0) {
+            Some(size) => Box::new(StreamWriter::start(target, size)),
+            None => Box::new(SpoolWriter {
+                target,
+                data: Vec::new(),
+                dirty: true,
+            }),
+        })
+    }
+
+    fn create_dir(&self, uri: &VfsUri) -> Result<(), FmError> {
+        let name = uri
+            .file_name()
+            .filter(|_| segments(uri).len() >= 2)
+            .ok_or(FmError::Unsupported("phones cannot add storages"))?;
+        let parent = uri
+            .parent()
+            .ok_or_else(|| FmError::NotFound(uri.to_string()))?;
+        self.with(uri, |p| {
+            let at = p.folder(&parent)?;
+            let list = p.list(parent.path_str(), &at)?;
+            if list.iter().any(|o| o.name == name) {
+                return Err(FmError::AlreadyExists(uri.to_string()));
+            }
+            p.session
+                .create_folder(at.place(), name)
+                .map_err(|e| map(e, uri.path_str()))?;
+            p.invalidate(uri);
+            Ok(())
+        })
+    }
+
+    fn remove(&self, uri: &VfsUri) -> Result<(), FmError> {
+        if segments(uri).len() < 2 {
+            return Err(FmError::Unsupported("phones cannot remove a storage"));
+        }
+        self.with(uri, |p| {
+            let o = p.object(uri)?;
+            if o.is_dir() {
+                let at = p.folder(uri)?;
+                if !p.list(uri.path_str(), &at)?.is_empty() {
+                    return Err(FmError::NotEmpty(uri.to_string()));
+                }
+            }
+            p.session
+                .delete(&o.id)
+                .map_err(|e| map(e, uri.path_str()))?;
+            p.invalidate(uri);
+            Ok(())
+        })
+    }
+
+    fn rename(&self, from: &VfsUri, to: &VfsUri) -> Result<(), FmError> {
+        let (a, b) = (segments(from), segments(to));
+        if a.len() < 2 || b.len() < 2 {
+            return Err(FmError::Unsupported("phones cannot rename a storage"));
+        }
+        if !self.same_device(from, to) {
+            return Err(FmError::Unsupported(
+                "moving between storages copies instead",
+            ));
+        }
+        let name = to.file_name().unwrap_or_default();
+        let to_parent = to
+            .parent()
+            .ok_or_else(|| FmError::NotFound(to.to_string()))?;
+        self.with(from, |p| {
+            let o = p.object(from)?;
+            let dest = p.folder(&to_parent)?;
+            let there = p.list(to_parent.path_str(), &dest)?;
+            if there.iter().any(|x| x.name == name) {
+                return Err(FmError::AlreadyExists(to.to_string()));
+            }
+            if from.parent() != Some(to_parent.clone()) {
+                p.session
+                    .move_to(&o.id, dest.place())
+                    .map_err(|e| map(e, from.path_str()))?;
+            }
+            p.invalidate(from);
+            p.invalidate(to);
+            if o.name != name {
+                p.session
+                    .rename(&o.id, name)
+                    .map_err(|e| map(e, from.path_str()))?;
+            }
+            Ok(())
+        })
+    }
+
+    fn same_device(&self, a: &VfsUri, b: &VfsUri) -> bool {
+        a.mtp_device().is_some()
+            && a.mtp_device() == b.mtp_device()
+            && segments(a).first() == segments(b).first()
+    }
+
+    fn space(&self, uri: &VfsUri) -> Result<Option<SpaceInfo>, FmError> {
+        let Some(store) = segments(uri).first().map(|s| (*s).to_owned()) else {
+            return Ok(None);
+        };
+        self.with(uri, |p| {
+            p.refresh_stores()?;
+            let (_, i) = p.store(&store)?;
+            Ok(p.stores.get(i).map(|s| SpaceInfo {
+                total: s.info.capacity,
+                available: s.info.free,
+            }))
+        })
+    }
+
+    fn thumbnail(&self, uri: &VfsUri) -> Result<Option<Vec<u8>>, FmError> {
+        if segments(uri).len() < 2 {
+            return Ok(None);
+        }
+        self.with(uri, |p| {
+            let o = p.object(uri)?;
+            if o.is_dir() {
+                return Ok(None);
+            }
+            match p.session.thumbnail(&o.id) {
+                Ok(bytes) if !bytes.is_empty() => Ok(Some(bytes)),
+                Ok(_) => Ok(None),
+                Err(e) if e.code().is_some() => Ok(None),
+                Err(e) => Err(map(e, uri.path_str())),
+            }
+        })
+    }
+
+    fn writable(&self, uri: &VfsUri) -> Option<bool> {
+        let store = segments(uri).first().map(|s| (*s).to_owned())?;
+        self.with(uri, |p| {
+            let (_, i) = p.store(&store)?;
+            Ok(p.stores.get(i).map(|s| !s.info.read_only()))
+        })
+        .ok()
+        .flatten()
+    }
+}
+
+/// Sends what a transfer thread reads to the reader, a buffer at a time.
+struct ChannelSink {
+    tx: SyncSender<Result<Vec<u8>, io::Error>>,
+    buf: Vec<u8>,
+    flight: Flight,
+}
+
+impl Write for ChannelSink {
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        self.flight.touch();
+        self.buf.extend_from_slice(data);
+        if self.buf.len() >= CHUNK {
+            self.flush()?;
+        }
+        Ok(data.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        if self.buf.is_empty() {
+            return Ok(());
+        }
+        let full = std::mem::replace(&mut self.buf, Vec::with_capacity(CHUNK));
+        // A full queue waits on the reader (a slow destination), not on the phone.
+        let _ours = self.flight.pause();
+        self.tx
+            .send(Ok(full))
+            // The reader was dropped: stop the transfer.
+            .map_err(|_| io::Error::new(io::ErrorKind::BrokenPipe, "reader closed"))
+    }
+}
+
+/// A large file read from a transfer thread.
+struct PhoneReader {
+    rx: Receiver<Result<Vec<u8>, io::Error>>,
+    current: Cursor<Vec<u8>>,
+    flight: Flight,
+    interrupt: Option<Interrupt>,
+}
+
+impl PhoneReader {
+    fn start(phone: Shared, o: Item, offset: u64, ranges: bool) -> Self {
+        let (tx, rx) = sync_channel(QUEUE);
+        let failed = tx.clone();
+        let (interrupt, stall) = {
+            let p = lock(&phone);
+            (p.interrupt.clone(), p.stall)
+        };
+        let flight = Flight::default();
+        let in_thread = flight.clone();
+        let spawned = std::thread::Builder::new()
+            .name("fm-mtp-read".into())
+            .spawn(move || {
+                let _landed = Landed(in_thread.clone());
+                let mut sink = ChannelSink {
+                    tx,
+                    buf: Vec::with_capacity(CHUNK),
+                    flight: in_thread.clone(),
+                };
+                let result = read_parts(&phone, &in_thread, &o, offset, ranges, &mut sink)
+                    .and_then(|()| sink.flush().map_err(MtpError::Io));
+                if let Err(e) = result
+                    && !matches!(&e, MtpError::Io(io) if io.kind() == io::ErrorKind::BrokenPipe)
+                {
+                    let e = if in_thread.stalled() {
+                        stalled_error()
+                    } else {
+                        map(e, &o.name)
+                    };
+                    let _ = sink.tx.send(Err(io::Error::other(e.to_string())));
+                }
+            });
+        match spawned {
+            Ok(_) => {
+                if let Some(stop) = &interrupt {
+                    flight.watch(Arc::clone(stop), stall);
+                }
+            }
+            Err(e) => {
+                let _ = failed.send(Err(e));
+            }
+        }
+        Self {
+            rx,
+            current: Cursor::new(Vec::new()),
+            flight,
+            interrupt,
+        }
+    }
+}
+
+impl Drop for PhoneReader {
+    /// A reader dropped early (a cancelled copy, a preview that read only the start) stops
+    /// the phone's transfer now instead of when the next buffer arrives, so a stalled phone
+    /// does not hold the lock for everyone else.
+    fn drop(&mut self) {
+        self.flight.abort(self.interrupt.as_ref());
+    }
+}
+
+fn read_parts(
+    phone: &Mutex<Phone>,
+    flight: &Flight,
+    o: &Item,
+    offset: u64,
+    ranges: bool,
+    sink: &mut ChannelSink,
+) -> Result<(), MtpError> {
+    if !ranges {
+        let mut p = lock(phone);
+        let _active = flight.enter();
+        return p.session.download(&o.id, sink, &never).map(|_| ());
+    }
+    let mut at = offset;
+    loop {
+        if o.size.is_some_and(|size| at >= size) {
+            return Ok(());
+        }
+        // The lock is released between parts so listings can go in between.
+        let n = {
+            let mut p = lock(phone);
+            let _active = flight.enter();
+            p.session.download_range(&o.id, at, PART, sink, &never)?
+        };
+        at += n;
+        if n < u64::from(PART) {
+            return Ok(());
+        }
+    }
+}
+
+impl Read for PhoneReader {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        loop {
+            let n = self.current.read(buf)?;
+            if n > 0 || buf.is_empty() {
+                return Ok(n);
+            }
+            match self.rx.recv() {
+                Ok(Ok(next)) => self.current = Cursor::new(next),
+                Ok(Err(e)) => return Err(e),
+                // The thread finished and every buffer was read.
+                Err(_) => return Ok(0),
+            }
+        }
+    }
+}
+
+/// Where a write goes.
+struct Target {
+    phone: Shared,
+    uri: VfsUri,
+    at: Folder,
+    name: String,
+    /// The file this write replaces, removed once the new one is complete.
+    replaces: Option<Id>,
+    flight: Flight,
+}
+
+impl Target {
+    /// Upload `src` and put it in place: under the final name when nothing is there yet;
+    /// otherwise under a temporary name, then the old file is deleted and the new one
+    /// renamed, so a failed write never destroys the old file.
+    ///
+    /// A streamed upload is watched by its own flight (which knows when the writer is the
+    /// slow side); a spooled one, whose data is all here, runs as one watched call.
+    fn upload(&self, src: &mut dyn Read, len: u64, spooled: bool) -> Result<Id, FmError> {
+        let mut p = lock(&self.phone);
+        if spooled {
+            return watched(&mut p, |p| self.upload_on(p, src, len));
+        }
+        self.upload_on(&mut p, src, len)
+    }
+
+    fn upload_on(&self, p: &mut Phone, src: &mut dyn Read, len: u64) -> Result<Id, FmError> {
+        let temp = format!(
+            ".{}.fmpart",
+            self.name.chars().take(200).collect::<String>()
+        );
+        let name = if self.replaces.is_some() {
+            temp.as_str()
+        } else {
+            self.name.as_str()
+        };
+        let path = self.uri.path_str();
+        let handle = {
+            let _active = self.flight.enter();
+            p.session
+                .upload(self.at.place(), name, len, src, &never)
+                .map_err(|e| {
+                    if self.flight.stalled() {
+                        stalled_error()
+                    } else {
+                        map(e, path)
+                    }
+                })?
+        };
+        if let Some(old) = &self.replaces {
+            p.session.delete(old).map_err(|e| map(e, path))?;
+            p.session
+                .rename(&handle, &self.name)
+                .map_err(|e| map(e, path))?;
+        }
+        p.invalidate(&self.uri);
+        Ok(handle)
+    }
+}
+
+/// Pulls the written bytes into the upload.
+struct ChannelSource {
+    rx: Receiver<Vec<u8>>,
+    current: Cursor<Vec<u8>>,
+    flight: Flight,
+}
+
+impl Read for ChannelSource {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        loop {
+            let n = self.current.read(buf)?;
+            if n > 0 || buf.is_empty() {
+                // The phone took the previous buffer.
+                self.flight.touch();
+                return Ok(n);
+            }
+            // Waiting for the writer (a slow source) is not the phone's fault.
+            let next = {
+                let _ours = self.flight.pause();
+                self.rx.recv()
+            };
+            match next {
+                Ok(next) => self.current = Cursor::new(next),
+                // The writer was dropped or finished: end of data.
+                Err(_) => return Ok(0),
+            }
+        }
+    }
+}
+
+/// A write of known size, streamed to the phone by a transfer thread.
+struct StreamWriter {
+    tx: Option<SyncSender<Vec<u8>>>,
+    flight: Flight,
+    interrupt: Option<Interrupt>,
+    buf: Vec<u8>,
+    size: u64,
+    written: u64,
+    thread: Option<JoinHandle<Result<(), FmError>>>,
+}
+
+impl StreamWriter {
+    fn start(target: Target, size: u64) -> Self {
+        let (tx, rx) = sync_channel::<Vec<u8>>(QUEUE);
+        let flight = target.flight.clone();
+        let (interrupt, stall) = {
+            let p = lock(&target.phone);
+            (p.interrupt.clone(), p.stall)
+        };
+        let thread = std::thread::Builder::new()
+            .name("fm-mtp-write".into())
+            .spawn(move || {
+                let _landed = Landed(target.flight.clone());
+                let mut src = ChannelSource {
+                    rx,
+                    current: Cursor::new(Vec::new()),
+                    flight: target.flight.clone(),
+                };
+                target.upload(&mut src, size, false).map(|_| ())
+            })
+            .ok();
+        if thread.is_some()
+            && let Some(stop) = &interrupt
+        {
+            flight.watch(Arc::clone(stop), stall);
+        }
+        Self {
+            tx: Some(tx),
+            flight,
+            interrupt,
+            buf: Vec::with_capacity(CHUNK),
+            size,
+            written: 0,
+            thread,
+        }
+    }
+
+    fn push(&mut self) -> io::Result<()> {
+        if self.buf.is_empty() {
+            return Ok(());
+        }
+        let full = std::mem::replace(&mut self.buf, Vec::with_capacity(CHUNK));
+        let sent = self.tx.as_ref().map(|tx| tx.send(full));
+        if matches!(sent, Some(Ok(()))) {
+            return Ok(());
+        }
+        // The upload stopped: report why.
+        Err(self.finish().err().unwrap_or_else(|| {
+            io::Error::new(io::ErrorKind::BrokenPipe, "the phone stopped the transfer")
+        }))
+    }
+
+    fn finish(&mut self) -> io::Result<()> {
+        self.tx = None;
+        match self.thread.take().map(JoinHandle::join) {
+            Some(Ok(Ok(()))) => Ok(()),
+            Some(Ok(Err(e))) => Err(io::Error::other(e.to_string())),
+            Some(Err(_)) | None => Err(io::Error::other("the transfer to the phone stopped")),
+        }
+    }
+}
+
+impl Write for StreamWriter {
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        if self.written + data.len() as u64 > self.size {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "the file grew while it was being copied",
+            ));
+        }
+        self.buf.extend_from_slice(data);
+        self.written += data.len() as u64;
+        if self.buf.len() >= CHUNK {
+            self.push()?;
+        }
+        Ok(data.len())
+    }
+
+    /// Commits once every announced byte was written; before that it only hands over
+    /// what is buffered.
+    fn flush(&mut self) -> io::Result<()> {
+        self.push()?;
+        if self.written == self.size && self.thread.is_some() {
+            return self.finish();
+        }
+        Ok(())
+    }
+}
+
+impl Drop for StreamWriter {
+    fn drop(&mut self) {
+        // An unfinished upload sees its data end early and deletes the partial file. A phone
+        // stalled in the middle of a write is interrupted, so dropping never hangs on it. A
+        // complete upload is left to finish.
+        self.tx = None;
+        if self.written < self.size {
+            self.flight.abort(self.interrupt.as_ref());
+        }
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}
+
+/// A write of unknown size: held in memory, sent at `flush`.
+struct SpoolWriter {
+    target: Target,
+    data: Vec<u8>,
+    dirty: bool,
+}
+
+impl Write for SpoolWriter {
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        if self.data.len() + data.len() > MAX_SPOOL {
+            return Err(io::Error::other(
+                "this file is too large to save to the phone without knowing its size",
+            ));
+        }
+        self.data.extend_from_slice(data);
+        self.dirty = true;
+        Ok(data.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        if !self.dirty {
+            return Ok(());
+        }
+        let len = self.data.len() as u64;
+        let handle = self
+            .target
+            .upload(&mut self.data.as_slice(), len, true)
+            .map_err(|e| io::Error::other(e.to_string()))?;
+        // The next flush replaces what this one wrote.
+        self.target.replaces = Some(handle);
+        self.dirty = false;
+        Ok(())
+    }
+}
+
+impl Drop for SpoolWriter {
+    fn drop(&mut self) {
+        // Best effort, as the Vfs contract allows.
+        let _ = self.flush();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fake::{FakeDevice, Fault};
+
+    fn fs(dev: &FakeDevice) -> MtpFs {
+        let dev = dev.clone();
+        MtpFs::with_transport(Box::new(move |_| {
+            Ok(Box::new(dev.transport()) as Box<dyn Transport>)
+        }))
+    }
+
+    fn root() -> VfsUri {
+        VfsUri::mtp_root(&device_key("18d1-4ee1-TEST")).unwrap_or_else(|_| VfsUri::root_file())
+    }
+
+    fn at(path: &str) -> VfsUri {
+        root().with_path(path).unwrap_or_else(|_| root())
+    }
+
+    fn names(fs: &MtpFs, uri: &VfsUri) -> Vec<String> {
+        let mut v: Vec<String> = fs
+            .read_dir(uri)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|e| e.name)
+            .collect();
+        v.sort();
+        v
+    }
+
+    fn write(fs: &MtpFs, uri: &VfsUri, data: &[u8], size: Option<u64>) -> Result<(), FmError> {
+        let mut w = fs.open_write(
+            uri,
+            WriteOpts {
+                size,
+                ..WriteOpts::default()
+            },
+        )?;
+        w.write_all(data)?;
+        w.flush()?;
+        Ok(())
+    }
+
+    fn read(fs: &MtpFs, uri: &VfsUri, offset: u64) -> Vec<u8> {
+        let mut out = Vec::new();
+        if let Ok(mut r) = fs.open_read_at(uri, offset) {
+            let _ = r.read_to_end(&mut out);
+        }
+        out
+    }
+
+    const STORE: &str = "/Internal shared storage";
+
+    #[test]
+    fn keys_are_hex_and_parse_as_locations() {
+        let key = device_key("18d1-4ee1-2C191FDH2007AC");
+        assert_eq!(key.len(), 16);
+        let uri = VfsUri::parse(&format!("mtp://{key}{STORE}/DCIM"));
+        assert_eq!(
+            uri.ok().and_then(|u| u.mtp_device().map(str::to_owned)),
+            Some(key)
+        );
+        assert!(VfsUri::parse("mtp://Pixel/x").is_err());
+    }
+
+    #[test]
+    fn round_trip_against_the_fake_device() {
+        let dev = FakeDevice::new();
+        let fs = fs(&dev);
+        assert_eq!(names(&fs, &root()), ["Internal shared storage"]);
+        let docs = at(&format!("{STORE}/Documents"));
+        fs.create_dir(&docs).unwrap_or_default();
+        let file = at(&format!("{STORE}/Documents/a.txt"));
+        assert!(write(&fs, &file, b"0123456789", Some(10)).is_ok());
+        assert_eq!(names(&fs, &docs), ["a.txt"]);
+        let st = fs.stat(&file).ok();
+        assert_eq!(st.as_ref().and_then(|e| e.size), Some(10));
+        assert_eq!(read(&fs, &file, 5), b"56789");
+        let moved = at(&format!("{STORE}/b.txt"));
+        assert!(fs.rename(&file, &moved).is_ok());
+        assert!(names(&fs, &docs).is_empty());
+        assert_eq!(read(&fs, &moved, 0), b"0123456789");
+        assert!(matches!(
+            fs.remove(&at(STORE)),
+            Err(FmError::Unsupported(_))
+        ));
+        assert!(fs.remove(&moved).is_ok());
+        assert!(fs.remove(&docs).is_ok());
+        assert!(names(&fs, &at(STORE)).is_empty());
+        let space = fs.space(&at(STORE)).ok().flatten();
+        assert_eq!(space.map(|s| s.total), Some(64 << 30));
+    }
+
+    #[test]
+    fn large_files_stream_both_ways() {
+        let dev = FakeDevice::new();
+        let fs = fs(&dev);
+        let data: Vec<u8> = (0..(5 * CHUNK + 3)).map(|i| (i % 253) as u8).collect();
+        let file = at(&format!("{STORE}/big.bin"));
+        assert!(write(&fs, &file, &data, Some(data.len() as u64)).is_ok());
+        assert_eq!(read(&fs, &file, 0), data);
+        assert_eq!(read(&fs, &file, 3 * CHUNK as u64), data[3 * CHUNK..]);
+    }
+
+    #[test]
+    fn writes_without_a_size_are_held_until_flush() {
+        let dev = FakeDevice::new();
+        let fs = fs(&dev);
+        let file = at(&format!("{STORE}/notes.txt"));
+        assert!(write(&fs, &file, b"first", None).is_ok());
+        assert!(write(&fs, &file, b"second version", None).is_ok());
+        assert_eq!(read(&fs, &file, 0), b"second version");
+        assert_eq!(
+            names(&fs, &at(STORE)),
+            ["notes.txt"],
+            "the old file was replaced"
+        );
+    }
+
+    #[test]
+    fn an_unfinished_write_leaves_no_file() {
+        let dev = FakeDevice::new();
+        let fs = fs(&dev);
+        let file = at(&format!("{STORE}/half.bin"));
+        if let Ok(mut w) = fs.open_write(
+            &file,
+            WriteOpts {
+                size: Some(3 * CHUNK as u64),
+                ..WriteOpts::default()
+            },
+        ) {
+            let _ = w.write_all(&vec![1u8; CHUNK + 10]);
+        }
+        assert!(names(&fs, &at(STORE)).is_empty());
+    }
+
+    #[test]
+    fn a_dropped_reader_keeps_the_phone_usable() {
+        let dev = FakeDevice::new();
+        dev.add_file(0, "big", &vec![9u8; 6 * CHUNK]);
+        let fs = fs(&dev);
+        if let Ok(mut r) = fs.open_read(&at(&format!("{STORE}/big"))) {
+            let mut first = [0u8; 10];
+            let _ = r.read(&mut first);
+        }
+        assert_eq!(names(&fs, &at(STORE)), ["big"]);
+    }
+
+    #[test]
+    fn folders_must_be_empty_to_remove_and_names_must_be_free() {
+        let dev = FakeDevice::new();
+        let a = dev.add_folder(0, "A");
+        dev.add_file(a, "x", b"1");
+        dev.add_file(0, "y", b"2");
+        let fs = fs(&dev);
+        assert!(matches!(
+            fs.remove(&at(&format!("{STORE}/A"))),
+            Err(FmError::NotEmpty(_))
+        ));
+        assert!(matches!(
+            fs.create_dir(&at(&format!("{STORE}/A"))),
+            Err(FmError::AlreadyExists(_))
+        ));
+        assert!(matches!(
+            fs.rename(&at(&format!("{STORE}/y")), &at(&format!("{STORE}/A/x"))),
+            Err(FmError::AlreadyExists(_))
+        ));
+        assert!(matches!(
+            fs.stat(&at(&format!("{STORE}/nope"))),
+            Err(FmError::NotFound(_))
+        ));
+    }
+
+    #[test]
+    fn hostile_names_are_dropped() {
+        let dev = FakeDevice::new();
+        for bad in ["a/b", "..", ".", "x\u{7}y", "back\\slash"] {
+            dev.add_file(0, bad, b"!");
+        }
+        dev.add_file(0, "ok.txt", b"1");
+        dev.add_file(0, "ok.txt", b"2");
+        let fs = fs(&dev);
+        assert_eq!(names(&fs, &at(STORE)), ["ok.txt"]);
+    }
+
+    #[test]
+    fn changes_made_on_the_phone_are_found() {
+        let dev = FakeDevice::new();
+        let fs = fs(&dev);
+        assert!(names(&fs, &at(STORE)).is_empty());
+        dev.add_file(0, "new.jpg", b"jpeg");
+        assert_eq!(read(&fs, &at(&format!("{STORE}/new.jpg")), 0), b"jpeg");
+    }
+
+    #[test]
+    fn an_unplugged_phone_reconnects_on_next_use() {
+        let slot = Arc::new(Mutex::new(FakeDevice::new()));
+        let fs = MtpFs::with_transport({
+            let slot = Arc::clone(&slot);
+            Box::new(move |_| {
+                let dev = slot.lock().unwrap_or_else(PoisonError::into_inner).clone();
+                Ok(Box::new(dev.transport()) as Box<dyn Transport>)
+            })
+        });
+        assert!(fs.read_dir(&at(STORE)).is_ok());
+        slot.lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .fault(Fault::Disconnect);
+        let err = fs.read_dir(&at(STORE)).err().map(|e| e.to_string());
+        assert!(err.is_some_and(|e| e.contains("disconnected")));
+        // Plugged in again: the next use opens a new session.
+        let again = FakeDevice::new();
+        again.add_file(0, "back", b"1");
+        *slot.lock().unwrap_or_else(PoisonError::into_inner) = again;
+        assert_eq!(names(&fs, &at(STORE)), ["back"]);
+    }
+
+    #[test]
+    fn thumbnails_come_from_the_phone() {
+        let dev = FakeDevice::new();
+        let photo = dev.add_file(0, "IMG.jpg", &vec![0u8; 3 * CHUNK]);
+        dev.set_thumb(photo, b"jpeg thumb");
+        dev.add_file(0, "plain.txt", b"x");
+        let fs = fs(&dev);
+        let thumb = fs.thumbnail(&at(&format!("{STORE}/IMG.jpg")));
+        assert_eq!(thumb.ok().flatten().as_deref(), Some(&b"jpeg thumb"[..]));
+        assert!(matches!(
+            fs.thumbnail(&at(&format!("{STORE}/plain.txt"))),
+            Ok(None)
+        ));
+        assert!(matches!(fs.thumbnail(&at(STORE)), Ok(None)));
+    }
+
+    #[test]
+    fn a_locked_phone_says_so() {
+        let dev = FakeDevice::new();
+        dev.lock_screen(true);
+        let fs = fs(&dev);
+        let err = fs.read_dir(&root()).err().map(|e| e.to_string());
+        assert!(err.is_some_and(|e| e.contains("Unlock your phone")));
+        dev.lock_screen(false);
+        assert_eq!(names(&fs, &root()), ["Internal shared storage"]);
+    }
+
+    /// A phone whose transfers stall until they are interrupted, as a phone that stops
+    /// answering mid-file does. Listings never stall.
+    #[derive(Clone, Default)]
+    struct Stalling {
+        state: Arc<(Mutex<StallState>, Condvar)>,
+        /// Reads deliver [`STEADY`] buffers and end instead of stalling.
+        steady: bool,
+    }
+
+    const STEADY: usize = 20;
+
+    #[derive(Default)]
+    struct StallState {
+        /// Listings go silent until interrupted.
+        quiet_list: bool,
+        /// Listings take long but report progress all along.
+        slow_list: bool,
+        progress: Option<Progress>,
+        stalled: bool,
+        interrupted: u32,
+        /// Interrupts that arrived while no transfer was stalled (they would have hit
+        /// someone else's operation).
+        stray: u32,
+    }
+
+    impl Stalling {
+        fn stall(&self) -> Result<u64, MtpError> {
+            let (m, cv) = &*self.state;
+            let mut g = lock(m);
+            g.stalled = true;
+            cv.notify_all();
+            let start = g.interrupted;
+            while g.interrupted == start {
+                g = cv
+                    .wait_timeout(g, Duration::from_secs(20))
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .0;
+                if !g.stalled {
+                    break;
+                }
+            }
+            g.stalled = false;
+            Err(MtpError::Cancelled)
+        }
+
+        fn wait_stalled(&self) {
+            let (m, cv) = &*self.state;
+            let mut g = lock(m);
+            let until = Instant::now() + Duration::from_secs(10);
+            while !g.stalled && Instant::now() < until {
+                g = cv
+                    .wait_timeout(g, Duration::from_millis(50))
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .0;
+            }
+        }
+
+        fn counts(&self) -> (u32, u32) {
+            let g = lock(&self.state.0);
+            (g.interrupted, g.stray)
+        }
+    }
+
+    impl Device for Stalling {
+        fn interrupter(&self) -> Option<Interrupt> {
+            let state = Arc::clone(&self.state);
+            Some(Arc::new(move || {
+                let (m, cv) = &*state;
+                let mut g = lock(m);
+                if g.stalled {
+                    g.interrupted += 1;
+                } else {
+                    g.stray += 1;
+                }
+                cv.notify_all();
+            }))
+        }
+        fn set_progress(&mut self, hook: Progress) {
+            lock(&self.state.0).progress = Some(hook);
+        }
+        fn storages(&mut self) -> Result<Vec<(Id, StorageInfo)>, MtpError> {
+            let info = StorageInfo {
+                description: "Internal".into(),
+                ..StorageInfo::default()
+            };
+            Ok(vec![(Id::Name("s1".into()), info)])
+        }
+        fn list(&mut self, _: Place<'_>) -> Result<Vec<Item>, MtpError> {
+            let (quiet, slow, progress) = {
+                let g = lock(&self.state.0);
+                (g.quiet_list, g.slow_list, g.progress.clone())
+            };
+            if quiet {
+                self.stall()?;
+            }
+            if slow {
+                for _ in 0..12 {
+                    std::thread::sleep(Duration::from_millis(50));
+                    if let Some(tick) = &progress {
+                        tick();
+                    }
+                }
+            }
+            Ok(vec![
+                Item {
+                    id: Id::Name("big".into()),
+                    name: "big.mp4".into(),
+                    dir: false,
+                    size: Some(1 << 30),
+                    modified: None,
+                },
+                Item {
+                    id: Id::Name("small".into()),
+                    name: "small.jpg".into(),
+                    dir: false,
+                    size: Some(1000),
+                    modified: None,
+                },
+            ])
+        }
+        fn ranges(&self, _: Option<u64>) -> bool {
+            true
+        }
+        fn download(
+            &mut self,
+            _: &Id,
+            _: &mut dyn Write,
+            _: &dyn Fn() -> bool,
+        ) -> Result<u64, MtpError> {
+            self.stall()
+        }
+        fn download_range(
+            &mut self,
+            _: &Id,
+            _: u64,
+            _: u32,
+            sink: &mut dyn Write,
+            _: &dyn Fn() -> bool,
+        ) -> Result<u64, MtpError> {
+            if self.steady {
+                for _ in 0..STEADY {
+                    sink.write_all(&vec![7u8; CHUNK]).map_err(MtpError::Io)?;
+                }
+                return Ok((STEADY * CHUNK) as u64);
+            }
+            // Some data first, then the phone stops answering.
+            sink.write_all(&vec![7u8; CHUNK]).map_err(MtpError::Io)?;
+            self.stall()
+        }
+        fn thumbnail(&mut self, _: &Id) -> Result<Vec<u8>, MtpError> {
+            Ok(Vec::new())
+        }
+        fn create_folder(&mut self, _: Place<'_>, _: &str) -> Result<Id, MtpError> {
+            Ok(Id::Name("dir".into()))
+        }
+        fn upload(
+            &mut self,
+            _: Place<'_>,
+            _: &str,
+            _: u64,
+            src: &mut dyn Read,
+            _: &dyn Fn() -> bool,
+        ) -> Result<Id, MtpError> {
+            // Takes part of the data, then stalls.
+            let mut part = [0u8; 16];
+            src.read_exact(&mut part).map_err(MtpError::Io)?;
+            self.stall().map(|_| Id::Name("new".into()))
+        }
+        fn delete(&mut self, _: &Id) -> Result<(), MtpError> {
+            Ok(())
+        }
+        fn rename(&mut self, _: &Id, _: &str) -> Result<(), MtpError> {
+            Ok(())
+        }
+        fn move_to(&mut self, _: &Id, _: Place<'_>) -> Result<(), MtpError> {
+            Ok(())
+        }
+    }
+
+    fn stalling_fs(dev: &Stalling) -> MtpFs {
+        let dev = dev.clone();
+        MtpFs::with_connector(Box::new(move |_| {
+            Ok(Box::new(dev.clone()) as Box<dyn Device>)
+        }))
+    }
+
+    /// Run `f` on a thread; `None` if it did not finish in time (it hangs).
+    fn within<R: Send + 'static>(f: impl FnOnce() -> R + Send + 'static) -> Option<R> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(f());
+        });
+        rx.recv_timeout(Duration::from_secs(10)).ok()
+    }
+
+    #[test]
+    fn dropping_a_reader_stops_a_stalled_phone_and_frees_it() {
+        let dev = Stalling::default();
+        let fs = Arc::new(stalling_fs(&dev));
+        let file = at("/Internal/big.mp4");
+        let mut r = fs.open_read(&file).expect("open");
+        let mut head = [0u8; 4096];
+        r.read_exact(&mut head).expect("first bytes");
+        assert_eq!(head[0], 7);
+        dev.wait_stalled();
+        drop(r);
+        // The phone answers again: a listing no longer waits behind the stalled transfer.
+        let lister = Arc::clone(&fs);
+        let listed = within(move || {
+            lister
+                .read_dir(&at("/Internal"))
+                .map(|v| v.len())
+                .unwrap_or(0)
+        });
+        assert_eq!(listed, Some(2));
+        assert_eq!(dev.counts(), (1, 0), "one interrupt, aimed at the transfer");
+    }
+
+    #[test]
+    fn dropping_an_unfinished_writer_does_not_hang_on_a_stalled_phone() {
+        let dev = Stalling::default();
+        let fs = Arc::new(stalling_fs(&dev));
+        let opts = WriteOpts {
+            create: true,
+            size: Some(1 << 20),
+            ..WriteOpts::default()
+        };
+        let mut w = fs.open_write(&at("/Internal/new.bin"), opts).expect("open");
+        w.write_all(&[1u8; 64]).expect("write");
+        w.flush().expect("hand over");
+        dev.wait_stalled();
+        assert_eq!(within(move || drop(w)), Some(()), "drop returned");
+        assert_eq!(dev.counts(), (1, 0));
+    }
+
+    #[test]
+    fn a_reader_dropped_between_transfers_interrupts_nothing() {
+        let dev = Stalling::default();
+        let fs = stalling_fs(&dev);
+        let file = at("/Internal/big.mp4");
+        let phone = fs.phone(&file).expect("phone");
+        let item = lock(&phone).object(&file).expect("object");
+        let r = PhoneReader::start(Arc::clone(&phone), item, 0, true);
+        dev.wait_stalled();
+        // The transfer ends on its own (the phone answered).
+        {
+            let (m, cv) = &*dev.state;
+            lock(m).stalled = false;
+            cv.notify_all();
+        }
+        let until = Instant::now() + Duration::from_secs(10);
+        while r.flight.active() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(!r.flight.active(), "the read thread left the phone");
+        // A listing runs; then the reader goes. Nothing may be interrupted.
+        assert_eq!(fs.read_dir(&at("/Internal")).map(|v| v.len()).ok(), Some(2));
+        drop(r);
+        assert_eq!(
+            dev.counts(),
+            (0, 0),
+            "no interrupt once the transfer is over"
+        );
+    }
+
+    #[test]
+    fn a_silent_phone_is_stopped_while_reading_and_says_so() {
+        let dev = Stalling::default();
+        let fs = Arc::new(stalling_fs(&dev).stall_after(Duration::from_millis(200)));
+        let mut r = fs.open_read(&at("/Internal/big.mp4")).expect("open");
+        let mut head = [0u8; 4096];
+        r.read_exact(&mut head).expect("first bytes");
+        let rest = within(move || {
+            let mut sink = Vec::new();
+            r.read_to_end(&mut sink).map_err(|e| e.to_string())
+        });
+        let err = rest
+            .expect("the read ended")
+            .expect_err("a stalled phone fails the read");
+        assert!(err.contains("stopped responding"), "{err}");
+        assert_eq!(
+            dev.counts(),
+            (1, 0),
+            "the watchdog interrupted the stalled call"
+        );
+        let lister = Arc::clone(&fs);
+        let listed = within(move || lister.read_dir(&at("/Internal")).map(|v| v.len()).ok());
+        assert_eq!(listed, Some(Some(2)), "the phone is usable again");
+    }
+
+    #[test]
+    fn a_silent_phone_is_stopped_while_writing_and_says_so() {
+        let dev = Stalling::default();
+        let fs = stalling_fs(&dev).stall_after(Duration::from_millis(200));
+        let opts = WriteOpts {
+            create: true,
+            size: Some(1 << 20),
+            ..WriteOpts::default()
+        };
+        let mut w = fs.open_write(&at("/Internal/new.bin"), opts).expect("open");
+        let done = within(move || {
+            w.write_all(&vec![1u8; 1 << 20])?;
+            w.flush()
+        });
+        let err = done
+            .expect("the write ended")
+            .expect_err("a stalled phone fails the write");
+        assert!(err.to_string().contains("stopped responding"), "{err}");
+        assert_eq!(dev.counts(), (1, 0));
+    }
+
+    #[test]
+    fn a_slow_reader_is_not_mistaken_for_a_silent_phone() {
+        let dev = Stalling {
+            steady: true,
+            ..Stalling::default()
+        };
+        let fs = stalling_fs(&dev).stall_after(Duration::from_millis(100));
+        let mut r = fs.open_read(&at("/Internal/big.mp4")).expect("open");
+        let mut head = vec![0u8; CHUNK];
+        r.read_exact(&mut head).expect("first buffer");
+        // The destination is slow: the transfer waits on us, far past the stall limit.
+        std::thread::sleep(Duration::from_millis(600));
+        let mut rest = Vec::new();
+        r.read_to_end(&mut rest).expect("the read completes");
+        assert_eq!(head.len() + rest.len(), STEADY * CHUNK);
+        assert_eq!(dev.counts(), (0, 0), "no interrupt");
+    }
+
+    fn set(dev: &Stalling, f: impl FnOnce(&mut StallState)) {
+        f(&mut lock(&dev.state.0));
+    }
+
+    #[test]
+    fn a_silent_phone_is_stopped_during_a_small_read() {
+        let dev = Stalling::default();
+        let fs = Arc::new(stalling_fs(&dev).stall_after(Duration::from_millis(200)));
+        let reader = Arc::clone(&fs);
+        let read = within(move || {
+            reader
+                .open_read(&at("/Internal/small.jpg"))
+                .map(|_| ())
+                .map_err(|e| e.to_string())
+        });
+        let err = read
+            .expect("the read ended")
+            .expect_err("a stalled phone fails it");
+        assert!(err.contains("stopped responding"), "{err}");
+        assert_eq!(dev.counts(), (1, 0));
+        let lister = Arc::clone(&fs);
+        let listed = within(move || lister.read_dir(&at("/Internal")).map(|v| v.len()).ok());
+        assert_eq!(listed, Some(Some(2)), "the phone is usable again");
+    }
+
+    #[test]
+    fn a_silent_listing_is_stopped_and_the_next_one_works() {
+        let dev = Stalling::default();
+        let fs = Arc::new(stalling_fs(&dev).stall_after(Duration::from_millis(200)));
+        set(&dev, |s| s.quiet_list = true);
+        let lister = Arc::clone(&fs);
+        let listed = within(move || {
+            lister
+                .read_dir(&at("/Internal"))
+                .map(|v| v.len())
+                .map_err(|e| e.to_string())
+        });
+        let err = listed
+            .expect("the listing ended")
+            .expect_err("silent listing fails");
+        assert!(err.contains("stopped responding"), "{err}");
+        assert_eq!(dev.counts(), (1, 0));
+        set(&dev, |s| s.quiet_list = false);
+        assert_eq!(fs.read_dir(&at("/Internal")).map(|v| v.len()).ok(), Some(2));
+    }
+
+    #[test]
+    fn a_long_listing_that_shows_progress_is_not_stopped() {
+        let dev = Stalling::default();
+        let fs = stalling_fs(&dev).stall_after(Duration::from_millis(100));
+        set(&dev, |s| s.slow_list = true);
+        // 600 ms in all, six times the limit, but never 100 ms without an answer.
+        assert_eq!(fs.read_dir(&at("/Internal")).map(|v| v.len()).ok(), Some(2));
+        assert_eq!(dev.counts(), (0, 0), "no interrupt");
+    }
+
+    #[test]
+    fn a_usb_phone_is_unaffected_by_a_short_stall_limit() {
+        // The fake USB phone: transfers time out in the transport instead.
+        let dev = FakeDevice::new();
+        let fs = fs(&dev).stall_after(Duration::from_millis(10));
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(fs.read_dir(&root()).is_ok());
+    }
+}

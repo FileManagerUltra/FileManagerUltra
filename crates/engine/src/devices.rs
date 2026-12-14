@@ -331,7 +331,11 @@ impl Devices {
                 "Wait for device removal to finish",
             ));
         }
-        self.start(platform::scan)?;
+        self.start(|| {
+            let mut entries = platform::scan()?;
+            entries.extend(phones());
+            Ok(entries)
+        })?;
         self.next_scan = Some(Instant::now() + SCAN_INTERVAL);
         Ok(())
     }
@@ -349,6 +353,32 @@ impl Devices {
             .iter()
             .any(|mount| mount.is_same_or_descendant_of(uri))
     }
+}
+
+/// What the Devices list says about unplugging a phone.
+pub const PHONE_REMOVAL: &str = "Unplug the phone when no copy to or from it is running";
+
+/// Connected phones (over USB, or Windows Portable Devices on Windows), as Devices entries.
+/// Listing them failing only hides phones; it never fails the volume scan.
+fn phones() -> Vec<Device> {
+    fm_fs_mtp::phones()
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(phone_device)
+        .collect()
+}
+
+fn phone_device(phone: fm_fs_mtp::PhoneInfo) -> Option<Device> {
+    Some(Device {
+        mount: VfsUri::mtp_root(&phone.key).ok()?,
+        name: phone.name,
+        filesystem: "MTP".into(),
+        total: None,
+        free: None,
+        identity: phone.key,
+        removal: Removal::Unsupported(PHONE_REMOVAL.into()),
+        image: None,
+    })
 }
 
 pub(crate) fn same_mount(a: &Device, b: &Device) -> bool {
@@ -407,9 +437,10 @@ impl crate::Session {
                 .is_some_and(|start| start.elapsed() > SLOW_SCAN_WARNING)
         {
             self.volumes.slow_reported = true;
+            // Slow scans are usually disks spinning up: the console, not Activity.
             let message = "Volume scan is still waiting after 10 seconds; showing the previous Devices list. Check slow or disconnected mounts in the OS or VeraCrypt.";
             if self.volumes.last_error.as_deref() != Some(message) {
-                self.notice = Some(message.into());
+                eprintln!("{message}");
             }
             self.volumes.last_error = Some(message.into());
         }
@@ -450,6 +481,11 @@ impl crate::Session {
                     })
                     .collect();
                 for removed in &removed {
+                    if let (Some(key), Some(mtp)) =
+                        (removed.mount.mtp_device(), self.backends.mtp())
+                    {
+                        mtp.forget_device(key);
+                    }
                     self.forget_volume_reads(&removed.mount);
                     for pane in self.layout.panes() {
                         if let Some(location) = self.layout.state(pane).map(|p| p.location.clone())
@@ -472,7 +508,13 @@ impl crate::Session {
             Err(error) => {
                 let message = error.to_string();
                 if self.volumes.last_error.as_ref() != Some(&message) {
-                    self.notice = Some(message.clone());
+                    // A volume tool timeout is usually a disk spinning up: the console, not
+                    // Activity. Other scan failures stay in Activity.
+                    if platform::is_timeout(&error) {
+                        eprintln!("{message}");
+                    } else {
+                        self.notice = Some(message.clone());
+                    }
                 }
                 self.volumes.last_error = Some(message);
             }
@@ -762,6 +804,46 @@ mod tests {
     }
 
     #[test]
+    fn phones_are_devices_that_cannot_be_ejected() {
+        let d = phone_device(fm_fs_mtp::PhoneInfo {
+            key: fm_fs_mtp::device_key("18d1-4ee1-2C191FDH2007AC"),
+            name: "Pixel 7".into(),
+        })
+        .expect("device");
+        assert_eq!(d.name, "Pixel 7");
+        assert_eq!(d.mount.scheme(), fm_vfs::Scheme::Mtp);
+        assert_eq!(d.mount.path_str(), "/");
+        assert_eq!(d.removal, Removal::Unsupported(PHONE_REMOVAL.into()));
+        assert!(
+            phone_device(fm_fs_mtp::PhoneInfo {
+                key: "not a key".into(),
+                name: "x".into()
+            })
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn volume_tool_timeouts_stay_out_of_activity() {
+        let mut s = crate::Session::default();
+        s.volumes.replace(vec![device()]);
+        s.volumes
+            .start(|| Err(FmError::backend("devices", platform::TIMED_OUT)))
+            .expect("start");
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while s.volumes.scanning() {
+            s.pump_devices();
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(
+            s.notice.is_none(),
+            "a timeout is printed, not shown in Activity"
+        );
+        assert_eq!(s.volumes.entries().len(), 1, "the previous list stays");
+    }
+
+    #[test]
     fn slow_scan_is_single_flight_and_applies_late_snapshot() {
         let mut s = crate::Session::default();
         s.volumes.replace(vec![device()]);
@@ -778,10 +860,11 @@ mod tests {
         assert!(s.notice.is_none(), "a two-second scan is not an error");
         s.volumes.started = Some(Instant::now() - SLOW_SCAN_WARNING - Duration::from_secs(1));
         s.pump_devices();
-        assert!(s.notice.is_some());
-        s.notice = None;
-        s.pump_devices();
-        assert!(s.notice.is_none(), "do not repeat the slow-scan warning");
+        assert!(
+            s.notice.is_none(),
+            "slow scans go to the console, not Activity"
+        );
+        assert!(s.volumes.slow_reported);
         // A second worker would clear the list before the original scan finishes.
         s.volumes.start(|| Ok(Vec::new())).expect("dedup");
         s.pump_devices();

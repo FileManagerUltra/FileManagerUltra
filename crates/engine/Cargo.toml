@@ -15,6 +15,7 @@ fm-brand.workspace = true
 fm-vfs.workspace = true
 fm-fs-local.workspace = true
 fm-fs-sftp.workspace = true
+fm-fs-mtp.workspace = true
 fm-fs-smb.workspace = true
 fm-discovery.workspace = true
 fm-git.workspace = true
@@ -56,3 +57,4 @@ plist.workspace = true
 flate2 = { workspace = true, features = ["rust_backend"] }
 fm-testkit.workspace = true
 fm-fs-sftp = { workspace = true, features = ["test-server"] }
+fm-fs-mtp = { workspace = true, features = ["fake"] }

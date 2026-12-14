@@ -1,0 +1,207 @@
+//! What the phone file system needs from a phone, whatever carries it: the MTP session over
+//! USB (Linux, macOS) or Windows Portable Devices (Windows). Objects are named by [`Id`]: a
+//! 32-bit handle on MTP, a string on Windows.
+
+use std::io::{Read, Write};
+use std::sync::Arc;
+
+use crate::dataset::{Object, StorageInfo};
+use crate::ops::{op, rc, special};
+use crate::session::{MtpError, NewFile, Session, Transport};
+
+/// An object or storage on a phone.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Id {
+    Handle(u32),
+    Name(String),
+}
+
+/// One listed object.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Item {
+    pub id: Id,
+    pub name: String,
+    pub dir: bool,
+    pub size: Option<u64>,
+    /// Unix seconds.
+    pub modified: Option<i64>,
+}
+
+impl Item {
+    pub fn is_dir(&self) -> bool {
+        self.dir
+    }
+}
+
+/// Where a new object goes: a storage and a folder in it (`None` = the storage's root).
+#[derive(Clone, Copy, Debug)]
+pub struct Place<'a> {
+    pub storage: &'a Id,
+    pub folder: Option<&'a Id>,
+}
+
+/// Stops the call a [`Device`] is blocked in, from another thread.
+pub type Interrupt = Arc<dyn Fn() + Send + Sync>;
+
+/// Called when the device answers part of a call, from whichever thread received it.
+pub type Progress = Arc<dyn Fn() + Send + Sync>;
+
+/// A connected phone. One call at a time (the caller holds it behind a mutex).
+pub trait Device: Send {
+    /// Report progress inside later calls to `hook` (devices with an [`Device::interrupter`]
+    /// use it so a watchdog can tell a long call from a silent phone).
+    fn set_progress(&mut self, hook: Progress) {
+        let _ = hook;
+    }
+
+    /// How to stop a call in progress from another thread, when the device can: the call
+    /// then fails with [`MtpError::Cancelled`] and the device stays usable. Without one, a
+    /// transfer stops at its next buffer.
+    fn interrupter(&self) -> Option<Interrupt> {
+        None
+    }
+
+    fn storages(&mut self) -> Result<Vec<(Id, StorageInfo)>, MtpError>;
+    fn list(&mut self, place: Place<'_>) -> Result<Vec<Item>, MtpError>;
+    /// Whether `download_range` works for an object of this size.
+    fn ranges(&self, size: Option<u64>) -> bool;
+    fn download(
+        &mut self,
+        id: &Id,
+        sink: &mut dyn Write,
+        cancel: &dyn Fn() -> bool,
+    ) -> Result<u64, MtpError>;
+    fn download_range(
+        &mut self,
+        id: &Id,
+        offset: u64,
+        len: u32,
+        sink: &mut dyn Write,
+        cancel: &dyn Fn() -> bool,
+    ) -> Result<u64, MtpError>;
+    fn thumbnail(&mut self, id: &Id) -> Result<Vec<u8>, MtpError>;
+    fn create_folder(&mut self, place: Place<'_>, name: &str) -> Result<Id, MtpError>;
+    /// Upload `len` bytes as a new file; a failed or cancelled upload leaves no file.
+    fn upload(
+        &mut self,
+        place: Place<'_>,
+        name: &str,
+        len: u64,
+        src: &mut dyn Read,
+        cancel: &dyn Fn() -> bool,
+    ) -> Result<Id, MtpError>;
+    fn delete(&mut self, id: &Id) -> Result<(), MtpError>;
+    fn rename(&mut self, id: &Id, name: &str) -> Result<(), MtpError>;
+    fn move_to(&mut self, id: &Id, place: Place<'_>) -> Result<(), MtpError>;
+}
+
+fn handle(id: &Id) -> Result<u32, MtpError> {
+    match id {
+        Id::Handle(h) => Ok(*h),
+        Id::Name(_) => Err(MtpError::Refused {
+            op: 0,
+            code: rc::INVALID_OBJECT_HANDLE,
+        }),
+    }
+}
+
+fn folder(place: Place<'_>) -> Result<(u32, u32), MtpError> {
+    Ok((
+        handle(place.storage)?,
+        place.folder.map_or(Ok(special::ROOT), handle)?,
+    ))
+}
+
+fn item(o: Object) -> Item {
+    Item {
+        dir: o.is_dir(),
+        id: Id::Handle(o.handle),
+        name: o.name,
+        size: o.size,
+        modified: o.modified,
+    }
+}
+
+impl<T: Transport> Device for Session<T> {
+    fn storages(&mut self) -> Result<Vec<(Id, StorageInfo)>, MtpError> {
+        Ok(Session::storages(self)?
+            .into_iter()
+            .map(|(id, info)| (Id::Handle(id), info))
+            .collect())
+    }
+
+    fn list(&mut self, place: Place<'_>) -> Result<Vec<Item>, MtpError> {
+        let (storage, parent) = folder(place)?;
+        Ok(Session::list(self, storage, parent)?
+            .into_iter()
+            .map(item)
+            .collect())
+    }
+
+    fn ranges(&self, size: Option<u64>) -> bool {
+        let d = self.device();
+        d.supports(op::GET_PARTIAL_OBJECT_64)
+            || (d.supports(op::GET_PARTIAL_OBJECT) && size.unwrap_or(u64::MAX) < 1 << 32)
+    }
+
+    fn download(
+        &mut self,
+        id: &Id,
+        sink: &mut dyn Write,
+        cancel: &dyn Fn() -> bool,
+    ) -> Result<u64, MtpError> {
+        Session::download(self, handle(id)?, sink, cancel)
+    }
+
+    fn download_range(
+        &mut self,
+        id: &Id,
+        offset: u64,
+        len: u32,
+        sink: &mut dyn Write,
+        cancel: &dyn Fn() -> bool,
+    ) -> Result<u64, MtpError> {
+        Session::download_range(self, handle(id)?, offset, len, sink, cancel)
+    }
+
+    fn thumbnail(&mut self, id: &Id) -> Result<Vec<u8>, MtpError> {
+        Session::thumbnail(self, handle(id)?)
+    }
+
+    fn create_folder(&mut self, place: Place<'_>, name: &str) -> Result<Id, MtpError> {
+        let (storage, parent) = folder(place)?;
+        Session::create_folder(self, storage, parent, name).map(Id::Handle)
+    }
+
+    fn upload(
+        &mut self,
+        place: Place<'_>,
+        name: &str,
+        len: u64,
+        src: &mut dyn Read,
+        cancel: &dyn Fn() -> bool,
+    ) -> Result<Id, MtpError> {
+        let (storage, parent) = folder(place)?;
+        let file = NewFile {
+            storage,
+            parent,
+            name,
+            modified: None,
+            len,
+        };
+        Session::upload(self, file, src, cancel).map(Id::Handle)
+    }
+
+    fn delete(&mut self, id: &Id) -> Result<(), MtpError> {
+        Session::delete(self, handle(id)?)
+    }
+
+    fn rename(&mut self, id: &Id, name: &str) -> Result<(), MtpError> {
+        Session::rename(self, handle(id)?, name)
+    }
+
+    fn move_to(&mut self, id: &Id, place: Place<'_>) -> Result<(), MtpError> {
+        let (storage, parent) = folder(place)?;
+        Session::move_to(self, handle(id)?, storage, parent)
+    }
+}

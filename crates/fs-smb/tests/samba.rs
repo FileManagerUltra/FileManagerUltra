@@ -151,6 +151,7 @@ fn everything_roundtrips() {
                 create: false,
                 truncate: false,
                 append: true,
+                size: None,
             },
         )
         .unwrap();
