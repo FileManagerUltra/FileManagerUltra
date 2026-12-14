@@ -213,7 +213,15 @@ impl Flight {
                     let silent = g.last.is_some_and(|t| t.elapsed() >= limit);
                     if g.active && !g.paused && !g.stalled && silent {
                         g.stalled = true;
+                        // Interrupt outside the lock: a wedged driver may block in its
+                        // cancel, and the transfer must still be able to report the stall.
+                        drop(g);
+                        eprintln!(
+                            "phone: no answer for {} s; interrupting the call",
+                            limit.as_secs()
+                        );
                         interrupt();
+                        continue;
                     }
                     // The strong reference lasts one tick, so the thread ends within a
                     // tick of the flight's last holder going away.
