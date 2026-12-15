@@ -5,8 +5,7 @@
 //! it is written as `'\''`. The plain shell service does not report an exit status, so the
 //! command ends with `echo` of a marker and the status, and the output is checked for it.
 
-use super::conn::{AdbError, Connection};
-use crate::session::Transport;
+use super::conn::{AdbError, Channel};
 
 /// The line that ends every command's output, followed by its exit status.
 pub const MARKER: &str = "fm-exit:";
@@ -38,7 +37,7 @@ pub fn command(args: &[&str]) -> String {
 
 /// Run `args` on the phone. A non-zero status is `Refused` with the command's first line
 /// of output (such as "mv: …: Permission denied").
-pub fn run<T: Transport>(conn: &mut Connection<T>, args: &[&str]) -> Result<(), AdbError> {
+pub fn run(mut conn: impl Channel, args: &[&str]) -> Result<(), AdbError> {
     if args.iter().any(|a| a.contains('\0')) {
         return Err(AdbError::Refused(
             "this name cannot be used on the phone".into(),

@@ -45,6 +45,10 @@ struct DevStream {
     host: u32,
     input: Vec<u8>,
     upload: Option<(String, Vec<u8>)>,
+    /// Payloads not sent yet: like a phone, one at a time, the next after the host's OKAY.
+    backlog: VecDeque<Vec<u8>>,
+    /// A payload was sent and the host has not acknowledged it.
+    unacked: bool,
 }
 
 struct State {
@@ -349,6 +353,12 @@ impl State {
                 self.emit(Message::new(OKAY, dev, host, Vec::new()));
                 self.sync(dev);
             }
+            OKAY if self.connected => {
+                if let Some(stream) = self.streams.get_mut(&m.arg1) {
+                    stream.unacked = false;
+                }
+                self.flush(m.arg1);
+            }
             CLSE => {
                 // A partly received file is dropped with the stream.
                 self.streams.remove(&m.arg1);
@@ -449,12 +459,29 @@ impl State {
     }
 
     fn reply(&mut self, dev: u32, bytes: Vec<u8>) {
-        let Some(host) = self.streams.get(&dev).map(|s| s.host) else {
+        let Some(stream) = self.streams.get_mut(&dev) else {
             return;
         };
-        for chunk in bytes.chunks(PHONE_MAX as usize) {
-            self.emit(Message::new(WRTE, dev, host, chunk.to_vec()));
+        stream
+            .backlog
+            .extend(bytes.chunks(PHONE_MAX as usize).map(<[u8]>::to_vec));
+        self.flush(dev);
+    }
+
+    /// Send stream `dev`'s next payload, unless one waits for the host's OKAY.
+    fn flush(&mut self, dev: u32) {
+        let Some(stream) = self.streams.get_mut(&dev) else {
+            return;
+        };
+        if stream.unacked {
+            return;
         }
+        let Some(next) = stream.backlog.pop_front() else {
+            return;
+        };
+        stream.unacked = true;
+        let host = stream.host;
+        self.emit(Message::new(WRTE, dev, host, next));
     }
 
     fn stat_fields(&self, path: &str) -> Option<(u32, u64, u32)> {

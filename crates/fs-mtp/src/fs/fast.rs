@@ -5,8 +5,9 @@
 //!
 //! Connecting may wait for the user to tap "Allow USB debugging?", so it happens only in
 //! [`MtpFs::connect_fast_path`], which the engine calls on a background thread; file calls
-//! use ADB only once it is connected, and MTP until then. A read-only call whose ADB request
-//! fails (busy link, refused folder, lost connection) is answered over MTP instead; a write
+//! use ADB only once it is connected, and MTP until then. Requests share the connection,
+//! each on its own stream. A read-only call whose ADB request fails (refused folder, lost
+//! connection) is answered over MTP instead; a write
 //! that started over ADB reports its own error. A lost connection is reopened by the next
 //! `connect_fast_path`, never by a file call.
 
@@ -23,7 +24,7 @@ use super::{
     time, usable,
 };
 use crate::adb::shell;
-use crate::adb::{AdbError, AdbKey, Connection, Dirent, PROMPT, Stat, Sync as SyncSession};
+use crate::adb::{AdbError, AdbKey, Connection, Dirent, PROMPT, Shared, Stat, Sync as SyncSession};
 use crate::session::{Transport, TransportError};
 
 /// Opens the ADB transport to a phone by device key.
@@ -44,11 +45,12 @@ pub enum FastPath {
     Unavailable(String),
 }
 
-pub(crate) type Adb = Connection<Box<dyn Transport>>;
+/// A phone's ADB connection, shared by every request: each opens its own stream, so a
+/// listing goes between the payloads of a long transfer and transfers run side by side.
+pub(crate) type Adb = Shared<Box<dyn Transport>>;
 
-/// A phone's ADB connection. Only one request runs at a time.
 pub(crate) struct Link {
-    conn: Mutex<Adb>,
+    conn: Adb,
     /// The name of MTP's first storage, once known: the storage ADB serves.
     primary: Mutex<Option<String>>,
 }
@@ -167,7 +169,7 @@ impl Fast {
         match result {
             Ok(conn) => {
                 let link = Link {
-                    conn: Mutex::new(conn),
+                    conn: Shared::new(conn),
                     primary: Mutex::new(None),
                 };
                 phones.insert(key.to_owned(), State::Ready(Arc::new(link)));
@@ -271,15 +273,15 @@ fn adb_entry(uri: VfsUri, s: &Stat) -> Entry {
     e
 }
 
-fn stat(c: &mut Adb, path: &str) -> Result<Option<Stat>, AdbError> {
-    let mut s = SyncSession::open(c)?;
+fn stat(c: &Adb, path: &str) -> Result<Option<Stat>, AdbError> {
+    let mut s = SyncSession::open(c.clone())?;
     let st = s.stat(path)?;
     s.quit()?;
     Ok(st)
 }
 
-fn list(c: &mut Adb, path: &str) -> Result<Option<Vec<Dirent>>, AdbError> {
-    let mut s = SyncSession::open(c)?;
+fn list(c: &Adb, path: &str) -> Result<Option<Vec<Dirent>>, AdbError> {
+    let mut s = SyncSession::open(c.clone())?;
     let out = match s.stat(path)? {
         Some(st) if st.is_dir() => Some(s.list(path)?),
         Some(_) => return Err(AdbError::Refused("Not a directory".into())),
@@ -387,20 +389,18 @@ impl MtpFs {
         Some((link, path))
     }
 
-    /// A read-only call over ADB. `None` answers it over MTP: no route, ADB busy with a
-    /// transfer, or ADB failed (a refused folder, a lost connection). A missing file is an
-    /// answer.
+    /// A read-only call over ADB, on its own stream beside any transfer. `None` answers it
+    /// over MTP: no route, or ADB failed (a refused folder, a lost connection). A missing
+    /// file is an answer.
     fn adb_read<R>(
         &self,
         uri: &VfsUri,
-        f: impl FnOnce(&mut Adb, &str) -> Result<R, AdbError>,
+        f: impl FnOnce(&Adb, &str) -> Result<R, AdbError>,
     ) -> Option<Result<R, FmError>> {
         let (link, path) = self.adb_route(uri)?;
-        let mut conn = link.conn.try_lock().ok()?;
-        match f(&mut conn, &path) {
+        match f(&link.conn, &path) {
             Ok(r) => Some(Ok(r)),
             Err(e) => {
-                drop(conn);
                 if fatal(&e) {
                     self.fast.lost(uri.mtp_device().unwrap_or_default(), &link);
                     return None;
@@ -417,16 +417,14 @@ impl MtpFs {
     fn adb_change<R>(
         &self,
         uri: &VfsUri,
-        f: impl FnOnce(&mut Adb, &str) -> Result<R, FmError>,
+        f: impl FnOnce(&Adb, &str) -> Result<R, FmError>,
     ) -> Option<Result<R, FmError>> {
         let (link, path) = self.adb_route(uri)?;
-        let r = f(&mut lock(&link.conn), &path);
+        let r = f(&link.conn, &path);
         if matches!(&r, Err(FmError::Backend { .. }))
-            && let Ok(mut c) = link.conn.try_lock()
-            && stat(&mut c, &path).is_err_and(|e| fatal(&e))
+            && stat(&link.conn, &path).is_err_and(|e| fatal(&e))
         {
             // A broken connection shows as a backend error; a stat tells.
-            drop(c);
             self.fast.lost(uri.mtp_device().unwrap_or_default(), &link);
         }
         self.stale(uri);
@@ -461,12 +459,10 @@ impl MtpFs {
     ) -> Option<Result<Box<dyn Read + Send>, FmError>> {
         let (link, path) = self.adb_route(uri)?;
         let st = {
-            let mut conn = link.conn.try_lock().ok()?;
-            match stat(&mut conn, &path) {
+            match stat(&link.conn, &path) {
                 Ok(Some(st)) => st,
                 Ok(None) => return Some(Err(FmError::NotFound(uri.to_string()))),
                 Err(e) => {
-                    drop(conn);
                     if fatal(&e) {
                         self.fast.lost(uri.mtp_device().unwrap_or_default(), &link);
                     }
@@ -480,7 +476,7 @@ impl MtpFs {
         if st.size <= SMALL {
             let mut data = Vec::new();
             let got = self.adb_read(uri, |c, p| {
-                let mut s = SyncSession::open(c)?;
+                let mut s = SyncSession::open(c.clone())?;
                 s.recv(p, &mut data, &|| false)?;
                 s.quit()
             })?;
@@ -509,9 +505,8 @@ impl MtpFs {
         let (link, path) = self.adb_route(uri)?;
         let (dir, name) = split(&path);
         let checked = {
-            let mut conn = lock(&link.conn);
-            let parent = stat(&mut conn, &format!("{dir}/"));
-            let existing = parent.and_then(|p| Ok((p, stat(&mut conn, &path)?)));
+            let parent = stat(&link.conn, &format!("{dir}/"));
+            let existing = parent.and_then(|p| Ok((p, stat(&link.conn, &path)?)));
             existing.map_err(|e| (fatal(&e), adb_error(e, uri)))
         };
         let (parent, existing) = match checked {
@@ -555,7 +550,7 @@ impl MtpFs {
             if stat(c, path).map_err(|e| adb_error(e, uri))?.is_some() {
                 return Err(FmError::AlreadyExists(uri.to_string()));
             }
-            shell::run(c, &["mkdir", "--", path]).map_err(|e| adb_error(e, uri))
+            shell::run(c.clone(), &["mkdir", "--", path]).map_err(|e| adb_error(e, uri))
         })
     }
 
@@ -565,9 +560,9 @@ impl MtpFs {
                 .map_err(|e| adb_error(e, uri))?
                 .ok_or_else(|| FmError::NotFound(uri.to_string()))?;
             if st.is_dir() {
-                shell::run(c, &["rmdir", "--", path])
+                shell::run(c.clone(), &["rmdir", "--", path])
             } else {
-                shell::run(c, &["rm", "-f", "--", path])
+                shell::run(c.clone(), &["rm", "-f", "--", path])
             }
             .map_err(|e| adb_error(e, uri))
         })
@@ -583,7 +578,7 @@ impl MtpFs {
             if stat(c, &to_path).map_err(|e| adb_error(e, to))?.is_some() {
                 return Err(FmError::AlreadyExists(to.to_string()));
             }
-            shell::run(c, &["mv", "-f", "--", path, &to_path]).map_err(|e| adb_error(e, to))
+            shell::run(c.clone(), &["mv", "-f", "--", path, &to_path]).map_err(|e| adb_error(e, to))
         });
         self.stale(to);
         r
@@ -611,8 +606,7 @@ impl AdbReader {
                     flight: Flight::default(),
                 };
                 let result = {
-                    let mut conn = lock(&link.conn);
-                    SyncSession::open(&mut conn).and_then(|mut s| {
+                    SyncSession::open(link.conn.clone()).and_then(|mut s| {
                         // A dropped reader shows as a closed channel: the sink fails, and
                         // the transfer is abandoned.
                         s.recv(&path, &mut sink, &|| false)?;
@@ -683,19 +677,19 @@ pub(super) struct AdbTarget {
 }
 
 impl AdbTarget {
-    fn send(&self, conn: &mut Adb, src: &mut dyn Read, len: u64) -> Result<(), AdbError> {
+    fn send(&self, conn: &Adb, src: &mut dyn Read, len: u64) -> Result<(), AdbError> {
         let dest = if self.replaces {
             &self.temp
         } else {
             &self.path
         };
-        let mut s = SyncSession::open(conn)?;
+        let mut s = SyncSession::open(conn.clone())?;
         s.send(dest, 0o644, now(), len, src, &|| false)?;
         s.quit()?;
         if self.replaces {
-            let moved = shell::run(conn, &["mv", "-f", "--", &self.temp, &self.path]);
+            let moved = shell::run(conn.clone(), &["mv", "-f", "--", &self.temp, &self.path]);
             if moved.is_err() {
-                let _ = shell::run(conn, &["rm", "-f", "--", &self.temp]);
+                let _ = shell::run(conn.clone(), &["rm", "-f", "--", &self.temp]);
             }
             moved?;
         }
@@ -715,9 +709,8 @@ impl Upload for AdbTarget {
 
     fn upload(&mut self, src: &mut dyn Read, len: u64, _spooled: bool) -> Result<(), FmError> {
         let r = {
-            let mut conn = lock(&self.link.conn);
             let _active = self.flight.enter();
-            self.send(&mut conn, src, len)
+            self.send(&self.link.conn, src, len)
         };
         lock(&self.stale).add(&self.uri);
         match r {
@@ -1093,6 +1086,28 @@ mod tests {
         fs.set_fast_path(&key(), false);
         fs.set_fast_path(&key(), true);
         assert!(fs.fast_path_pending(&key()));
+    }
+
+    #[test]
+    fn listings_go_over_adb_while_a_large_file_streams() {
+        let p = phone();
+        let big: Vec<u8> = (0..(SMALL as usize + (3 << 20)))
+            .map(|i| (i % 251) as u8)
+            .collect();
+        p.adb.add_file("/sdcard/Download/big.bin", &big);
+        p.adb.add_file("/sdcard/DCIM/x.jpg", b"jpg");
+        let mut r =
+            p.fs.open_read(&at(&format!("{STORE}/Download/big.bin")))
+                .expect("open");
+        let mut head = vec![0u8; 1000];
+        r.read_exact(&mut head).expect("first bytes");
+        // Only ADB knows DCIM: an answer over MTP would be empty.
+        assert_eq!(names(&p.fs, &format!("{STORE}/DCIM")), ["x.jpg"]);
+        assert!(p.fs.stat(&at(&format!("{STORE}/DCIM/x.jpg"))).is_ok());
+        let mut rest = Vec::new();
+        r.read_to_end(&mut rest).expect("the rest");
+        head.extend_from_slice(&rest);
+        assert!(head == big);
     }
 
     #[test]

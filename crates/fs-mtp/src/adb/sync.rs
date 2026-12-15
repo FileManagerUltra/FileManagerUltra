@@ -10,8 +10,7 @@ use std::io::{Read, Write};
 
 use fm_vfs::MAX_DIR_ENTRIES;
 
-use super::conn::{AdbError, Connection, Stream};
-use crate::session::Transport;
+use super::conn::{AdbError, Channel, Stream};
 
 /// Largest data packet the protocol allows.
 pub const DATA_MAX: usize = 64 * 1024;
@@ -53,9 +52,10 @@ pub struct Dirent {
 }
 
 /// A sync session on one stream. A cancelled or failed transfer closes the stream (the
-/// phone then drops a partly received file); open a new session afterwards.
-pub struct Sync<'c, T: Transport> {
-    conn: &'c mut Connection<T>,
+/// phone then drops a partly received file); open a new session afterwards. Dropping the
+/// session closes its stream too.
+pub struct Sync<C: Channel> {
+    conn: C,
     stream: Option<Stream>,
     input: Vec<u8>,
     at: usize,
@@ -89,10 +89,16 @@ fn check_path(path: &str) -> Result<(), AdbError> {
     Ok(())
 }
 
-impl<'c, T: Transport> Sync<'c, T> {
-    pub fn open(conn: &'c mut Connection<T>) -> Result<Self, AdbError> {
-        let v2_stat = conn.banner().has("stat_v2");
-        let v2_list = conn.banner().has("ls_v2");
+impl<C: Channel> Drop for Sync<C> {
+    fn drop(&mut self) {
+        self.abandon();
+    }
+}
+
+impl<C: Channel> Sync<C> {
+    pub fn open(mut conn: C) -> Result<Self, AdbError> {
+        let v2_stat = conn.has_feature("stat_v2");
+        let v2_list = conn.has_feature("ls_v2");
         let stream = conn.open("sync:")?;
         Ok(Self {
             conn,
@@ -368,6 +374,7 @@ impl<'c, T: Transport> Sync<'c, T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::adb::conn::Connection;
     use crate::adb::fake::FakeAdb;
     use crate::adb::key::AdbKey;
     use crate::session::never;

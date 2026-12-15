@@ -7,9 +7,14 @@
 //! Streams: OPEN names a service ("sync:"); the phone answers OKAY with its own id. Every
 //! WRTE is answered by an OKAY before the next one may go (both ways), which bounds what we
 //! hold for each stream to one payload.
+//!
+//! Several streams share one connection: a [`Shared`] connection is locked for one message
+//! at a time, and whoever holds it files what arrives under its stream. So a folder listing
+//! goes between the payloads of a long transfer, and two transfers run side by side.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use super::key::{AdbKey, KeyError};
@@ -139,6 +144,47 @@ pub struct Connection<T: Transport> {
     okays: HashSet<u32>,
     /// Streams the phone closed.
     closed: HashSet<u32>,
+    /// Streams asked for and not yet answered.
+    opening: HashSet<u32>,
+    /// The connection broke: every stream fails from then on.
+    broken: Option<String>,
+}
+
+/// What a stream call needs from its connection: one connection used by one caller
+/// ([`Connection`], or `&mut` one), or a [`Shared`] one.
+pub trait Channel {
+    fn has_feature(&self, feature: &str) -> bool;
+    /// Largest payload of one write.
+    fn max_payload(&self) -> usize;
+    /// Open a service ("sync:").
+    fn open(&mut self, service: &str) -> Result<Stream, AdbError>;
+    /// Write `data` to a stream, a payload at a time, each acknowledged before the next.
+    fn write(&mut self, s: Stream, data: &[u8]) -> Result<(), AdbError>;
+    /// The next data on a stream; `None` once the phone closed it.
+    fn read(&mut self, s: Stream) -> Result<Option<Vec<u8>>, AdbError>;
+    /// Close a stream (the phone abandons whatever it was doing on it).
+    fn close(&mut self, s: Stream) -> Result<(), AdbError>;
+}
+
+impl<C: Channel + ?Sized> Channel for &mut C {
+    fn has_feature(&self, feature: &str) -> bool {
+        (**self).has_feature(feature)
+    }
+    fn max_payload(&self) -> usize {
+        (**self).max_payload()
+    }
+    fn open(&mut self, service: &str) -> Result<Stream, AdbError> {
+        (**self).open(service)
+    }
+    fn write(&mut self, s: Stream, data: &[u8]) -> Result<(), AdbError> {
+        (**self).write(s, data)
+    }
+    fn read(&mut self, s: Stream) -> Result<Option<Vec<u8>>, AdbError> {
+        (**self).read(s)
+    }
+    fn close(&mut self, s: Stream) -> Result<(), AdbError> {
+        (**self).close(s)
+    }
 }
 
 impl<T: Transport> Connection<T> {
@@ -154,6 +200,8 @@ impl<T: Transport> Connection<T> {
             pending: HashMap::new(),
             okays: HashSet::new(),
             closed: HashSet::new(),
+            opening: HashSet::new(),
+            broken: None,
         };
         let mut hello = HOST_BANNER.as_bytes().to_vec();
         hello.push(0);
@@ -201,17 +249,33 @@ impl<T: Transport> Connection<T> {
         &self.banner
     }
 
-    /// Largest payload of one write.
-    pub fn max_payload(&self) -> usize {
-        self.max as usize
+    fn send(&mut self, m: &Message) -> Result<(), AdbError> {
+        self.alive()?;
+        let sent = self.t.send(&m.header(), true).and_then(|()| {
+            if m.data.is_empty() {
+                Ok(())
+            } else {
+                self.t.send(&m.data, true)
+            }
+        });
+        sent.map_err(|e| self.broke(AdbError::Transport(e)))
     }
 
-    fn send(&mut self, m: &Message) -> Result<(), AdbError> {
-        self.t.send(&m.header(), true)?;
-        if !m.data.is_empty() {
-            self.t.send(&m.data, true)?;
+    /// An error if the connection broke earlier.
+    fn alive(&self) -> Result<(), AdbError> {
+        match &self.broken {
+            None => Ok(()),
+            Some(why) => Err(AdbError::Transport(TransportError::Other(why.clone()))),
         }
-        Ok(())
+    }
+
+    /// Remember that the connection broke (a message half read or half sent leaves it
+    /// unusable for every stream).
+    fn broke(&mut self, e: AdbError) -> AdbError {
+        if self.broken.is_none() {
+            self.broken = Some(e.to_string());
+        }
+        e
     }
 
     fn read_exact(&mut self, buf: &mut [u8]) -> Result<(), AdbError> {
@@ -240,92 +304,153 @@ impl<T: Transport> Connection<T> {
 
     /// Take in one message and file it under its stream.
     fn dispatch(&mut self) -> Result<(), AdbError> {
-        let m = self.recv()?;
+        self.alive()?;
+        let m = self.recv().map_err(|e| self.broke(e))?;
         let (theirs, ours) = (m.arg0, m.arg1);
+        let known = self.remote.contains_key(&ours);
         match m.command {
-            OKAY => {
-                self.remote.entry(ours).or_insert(theirs);
+            OKAY if self.opening.remove(&ours) => {
+                self.remote.insert(ours, theirs);
+                self.okays.insert(ours);
+            }
+            OKAY if known => {
                 self.okays.insert(ours);
             }
             WRTE => {
-                if !self.remote.contains_key(&ours) {
-                    // Not a stream of ours: tell the phone it is gone.
+                if !known {
+                    // Not a stream of ours (any more): tell the phone it is gone.
                     self.send(&Message::new(CLSE, 0, theirs, Vec::new()))?;
                     return Ok(());
                 }
                 let queue = self.pending.entry(ours).or_default();
                 if queue.len() >= 4 {
-                    return Err(AdbError::Protocol("the phone ignored flow control"));
+                    return Err(self.broke(AdbError::Protocol("the phone ignored flow control")));
                 }
                 queue.push_back(m.data);
             }
-            CLSE => {
+            CLSE if known || self.opening.remove(&ours) => {
                 self.closed.insert(ours);
             }
-            CNXN => return Err(AdbError::Protocol("the phone restarted the connection")),
+            CNXN => {
+                return Err(self.broke(AdbError::Protocol("the phone restarted the connection")));
+            }
             _ => {}
         }
         Ok(())
     }
 
-    /// Open a service ("sync:").
-    pub fn open(&mut self, service: &str) -> Result<Stream, AdbError> {
+    /// Wait for `ready` to have an answer, taking in messages meanwhile.
+    fn wait<R>(
+        &mut self,
+        mut ready: impl FnMut(&mut Self) -> Option<Result<R, AdbError>>,
+    ) -> Result<R, AdbError> {
+        loop {
+            if let Some(r) = ready(self) {
+                return r;
+            }
+            self.dispatch()?;
+        }
+    }
+
+    /// Ask the phone for a service; [`Self::opened`] tells the answer.
+    fn start_open(&mut self, service: &str) -> Result<u32, AdbError> {
         let id = self.next_id;
         self.next_id = self.next_id.checked_add(1).unwrap_or(1);
         let mut name = service.as_bytes().to_vec();
         name.push(0);
+        self.opening.insert(id);
         self.send(&Message::new(OPEN, id, 0, name))?;
-        loop {
-            if self.okays.remove(&id) && self.remote.contains_key(&id) {
-                return Ok(Stream(id));
-            }
-            if self.closed.remove(&id) {
-                self.forget(id);
-                return Err(AdbError::Refused(format!("the {service} service")));
-            }
-            self.dispatch()?;
-        }
+        Ok(id)
     }
 
-    /// Write `data` to a stream, a payload at a time, each acknowledged before the next.
-    pub fn write(&mut self, s: Stream, data: &[u8]) -> Result<(), AdbError> {
+    fn opened(&mut self, id: u32, service: &str) -> Option<Result<Stream, AdbError>> {
+        if self.okays.remove(&id) && self.remote.contains_key(&id) {
+            return Some(Ok(Stream(id)));
+        }
+        if self.closed.remove(&id) {
+            self.forget(id);
+            return Some(Err(AdbError::Refused(format!("the {service} service"))));
+        }
+        None
+    }
+
+    fn start_write(&mut self, s: Stream, chunk: &[u8]) -> Result<(), AdbError> {
         let theirs = *self
             .remote
             .get(&s.0)
             .ok_or(AdbError::Protocol("write to a closed stream"))?;
-        for chunk in data.chunks(self.max as usize) {
-            self.send(&Message::new(WRTE, s.0, theirs, chunk.to_vec()))?;
-            loop {
-                if self.okays.remove(&s.0) {
-                    break;
-                }
-                if self.closed.contains(&s.0) {
-                    return Err(AdbError::Refused("the phone closed the transfer".into()));
-                }
-                self.dispatch()?;
+        self.send(&Message::new(WRTE, s.0, theirs, chunk.to_vec()))
+    }
+
+    fn written(&mut self, s: Stream) -> Option<Result<(), AdbError>> {
+        if self.okays.remove(&s.0) {
+            return Some(Ok(()));
+        }
+        if self.closed.contains(&s.0) {
+            return Some(Err(AdbError::Refused(
+                "the phone closed the transfer".into(),
+            )));
+        }
+        None
+    }
+
+    fn received(&mut self, s: Stream) -> Option<Result<Option<Vec<u8>>, AdbError>> {
+        if let Some(data) = self.pending.get_mut(&s.0).and_then(VecDeque::pop_front) {
+            if let Some(theirs) = self.remote.get(&s.0).copied()
+                && let Err(e) = self.send(&Message::new(OKAY, s.0, theirs, Vec::new()))
+            {
+                return Some(Err(e));
             }
+            return Some(Ok(Some(data)));
+        }
+        if self.closed.contains(&s.0) || !self.remote.contains_key(&s.0) {
+            return Some(Ok(None));
+        }
+        None
+    }
+
+    fn forget(&mut self, id: u32) {
+        self.remote.remove(&id);
+        self.pending.remove(&id);
+        self.okays.remove(&id);
+        self.closed.remove(&id);
+        self.opening.remove(&id);
+    }
+
+    /// Streams open now (for tests: none may be left behind).
+    pub fn open_streams(&self) -> usize {
+        self.remote.len() + self.opening.len()
+    }
+}
+
+impl<T: Transport> Channel for Connection<T> {
+    fn has_feature(&self, feature: &str) -> bool {
+        self.banner.has(feature)
+    }
+
+    fn max_payload(&self) -> usize {
+        self.max as usize
+    }
+
+    fn open(&mut self, service: &str) -> Result<Stream, AdbError> {
+        let id = self.start_open(service)?;
+        self.wait(|c| c.opened(id, service))
+    }
+
+    fn write(&mut self, s: Stream, data: &[u8]) -> Result<(), AdbError> {
+        let max = self.max as usize;
+        for chunk in data.chunks(max) {
+            self.start_write(s, chunk)?;
+            self.wait(|c| c.written(s))?;
         }
         Ok(())
     }
 
-    /// The next data on a stream; `None` once the phone closed it.
-    pub fn read(&mut self, s: Stream) -> Result<Option<Vec<u8>>, AdbError> {
-        loop {
-            if let Some(data) = self.pending.get_mut(&s.0).and_then(VecDeque::pop_front) {
-                if let Some(theirs) = self.remote.get(&s.0).copied() {
-                    self.send(&Message::new(OKAY, s.0, theirs, Vec::new()))?;
-                }
-                return Ok(Some(data));
-            }
-            if self.closed.contains(&s.0) || !self.remote.contains_key(&s.0) {
-                return Ok(None);
-            }
-            self.dispatch()?;
-        }
+    fn read(&mut self, s: Stream) -> Result<Option<Vec<u8>>, AdbError> {
+        self.wait(|c| c.received(s))
     }
 
-    /// Close a stream (the phone abandons whatever it was doing on it).
-    pub fn close(&mut self, s: Stream) -> Result<(), AdbError> {
+    fn close(&mut self, s: Stream) -> Result<(), AdbError> {
         let theirs = self.remote.get(&s.0).copied();
         let open = !self.closed.contains(&s.0);
         self.forget(s.0);
@@ -334,12 +459,95 @@ impl<T: Transport> Connection<T> {
         }
         Ok(())
     }
+}
 
-    fn forget(&mut self, id: u32) {
-        self.remote.remove(&id);
-        self.pending.remove(&id);
-        self.okays.remove(&id);
-        self.closed.remove(&id);
+/// One connection for several streams at once (cheap to clone; clones share it). Each call
+/// holds the connection for one message at a time.
+pub struct Shared<T: Transport> {
+    conn: Arc<Mutex<Connection<T>>>,
+    max: usize,
+    features: Arc<Vec<String>>,
+}
+
+impl<T: Transport> Clone for Shared<T> {
+    fn clone(&self) -> Self {
+        Self {
+            conn: Arc::clone(&self.conn),
+            max: self.max,
+            features: Arc::clone(&self.features),
+        }
+    }
+}
+
+impl<T: Transport> Shared<T> {
+    pub fn new(conn: Connection<T>) -> Self {
+        Self {
+            max: conn.max as usize,
+            features: Arc::new(conn.banner.features.clone()),
+            conn: Arc::new(Mutex::new(conn)),
+        }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Connection<T>> {
+        self.conn.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Like [`Connection::wait`], letting go of the connection between messages.
+    fn wait<R>(
+        &self,
+        mut ready: impl FnMut(&mut Connection<T>) -> Option<Result<R, AdbError>>,
+    ) -> Result<R, AdbError> {
+        loop {
+            {
+                let mut c = self.lock();
+                if let Some(r) = ready(&mut c) {
+                    return r;
+                }
+                c.dispatch()?;
+            }
+            // Let a waiting stream in before taking the connection again.
+            std::thread::yield_now();
+        }
+    }
+
+    /// Streams open now (for tests).
+    pub fn open_streams(&self) -> usize {
+        self.lock().open_streams()
+    }
+}
+
+impl<T: Transport> Channel for Shared<T> {
+    fn has_feature(&self, feature: &str) -> bool {
+        self.features.iter().any(|f| f == feature)
+    }
+
+    fn max_payload(&self) -> usize {
+        self.max
+    }
+
+    fn open(&mut self, service: &str) -> Result<Stream, AdbError> {
+        let id = self.lock().start_open(service)?;
+        let r = self.wait(|c| c.opened(id, service));
+        if r.is_err() {
+            self.lock().forget(id);
+        }
+        r
+    }
+
+    fn write(&mut self, s: Stream, data: &[u8]) -> Result<(), AdbError> {
+        for chunk in data.chunks(self.max) {
+            self.lock().start_write(s, chunk)?;
+            self.wait(|c| c.written(s))?;
+        }
+        Ok(())
+    }
+
+    fn read(&mut self, s: Stream) -> Result<Option<Vec<u8>>, AdbError> {
+        self.wait(|c| c.received(s))
+    }
+
+    fn close(&mut self, s: Stream) -> Result<(), AdbError> {
+        Channel::close(&mut *self.lock(), s)
     }
 }
 
@@ -348,7 +556,7 @@ mod tests {
     use super::*;
     use crate::adb::fake::{AdbFault, FakeAdb};
 
-    fn key() -> std::sync::Arc<AdbKey> {
+    fn key() -> Arc<AdbKey> {
         AdbKey::session().expect("key")
     }
 
@@ -406,5 +614,128 @@ mod tests {
         assert_eq!(b.property("ro.product.model"), Some("Pixel 7"));
         assert_eq!(b.features, ["a", "b", "c"]);
         assert_eq!(Banner::parse(b"\xff\xfe"), Banner::default());
+    }
+
+    /// A sink that takes its time, like a slow disk, and counts what it got.
+    struct Slow(Arc<std::sync::atomic::AtomicUsize>);
+
+    impl io::Write for Slow {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            std::thread::sleep(Duration::from_millis(5));
+            self.0
+                .fetch_add(buf.len(), std::sync::atomic::Ordering::SeqCst);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_listing_goes_between_the_payloads_of_a_long_read() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        use crate::adb::sync::Sync;
+        use crate::session::never;
+
+        let phone = FakeAdb::new();
+        let size = 8 << 20;
+        phone.add_file("/sdcard/big.bin", &vec![7u8; size]);
+        phone.add_file("/sdcard/Download/a.txt", b"a");
+        let c = Connection::connect(phone.transport(), &key(), Duration::from_secs(5))
+            .expect("connect");
+        let shared = Shared::new(c);
+        let got = Arc::new(AtomicUsize::new(0));
+        let reader = {
+            let (conn, got) = (shared.clone(), Arc::clone(&got));
+            std::thread::spawn(move || {
+                let mut s = Sync::open(conn)?;
+                let n = s.recv("/sdcard/big.bin", &mut Slow(got), &never)?;
+                s.quit()?;
+                Ok::<u64, AdbError>(n)
+            })
+        };
+        while got.load(Ordering::SeqCst) == 0 {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        // While the file streams: a listing and a stat, each on a stream of its own.
+        let mut s = Sync::open(shared.clone()).expect("second stream");
+        let names: Vec<String> = s
+            .list("/sdcard/Download")
+            .expect("list")
+            .into_iter()
+            .map(|d| d.name)
+            .collect();
+        assert_eq!(names, ["a.txt"]);
+        assert!(s.stat("/sdcard/big.bin").expect("stat").is_some());
+        s.quit().expect("quit");
+        let during = got.load(Ordering::SeqCst);
+        assert!(during < size, "the listing waited for the whole read");
+        let n = reader.join().expect("thread").expect("read");
+        assert_eq!(n as usize, size);
+        assert_eq!(got.load(Ordering::SeqCst), size);
+        assert_eq!(shared.open_streams(), 0, "every stream closed");
+    }
+
+    #[test]
+    fn two_transfers_run_side_by_side() {
+        use crate::adb::sync::Sync;
+        use crate::session::never;
+
+        let phone = FakeAdb::new();
+        let a: Vec<u8> = (0..3 << 20).map(|i| (i % 251) as u8).collect();
+        let b: Vec<u8> = (0..2 << 20).map(|i| (i % 13) as u8).collect();
+        phone.add_file("/sdcard/a.bin", &a);
+        let c = Connection::connect(phone.transport(), &key(), Duration::from_secs(5))
+            .expect("connect");
+        let shared = Shared::new(c);
+        let down = {
+            let conn = shared.clone();
+            std::thread::spawn(move || {
+                let mut s = Sync::open(conn)?;
+                let mut out = Vec::new();
+                s.recv("/sdcard/a.bin", &mut out, &never)?;
+                s.quit()?;
+                Ok::<Vec<u8>, AdbError>(out)
+            })
+        };
+        let up = {
+            let (conn, data) = (shared.clone(), b.clone());
+            std::thread::spawn(move || {
+                let mut s = Sync::open(conn)?;
+                s.send(
+                    "/sdcard/b.bin",
+                    0o644,
+                    0,
+                    data.len() as u64,
+                    &mut &data[..],
+                    &never,
+                )?;
+                s.quit()
+            })
+        };
+        assert!(down.join().expect("thread").expect("download") == a);
+        up.join().expect("thread").expect("upload");
+        assert!(phone.file("/sdcard/b.bin").expect("uploaded") == b);
+        assert_eq!(shared.open_streams(), 0);
+    }
+
+    #[test]
+    fn a_dropped_session_closes_its_stream() {
+        use crate::adb::sync::Sync;
+
+        let phone = FakeAdb::new();
+        phone.add_file("/sdcard/a.txt", b"a");
+        let c = Connection::connect(phone.transport(), &key(), Duration::from_secs(5))
+            .expect("connect");
+        let shared = Shared::new(c);
+        {
+            let mut s = Sync::open(shared.clone()).expect("sync");
+            assert!(s.stat("/sdcard/a.txt").expect("stat").is_some());
+        }
+        assert_eq!(shared.open_streams(), 0);
+        // The connection stays usable.
+        let mut s = Sync::open(shared).expect("again");
+        assert!(s.stat("/sdcard/a.txt").expect("stat").is_some());
     }
 }

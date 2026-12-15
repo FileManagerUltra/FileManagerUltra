@@ -17,6 +17,6 @@ pub mod sync;
 #[cfg(any(test, feature = "fake"))]
 pub mod fake;
 
-pub use conn::{AdbError, Banner, Connection, PROMPT, Stream};
+pub use conn::{AdbError, Banner, Channel, Connection, PROMPT, Shared, Stream};
 pub use key::{AdbKey, KeyError};
 pub use sync::{Dirent, Stat, Sync};
