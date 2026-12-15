@@ -175,7 +175,13 @@ impl Fast {
             }
             Err(e) => {
                 let why = unavailable(&e);
-                let retry = matches!(e, AdbError::Transport(TransportError::Timeout));
+                // A silent phone, or a USB hiccup (a phone re-enumerates for a moment after
+                // a USB debugging session ends): try again on the next Devices scan. A
+                // refusal, a missing interface or another program holding it waits.
+                let retry = matches!(
+                    e,
+                    AdbError::Transport(TransportError::Timeout | TransportError::Other(_))
+                );
                 phones.insert(
                     key.to_owned(),
                     State::Failed {
@@ -1087,6 +1093,33 @@ mod tests {
         fs.set_fast_path(&key(), false);
         fs.set_fast_path(&key(), true);
         assert!(fs.fast_path_pending(&key()));
+    }
+
+    #[test]
+    fn a_usb_hiccup_while_connecting_is_tried_again() {
+        let mtp = FakeDevice::new();
+        let adb = FakeAdb::new();
+        let tries = Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let t = Arc::clone(&tries);
+        let fs = MtpFs::with_transport(Box::new(move |_| {
+            Ok(Box::new(mtp.transport()) as Box<dyn Transport>)
+        }))
+        .with_adb(Box::new(move |_| {
+            // Seen on Windows right after another USB debugging session ended.
+            if t.fetch_add(1, Ordering::SeqCst) == 0 {
+                return Err(TransportError::Other(
+                    "USB transfer failed: endpoint stalled".into(),
+                ));
+            }
+            Ok(Box::new(adb.transport()) as Box<dyn Transport>)
+        }));
+        fs.set_fast_path(&key(), true);
+        assert!(fs.connect_fast_path(&key()).is_err());
+        assert!(matches!(fs.fast_path(&key()), FastPath::Unavailable(_)));
+        assert!(fs.fast_path_pending(&key()), "tried again on the next scan");
+        fs.connect_fast_path(&key()).expect("second try");
+        assert_eq!(fs.fast_path(&key()), FastPath::On);
+        assert_eq!(tries.load(Ordering::SeqCst), 2);
     }
 
     #[test]
