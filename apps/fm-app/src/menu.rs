@@ -1005,6 +1005,9 @@ fn devices_menu(ui: &mut egui::Ui, session: &mut Session) {
                     if fm_ui::places::device_removal(ui, session, device) {
                         ui.close();
                     }
+                    if fm_ui::places::phone_fast_path(ui, session, device) {
+                        ui.close();
+                    }
                 });
             }
             ui.separator();

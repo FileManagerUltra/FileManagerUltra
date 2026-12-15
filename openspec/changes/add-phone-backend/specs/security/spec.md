@@ -13,3 +13,7 @@ On Windows, phone access through the portable-device API SHALL be confined to on
 #### Scenario: Unsafe stays in its module
 - **WHEN** the workspace lints run
 - **THEN** `unsafe` is denied everywhere except the named Windows phone module
+
+#### Scenario: The ADB key lives only in memory
+- **WHEN** the app connects to a phone over ADB
+- **THEN** it uses a key made in memory for this app session, whose debug output shows nothing of it, and no file anywhere contains the key; the phone asks "Allow USB debugging?" once per app session

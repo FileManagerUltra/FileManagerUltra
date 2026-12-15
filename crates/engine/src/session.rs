@@ -184,6 +184,8 @@ pub struct Session {
     pub standard_places: crate::places_cmds::StandardPlaces,
     /// Mounted removable and user volumes (separate from the drag/drop device cache).
     pub volumes: crate::devices::Devices,
+    /// Phones' fast transfers being connected (USB debugging).
+    pub phone_links: crate::phone_cmds::PhoneLinks,
     pub(crate) devices: DeviceCache,
     /// Staged read results, written by workers, drained by [`Session::poll`].
     /// Staged directory-read outcomes by job: a stale read of the same folder (several
@@ -209,6 +211,7 @@ impl Default for Session {
         Self {
             standard_places: crate::places_cmds::StandardPlaces::detect(),
             volumes: Default::default(),
+            phone_links: Default::default(),
             properties: None,
             search: None,
             open_with: None,
@@ -494,6 +497,7 @@ impl Session {
         changed |= self.pump_updates();
         changed |= self.ffmpeg.poll();
         changed |= self.pump_devices();
+        changed |= self.pump_phone_links();
         changed |= self.pump_local_volumes();
         changed |= self.pump_remote_lost();
         changed |= self.pump_trash();

@@ -15,8 +15,14 @@ workspace = true
 fake = []
 
 [dependencies]
+fm-brand.workspace = true
 fm-vfs.workspace = true
 nusb.workspace = true
+# ADB authentication (decision D3b): RSA-2048 made in memory, PKCS#1 v1.5 over SHA-1-sized
+# tokens. Already in the workspace for PDF signing; no new licences.
+rsa.workspace = true
+sha1.workspace = true
+getrandom.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 fm-winmtp.workspace = true

@@ -1,0 +1,1089 @@
+//! The ADB fast path for a phone (change `add-phone-backend`, decision D3b): when the user
+//! switched it on for a phone and allowed USB debugging, the phone's main storage is served
+//! over ADB (listings, whole-file reads, writes, folders, moves, removals). Thumbnails,
+//! free space and reads that start mid-file stay on MTP, and so does every other storage.
+//!
+//! Connecting may wait for the user to tap "Allow USB debugging?", so it happens only in
+//! [`MtpFs::connect_fast_path`], which the engine calls on a background thread; file calls
+//! use ADB only once it is connected, and MTP until then. A read-only call whose ADB request
+//! fails (busy link, refused folder, lost connection) is answered over MTP instead; a write
+//! that started over ADB reports its own error. A lost connection is reopened by the next
+//! `connect_fast_path`, never by a file call.
+
+use std::collections::HashMap;
+use std::io::{self, Cursor, Read, Write};
+use std::sync::mpsc::sync_channel;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime};
+
+use fm_vfs::{Entry, EntryKind, FmError, VfsUri};
+
+use super::{
+    CHUNK, ChannelSink, Flight, Interrupt, MtpFs, QUEUE, SCHEME, SMALL, Upload, lock, segments,
+    time, usable,
+};
+use crate::adb::shell;
+use crate::adb::{AdbError, AdbKey, Connection, Dirent, PROMPT, Stat, Sync as SyncSession};
+use crate::session::{Transport, TransportError};
+
+/// Opens the ADB transport to a phone by device key.
+pub type AdbConnector =
+    Box<dyn Fn(&str) -> Result<Box<dyn Transport>, TransportError> + Send + Sync>;
+
+/// The main storage as ADB sees it (the user's own files; MTP's first storage).
+pub const PRIMARY_ROOT: &str = "/sdcard";
+
+/// The fast path's state for one phone, for Devices.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FastPath {
+    Off,
+    /// Switched on, not connected yet (the phone may be asking "Allow USB debugging?").
+    Connecting,
+    On,
+    /// Switched on, but ADB cannot be used; why, worded for the user.
+    Unavailable(String),
+}
+
+pub(crate) type Adb = Connection<Box<dyn Transport>>;
+
+/// A phone's ADB connection. Only one request runs at a time.
+pub(crate) struct Link {
+    conn: Mutex<Adb>,
+    /// The name of MTP's first storage, once known: the storage ADB serves.
+    primary: Mutex<Option<String>>,
+}
+
+enum State {
+    /// Switched on; the next `connect` tries.
+    Wanted,
+    Connecting,
+    Ready(Arc<Link>),
+    /// `retry`: a lost connection, worth trying again; otherwise only after a re-plug or the
+    /// switch being turned on again (it would ask the user again).
+    Failed {
+        why: String,
+        retry: bool,
+    },
+}
+
+/// Every phone's fast path.
+pub(crate) struct Fast {
+    connect: Option<AdbConnector>,
+    prompt: Duration,
+    phones: Mutex<HashMap<String, State>>,
+}
+
+impl Fast {
+    pub(crate) fn new(connect: Option<AdbConnector>) -> Self {
+        Self {
+            connect,
+            prompt: PROMPT,
+            phones: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// On keeps the current state (a refused phone is not asked again by itself); off
+    /// then on starts over.
+    fn set(&self, key: &str, on: bool) {
+        let mut phones = lock(&self.phones);
+        if on {
+            phones.entry(key.to_owned()).or_insert(State::Wanted);
+        } else {
+            phones.remove(key);
+        }
+    }
+
+    fn status(&self, key: &str) -> FastPath {
+        match lock(&self.phones).get(key) {
+            None => FastPath::Off,
+            Some(State::Wanted | State::Connecting) => FastPath::Connecting,
+            Some(State::Ready(_)) => FastPath::On,
+            Some(State::Failed { why, .. }) => FastPath::Unavailable(why.clone()),
+        }
+    }
+
+    fn needs_connect(&self, key: &str) -> bool {
+        matches!(
+            lock(&self.phones).get(key),
+            Some(State::Wanted | State::Failed { retry: true, .. })
+        )
+    }
+
+    pub(crate) fn link(&self, key: &str) -> Option<Arc<Link>> {
+        match lock(&self.phones).get(key) {
+            Some(State::Ready(link)) => Some(Arc::clone(link)),
+            _ => None,
+        }
+    }
+
+    /// The connection `link` broke; the next `connect` opens a new one.
+    pub(crate) fn lost(&self, key: &str, link: &Arc<Link>) {
+        let mut phones = lock(&self.phones);
+        if matches!(phones.get(key), Some(State::Ready(l)) if Arc::ptr_eq(l, link)) {
+            phones.insert(
+                key.to_owned(),
+                State::Failed {
+                    why: "the USB debugging connection was lost".into(),
+                    retry: true,
+                },
+            );
+        }
+    }
+
+    /// The phone was unplugged: connect again when it is back.
+    fn unplugged(&self, key: &str) {
+        let mut phones = lock(&self.phones);
+        if phones.contains_key(key) {
+            phones.insert(key.to_owned(), State::Wanted);
+        }
+    }
+
+    fn connect(&self, key: &str) -> Result<(), FmError> {
+        {
+            let mut phones = lock(&self.phones);
+            match phones.get(key) {
+                None => {
+                    return Err(FmError::Unsupported(
+                        "fast transfers are off for this phone",
+                    ));
+                }
+                Some(State::Ready(_) | State::Connecting) => return Ok(()),
+                Some(_) => {}
+            }
+            phones.insert(key.to_owned(), State::Connecting);
+        }
+        let result = match &self.connect {
+            None => Err(AdbError::Transport(TransportError::Other(NO_ADB.into()))),
+            Some(open) => AdbKey::session()
+                .map_err(AdbError::from)
+                .and_then(|k| Ok((k, open(key)?)))
+                .and_then(|(k, t)| Connection::connect(t, &k, self.prompt)),
+        };
+        let mut phones = lock(&self.phones);
+        if !matches!(phones.get(key), Some(State::Connecting)) {
+            // Switched off meanwhile.
+            return Ok(());
+        }
+        match result {
+            Ok(conn) => {
+                let link = Link {
+                    conn: Mutex::new(conn),
+                    primary: Mutex::new(None),
+                };
+                phones.insert(key.to_owned(), State::Ready(Arc::new(link)));
+                Ok(())
+            }
+            Err(e) => {
+                let why = unavailable(&e);
+                let retry = matches!(e, AdbError::Transport(TransportError::Timeout));
+                phones.insert(
+                    key.to_owned(),
+                    State::Failed {
+                        why: why.clone(),
+                        retry,
+                    },
+                );
+                Err(FmError::backend(SCHEME, why))
+            }
+        }
+    }
+}
+
+const NO_ADB: &str =
+    "USB debugging is off on this phone (turn it on in Developer options, then plug it in again)";
+
+/// Why the fast path cannot be used, for the user.
+fn unavailable(e: &AdbError) -> String {
+    match e {
+        AdbError::Transport(TransportError::Busy(_)) => {
+            "another program uses USB debugging (close adb or Android Studio, then try again)"
+                .into()
+        }
+        AdbError::Transport(TransportError::Disconnected) => NO_ADB.into(),
+        other => capitalised(&other.to_string()),
+    }
+}
+
+fn capitalised(s: &str) -> String {
+    let mut c = s.chars();
+    c.next()
+        .map(|f| f.to_uppercase().chain(c).collect())
+        .unwrap_or_default()
+}
+
+/// An error that leaves the connection unusable (as opposed to one file's trouble).
+fn fatal(e: &AdbError) -> bool {
+    matches!(
+        e,
+        AdbError::Transport(_) | AdbError::Protocol(_) | AdbError::Key(_) | AdbError::Unauthorized
+    )
+}
+
+/// An ADB error for `uri`, as the file manager words it.
+fn adb_error(e: AdbError, uri: &VfsUri) -> FmError {
+    let at = || uri.to_string();
+    match e {
+        AdbError::Io(e) => FmError::Io(e),
+        AdbError::Cancelled => FmError::Cancelled,
+        AdbError::Refused(m) => {
+            let l = m.to_ascii_lowercase();
+            if l.contains("no such file") {
+                FmError::NotFound(at())
+            } else if l.contains("permission denied") || l.contains("read-only") {
+                FmError::PermissionDenied(at())
+            } else if l.contains("not empty") {
+                FmError::NotEmpty(at())
+            } else if l.contains("file exists") {
+                FmError::AlreadyExists(at())
+            } else if l.contains("not a directory") || l.contains("is a directory") {
+                FmError::NotADirectory(at())
+            } else if l.contains("no space") {
+                FmError::NoSpace(at())
+            } else {
+                FmError::backend(SCHEME, capitalised(&m))
+            }
+        }
+        other => FmError::backend(SCHEME, capitalised(&other.to_string())),
+    }
+}
+
+fn kind(s: &Stat) -> EntryKind {
+    if s.is_dir() {
+        EntryKind::Dir
+    } else {
+        EntryKind::File
+    }
+}
+
+fn adb_entry(uri: VfsUri, s: &Stat) -> Entry {
+    let mut e = Entry::new(uri, kind(s));
+    e.size = (!s.is_dir()).then_some(s.size);
+    e.modified = time(Some(s.mtime));
+    e
+}
+
+fn stat(c: &mut Adb, path: &str) -> Result<Option<Stat>, AdbError> {
+    let mut s = SyncSession::open(c)?;
+    let st = s.stat(path)?;
+    s.quit()?;
+    Ok(st)
+}
+
+fn list(c: &mut Adb, path: &str) -> Result<Option<Vec<Dirent>>, AdbError> {
+    let mut s = SyncSession::open(c)?;
+    let out = match s.stat(path)? {
+        Some(st) if st.is_dir() => Some(s.list(path)?),
+        Some(_) => return Err(AdbError::Refused("Not a directory".into())),
+        None => None,
+    };
+    s.quit()?;
+    Ok(out)
+}
+
+/// The folder and name of an ADB path.
+fn split(path: &str) -> (&str, &str) {
+    path.rsplit_once('/').unwrap_or(("", path))
+}
+
+fn now() -> u32 {
+    SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |d| u32::try_from(d.as_secs()).unwrap_or(u32::MAX))
+}
+
+impl MtpFs {
+    /// Phones over USB with an ADB fast path for those it is switched on for.
+    pub fn with_adb(mut self, connect: AdbConnector) -> Self {
+        self.fast = Arc::new(Fast::new(Some(connect)));
+        self
+    }
+
+    /// ADB transports over USB: the phone's ADB interface, found by device key.
+    pub fn usb_adb() -> AdbConnector {
+        Box::new(|key| {
+            let found = crate::usb::adb_candidates()?;
+            // Keys from Windows Portable Devices come from a lowercased identity.
+            let c = found
+                .iter()
+                .find(|c| {
+                    let id = c.key();
+                    super::device_key(&id) == key || super::device_key(&id.to_lowercase()) == key
+                })
+                .ok_or(TransportError::Disconnected)?;
+            Ok(Box::new(crate::usb::UsbTransport::open(c)?) as Box<dyn Transport>)
+        })
+    }
+
+    /// Switch the fast path on or off for phone `key`. On takes effect once
+    /// [`connect_fast_path`](Self::connect_fast_path) succeeds; switching on again keeps
+    /// the current state, off and on again starts over (and may ask the user again).
+    pub fn set_fast_path(&self, key: &str, on: bool) {
+        self.fast.set(key, on);
+    }
+
+    pub fn fast_path(&self, key: &str) -> FastPath {
+        self.fast.status(key)
+    }
+
+    /// Whether `connect_fast_path` has something to do for `key`: switched on and not
+    /// connected, never tried or lost (not refused: that waits for a re-plug).
+    pub fn fast_path_pending(&self, key: &str) -> bool {
+        self.fast.needs_connect(key)
+    }
+
+    /// Connect phone `key`'s fast path. Blocks while the phone asks the user to allow USB
+    /// debugging (up to a minute): call it off the UI thread.
+    pub fn connect_fast_path(&self, key: &str) -> Result<(), FmError> {
+        self.fast.connect(key)
+    }
+
+    pub(crate) fn fast_unplugged(&self, key: &str) {
+        self.fast.unplugged(key);
+    }
+
+    /// The ADB link and path for `uri`, when the fast path serves it.
+    fn adb_route(&self, uri: &VfsUri) -> Option<(Arc<Link>, String)> {
+        let key = uri.mtp_device()?;
+        let link = self.fast.link(key)?;
+        let segs = segments(uri);
+        let (store, rest) = segs.split_first()?;
+        let known = lock(&link.primary).clone();
+        let primary = match known {
+            Some(name) => name,
+            None => {
+                let name = self
+                    .with(uri, |p| {
+                        if p.stores.is_empty() {
+                            p.refresh_stores()?;
+                        }
+                        Ok(p.stores.first().map(|s| s.name.clone()))
+                    })
+                    .ok()
+                    .flatten()?;
+                *lock(&link.primary) = Some(name.clone());
+                name
+            }
+        };
+        if *store != primary {
+            return None;
+        }
+        // The storage itself with a slash: `/sdcard` is a link, and a v1 stat would not
+        // follow it otherwise.
+        let mut path = format!("{PRIMARY_ROOT}/");
+        path.push_str(&rest.join("/"));
+        Some((link, path))
+    }
+
+    /// A read-only call over ADB. `None` answers it over MTP: no route, ADB busy with a
+    /// transfer, or ADB failed (a refused folder, a lost connection). A missing file is an
+    /// answer.
+    fn adb_read<R>(
+        &self,
+        uri: &VfsUri,
+        f: impl FnOnce(&mut Adb, &str) -> Result<R, AdbError>,
+    ) -> Option<Result<R, FmError>> {
+        let (link, path) = self.adb_route(uri)?;
+        let mut conn = link.conn.try_lock().ok()?;
+        match f(&mut conn, &path) {
+            Ok(r) => Some(Ok(r)),
+            Err(e) => {
+                drop(conn);
+                if fatal(&e) {
+                    self.fast.lost(uri.mtp_device().unwrap_or_default(), &link);
+                    return None;
+                }
+                match adb_error(e, uri) {
+                    FmError::NotFound(p) => Some(Err(FmError::NotFound(p))),
+                    _ => None,
+                }
+            }
+        }
+    }
+
+    /// A change over ADB, waiting for the link. `None`: no route (use MTP).
+    fn adb_change<R>(
+        &self,
+        uri: &VfsUri,
+        f: impl FnOnce(&mut Adb, &str) -> Result<R, FmError>,
+    ) -> Option<Result<R, FmError>> {
+        let (link, path) = self.adb_route(uri)?;
+        let r = f(&mut lock(&link.conn), &path);
+        if matches!(&r, Err(FmError::Backend { .. }))
+            && let Ok(mut c) = link.conn.try_lock()
+            && stat(&mut c, &path).is_err_and(|e| fatal(&e))
+        {
+            // A broken connection shows as a backend error; a stat tells.
+            drop(c);
+            self.fast.lost(uri.mtp_device().unwrap_or_default(), &link);
+        }
+        self.stale(uri);
+        Some(r)
+    }
+
+    pub(super) fn fast_read_dir(&self, uri: &VfsUri) -> Option<Result<Vec<Entry>, FmError>> {
+        let listed = self.adb_read(uri, list)?;
+        Some(listed.and_then(|l| {
+            let l = l.ok_or_else(|| FmError::NotFound(uri.to_string()))?;
+            Ok(l.iter()
+                .filter(|d| usable(&d.name))
+                .filter_map(|d| Some(adb_entry(uri.join(&d.name).ok()?, &d.stat)))
+                .collect())
+        }))
+    }
+
+    pub(super) fn fast_stat(&self, uri: &VfsUri) -> Option<Result<Entry, FmError>> {
+        let st = self.adb_read(uri, stat)?;
+        Some(st.and_then(|s| {
+            let s = s.ok_or_else(|| FmError::NotFound(uri.to_string()))?;
+            Ok(adb_entry(uri.clone(), &s))
+        }))
+    }
+
+    /// A whole file over ADB: small ones at once, large ones streamed by a thread.
+    pub(super) fn fast_open_read(
+        &self,
+        uri: &VfsUri,
+    ) -> Option<Result<Box<dyn Read + Send>, FmError>> {
+        let (link, path) = self.adb_route(uri)?;
+        let st = {
+            let mut conn = link.conn.try_lock().ok()?;
+            match stat(&mut conn, &path) {
+                Ok(Some(st)) => st,
+                Ok(None) => return Some(Err(FmError::NotFound(uri.to_string()))),
+                Err(e) => {
+                    drop(conn);
+                    if fatal(&e) {
+                        self.fast.lost(uri.mtp_device().unwrap_or_default(), &link);
+                    }
+                    return None;
+                }
+            }
+        };
+        if st.is_dir() {
+            return Some(Err(FmError::NotADirectory(uri.to_string())));
+        }
+        if st.size <= SMALL {
+            let mut data = Vec::new();
+            let got = self.adb_read(uri, |c, p| {
+                let mut s = SyncSession::open(c)?;
+                s.recv(p, &mut data, &|| false)?;
+                s.quit()
+            })?;
+            return Some(got.map(|()| Box::new(Cursor::new(data)) as Box<dyn Read + Send>));
+        }
+        let key = uri.mtp_device().unwrap_or_default().to_owned();
+        Some(Ok(Box::new(AdbReader::start(
+            Arc::clone(&self.fast),
+            key,
+            link,
+            path,
+        ))))
+    }
+
+    /// Where a write over ADB goes, after the same checks as over MTP.
+    pub(super) fn fast_target(
+        &self,
+        uri: &VfsUri,
+        create: bool,
+    ) -> Option<Result<AdbTarget, FmError>> {
+        let (link, path) = self.adb_route(uri)?;
+        let (dir, name) = split(&path);
+        let checked = {
+            let mut conn = lock(&link.conn);
+            let parent = stat(&mut conn, &format!("{dir}/"));
+            let existing = parent.and_then(|p| Ok((p, stat(&mut conn, &path)?)));
+            existing.map_err(|e| (fatal(&e), adb_error(e, uri)))
+        };
+        let (parent, existing) = match checked {
+            Ok(found) => found,
+            Err((lost, e)) => {
+                if lost {
+                    self.fast.lost(uri.mtp_device().unwrap_or_default(), &link);
+                }
+                return Some(Err(e));
+            }
+        };
+        if !parent.is_some_and(|p| p.is_dir()) {
+            return Some(Err(FmError::NotFound(uri.to_string())));
+        }
+        match existing {
+            Some(st) if st.is_dir() => {
+                return Some(Err(FmError::NotADirectory(uri.to_string())));
+            }
+            None if !create => return Some(Err(FmError::NotFound(uri.to_string()))),
+            _ => {}
+        }
+        let temp = format!(
+            "{dir}/.{}.fmpart",
+            name.chars().take(200).collect::<String>()
+        );
+        Some(Ok(AdbTarget {
+            fast: Arc::clone(&self.fast),
+            key: uri.mtp_device().unwrap_or_default().to_owned(),
+            link,
+            uri: uri.clone(),
+            path,
+            temp,
+            replaces: existing.is_some(),
+            stale: Arc::clone(&self.stale),
+            flight: Flight::default(),
+        }))
+    }
+
+    pub(super) fn fast_create_dir(&self, uri: &VfsUri) -> Option<Result<(), FmError>> {
+        self.adb_change(uri, |c, path| {
+            if stat(c, path).map_err(|e| adb_error(e, uri))?.is_some() {
+                return Err(FmError::AlreadyExists(uri.to_string()));
+            }
+            shell::run(c, &["mkdir", "--", path]).map_err(|e| adb_error(e, uri))
+        })
+    }
+
+    pub(super) fn fast_remove(&self, uri: &VfsUri) -> Option<Result<(), FmError>> {
+        self.adb_change(uri, |c, path| {
+            let st = stat(c, path)
+                .map_err(|e| adb_error(e, uri))?
+                .ok_or_else(|| FmError::NotFound(uri.to_string()))?;
+            if st.is_dir() {
+                shell::run(c, &["rmdir", "--", path])
+            } else {
+                shell::run(c, &["rm", "-f", "--", path])
+            }
+            .map_err(|e| adb_error(e, uri))
+        })
+    }
+
+    /// A move or rename within the main storage.
+    pub(super) fn fast_rename(&self, from: &VfsUri, to: &VfsUri) -> Option<Result<(), FmError>> {
+        let (_, to_path) = self.adb_route(to)?;
+        let r = self.adb_change(from, |c, path| {
+            stat(c, path)
+                .map_err(|e| adb_error(e, from))?
+                .ok_or_else(|| FmError::NotFound(from.to_string()))?;
+            if stat(c, &to_path).map_err(|e| adb_error(e, to))?.is_some() {
+                return Err(FmError::AlreadyExists(to.to_string()));
+            }
+            shell::run(c, &["mv", "-f", "--", path, &to_path]).map_err(|e| adb_error(e, to))
+        });
+        self.stale(to);
+        r
+    }
+}
+
+/// A large file received over ADB by a thread.
+struct AdbReader {
+    rx: std::sync::mpsc::Receiver<Result<Vec<u8>, io::Error>>,
+    current: Cursor<Vec<u8>>,
+}
+
+impl AdbReader {
+    fn start(fast: Arc<Fast>, key: String, link: Arc<Link>, path: String) -> Self {
+        let (tx, rx) = sync_channel(QUEUE);
+        let failed = tx.clone();
+        let spawned = std::thread::Builder::new()
+            .name("fm-adb-read".into())
+            .spawn(move || {
+                let mut sink = ChannelSink {
+                    tx,
+                    buf: Vec::with_capacity(CHUNK),
+                    flight: Flight::default(),
+                };
+                let result = {
+                    let mut conn = lock(&link.conn);
+                    SyncSession::open(&mut conn).and_then(|mut s| {
+                        // A dropped reader shows as a closed channel: the sink fails, and
+                        // the transfer is abandoned.
+                        s.recv(&path, &mut sink, &|| false)?;
+                        s.quit()
+                    })
+                }
+                .and_then(|()| sink.flush().map_err(AdbError::Io));
+                match result {
+                    Ok(()) => {}
+                    Err(AdbError::Io(e)) if e.kind() == io::ErrorKind::BrokenPipe => {}
+                    Err(e) => {
+                        if fatal(&e) {
+                            fast.lost(&key, &link);
+                        }
+                        let uri_less = match &e {
+                            AdbError::Refused(m) => capitalised(m),
+                            other => capitalised(&other.to_string()),
+                        };
+                        let _ = sink.tx.send(Err(io::Error::other(uri_less)));
+                    }
+                }
+            });
+        if let Err(e) = spawned {
+            let _ = failed.send(Err(e));
+        }
+        Self {
+            rx,
+            current: Cursor::new(Vec::new()),
+        }
+    }
+}
+
+impl Read for AdbReader {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        loop {
+            let n = self.current.read(buf)?;
+            if n > 0 || buf.is_empty() {
+                return Ok(n);
+            }
+            match self.rx.recv() {
+                Ok(Ok(next)) => self.current = Cursor::new(next),
+                Ok(Err(e)) => return Err(e),
+                Err(_) => return Ok(0),
+            }
+        }
+    }
+}
+
+/// A file written over ADB: to its own name when new; otherwise to a temporary name in the
+/// same folder, then moved over the old file, so a failed write never destroys it (the
+/// phone drops a partly received file).
+pub(super) struct AdbTarget {
+    fast: Arc<Fast>,
+    key: String,
+    link: Arc<Link>,
+    uri: VfsUri,
+    path: String,
+    temp: String,
+    replaces: bool,
+    stale: Arc<Mutex<super::Stale>>,
+    flight: Flight,
+}
+
+impl AdbTarget {
+    fn send(&self, conn: &mut Adb, src: &mut dyn Read, len: u64) -> Result<(), AdbError> {
+        let dest = if self.replaces {
+            &self.temp
+        } else {
+            &self.path
+        };
+        let mut s = SyncSession::open(conn)?;
+        s.send(dest, 0o644, now(), len, src, &|| false)?;
+        s.quit()?;
+        if self.replaces {
+            let moved = shell::run(conn, &["mv", "-f", "--", &self.temp, &self.path]);
+            if moved.is_err() {
+                let _ = shell::run(conn, &["rm", "-f", "--", &self.temp]);
+            }
+            moved?;
+        }
+        Ok(())
+    }
+}
+
+impl Upload for AdbTarget {
+    fn flight(&self) -> &Flight {
+        &self.flight
+    }
+
+    fn watchdog(&self) -> (Option<Interrupt>, Duration) {
+        // A silent phone ends the transfer with the USB timeout.
+        (None, Duration::MAX)
+    }
+
+    fn upload(&mut self, src: &mut dyn Read, len: u64, _spooled: bool) -> Result<(), FmError> {
+        let r = {
+            let mut conn = lock(&self.link.conn);
+            let _active = self.flight.enter();
+            self.send(&mut conn, src, len)
+        };
+        lock(&self.stale).add(&self.uri);
+        match r {
+            Ok(()) => {
+                // A later flush replaces this file.
+                self.replaces = true;
+                Ok(())
+            }
+            Err(e) => {
+                if fatal(&e) {
+                    self.fast.lost(&self.key, &self.link);
+                }
+                Err(adb_error(e, &self.uri))
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use fm_vfs::{Vfs, WriteOpts};
+
+    use super::*;
+    use crate::adb::fake::FakeAdb;
+    use crate::device_key;
+    use crate::fake::FakeDevice;
+
+    const STORE: &str = "/Internal shared storage";
+
+    fn key() -> String {
+        device_key("18d1-4ee2-TEST")
+    }
+
+    fn at(path: &str) -> VfsUri {
+        let root = VfsUri::mtp_root(&key()).unwrap_or_else(|_| VfsUri::root_file());
+        root.with_path(path).unwrap_or(root)
+    }
+
+    /// A transport that can be unplugged.
+    struct Flaky {
+        inner: Box<dyn Transport>,
+        gone: Arc<AtomicBool>,
+    }
+
+    impl Transport for Flaky {
+        fn send(&mut self, bytes: &[u8], end: bool) -> Result<(), TransportError> {
+            if self.gone.load(Ordering::SeqCst) {
+                return Err(TransportError::Disconnected);
+            }
+            self.inner.send(bytes, end)
+        }
+        fn receive(&mut self, buf: &mut [u8]) -> Result<usize, TransportError> {
+            if self.gone.load(Ordering::SeqCst) {
+                return Err(TransportError::Disconnected);
+            }
+            self.inner.receive(buf)
+        }
+        fn cancel(&mut self, t: u32) -> Result<(), TransportError> {
+            self.inner.cancel(t)
+        }
+    }
+
+    struct Phone {
+        mtp: FakeDevice,
+        adb: FakeAdb,
+        gone: Arc<AtomicBool>,
+        fs: MtpFs,
+    }
+
+    /// A phone with MTP and USB debugging; the fast path switched on and connected.
+    fn phone() -> Phone {
+        let mtp = FakeDevice::new();
+        mtp.add_file(0, "only-over-mtp.txt", b"mtp");
+        let adb = FakeAdb::new();
+        adb.add_file("/sdcard/Download/a.txt", b"hello");
+        adb.add_dir("/sdcard/DCIM");
+        let gone = Arc::new(AtomicBool::new(false));
+        let (m, a, g) = (mtp.clone(), adb.clone(), Arc::clone(&gone));
+        let fs = MtpFs::with_transport(Box::new(move |_| {
+            Ok(Box::new(m.transport()) as Box<dyn Transport>)
+        }))
+        .with_adb(Box::new(move |_| {
+            Ok(Box::new(Flaky {
+                inner: Box::new(a.transport()),
+                gone: Arc::clone(&g),
+            }) as Box<dyn Transport>)
+        }));
+        fs.set_fast_path(&key(), true);
+        assert_eq!(fs.fast_path(&key()), FastPath::Connecting);
+        assert!(fs.fast_path_pending(&key()));
+        fs.connect_fast_path(&key()).expect("connect");
+        assert_eq!(fs.fast_path(&key()), FastPath::On);
+        assert!(!fs.fast_path_pending(&key()));
+        Phone { mtp, adb, gone, fs }
+    }
+
+    fn names(fs: &MtpFs, path: &str) -> Vec<String> {
+        let mut v: Vec<String> = fs
+            .read_dir(&at(path))
+            .unwrap_or_default()
+            .into_iter()
+            .map(|e| e.name)
+            .collect();
+        v.sort();
+        v
+    }
+
+    fn write(fs: &MtpFs, path: &str, data: &[u8], size: Option<u64>) -> Result<(), FmError> {
+        let mut w = fs.open_write(
+            &at(path),
+            WriteOpts {
+                size,
+                ..WriteOpts::default()
+            },
+        )?;
+        w.write_all(data)?;
+        w.flush()?;
+        Ok(())
+    }
+
+    fn read(fs: &MtpFs, path: &str) -> Result<Vec<u8>, FmError> {
+        let mut out = Vec::new();
+        fs.open_read(&at(path))?.read_to_end(&mut out)?;
+        Ok(out)
+    }
+
+    #[test]
+    fn off_until_switched_on_and_connected() {
+        let mtp = FakeDevice::new();
+        mtp.add_file(0, "only-over-mtp.txt", b"mtp");
+        let adb = FakeAdb::new();
+        let fs = MtpFs::with_transport(Box::new(move |_| {
+            Ok(Box::new(mtp.transport()) as Box<dyn Transport>)
+        }))
+        .with_adb(Box::new(move |_| {
+            Ok(Box::new(adb.transport()) as Box<dyn Transport>)
+        }));
+        assert_eq!(fs.fast_path(&key()), FastPath::Off);
+        assert!(
+            fs.connect_fast_path(&key()).is_err(),
+            "never connects unasked"
+        );
+        assert_eq!(names(&fs, STORE), ["only-over-mtp.txt"]);
+        // Switched on but not connected yet: still MTP, nothing waits on the phone.
+        fs.set_fast_path(&key(), true);
+        assert_eq!(names(&fs, STORE), ["only-over-mtp.txt"]);
+    }
+
+    #[test]
+    fn the_main_storage_is_listed_and_read_over_adb() {
+        let p = phone();
+        assert_eq!(names(&p.fs, STORE), ["DCIM", "Download"]);
+        assert_eq!(names(&p.fs, &format!("{STORE}/Download")), ["a.txt"]);
+        let e =
+            p.fs.stat(&at(&format!("{STORE}/Download/a.txt")))
+                .expect("stat");
+        assert_eq!((e.kind, e.size), (EntryKind::File, Some(5)));
+        assert_eq!(
+            p.fs.stat(&at(STORE)).map(|e| e.kind).ok(),
+            Some(EntryKind::Dir)
+        );
+        assert!(matches!(
+            p.fs.stat(&at(&format!("{STORE}/missing"))),
+            Err(FmError::NotFound(_))
+        ));
+        assert!(matches!(
+            p.fs.read_dir(&at(&format!("{STORE}/missing"))),
+            Err(FmError::NotFound(_))
+        ));
+        assert_eq!(
+            read(&p.fs, &format!("{STORE}/Download/a.txt"))
+                .ok()
+                .as_deref(),
+            Some(&b"hello"[..])
+        );
+        // Large files stream from a thread.
+        let big: Vec<u8> = (0..(SMALL as usize + 300_000))
+            .map(|i| (i % 251) as u8)
+            .collect();
+        p.adb.add_file("/sdcard/Movies/big.mp4", &big);
+        assert_eq!(
+            read(&p.fs, &format!("{STORE}/Movies/big.mp4")).ok(),
+            Some(big)
+        );
+        // The phone itself still lists its storages over MTP.
+        assert_eq!(names(&p.fs, "/"), ["Internal shared storage"]);
+    }
+
+    #[test]
+    fn reads_from_the_middle_and_thumbnails_stay_on_mtp() {
+        let p = phone();
+        let mut r =
+            p.fs.open_read_at(&at(&format!("{STORE}/only-over-mtp.txt")), 1)
+                .expect("ranged read over MTP");
+        let mut out = Vec::new();
+        r.read_to_end(&mut out).expect("read");
+        assert_eq!(out, b"tp");
+        assert!(
+            p.fs.thumbnail(&at(&format!("{STORE}/only-over-mtp.txt")))
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn writes_land_over_adb_and_replace_safely() {
+        let p = phone();
+        let file = format!("{STORE}/Download/new.bin");
+        write(&p.fs, &file, b"first", Some(5)).expect("streamed");
+        assert_eq!(
+            p.adb.file("/sdcard/Download/new.bin").as_deref(),
+            Some(&b"first"[..])
+        );
+        write(&p.fs, &file, b"second!", None).expect("spooled replace");
+        assert_eq!(
+            p.adb.file("/sdcard/Download/new.bin").as_deref(),
+            Some(&b"second!"[..])
+        );
+        assert!(
+            p.adb
+                .commands()
+                .iter()
+                .any(|c| c.first().map(String::as_str) == Some("mv")),
+            "a replace goes through a temporary name"
+        );
+        // An abandoned replace leaves the old file alone and no temporary file behind.
+        {
+            let mut w =
+                p.fs.open_write(
+                    &at(&file),
+                    WriteOpts {
+                        size: Some(1000),
+                        ..WriteOpts::default()
+                    },
+                )
+                .expect("open");
+            w.write_all(b"partial").expect("write");
+        }
+        assert_eq!(
+            p.adb.file("/sdcard/Download/new.bin").as_deref(),
+            Some(&b"second!"[..])
+        );
+        assert!(
+            !p.adb.paths().iter().any(|f| f.ends_with(".fmpart")),
+            "{:?}",
+            p.adb.paths()
+        );
+        // The same checks as over MTP.
+        assert!(matches!(
+            write(&p.fs, &format!("{STORE}/nowhere/x"), b"x", Some(1)),
+            Err(FmError::NotFound(_))
+        ));
+        assert!(matches!(
+            write(&p.fs, &format!("{STORE}/DCIM"), b"x", Some(1)),
+            Err(FmError::NotADirectory(_))
+        ));
+        assert!(matches!(
+            p.fs.open_write(
+                &at(&format!("{STORE}/Download/absent")),
+                WriteOpts {
+                    create: false,
+                    size: Some(1),
+                    ..WriteOpts::default()
+                }
+            ),
+            Err(FmError::NotFound(_))
+        ));
+    }
+
+    #[test]
+    fn folders_moves_and_removals_go_over_adb() {
+        let p = phone();
+        let dir = at(&format!("{STORE}/Trip"));
+        p.fs.create_dir(&dir).expect("mkdir");
+        assert!(p.adb.exists("/sdcard/Trip"));
+        assert!(matches!(
+            p.fs.create_dir(&dir),
+            Err(FmError::AlreadyExists(_))
+        ));
+        let from = at(&format!("{STORE}/Download/a.txt"));
+        let to = at(&format!("{STORE}/Trip/it's $(here).txt"));
+        p.fs.rename(&from, &to).expect("move with a hostile name");
+        assert_eq!(
+            p.adb.file("/sdcard/Trip/it's $(here).txt").as_deref(),
+            Some(&b"hello"[..])
+        );
+        assert!(!p.adb.exists("/sdcard/Download/a.txt"));
+        assert!(matches!(p.fs.rename(&from, &to), Err(FmError::NotFound(_))));
+        assert!(matches!(p.fs.remove(&dir), Err(FmError::NotEmpty(_))));
+        p.fs.remove(&to).expect("remove file");
+        p.fs.remove(&dir).expect("remove empty folder");
+        assert!(!p.adb.exists("/sdcard/Trip"));
+        assert!(matches!(p.fs.remove(&dir), Err(FmError::NotFound(_))));
+    }
+
+    #[test]
+    fn refused_folders_are_read_over_mtp_and_refused_writes_say_so() {
+        let p = phone();
+        p.adb.add_file("/sdcard/Android/data/app/x", b"x");
+        p.adb.deny("/sdcard/Android/data");
+        let data = p.mtp.add_folder(0, "Android");
+        p.mtp.add_folder(data, "data");
+        assert_eq!(names(&p.fs, &format!("{STORE}/Android")), ["data"]);
+        assert!(
+            names(&p.fs, &format!("{STORE}/Android/data")).is_empty(),
+            "listed over MTP, which shows it empty"
+        );
+        let refused = write(
+            &p.fs,
+            &format!("{STORE}/Android/data/app/x"),
+            b"new",
+            Some(3),
+        );
+        assert!(
+            matches!(refused, Err(FmError::PermissionDenied(_))),
+            "{refused:?}"
+        );
+        assert_eq!(
+            p.adb.file("/sdcard/Android/data/app/x").as_deref(),
+            Some(&b"x"[..])
+        );
+        // The link survived the refusals.
+        assert_eq!(p.fs.fast_path(&key()), FastPath::On);
+    }
+
+    #[test]
+    fn a_lost_link_falls_back_to_mtp_until_connected_again() {
+        let p = phone();
+        p.gone.store(true, Ordering::SeqCst);
+        assert_eq!(names(&p.fs, STORE), ["only-over-mtp.txt"], "MTP answers");
+        assert!(matches!(p.fs.fast_path(&key()), FastPath::Unavailable(_)));
+        assert!(p.fs.fast_path_pending(&key()), "worth another try");
+        p.gone.store(false, Ordering::SeqCst);
+        p.fs.connect_fast_path(&key()).expect("reconnect");
+        assert_eq!(names(&p.fs, STORE), ["DCIM", "Download"]);
+        // Unplugged: connect again once the phone is back.
+        p.fs.forget_device(&key());
+        assert!(p.fs.fast_path_pending(&key()));
+        p.fs.set_fast_path(&key(), false);
+        assert_eq!(p.fs.fast_path(&key()), FastPath::Off);
+        assert_eq!(names(&p.fs, STORE), ["only-over-mtp.txt"]);
+    }
+
+    #[test]
+    fn a_phone_that_does_not_allow_debugging_is_not_asked_again_by_itself() {
+        let mtp = FakeDevice::new();
+        let adb = FakeAdb::new();
+        adb.user_allows(false);
+        let a = adb.clone();
+        let mut fs = MtpFs::with_transport(Box::new(move |_| {
+            Ok(Box::new(mtp.transport()) as Box<dyn Transport>)
+        }))
+        .with_adb(Box::new(move |_| {
+            Ok(Box::new(a.transport()) as Box<dyn Transport>)
+        }));
+        if let Some(f) = Arc::get_mut(&mut fs.fast) {
+            f.prompt = Duration::from_millis(50);
+        }
+        fs.set_fast_path(&key(), true);
+        let err = fs.connect_fast_path(&key()).expect_err("not allowed");
+        assert!(err.to_string().contains("Allow"), "{err}");
+        assert_eq!(adb.prompts(), 1);
+        assert!(matches!(fs.fast_path(&key()), FastPath::Unavailable(_)));
+        assert!(!fs.fast_path_pending(&key()), "no prompt loop");
+        // Switching it on again (as every Devices scan does) does not ask again; off and
+        // on again does.
+        fs.set_fast_path(&key(), true);
+        assert!(!fs.fast_path_pending(&key()));
+        fs.set_fast_path(&key(), false);
+        fs.set_fast_path(&key(), true);
+        assert!(fs.fast_path_pending(&key()));
+    }
+
+    #[test]
+    fn without_an_adb_interface_the_reason_is_usb_debugging() {
+        let mtp = FakeDevice::new();
+        let fs = MtpFs::with_transport(Box::new(move |_| {
+            Ok(Box::new(mtp.transport()) as Box<dyn Transport>)
+        }))
+        .with_adb(Box::new(|_| Err(TransportError::Disconnected)));
+        fs.set_fast_path(&key(), true);
+        let err = fs.connect_fast_path(&key()).expect_err("no ADB");
+        assert!(err.to_string().contains("USB debugging is off"), "{err}");
+    }
+
+    #[test]
+    fn changes_over_adb_expire_mtp_listings() {
+        let p = phone();
+        p.fs.create_dir(&at(&format!("{STORE}/New")))
+            .expect("mkdir");
+        assert!(lock(&p.fs.stale).0.contains_key(&key()));
+        // The next MTP call applies it.
+        let _ = p.fs.space(&at(STORE));
+        assert!(!lock(&p.fs.stale).0.contains_key(&key()));
+    }
+}

@@ -28,6 +28,10 @@ use crate::device::{Device, Id, Interrupt, Item, Place, Progress};
 use crate::ops::rc;
 use crate::session::{CHUNK, MtpError, Session, Transport, TransportError, never};
 
+mod fast;
+
+pub use fast::{AdbConnector, FastPath, PRIMARY_ROOT};
+
 const SCHEME: &str = "mtp";
 /// Files up to this size are read in one transaction straight into memory.
 const SMALL: u64 = 4 << 20;
@@ -263,6 +267,44 @@ pub struct MtpFs {
     connect: Connector,
     stall: Duration,
     phones: Mutex<HashMap<String, Shared>>,
+    fast: Arc<fast::Fast>,
+    /// Folders changed over ADB, whose MTP listings are out of date.
+    stale: Arc<Mutex<Stale>>,
+}
+
+/// Per phone (device key): folders whose cached MTP listing is out of date; `None` when
+/// there were too many to track, and every listing is.
+#[derive(Default)]
+struct Stale(HashMap<String, Option<Vec<VfsUri>>>);
+
+/// Most changed folders tracked per phone.
+const STALE_MAX: usize = 1024;
+
+impl Stale {
+    fn add(&mut self, uri: &VfsUri) {
+        let Some(key) = uri.mtp_device() else {
+            return;
+        };
+        let e = self
+            .0
+            .entry(key.to_owned())
+            .or_insert_with(|| Some(Vec::new()));
+        if let Some(list) = e {
+            if list.len() >= STALE_MAX {
+                *e = None;
+            } else {
+                list.push(uri.clone());
+            }
+        }
+    }
+
+    fn apply(&mut self, key: &str, p: &mut Phone) {
+        match self.0.remove(key) {
+            Some(Some(list)) => list.iter().for_each(|u| p.invalidate(u)),
+            Some(None) => p.folders.clear(),
+            None => {}
+        }
+    }
 }
 
 /// A connected phone, for Devices.
@@ -301,16 +343,13 @@ impl Default for MtpFs {
 
 impl MtpFs {
     /// Phones the way this OS offers them: Windows Portable Devices on Windows, USB
-    /// elsewhere.
+    /// elsewhere; with the ADB fast path over USB for phones it is switched on for.
     pub fn system() -> Self {
         #[cfg(windows)]
-        {
-            Self::with_connector(Box::new(crate::wpd::open))
-        }
+        let fs = Self::with_connector(Box::new(crate::wpd::open));
         #[cfg(not(windows))]
-        {
-            Self::usb()
-        }
+        let fs = Self::usb();
+        fs.with_adb(Self::usb_adb())
     }
 
     /// Phones over USB, with our own MTP session.
@@ -338,6 +377,8 @@ impl MtpFs {
             connect,
             stall: STALL,
             phones: Mutex::new(HashMap::new()),
+            fast: Arc::new(fast::Fast::new(None)),
+            stale: Arc::new(Mutex::new(Stale::default())),
         }
     }
 
@@ -391,13 +432,23 @@ impl MtpFs {
         f: impl FnOnce(&mut Phone) -> Result<R, FmError>,
     ) -> Result<R, FmError> {
         let phone = self.phone(uri)?;
-        let result = watched(&mut lock(&phone), f);
+        let mut p = lock(&phone);
+        if let Some(key) = uri.mtp_device() {
+            lock(&self.stale).apply(key, &mut p);
+        }
+        let result = watched(&mut p, f);
+        drop(p);
         if let Err(e) = &result
             && session_lost(e)
         {
             self.forget(uri);
         }
         result
+    }
+
+    /// `uri`'s folder changed behind MTP's back.
+    fn stale(&self, uri: &VfsUri) {
+        lock(&self.stale).add(uri);
     }
 
     fn forget(&self, uri: &VfsUri) {
@@ -409,8 +460,10 @@ impl MtpFs {
         }
     }
 
-    /// Forget one phone's session (it was unplugged); the next use opens a new one.
+    /// Forget one phone's session (it was unplugged); the next use opens a new one, and its
+    /// fast path connects again when asked to.
     pub fn forget_device(&self, key: &str) {
+        self.fast_unplugged(key);
         self.phones
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -668,6 +721,11 @@ impl Vfs for MtpFs {
     }
 
     fn read_dir(&self, uri: &VfsUri) -> Result<Vec<Entry>, FmError> {
+        if !segments(uri).is_empty()
+            && let Some(r) = self.fast_read_dir(uri)
+        {
+            return r;
+        }
         self.with(uri, |p| {
             if segments(uri).is_empty() {
                 p.refresh_stores()?;
@@ -696,6 +754,11 @@ impl Vfs for MtpFs {
     }
 
     fn stat(&self, uri: &VfsUri) -> Result<Entry, FmError> {
+        if !segments(uri).is_empty()
+            && let Some(r) = self.fast_stat(uri)
+        {
+            return r;
+        }
         self.with(uri, |p| match segments(uri).len() {
             0 => Ok(dir_entry(uri.clone())),
             1 => {
@@ -711,6 +774,13 @@ impl Vfs for MtpFs {
     }
 
     fn open_read_at(&self, uri: &VfsUri, offset: u64) -> Result<Box<dyn Read + Send>, FmError> {
+        // ADB reads whole files only; a read from the middle uses MTP's ranged reads.
+        if offset == 0
+            && segments(uri).len() >= 2
+            && let Some(r) = self.fast_open_read(uri)
+        {
+            return r;
+        }
         let opened = self.with(uri, |p| {
             let o = p.object(uri)?;
             if o.is_dir() {
@@ -752,6 +822,9 @@ impl Vfs for MtpFs {
         let parent = uri
             .parent()
             .ok_or_else(|| FmError::NotFound(uri.to_string()))?;
+        if let Some(target) = self.fast_target(uri, opts.create) {
+            return Ok(writer(target?, opts.size));
+        }
         let (at, existing) = self.with(uri, |p| {
             let at = p.folder(&parent)?;
             let list = p.list(parent.path_str(), &at)?;
@@ -773,14 +846,7 @@ impl Vfs for MtpFs {
             replaces: existing,
             flight: Flight::default(),
         };
-        Ok(match opts.size.filter(|s| *s > 0) {
-            Some(size) => Box::new(StreamWriter::start(target, size)),
-            None => Box::new(SpoolWriter {
-                target,
-                data: Vec::new(),
-                dirty: true,
-            }),
-        })
+        Ok(writer(target, opts.size))
     }
 
     fn create_dir(&self, uri: &VfsUri) -> Result<(), FmError> {
@@ -791,6 +857,9 @@ impl Vfs for MtpFs {
         let parent = uri
             .parent()
             .ok_or_else(|| FmError::NotFound(uri.to_string()))?;
+        if let Some(r) = self.fast_create_dir(uri) {
+            return r;
+        }
         self.with(uri, |p| {
             let at = p.folder(&parent)?;
             let list = p.list(parent.path_str(), &at)?;
@@ -808,6 +877,9 @@ impl Vfs for MtpFs {
     fn remove(&self, uri: &VfsUri) -> Result<(), FmError> {
         if segments(uri).len() < 2 {
             return Err(FmError::Unsupported("phones cannot remove a storage"));
+        }
+        if let Some(r) = self.fast_remove(uri) {
+            return r;
         }
         self.with(uri, |p| {
             let o = p.object(uri)?;
@@ -834,6 +906,9 @@ impl Vfs for MtpFs {
             return Err(FmError::Unsupported(
                 "moving between storages copies instead",
             ));
+        }
+        if let Some(r) = self.fast_rename(from, to) {
+            return r;
         }
         let name = to.file_name().unwrap_or_default();
         let to_parent = to
@@ -1079,6 +1154,54 @@ struct Target {
     flight: Flight,
 }
 
+/// Where a writer's data goes: a folder over MTP, or a path over ADB.
+trait Upload: Send + 'static {
+    /// The transfer's flight, for the watchdog.
+    fn flight(&self) -> &Flight;
+    /// How to interrupt a silent phone, and after how long.
+    fn watchdog(&self) -> (Option<Interrupt>, Duration);
+    /// Upload `len` bytes from `src`; a later upload replaces this one.
+    fn upload(&mut self, src: &mut dyn Read, len: u64, spooled: bool) -> Result<(), FmError>;
+}
+
+/// A writer for `target`: streamed when the size is known, else held until `flush`.
+fn writer(target: impl Upload, size: Option<u64>) -> Box<dyn Write + Send> {
+    match size.filter(|s| *s > 0) {
+        Some(size) => Box::new(StreamWriter::start(target, size)),
+        None => Box::new(SpoolWriter {
+            target: Box::new(target),
+            data: Vec::new(),
+            dirty: true,
+        }),
+    }
+}
+
+impl Upload for Target {
+    fn flight(&self) -> &Flight {
+        &self.flight
+    }
+
+    fn watchdog(&self) -> (Option<Interrupt>, Duration) {
+        let p = lock(&self.phone);
+        (p.interrupt.clone(), p.stall)
+    }
+
+    fn upload(&mut self, src: &mut dyn Read, len: u64, spooled: bool) -> Result<(), FmError> {
+        match self.put(src, len, spooled) {
+            Ok(handle) => {
+                self.replaces = Some(handle);
+                Ok(())
+            }
+            Err(e) => {
+                if session_lost(&e) {
+                    lock(&self.phone).broken = true;
+                }
+                Err(e)
+            }
+        }
+    }
+}
+
 impl Target {
     /// Upload `src` and put it in place: under the final name when nothing is there yet;
     /// otherwise under a temporary name, then the old file is deleted and the new one
@@ -1086,7 +1209,7 @@ impl Target {
     ///
     /// A streamed upload is watched by its own flight (which knows when the writer is the
     /// slow side); a spooled one, whose data is all here, runs as one watched call.
-    fn upload(&self, src: &mut dyn Read, len: u64, spooled: bool) -> Result<Id, FmError> {
+    fn put(&self, src: &mut dyn Read, len: u64, spooled: bool) -> Result<Id, FmError> {
         let mut p = lock(&self.phone);
         if spooled {
             return watched(&mut p, |p| self.upload_on(p, src, len));
@@ -1170,29 +1293,20 @@ struct StreamWriter {
 }
 
 impl StreamWriter {
-    fn start(target: Target, size: u64) -> Self {
+    fn start(mut target: impl Upload, size: u64) -> Self {
         let (tx, rx) = sync_channel::<Vec<u8>>(QUEUE);
-        let flight = target.flight.clone();
-        let (interrupt, stall) = {
-            let p = lock(&target.phone);
-            (p.interrupt.clone(), p.stall)
-        };
+        let flight = target.flight().clone();
+        let (interrupt, stall) = target.watchdog();
         let thread = std::thread::Builder::new()
             .name("fm-mtp-write".into())
             .spawn(move || {
-                let _landed = Landed(target.flight.clone());
+                let _landed = Landed(target.flight().clone());
                 let mut src = ChannelSource {
                     rx,
                     current: Cursor::new(Vec::new()),
-                    flight: target.flight.clone(),
+                    flight: target.flight().clone(),
                 };
-                let r = target.upload(&mut src, size, false).map(|_| ());
-                if let Err(e) = &r
-                    && session_lost(e)
-                {
-                    lock(&target.phone).broken = true;
-                }
-                r
+                target.upload(&mut src, size, false)
             })
             .ok();
         if thread.is_some()
@@ -1280,7 +1394,7 @@ impl Drop for StreamWriter {
 
 /// A write of unknown size: held in memory, sent at `flush`.
 struct SpoolWriter {
-    target: Target,
+    target: Box<dyn Upload>,
     data: Vec<u8>,
     dirty: bool,
 }
@@ -1302,12 +1416,10 @@ impl Write for SpoolWriter {
             return Ok(());
         }
         let len = self.data.len() as u64;
-        let handle = self
-            .target
+        // The next flush replaces what this one wrote.
+        self.target
             .upload(&mut self.data.as_slice(), len, true)
             .map_err(|e| io::Error::other(e.to_string()))?;
-        // The next flush replaces what this one wrote.
-        self.target.replaces = Some(handle);
         self.dirty = false;
         Ok(())
     }

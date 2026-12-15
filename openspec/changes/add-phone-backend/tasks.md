@@ -34,8 +34,8 @@
 
 ## 5. ADB fast path (per D3)
 
-- [ ] 5.1 ADB transport over nusb (auth, streams), sync v2 with compression
-- [ ] 5.2 Tar streaming for many small files; parallel streams for large ones; per-phone switch
+- [ ] 5.1 ADB transport over nusb (auth, streams), sync v2 with compression (done: messages, in-memory session key with Android's public-key format, handshake with sign/offer/prompt, streams with flow control, sync stat/list in v1 and v2, recv/send in v1 with packed writes and no partial files on failure or cancel, ADB interface discovery on nusb, fake phone. Still open: sync v2 send/recv with compression, which needs codecs (brotli is in the tree; lz4/zstd encoders are not), and a run against a real phone)
+- [ ] 5.2 Tar streaming for many small files; parallel streams for large ones; per-phone switch (done: per-phone switch remembered by device key, background connect after the switch and on every Devices scan that lists the phone, the main storage served over ADB for listings, stat, whole-file reads, writes with replace through a temporary name, folders, moves and removals, MTP for thumbnails, space, mid-file reads and other storages, read-only fallback to MTP, Devices switch with state for screen readers. Still open: tar streaming, parallel streams, a real-phone run, an Orca check)
 
 ## 6. Speed and wrap-up
 

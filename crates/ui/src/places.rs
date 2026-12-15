@@ -154,6 +154,9 @@ fn device_row(
                 if device_removal(ui, s, device) {
                     ui.close();
                 }
+                if phone_fast_path(ui, s, device) {
+                    ui.close();
+                }
             });
             device_removal(ui, s, device);
         });
@@ -166,6 +169,44 @@ fn device_row(
     );
     if clicked {
         let _ = s.layout.focus_pane(pane);
+    }
+    clicked
+}
+
+/// What fast transfers do, for the switch's tooltip.
+pub const FAST_PATH_TIP: &str = "Copy to and from this phone's main storage over USB debugging, \
+which is much faster for many files. Needs USB debugging on in the phone's Developer options; \
+the phone asks to allow this computer each time the app starts.";
+
+/// The fast-transfer switch of a phone, and its state; nothing for other devices. Shared by
+/// the sidebar's context menu and the Go menu. Returns whether it was clicked.
+pub fn phone_fast_path(ui: &mut Ui, s: &mut Session, device: &fm_engine::devices::Device) -> bool {
+    use fm_engine::phone_cmds::FastPath;
+    let Some(state) = s.phone_fast_path(device) else {
+        return false;
+    };
+    let mut on = state != FastPath::Off;
+    let clicked = ui
+        .push_id(("phone-fast-path", device.mount.as_str()), |ui| {
+            ui.checkbox(&mut on, "Fast transfers (USB debugging)")
+        })
+        .inner
+        .on_hover_text(FAST_PATH_TIP)
+        .clicked();
+    let status = match &state {
+        FastPath::Off => None,
+        FastPath::Connecting => Some(fm_engine::phone_cmds::ALLOW_PROMPT.to_owned()),
+        FastPath::On => Some("On for the phone's main storage".to_owned()),
+        FastPath::Unavailable(why) => Some(fm_engine::devices::display_label(why)),
+    };
+    if let Some(status) = status {
+        ui.add(egui::Label::new(egui::RichText::new(status).weak()).wrap());
+    }
+    if clicked {
+        s.dispatch_or_notice(
+            "devices.phone_fast_path",
+            &json!({"uri": device.mount.to_string(), "on": on}),
+        );
     }
     clicked
 }
@@ -793,5 +834,45 @@ mod tests {
             h.run();
             assert!(h.query_by_label("Devices").is_none());
         }
+    }
+
+    #[test]
+    fn a_phone_offers_fast_transfers_and_other_devices_do_not() {
+        let mut s = Session::new().expect("session");
+        s.standard_places.0.clear();
+        let key = "0123456789abcdef".to_owned();
+        let mut phone = device();
+        phone.name = "Pixel 7".into();
+        phone.mount = VfsUri::mtp_root(&key).expect("uri");
+        phone.identity = key.clone();
+        phone.removal = Removal::Unsupported("Unplug the phone".into());
+        s.volumes.replace(vec![device(), phone]);
+        let mut h = Harness::builder()
+            .with_size(vec2(450.0, 800.0))
+            .build_ui_state(
+                |ui, s| {
+                    let _ = show(ui, s, 1, &Tokens::dark());
+                },
+                s,
+            );
+        h.get_by_label("Encrypted files").click_secondary();
+        h.run();
+        assert!(h.query_by_label("Fast transfers (USB debugging)").is_none());
+        h.key_press(egui::Key::Escape);
+        h.run();
+        h.get_by_label("Pixel 7").click_secondary();
+        h.run();
+        let switch = h.get_by_label("Fast transfers (USB debugging)");
+        assert_eq!(
+            switch.accesskit_node().role(),
+            egui::accesskit::Role::CheckBox
+        );
+        assert_eq!(
+            switch.accesskit_node().toggled(),
+            Some(egui::accesskit::Toggled::False)
+        );
+        switch.click();
+        h.run();
+        assert_eq!(h.state().prefs.phones_fast_path, [key]);
     }
 }

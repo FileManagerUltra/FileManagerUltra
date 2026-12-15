@@ -302,6 +302,10 @@ pub struct Prefs {
     /// Mouse-wheel speed in the Content pane and its editor, in percent (50-300).
     #[serde(default = "default_scroll_speed")]
     pub scroll_speed_pct: u64,
+    /// Phones (device keys: 16 hex digits, not secret) whose fast transfers over USB
+    /// debugging are switched on. No ADB key is stored: the phone asks each session.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub phones_fast_path: Vec<String>,
     #[serde(default = "default_skip_forward")]
     pub media_skip_forward_secs: u64,
     /// What activating an audio file does.
@@ -738,6 +742,7 @@ impl Default for Prefs {
             unsaved_workspaces: UnsavedWorkspaces::default(),
             media_skip_back_secs: default_skip_back(),
             scroll_speed_pct: default_scroll_speed(),
+            phones_fast_path: Vec::new(),
             media_skip_forward_secs: default_skip_forward(),
             media_open_audio: MediaOpenTarget::default(),
             media_open_video: MediaOpenTarget::default(),
@@ -960,7 +965,20 @@ pub fn load(path: &Path) -> Prefs {
     let mut seen = std::collections::HashSet::new();
     prefs.hints_seen.retain(|id| seen.insert(id.clone()));
     prefs.hints_seen.truncate(MAX_HINTS_SEEN);
+    let mut seen = std::collections::HashSet::new();
     prefs
+        .phones_fast_path
+        .retain(|k| is_phone_key(k) && seen.insert(k.clone()));
+    prefs.phones_fast_path.truncate(MAX_FAST_PHONES);
+    prefs
+}
+
+/// Most phones remembered with fast transfers on.
+pub const MAX_FAST_PHONES: usize = 64;
+
+/// A phone's device key: 16 lowercase hex digits.
+pub fn is_phone_key(key: &str) -> bool {
+    key.len() == 16 && key.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 /// A file that does not load as a whole (a hand edit left out or mistyped one value):
@@ -1239,6 +1257,7 @@ mod tests {
                 uri: "/home/u/Photos".into(),
             }],
             windows_renderer_fallback: Some(RendererFallback::Opengl),
+            phones_fast_path: vec!["0123456789abcdef".into()],
             ..Prefs::default()
         };
         let text = toml::to_string(&prefs).expect("serialize");
@@ -1291,6 +1310,7 @@ mod tests {
                 "minimal_pane_headers",
                 "pdf_colors",
                 "pdf_fit",
+                "phones_fast_path",
                 "profiles",
                 "recursive_content",
                 "remote_keepalive_secs",
@@ -1340,6 +1360,38 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn junk_phone_keys_are_dropped_on_load() {
+        let dir = tempfile::tempdir().expect("tmp");
+        let path = dir.path().join(PREFS_FILE);
+        let mut keys: Vec<String> = [
+            "0123456789abcdef",
+            "0123456789abcdef",
+            "0123456789ABCDEF",
+            "short",
+            "0123456789abcdeg",
+            "../../etc/passwd",
+        ]
+        .iter()
+        .map(|k| format!("\"{k}\""))
+        .collect();
+        keys.extend((0..MAX_FAST_PHONES + 5).map(|i| format!("\"{i:016x}\"")));
+        let text = format!("phones_fast_path = [{}]\n", keys.join(", "));
+        std::fs::write(&path, text).expect("write");
+        let prefs = load(&path);
+        assert_eq!(prefs.phones_fast_path.len(), MAX_FAST_PHONES);
+        assert_eq!(prefs.phones_fast_path[0], "0123456789abcdef");
+        assert_eq!(
+            prefs
+                .phones_fast_path
+                .iter()
+                .filter(|k| *k == "0123456789abcdef")
+                .count(),
+            1
+        );
+        assert!(prefs.phones_fast_path.iter().all(|k| is_phone_key(k)));
     }
 
     #[test]

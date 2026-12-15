@@ -504,6 +504,7 @@ impl crate::Session {
                 }
                 self.volumes.last_error = None;
                 self.check_awaited_image();
+                self.connect_phone_links();
             }
             Err(error) => {
                 let message = error.to_string();

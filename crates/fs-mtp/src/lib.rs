@@ -8,6 +8,7 @@
 //! both sit behind [`device::Device`]. Optional ADB follows. Everything a device sends is untrusted: sizes are
 //! checked before use and nothing is allocated from a reported length.
 
+pub mod adb;
 pub mod codec;
 pub mod dataset;
 pub mod device;
@@ -18,7 +19,10 @@ pub mod usb;
 #[cfg(windows)]
 mod wpd;
 
-pub use fs::{Connector, MAX_SPOOL, MtpFs, PhoneInfo, TransportConnector, device_key, phones};
+pub use fs::{
+    AdbConnector, Connector, FastPath, MAX_SPOOL, MtpFs, PRIMARY_ROOT, PhoneInfo,
+    TransportConnector, device_key, phones,
+};
 
 #[cfg(any(test, feature = "fake"))]
 pub mod fake;

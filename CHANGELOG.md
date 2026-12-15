@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Phones: a phone plugged in over USB with File transfer on shows in Devices by name, with its storages as folders. Browse, copy both ways, create folders, rename, move and delete as on any other drive; photo thumbnails come from the phone itself, so the grid does not download whole photos. A locked phone asks you to unlock it. Photos saved as HEIC show their thumbnail too.
+- Phones: optional fast transfers over USB debugging. Turn on USB debugging in the phone's Developer options, then tick "Fast transfers (USB debugging)" on the phone in Devices (right-click, or Go > Devices); the phone asks to allow this computer each time the app starts. Its main storage then lists and copies over USB debugging; everything else keeps using File transfer, and so does everything whenever USB debugging is unavailable.
 
 ### Changed
 

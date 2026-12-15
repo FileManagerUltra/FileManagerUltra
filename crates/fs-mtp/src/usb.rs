@@ -65,8 +65,16 @@ pub fn is_mtp_interface(class: u8, subclass: u8, protocol: u8, name: Option<&str
     }
 }
 
-/// Connected devices with an MTP interface.
-pub fn candidates() -> Result<Vec<Candidate>, TransportError> {
+/// Whether an interface is ADB: vendor-specific class, subclass 0x42, protocol 1. It is there
+/// only while the user has USB debugging turned on.
+pub fn is_adb_interface(class: u8, subclass: u8, protocol: u8) -> bool {
+    (class, subclass, protocol) == (0xFF, 0x42, 1)
+}
+
+/// Connected devices with an interface that `wanted` accepts (class, subclass, protocol, name).
+fn find(
+    wanted: impl Fn(u8, u8, u8, Option<&str>) -> bool,
+) -> Result<Vec<Candidate>, TransportError> {
     let devices = nusb::list_devices()
         .wait()
         .map_err(|e| TransportError::Other(format!("cannot list USB devices: {e}")))?;
@@ -74,13 +82,23 @@ pub fn candidates() -> Result<Vec<Candidate>, TransportError> {
         .filter_map(|info| {
             let interface = info
                 .interfaces()
-                .find(|i| {
-                    is_mtp_interface(i.class(), i.subclass(), i.protocol(), i.interface_string())
-                })?
+                .find(|i| wanted(i.class(), i.subclass(), i.protocol(), i.interface_string()))?
                 .interface_number();
             Some(Candidate { info, interface })
         })
         .collect())
+}
+
+/// Connected devices with an MTP interface.
+pub fn candidates() -> Result<Vec<Candidate>, TransportError> {
+    find(is_mtp_interface)
+}
+
+/// Connected phones with USB debugging on (their ADB interface). Its key matches the MTP
+/// candidate of the same phone. On Windows the interface needs the WinUSB-based ADB driver
+/// (Google's, or the phone maker's).
+pub fn adb_candidates() -> Result<Vec<Candidate>, TransportError> {
+    find(|c, s, p, _| is_adb_interface(c, s, p))
 }
 
 fn transport_error(e: nusb::transfer::TransferError) -> TransportError {
@@ -392,5 +410,54 @@ mod tests {
             );
         }
         s.close();
+    }
+
+    #[test]
+    fn adb_interfaces_are_recognised_and_only_them() {
+        assert!(is_adb_interface(0xFF, 0x42, 1));
+        assert!(!is_adb_interface(0xFF, 0x42, 3), "fastboot");
+        assert!(!is_adb_interface(0xFF, 0xFF, 0), "Android's MTP interface");
+        assert!(!is_adb_interface(6, 1, 1), "PTP");
+    }
+
+    /// With USB debugging on: authenticates (tap Allow on the phone), lists and times a
+    /// folder over ADB sync.
+    /// `cargo test -p fm-fs-mtp --lib usb::tests::real_phone_adb -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "needs a phone with USB debugging on"]
+    fn real_phone_adb() {
+        use crate::adb::{AdbKey, Connection, PROMPT, Sync};
+        let found = adb_candidates().unwrap_or_default();
+        let Some(c) = found.first() else {
+            println!("no phone with USB debugging found");
+            return;
+        };
+        println!("{} ({})", c.name(), c.key());
+        let t = UsbTransport::open(c).unwrap_or_else(|e| panic!("open: {e}"));
+        let key = AdbKey::session().unwrap_or_else(|e| panic!("key: {e}"));
+        println!("tap Allow on the phone if it asks");
+        let mut conn = Connection::connect(t, &key, PROMPT).unwrap_or_else(|e| panic!("{e}"));
+        println!("{:?}", conn.banner().property("ro.product.model"));
+        let mut s = Sync::open(&mut conn).unwrap_or_else(|e| panic!("sync: {e}"));
+        let started = Instant::now();
+        let list = s.list("/sdcard/DCIM/Camera").unwrap_or_default();
+        println!(
+            "DCIM/Camera: {} entries in {:?}",
+            list.len(),
+            started.elapsed()
+        );
+        if let Some(big) = list
+            .iter()
+            .filter(|d| d.stat.is_file())
+            .max_by_key(|d| d.stat.size)
+        {
+            let started = Instant::now();
+            let path = format!("/sdcard/DCIM/Camera/{}", big.name);
+            let n = s
+                .recv(&path, &mut std::io::sink(), &crate::session::never)
+                .unwrap_or_else(|e| panic!("recv: {e}"));
+            let secs = started.elapsed().as_secs_f64();
+            println!("{}: {n} bytes, {:.1} MB/s", big.name, n as f64 / secs / 1e6);
+        }
     }
 }
