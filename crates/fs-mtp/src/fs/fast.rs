@@ -192,6 +192,9 @@ impl Fast {
 const NO_ADB: &str =
     "USB debugging is off on this phone (turn it on in Developer options, then plug it in again)";
 
+const NOT_THIS_PHONE: &str =
+    "this phone's USB debugging connection was not found (unplug it and plug it in again)";
+
 /// Why the fast path cannot be used, for the user.
 fn unavailable(e: &AdbError) -> String {
     match e {
@@ -309,7 +312,11 @@ impl MtpFs {
                     let id = c.key();
                     super::device_key(&id) == key || super::device_key(&id.to_lowercase()) == key
                 })
-                .ok_or(TransportError::Disconnected)?;
+                .ok_or(if found.is_empty() {
+                    TransportError::Disconnected
+                } else {
+                    TransportError::Other(NOT_THIS_PHONE.into())
+                })?;
             Ok(Box::new(crate::usb::UsbTransport::open(c)?) as Box<dyn Transport>)
         })
     }
@@ -439,10 +446,12 @@ impl MtpFs {
         }))
     }
 
-    /// A whole file over ADB: small ones at once, large ones streamed by a thread.
+    /// A file over ADB from `skip` bytes in (received from the start, the first `skip`
+    /// bytes dropped): small ones at once, large ones streamed by a thread.
     pub(super) fn fast_open_read(
         &self,
         uri: &VfsUri,
+        skip: u64,
     ) -> Option<Result<Box<dyn Read + Send>, FmError>> {
         let (link, path) = self.adb_route(uri)?;
         let st = {
@@ -469,7 +478,11 @@ impl MtpFs {
                 s.recv(p, &mut data, &|| false)?;
                 s.quit()
             })?;
-            return Some(got.map(|()| Box::new(Cursor::new(data)) as Box<dyn Read + Send>));
+            return Some(got.map(|()| {
+                let mut c = Cursor::new(data);
+                c.set_position(skip);
+                Box::new(c) as Box<dyn Read + Send>
+            }));
         }
         let key = uri.mtp_device().unwrap_or_default().to_owned();
         Some(Ok(Box::new(AdbReader::start(
@@ -477,6 +490,7 @@ impl MtpFs {
             key,
             link,
             path,
+            skip,
         ))))
     }
 
@@ -574,10 +588,12 @@ impl MtpFs {
 struct AdbReader {
     rx: std::sync::mpsc::Receiver<Result<Vec<u8>, io::Error>>,
     current: Cursor<Vec<u8>>,
+    /// Bytes still to drop before the first one read.
+    skip: u64,
 }
 
 impl AdbReader {
-    fn start(fast: Arc<Fast>, key: String, link: Arc<Link>, path: String) -> Self {
+    fn start(fast: Arc<Fast>, key: String, link: Arc<Link>, path: String, skip: u64) -> Self {
         let (tx, rx) = sync_channel(QUEUE);
         let failed = tx.clone();
         let spawned = std::thread::Builder::new()
@@ -619,6 +635,7 @@ impl AdbReader {
         Self {
             rx,
             current: Cursor::new(Vec::new()),
+            skip,
         }
     }
 }
@@ -631,7 +648,12 @@ impl Read for AdbReader {
                 return Ok(n);
             }
             match self.rx.recv() {
-                Ok(Ok(next)) => self.current = Cursor::new(next),
+                Ok(Ok(next)) => {
+                    let dropped = u64::try_from(next.len()).unwrap_or(u64::MAX).min(self.skip);
+                    self.skip -= dropped;
+                    self.current = Cursor::new(next);
+                    self.current.set_position(dropped);
+                }
                 Ok(Err(e)) => return Err(e),
                 Err(_) => return Ok(0),
             }
@@ -716,8 +738,11 @@ mod tests {
 
     use super::*;
     use crate::adb::fake::FakeAdb;
+    use crate::dataset::StorageInfo;
+    use crate::device::{Device, Id, Item, Place};
     use crate::device_key;
     use crate::fake::FakeDevice;
+    use crate::session::{MtpError, Session};
 
     const STORE: &str = "/Internal shared storage";
 
@@ -1085,5 +1110,108 @@ mod tests {
         // The next MTP call applies it.
         let _ = p.fs.space(&at(STORE));
         assert!(!lock(&p.fs.stale).0.contains_key(&key()));
+    }
+
+    /// A device that cannot read files over `limit` bytes, as Windows Portable Devices
+    /// cannot read files over 4 GiB.
+    struct Limited(Box<dyn Device>, u64);
+
+    impl Device for Limited {
+        fn storages(&mut self) -> Result<Vec<(Id, StorageInfo)>, MtpError> {
+            self.0.storages()
+        }
+        fn list(&mut self, place: Place<'_>) -> Result<Vec<Item>, MtpError> {
+            self.0.list(place)
+        }
+        fn ranges(&self, size: Option<u64>) -> bool {
+            self.0.ranges(size)
+        }
+        fn read_limit(&self) -> Option<u64> {
+            Some(self.1)
+        }
+        fn download(
+            &mut self,
+            id: &Id,
+            sink: &mut dyn Write,
+            cancel: &dyn Fn() -> bool,
+        ) -> Result<u64, MtpError> {
+            self.0.download(id, sink, cancel)
+        }
+        fn download_range(
+            &mut self,
+            id: &Id,
+            offset: u64,
+            len: u32,
+            sink: &mut dyn Write,
+            cancel: &dyn Fn() -> bool,
+        ) -> Result<u64, MtpError> {
+            self.0.download_range(id, offset, len, sink, cancel)
+        }
+        fn thumbnail(&mut self, id: &Id) -> Result<Vec<u8>, MtpError> {
+            self.0.thumbnail(id)
+        }
+        fn create_folder(&mut self, place: Place<'_>, name: &str) -> Result<Id, MtpError> {
+            self.0.create_folder(place, name)
+        }
+        fn upload(
+            &mut self,
+            place: Place<'_>,
+            name: &str,
+            len: u64,
+            src: &mut dyn Read,
+            cancel: &dyn Fn() -> bool,
+        ) -> Result<Id, MtpError> {
+            self.0.upload(place, name, len, src, cancel)
+        }
+        fn delete(&mut self, id: &Id) -> Result<(), MtpError> {
+            self.0.delete(id)
+        }
+        fn rename(&mut self, id: &Id, name: &str) -> Result<(), MtpError> {
+            self.0.rename(id, name)
+        }
+        fn move_to(&mut self, id: &Id, place: Place<'_>) -> Result<(), MtpError> {
+            self.0.move_to(id, place)
+        }
+    }
+
+    #[test]
+    fn files_over_the_mtp_read_limit_are_read_over_adb_or_refused() {
+        const LIMIT: u64 = 4 << 20;
+        let big: Vec<u8> = (0..LIMIT + (1 << 20)).map(|i| (i % 251) as u8).collect();
+        let mtp = FakeDevice::new();
+        mtp.add_file(0, "big.bin", &big);
+        mtp.add_file(0, "small.bin", b"small");
+        let adb = FakeAdb::new();
+        adb.add_file("/sdcard/big.bin", &big);
+        let m = mtp;
+        let fs = MtpFs::with_connector(Box::new(move |_| {
+            let session = Session::open(Box::new(m.transport()) as Box<dyn Transport>)?;
+            Ok(Box::new(Limited(Box::new(session), LIMIT)) as Box<dyn Device>)
+        }))
+        .with_adb(Box::new(move |_| {
+            Ok(Box::new(adb.transport()) as Box<dyn Transport>)
+        }));
+        let path = format!("{STORE}/big.bin");
+        // Without the fast path: refused at once, with what to do, never attempted.
+        let err = fs.open_read(&at(&path)).err().expect("refused");
+        assert!(err.to_string().contains("Fast transfers"), "{err}");
+        assert!(fs.open_read_at(&at(&path), 7).is_err());
+        assert_eq!(
+            read(&fs, &format!("{STORE}/small.bin")).expect("small"),
+            b"small"
+        );
+        // With it: the whole file, and from the middle by skipping over ADB.
+        fs.set_fast_path(&key(), true);
+        fs.connect_fast_path(&key()).expect("connect");
+        assert!(read(&fs, &path).expect("whole") == big);
+        for offset in [7, LIMIT + 3] {
+            let mut out = Vec::new();
+            fs.open_read_at(&at(&path), offset)
+                .expect("from the middle")
+                .read_to_end(&mut out)
+                .expect("read");
+            let from = usize::try_from(offset).expect("offset");
+            assert!(out == big[from..], "from {offset}: {} bytes", out.len());
+        }
     }
 }

@@ -101,6 +101,25 @@ pub fn adb_candidates() -> Result<Vec<Candidate>, TransportError> {
     find(|c, s, p, _| is_adb_interface(c, s, p))
 }
 
+/// The `vid-pid-serial` identities of connected USB devices that report a serial (any
+/// device: on Windows this finds the serial of a phone whose MTP path carries none).
+pub fn serial_identities() -> Vec<String> {
+    let Ok(devices) = nusb::list_devices().wait() else {
+        return Vec::new();
+    };
+    devices
+        .filter_map(|info| {
+            let serial = info.serial_number().filter(|s| !s.is_empty())?;
+            Some(format!(
+                "{:04x}-{:04x}-{serial}",
+                info.vendor_id(),
+                info.product_id()
+            ))
+        })
+        .take(256)
+        .collect()
+}
+
 fn transport_error(e: nusb::transfer::TransferError) -> TransportError {
     match e {
         nusb::transfer::TransferError::Disconnected => TransportError::Disconnected,

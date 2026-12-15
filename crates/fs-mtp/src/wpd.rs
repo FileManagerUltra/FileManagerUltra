@@ -13,27 +13,39 @@ use fm_winmtp as wpd;
 
 use crate::dataset::StorageInfo;
 use crate::device::{Device, Id, Interrupt, Item, Place, Progress};
-use crate::fs::{PhoneInfo, device_key};
+use crate::fs::{PhoneInfo, device_key, real_identity};
 use crate::ops::rc;
 use crate::session::{MtpError, TransportError};
 
-pub(crate) fn phones() -> Result<Vec<PhoneInfo>, FmError> {
-    let found = wpd::devices().map_err(|e| FmError::backend("mtp", e.to_string()))?;
+/// Phones as WPD lists them, keyed like over USB: by the real serial, also when Windows
+/// names a composite phone's MTP function by an instance id.
+fn devices() -> Result<Vec<(String, wpd::PhoneDevice)>, wpd::Error> {
+    let found = wpd::devices()?;
+    let usb = if found.iter().any(|d| d.identity.contains('&')) {
+        crate::usb::serial_identities()
+    } else {
+        Vec::new()
+    };
     Ok(found
         .into_iter()
-        .map(|d| PhoneInfo {
-            key: device_key(&d.identity),
-            name: d.name,
-        })
+        .map(|d| (device_key(&real_identity(&d.identity, &usb)), d))
+        .collect())
+}
+
+pub(crate) fn phones() -> Result<Vec<PhoneInfo>, FmError> {
+    let found = devices().map_err(|e| FmError::backend("mtp", e.to_string()))?;
+    Ok(found
+        .into_iter()
+        .map(|(key, d)| PhoneInfo { key, name: d.name })
         .collect())
 }
 
 /// Open the phone whose key is `key`.
 pub(crate) fn open(key: &str) -> Result<Box<dyn Device>, MtpError> {
-    let found = wpd::devices().map_err(error)?;
-    let d = found
+    let found = devices().map_err(error)?;
+    let (_, d) = found
         .into_iter()
-        .find(|d| device_key(&d.identity) == key)
+        .find(|(k, _)| k == key)
         .ok_or(MtpError::Transport(TransportError::Disconnected))?;
     Ok(Box::new(Wpd(wpd::Device::open(&d.id).map_err(error)?)))
 }
@@ -118,6 +130,12 @@ impl Device for Wpd {
 
     fn split_reads(&self) -> bool {
         false
+    }
+
+    fn read_limit(&self) -> Option<u64> {
+        // Measured on a Pixel 7 (Windows 11, 2026-12): 4 285 585 705 bytes read fine, every
+        // file over 4 GiB stalled and took the driver down.
+        Some(u64::from(u32::MAX))
     }
 
     fn read_from(

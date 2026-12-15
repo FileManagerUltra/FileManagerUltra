@@ -77,6 +77,32 @@ pub fn device_key(identity: &str) -> String {
     format!("{h:016x}")
 }
 
+/// `identity` (`vid-pid-serial`, lowercase) with a real serial. Windows names the MTP
+/// function of a composite phone (MTP plus ADB, while USB debugging is on) by an instance
+/// id such as `7&36bb9aa7&0&0000`, not by the serial: that takes the serial of the one
+/// connected USB device in `usb` (identities of devices that report a serial) with the
+/// same vendor and product. Unchanged when that is not exactly one device (two phones of
+/// one model both debugging): such a phone keeps working, without the fast path.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn real_identity(identity: &str, usb: &[String]) -> String {
+    let mut parts = identity.splitn(3, '-');
+    let (Some(vid), Some(pid), Some(serial)) = (parts.next(), parts.next(), parts.next()) else {
+        return identity.to_owned();
+    };
+    if !serial.contains('&') {
+        return identity.to_owned();
+    }
+    let prefix = format!("{vid}-{pid}-");
+    let mut same = usb.iter().map(|u| u.to_lowercase()).filter(|u| {
+        u.strip_prefix(&prefix)
+            .is_some_and(|s| !s.is_empty() && !s.contains('&'))
+    });
+    match (same.next(), same.next()) {
+        (Some(one), None) => one,
+        _ => identity.to_owned(),
+    }
+}
+
 struct Store {
     name: String,
     id: Id,
@@ -697,7 +723,13 @@ impl Phone {
 enum Opened {
     Small(Vec<u8>),
     Large(Item, bool),
+    /// Over the device's read limit.
+    TooBig,
 }
+
+/// Why a file over the device's read limit cannot be read.
+const TOO_BIG: &str = "Windows cannot read files over 4 GB from a phone over MTP; switch on \
+     Fast transfers (USB debugging) for this phone in Devices to copy them";
 
 /// A folder on a phone: its storage and, below the storage's root, its id.
 #[derive(Clone, Debug)]
@@ -777,7 +809,7 @@ impl Vfs for MtpFs {
         // ADB reads whole files only; a read from the middle uses MTP's ranged reads.
         if offset == 0
             && segments(uri).len() >= 2
-            && let Some(r) = self.fast_open_read(uri)
+            && let Some(r) = self.fast_open_read(uri, 0)
         {
             return r;
         }
@@ -785,6 +817,11 @@ impl Vfs for MtpFs {
             let o = p.object(uri)?;
             if o.is_dir() {
                 return Err(FmError::NotADirectory(uri.to_string()));
+            }
+            if let (Some(limit), Some(size)) = (p.session.read_limit(), o.size)
+                && size > limit
+            {
+                return Ok(Opened::TooBig);
             }
             let ranges = p.session.ranges(o.size);
             if o.size.is_some_and(|s| s <= SMALL) && offset == 0 {
@@ -799,6 +836,13 @@ impl Vfs for MtpFs {
         let (o, ranges) = match opened {
             Opened::Small(data) => return Ok(Box::new(Cursor::new(data))),
             Opened::Large(o, ranges) => (o, ranges),
+            // ADB reads any size: from the middle too, by skipping (the phone sends from the
+            // start either way).
+            Opened::TooBig => {
+                return self
+                    .fast_open_read(uri, offset)
+                    .unwrap_or(Err(FmError::Unsupported(TOO_BIG)));
+            }
         };
         let phone = self.phone(uri)?;
         if offset > 0 && !ranges {
@@ -1446,6 +1490,32 @@ mod tests {
 
     fn root() -> VfsUri {
         VfsUri::mtp_root(&device_key("18d1-4ee1-TEST")).unwrap_or_else(|_| VfsUri::root_file())
+    }
+
+    #[test]
+    fn a_composite_phone_on_windows_is_keyed_by_its_serial() {
+        // What WPD and nusb reported for a Pixel 7 with USB debugging on.
+        let usb = vec![
+            "18d1-4ee2-2C191FDH2007AC".to_owned(),
+            "046d-c52b-ABC".to_owned(),
+        ];
+        let wpd = "18d1-4ee2-7&36bb9aa7&0&0000";
+        assert_eq!(real_identity(wpd, &usb), "18d1-4ee2-2c191fdh2007ac");
+        // The key the fast path finds its ADB interface by.
+        assert_eq!(
+            device_key(&real_identity(wpd, &usb)),
+            device_key(&"18d1-4ee2-2C191FDH2007AC".to_lowercase())
+        );
+        // A serial in the path already: unchanged.
+        let plain = "18d1-4ee1-2c191fdh2007ac";
+        assert_eq!(real_identity(plain, &usb), plain);
+        // Two phones of one model, or none found: unchanged, never a guess.
+        let twins = vec![usb[0].clone(), "18d1-4ee2-OTHER".to_owned()];
+        assert_eq!(real_identity(wpd, &twins), wpd);
+        assert_eq!(real_identity(wpd, &[]), wpd);
+        for odd in ["", "18d1", "18d1-4ee2", "-&-&"] {
+            assert_eq!(real_identity(odd, &usb), odd);
+        }
     }
 
     fn at(path: &str) -> VfsUri {

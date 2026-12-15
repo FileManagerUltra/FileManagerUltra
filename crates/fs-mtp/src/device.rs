@@ -71,6 +71,12 @@ pub trait Device: Send {
     fn split_reads(&self) -> bool {
         true
     }
+    /// The size of the largest file the device can read, when it has a limit. Windows
+    /// Portable Devices stall on the first read of a file over 4 GiB, and the phone's driver
+    /// crashes when that read is given up.
+    fn read_limit(&self) -> Option<u64> {
+        None
+    }
     /// Read from `offset` to the end in one call.
     fn read_from(
         &mut self,
