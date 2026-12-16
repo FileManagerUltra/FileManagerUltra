@@ -589,6 +589,9 @@ impl Transport for FakeTransport {
         Ok(n)
     }
 
+    /// The fake MTP device never leaves answers from an earlier connection.
+    fn discard_stale(&mut self, _quiet: std::time::Duration) {}
+
     fn cancel(&mut self, _transaction: u32) -> Result<(), TransportError> {
         let mut s = lock(&self.state);
         if s.gone {

@@ -60,8 +60,9 @@ pub trait Transport: Send {
     /// Abort transaction `transaction` and wait until the device is ready for the next one.
     fn cancel(&mut self, transaction: u32) -> Result<(), TransportError>;
     /// Throw away whatever the device sent before this connection was made (an answer
-    /// meant for an earlier program), waiting until it has been quiet for `quiet`.
-    fn discard_stale(&mut self, _quiet: std::time::Duration) {}
+    /// meant for an earlier program), waiting until it has been quiet for `quiet`. No
+    /// default: a wrapper that forgot to pass it on would quietly skip it.
+    fn discard_stale(&mut self, quiet: std::time::Duration);
 }
 
 /// What a session operation fails with.

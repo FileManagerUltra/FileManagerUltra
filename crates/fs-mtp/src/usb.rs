@@ -143,6 +143,13 @@ pub fn needs_zlp(len: u64, packet: usize) -> bool {
     packet > 0 && len > 0 && len.is_multiple_of(packet as u64)
 }
 
+/// How much an exact read of `len` bytes asks for: whole packets of `packet` bytes, so the
+/// read ends exactly where a message that fills its last packet ends; at most [`CHUNK`].
+fn exact_len(len: usize, packet: usize) -> usize {
+    let packet = packet.clamp(1, CHUNK);
+    (len.clamp(1, CHUNK).div_ceil(packet) * packet).min(CHUNK)
+}
+
 /// The open MTP interface of one phone.
 pub struct UsbTransport {
     interface: Interface,
@@ -155,12 +162,28 @@ pub struct UsbTransport {
     /// A received transfer not yet handed out completely (when the caller's buffer was
     /// smaller than the transfer).
     partial: VecDeque<u8>,
+    /// Reads ask for exactly what the caller wants (rounded up to whole packets) instead of
+    /// keeping [`DEPTH`] big reads queued. ADB needs it: a phone does not end a message
+    /// that fills its last packet with a zero-length packet, so a bigger read would wait
+    /// for the next message while the phone waits for us to acknowledge this one.
+    exact: bool,
+    /// The buffer of the last exact read, reused for the next.
+    in_spare: Option<Buffer>,
 }
 
 impl UsbTransport {
     /// Claim the phone's MTP interface. Fails with [`TransportError::Busy`] while another
     /// program (GVFS, a camera importer) holds it.
     pub fn open(candidate: &Candidate) -> Result<Self, TransportError> {
+        Self::open_with(candidate, false)
+    }
+
+    /// Claim the phone's ADB interface: reads of exactly the length asked for.
+    pub fn open_adb(candidate: &Candidate) -> Result<Self, TransportError> {
+        Self::open_with(candidate, true)
+    }
+
+    fn open_with(candidate: &Candidate, exact: bool) -> Result<Self, TransportError> {
         let device = candidate.info.open().wait().map_err(open_error)?;
         let interface = device
             .claim_interface(candidate.interface)
@@ -193,6 +216,8 @@ impl UsbTransport {
             spare: Vec::new(),
             sent: 0,
             partial: VecDeque::new(),
+            exact,
+            in_spare: None,
         };
         t.prime();
         Ok(t)
@@ -200,6 +225,9 @@ impl UsbTransport {
 
     /// Keep [`DEPTH`] reads queued.
     fn prime(&mut self) {
+        if self.exact {
+            return;
+        }
         while self.bulk_in.pending() < DEPTH {
             let buf = self.bulk_in.allocate(CHUNK);
             self.bulk_in.submit(buf);
@@ -223,6 +251,37 @@ impl UsbTransport {
         self.spare
             .pop()
             .unwrap_or_else(|| self.bulk_out.allocate(CHUNK))
+    }
+
+    /// One read of `buf.len()` bytes rounded up to whole packets (at most [`CHUNK`]).
+    fn receive_exact(&mut self, buf: &mut [u8]) -> Result<usize, TransportError> {
+        // A read that timed out earlier is still queued: its data comes first.
+        if self.bulk_in.pending() == 0 {
+            let want = exact_len(buf.len(), self.bulk_in.max_packet_size());
+            let mut b = self
+                .in_spare
+                .take()
+                .unwrap_or_else(|| self.bulk_in.allocate(CHUNK));
+            b.clear();
+            b.set_requested_len(want);
+            self.bulk_in.submit(b);
+        }
+        let Some(done) = self.bulk_in.wait_next_complete(TIMEOUT) else {
+            return Err(TransportError::Timeout);
+        };
+        if let Err(e) = done.status {
+            self.in_spare = Some(done.buffer);
+            return Err(transport_error(e));
+        }
+        let data = done.buffer.get(..done.actual_len).unwrap_or_default();
+        let n = buf.len().min(data.len());
+        if let (Some(dst), Some(src)) = (buf.get_mut(..n), data.get(..n)) {
+            dst.copy_from_slice(src);
+        }
+        self.partial
+            .extend(data.get(n..).unwrap_or_default().iter().copied());
+        self.in_spare = Some(done.buffer);
+        Ok(n)
     }
 
     fn drain(&mut self) {
@@ -283,6 +342,9 @@ impl Transport for UsbTransport {
             }
             return Ok(n);
         }
+        if self.exact {
+            return self.receive_exact(buf);
+        }
         self.prime();
         let Some(done) = self.bulk_in.wait_next_complete(TIMEOUT) else {
             return Err(TransportError::Timeout);
@@ -307,6 +369,10 @@ impl Transport for UsbTransport {
     }
 
     fn discard_stale(&mut self, quiet: Duration) {
+        if self.exact && self.bulk_in.pending() == 0 {
+            let buf = self.bulk_in.allocate(CHUNK);
+            self.bulk_in.submit(buf);
+        }
         self.prime();
         // Bounded: a device that keeps talking is not stale, and the handshake copes.
         for _ in 0..64 {
@@ -317,6 +383,15 @@ impl Transport for UsbTransport {
             again.clear();
             again.set_requested_len(CHUNK);
             self.bulk_in.submit(again);
+        }
+        if self.exact {
+            // A big read left queued would bring back the wait exact reads avoid.
+            self.bulk_in.cancel_all();
+            while self.bulk_in.pending() > 0 {
+                if self.bulk_in.wait_next_complete(quiet).is_none() {
+                    break;
+                }
+            }
         }
         self.partial.clear();
     }
@@ -388,6 +463,20 @@ impl Drop for UsbTransport {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exact_reads_ask_for_whole_packets_and_no_more() {
+        assert_eq!(exact_len(24, 512), 512, "an ADB header");
+        assert_eq!(
+            exact_len(512, 512),
+            512,
+            "a message filling its packet ends the read"
+        );
+        assert_eq!(exact_len(513, 512), 1024);
+        assert_eq!(exact_len(0, 512), 512);
+        assert_eq!(exact_len(CHUNK + 1, 512), CHUNK);
+        assert_eq!(exact_len(100, 0), 100, "a broken descriptor");
+    }
 
     #[test]
     fn recognises_mtp_interfaces() {
@@ -467,7 +556,7 @@ mod tests {
             return;
         };
         println!("{} ({})", c.name(), c.key());
-        let t = UsbTransport::open(c).unwrap_or_else(|e| panic!("open: {e}"));
+        let t = UsbTransport::open_adb(c).unwrap_or_else(|e| panic!("open: {e}"));
         let key = AdbKey::session().unwrap_or_else(|e| panic!("key: {e}"));
         println!("tap Allow on the phone if it asks");
         let mut conn = Connection::connect(t, &key, PROMPT).unwrap_or_else(|e| panic!("{e}"));

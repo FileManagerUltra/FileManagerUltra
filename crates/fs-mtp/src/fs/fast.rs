@@ -374,7 +374,7 @@ impl MtpFs {
                 } else {
                     TransportError::Other(NOT_THIS_PHONE.into())
                 })?;
-            Ok(Box::new(crate::usb::UsbTransport::open(c)?) as Box<dyn Transport>)
+            Ok(Box::new(crate::usb::UsbTransport::open_adb(c)?) as Box<dyn Transport>)
         })
     }
 
@@ -827,6 +827,9 @@ mod tests {
         fn cancel(&mut self, t: u32) -> Result<(), TransportError> {
             self.inner.cancel(t)
         }
+        fn discard_stale(&mut self, quiet: Duration) {
+            self.inner.discard_stale(quiet);
+        }
     }
 
     struct Phone {
@@ -1137,6 +1140,55 @@ mod tests {
         fs.set_fast_path(&key(), false);
         fs.set_fast_path(&key(), true);
         assert!(fs.fast_path_pending(&key()));
+    }
+
+    #[test]
+    fn a_late_allow_from_an_earlier_program_does_not_fake_a_connection() {
+        let mtp = FakeDevice::new();
+        let adb = FakeAdb::new();
+        let a = adb.clone();
+        let fs = MtpFs::with_transport(Box::new(move |_| {
+            Ok(Box::new(mtp.transport()) as Box<dyn Transport>)
+        }))
+        .with_adb(Box::new(move |_| {
+            // Through the same boxed connector the app uses.
+            let t = a.transport();
+            a.leave_stale_connect();
+            Ok(Box::new(t) as Box<dyn Transport>)
+        }));
+        fs.set_fast_path(&key(), true);
+        fs.connect_fast_path(&key()).expect("connect");
+        assert_eq!(
+            adb.prompts(),
+            1,
+            "the phone was asked about this program's key"
+        );
+        adb.add_file("/sdcard/DCIM/x.jpg", b"jpg");
+        assert_eq!(names(&fs, &format!("{STORE}/DCIM")), ["x.jpg"]);
+    }
+
+    #[test]
+    fn many_photos_in_a_row_all_arrive() {
+        let p = phone();
+        p.adb.wire_delay(Duration::from_micros(50));
+        let sizes = [3 << 20, 5 << 20, (4 << 20) + 1, 2 << 20, 4 << 20, 6 << 20];
+        let mut want = Vec::new();
+        for i in 0..40 {
+            let size = sizes[i % sizes.len()] + i;
+            let data: Vec<u8> = (0..size).map(|b| ((b + i) % 251) as u8).collect();
+            p.adb
+                .add_file(&format!("/sdcard/DCIM/Camera/p{i:03}.jpg"), &data);
+            want.push(data);
+        }
+        for (i, data) in want.iter().enumerate() {
+            let mut r =
+                p.fs.open_read(&at(&format!("{STORE}/DCIM/Camera/p{i:03}.jpg")))
+                    .expect("open");
+            let mut got = Vec::new();
+            r.read_to_end(&mut got).expect("read");
+            assert!(&got == data, "photo {i}");
+        }
+        assert_eq!(p.fs.fast_path(&key()), FastPath::On);
     }
 
     #[test]

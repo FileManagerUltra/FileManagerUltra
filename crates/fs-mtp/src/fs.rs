@@ -64,6 +64,9 @@ impl Transport for Box<dyn Transport> {
     fn cancel(&mut self, transaction: u32) -> Result<(), TransportError> {
         (**self).cancel(transaction)
     }
+    fn discard_stale(&mut self, quiet: Duration) {
+        (**self).discard_stale(quiet);
+    }
 }
 
 /// The device key for a USB identity (`vendor-product-serial`): 16 lowercase hex digits
