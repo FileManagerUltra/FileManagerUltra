@@ -190,6 +190,123 @@ fn holder_of(node: &std::path::Path, skip: u32) -> Option<String> {
     None
 }
 
+/// Whether GNOME's phone mount (`gvfsd-mtp`) holds `info`.
+fn held_by_gnome(info: &nusb::DeviceInfo) -> bool {
+    holder(info).as_deref() == Some("gvfsd-mtp")
+}
+
+/// Ask GNOME to unmount its File transfer mount of `info` (`gio mount -u`, as Files' Eject
+/// does). A mount in use stays: the claim then still finds the phone busy.
+#[cfg(target_os = "linux")]
+fn release_from_gnome(info: &nusb::DeviceInfo) {
+    let Some(serial) = info.serial_number().filter(|s| !s.is_empty()) else {
+        return;
+    };
+    let Some(listed) = run_gio(&["mount", "-l"]) else {
+        return;
+    };
+    if let Some(uri) = gnome_mount(&listed, serial) {
+        eprintln!("phone: asking GNOME to unmount {uri}");
+        let _ = run_gio(&["mount", "-u", &uri]);
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn release_from_gnome(_: &nusb::DeviceInfo) {}
+
+/// Run `gio` with `args` (no shell), for at most [`GIO_LIMIT`]; its output, capped.
+#[cfg(target_os = "linux")]
+fn run_gio(args: &[&str]) -> Option<String> {
+    use std::process::{Command, Stdio};
+    let mut child = Command::new("gio")
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let mut out = child.stdout.take()?;
+    let reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ =
+            std::io::Read::read_to_end(&mut std::io::Read::take(&mut out, GIO_OUTPUT), &mut buf);
+        buf
+    });
+    let started = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if started.elapsed() < GIO_LIMIT => {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    }
+    let bytes = reader.join().ok()?;
+    Some(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// How long `gio` may take (an unmount waits for the phone).
+#[cfg(target_os = "linux")]
+const GIO_LIMIT: Duration = Duration::from_secs(10);
+/// Most bytes read from `gio mount -l`.
+#[cfg(target_os = "linux")]
+const GIO_OUTPUT: u64 = 256 * 1024;
+
+/// The `mtp://` mount of the phone with `serial` in `gio mount -l` output: GNOME names it
+/// `mtp://<maker>_<model>_<serial>/`.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn gnome_mount(listed: &str, serial: &str) -> Option<String> {
+    listed
+        .lines()
+        .filter_map(|l| l.split_once("-> ").map(|(_, uri)| uri.trim()))
+        .filter(|uri| uri.starts_with("mtp://") && uri.len() <= 512)
+        .filter(|uri| !uri.chars().any(char::is_control))
+        .find(|uri| {
+            let host = uri.trim_start_matches("mtp://").trim_end_matches('/');
+            host == serial || host.ends_with(&format!("_{serial}"))
+        })
+        .map(str::to_owned)
+}
+
+/// Open and claim the phone of `was` as soon as it is back: letting go resets it, so it
+/// comes back as a new USB device, which GNOME would mount again if it saw it first. Tries
+/// every [`RELEASE_POLL`] for [`RELEASE_WAIT`].
+fn take_after_release(was: &Candidate) -> Result<(Interface, nusb::DeviceId), TransportError> {
+    let key = was.key();
+    let started = Instant::now();
+    loop {
+        let found = candidates()
+            .ok()
+            .and_then(|c| c.into_iter().find(|c| c.key() == key));
+        let tried = match found {
+            Some(c) => c
+                .info
+                .open()
+                .wait()
+                .and_then(|d| d.claim_interface(c.interface).wait())
+                .map(|i| (i, c.info.id()))
+                .map_err(|e| opened(e, &c.info)),
+            None => Err(TransportError::Disconnected),
+        };
+        match tried {
+            Ok(done) => return Ok(done),
+            Err(e) if started.elapsed() >= RELEASE_WAIT => return Err(e),
+            Err(_) => std::thread::sleep(RELEASE_POLL),
+        }
+    }
+}
+
+/// How often to look for a phone GNOME let go of.
+const RELEASE_POLL: Duration = Duration::from_millis(25);
+
+/// How long a phone just released by GNOME may still show as busy.
+const RELEASE_WAIT: Duration = Duration::from_secs(5);
+
 /// A process name, for the user: the desktop's own phone mounts by what they are.
 fn who(comm: &str) -> String {
     match comm {
@@ -264,10 +381,21 @@ impl UsbTransport {
             .open()
             .wait()
             .map_err(|e| opened(e, &candidate.info))?;
-        let interface = device
-            .claim_interface(candidate.interface)
-            .wait()
-            .map_err(|e| opened(e, &candidate.info))?;
+        let (interface, id) = match device.claim_interface(candidate.interface).wait() {
+            Ok(i) => (i, candidate.info.id()),
+            // GNOME mounts a phone's File transfer as soon as it is plugged in, and would
+            // keep it from this app for good: ask it to let go, then take the phone.
+            Err(e)
+                if !exact
+                    && e.kind() == nusb::ErrorKind::Busy
+                    && held_by_gnome(&candidate.info) =>
+            {
+                drop(device);
+                release_from_gnome(&candidate.info);
+                take_after_release(candidate)?
+            }
+            Err(e) => return Err(opened(e, &candidate.info)),
+        };
         let (mut bulk_in_addr, mut bulk_out_addr) = (None, None);
         if let Some(desc) = interface.descriptor() {
             for ep in desc.endpoints() {
@@ -297,7 +425,7 @@ impl UsbTransport {
             partial: VecDeque::new(),
             exact,
             in_spare: None,
-            id: candidate.info.id(),
+            id,
         };
         t.prime();
         Ok(t)
@@ -571,6 +699,20 @@ impl Drop for UsbTransport {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gnomes_mount_of_this_phone_is_found_by_serial() {
+        let listed = "Volume(0): Pixel 7\n  Type: GProxyVolume (GProxyVolumeMonitorMTP)\n  \
+            Mount(0): Pixel 7 -> mtp://Google_Pixel_7_2C191FDH2007AC/\n\
+            Mount(1): other -> mtp://Google_Pixel_8_OTHER123/\n\
+            Mount(2): disk -> file:///media/usb\n";
+        assert_eq!(
+            gnome_mount(listed, "2C191FDH2007AC").as_deref(),
+            Some("mtp://Google_Pixel_7_2C191FDH2007AC/")
+        );
+        assert_eq!(gnome_mount(listed, "007AC"), None, "a whole serial only");
+        assert_eq!(gnome_mount(listed, "missing"), None);
+    }
 
     #[test]
     fn programs_holding_a_phone_are_named_for_the_user() {
