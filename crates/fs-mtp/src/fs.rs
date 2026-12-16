@@ -42,6 +42,14 @@ const QUEUE: usize = 8;
 /// A transfer whose phone moves no data for this long is stopped (devices that can be
 /// interrupted: Windows). Generous, so a phone finishing a large file is not cut off.
 const STALL: Duration = Duration::from_secs(60);
+
+/// How long a phone held by another program is not tried again.
+const BUSY_AGAIN: Duration = Duration::from_secs(3);
+
+/// Added to "… has the phone open" while fast transfers are off: USB debugging is a
+/// separate connection, which works beside the other program.
+const USE_ANYWAY: &str = "To use it here as well, turn on Fast transfers (USB debugging) \
+     in the phone's menu in the sidebar";
 /// Most data held for a write whose size was not given.
 pub const MAX_SPOOL: usize = 64 << 20;
 /// Folders kept in the listing cache of one phone.
@@ -312,6 +320,8 @@ pub struct MtpFs {
     fast: Arc<fast::Fast>,
     /// Folders changed over ADB, whose MTP listings are out of date.
     stale: Arc<Mutex<Stale>>,
+    /// Phones another program held at the last try, when, and the message.
+    busy: Mutex<HashMap<String, (Instant, String)>>,
 }
 
 /// Per phone (device key): folders whose cached MTP listing is out of date; `None` when
@@ -420,6 +430,7 @@ impl MtpFs {
             stall: STALL,
             phones: Mutex::new(HashMap::new()),
             fast: Arc::new(fast::Fast::new(None)),
+            busy: Mutex::new(HashMap::new()),
             stale: Arc::new(Mutex::new(Stale::default())),
         }
     }
@@ -435,7 +446,28 @@ impl MtpFs {
             }
             phones.remove(key);
         }
-        let mut session = (self.connect)(key).map_err(|e| map(e, ""))?;
+        if let Some(why) = self.refused(key) {
+            return Err(why);
+        }
+        let mut session = match (self.connect)(key) {
+            Ok(s) => s,
+            Err(e) => {
+                let busy = matches!(e, MtpError::Transport(TransportError::Busy(_)));
+                let mut why = map(e, "");
+                if busy {
+                    if self.fast_off(key)
+                        && let FmError::Backend { message, .. } = &why
+                    {
+                        why = FmError::backend(SCHEME, format!("{message}. {USE_ANYWAY}"));
+                    }
+                    if let FmError::Backend { message, .. } = &why {
+                        lock(&self.busy).insert(key.to_owned(), (Instant::now(), message.clone()));
+                    }
+                }
+                return Err(why);
+            }
+        };
+        lock(&self.busy).remove(key);
         let interrupt = session.interrupter();
         let calls = Flight::default();
         if let Some(stop) = &interrupt {
@@ -459,6 +491,22 @@ impl MtpFs {
         }));
         phones.insert(key.to_owned(), Arc::clone(&phone));
         Ok(phone)
+    }
+
+    /// A recent "another program holds it" for phone `key`, still standing: not asked again
+    /// for every thumbnail and listing.
+    fn refused(&self, key: &str) -> Option<FmError> {
+        let mut busy = lock(&self.busy);
+        match busy.get(key) {
+            Some((at, why)) if at.elapsed() < BUSY_AGAIN => {
+                Some(FmError::backend(SCHEME, why.clone()))
+            }
+            Some(_) => {
+                busy.remove(key);
+                None
+            }
+            None => None,
+        }
     }
 
     /// Stop transfers whose phone moves no data for `limit` (default one minute).
@@ -818,7 +866,7 @@ impl Vfs for MtpFs {
         {
             return r;
         }
-        self.with(uri, |p| {
+        let listed = self.with(uri, |p| {
             if segments(uri).is_empty() {
                 p.refresh_stores()?;
                 return p
@@ -842,7 +890,17 @@ impl Vfs for MtpFs {
                 }
             }
             Ok(out)
-        })
+        });
+        // MTP is held by another program (or off) while the fast path is on: the phone
+        // shows its main storage, served over ADB.
+        if listed.is_err()
+            && segments(uri).is_empty()
+            && let Some(name) = self.fast_root(uri)
+            && let Ok(store) = uri.join(&name)
+        {
+            return Ok(vec![dir_entry(store)]);
+        }
+        listed
     }
 
     fn stat(&self, uri: &VfsUri) -> Result<Entry, FmError> {
@@ -850,6 +908,9 @@ impl Vfs for MtpFs {
             && let Some(r) = self.fast_stat(uri)
         {
             return r;
+        }
+        if segments(uri).is_empty() && self.fast_root(uri).is_some() {
+            return Ok(dir_entry(uri.clone()));
         }
         self.with(uri, |p| match segments(uri).len() {
             0 => Ok(dir_entry(uri.clone())),

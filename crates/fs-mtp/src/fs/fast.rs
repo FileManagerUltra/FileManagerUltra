@@ -34,6 +34,10 @@ pub type AdbConnector =
 /// The main storage as ADB sees it (the user's own files; MTP's first storage).
 pub const PRIMARY_ROOT: &str = "/sdcard";
 
+/// The main storage's name when MTP cannot tell it (another program holds File transfer,
+/// or the phone is set to charge only): what Android calls it.
+pub const FALLBACK_PRIMARY: &str = "Internal shared storage";
+
 /// The fast path's state for one phone, for Devices.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FastPath {
@@ -423,7 +427,8 @@ impl MtpFs {
                         Ok(p.stores.first().map(|s| s.name.clone()))
                     })
                     .ok()
-                    .flatten()?;
+                    .flatten()
+                    .unwrap_or_else(|| FALLBACK_PRIMARY.to_owned());
                 *lock(&link.primary) = Some(name.clone());
                 name
             }
@@ -481,6 +486,24 @@ impl MtpFs {
         }
         self.stale(uri);
         Some(r)
+    }
+
+    /// The main storage's name when MTP failed but the fast path is on: the phone's root
+    /// then shows that storage alone. Asks MTP nothing.
+    pub(super) fn fast_root(&self, uri: &VfsUri) -> Option<String> {
+        let link = self.fast.link(uri.mtp_device()?)?;
+        let mut known = lock(&link.primary);
+        Some(
+            known
+                .get_or_insert_with(|| FALLBACK_PRIMARY.to_owned())
+                .clone(),
+        )
+    }
+
+    /// Whether the fast path for `key` is off: then a busy phone's message says how to use
+    /// it anyway.
+    pub(super) fn fast_off(&self, key: &str) -> bool {
+        self.fast.status(key) == FastPath::Off
     }
 
     pub(super) fn fast_read_dir(&self, uri: &VfsUri) -> Option<Result<Vec<Entry>, FmError>> {
@@ -916,6 +939,47 @@ mod tests {
         let mut out = Vec::new();
         fs.open_read(&at(path))?.read_to_end(&mut out)?;
         Ok(out)
+    }
+
+    #[test]
+    fn with_file_transfer_held_by_the_desktop_the_main_storage_still_works() {
+        let adb = FakeAdb::new();
+        adb.add_file("/sdcard/Download/a.txt", b"hello");
+        let tries = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let t = Arc::clone(&tries);
+        let fs = MtpFs::with_transport(Box::new(move |_| {
+            t.fetch_add(1, Ordering::SeqCst);
+            Err(TransportError::Busy(
+                "the desktop's file manager (GNOME Files)".into(),
+            ))
+        }))
+        .with_adb(Box::new(move |_| {
+            Ok(Box::new(adb.transport()) as Box<dyn Transport>)
+        }));
+        // Off: the message names the holder and the way out.
+        let why = fs
+            .read_dir(&at("/"))
+            .err()
+            .map(|e| e.to_string())
+            .unwrap_or_default();
+        assert!(why.contains("GNOME Files) has the phone open"), "{why}");
+        assert!(why.contains("Fast transfers (USB debugging)"), "{why}");
+        // Asked again within moments: the same answer, without opening the phone again.
+        assert!(fs.stat(&at(&format!("{STORE}/x"))).is_err());
+        assert_eq!(tries.load(Ordering::SeqCst), 1);
+        fs.set_fast_path(&key(), true);
+        fs.connect_fast_path(&key())
+            .expect("USB debugging is a separate connection");
+        assert_eq!(names(&fs, "/"), ["Internal shared storage"]);
+        assert_eq!(fs.stat(&at("/")).map(|e| e.kind).ok(), Some(EntryKind::Dir));
+        assert_eq!(names(&fs, &format!("{STORE}/Download")), ["a.txt"]);
+        write(&fs, &format!("{STORE}/Download/new.jpg"), b"jpeg", Some(4)).expect("write");
+        assert_eq!(
+            read(&fs, &format!("{STORE}/Download/new.jpg"))
+                .ok()
+                .as_deref(),
+            Some(&b"jpeg"[..])
+        );
     }
 
     #[test]

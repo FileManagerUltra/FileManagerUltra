@@ -41,7 +41,7 @@ impl fmt::Display for TransportError {
         match self {
             Self::Disconnected => f.write_str("the phone was disconnected"),
             Self::Busy(by) if by.is_empty() => f.write_str("another program is using the phone"),
-            Self::Busy(by) => write!(f, "{by} is using the phone"),
+            Self::Busy(by) => write!(f, "{by} has the phone open"),
             Self::Timeout => f.write_str("the phone stopped responding"),
             Self::Other(m) => f.write_str(m),
         }

@@ -129,6 +129,77 @@ fn transport_error(e: nusb::transfer::TransferError) -> TransportError {
     }
 }
 
+/// Opening `info` failed: who holds it, when that can be told.
+fn opened(e: nusb::Error, info: &nusb::DeviceInfo) -> TransportError {
+    match e.kind() {
+        nusb::ErrorKind::Busy => {
+            TransportError::Busy(holder(info).map(|c| who(&c)).unwrap_or_default())
+        }
+        _ => open_error(e),
+    }
+}
+
+/// The program that has `info` open (Linux: the process holding its `/dev/bus/usb` node).
+#[cfg(target_os = "linux")]
+fn holder(info: &nusb::DeviceInfo) -> Option<String> {
+    let node = format!(
+        "/dev/bus/usb/{:03}/{:03}",
+        info.busnum(),
+        info.device_address()
+    );
+    holder_of(std::path::Path::new(&node), std::process::id())
+}
+
+#[cfg(not(target_os = "linux"))]
+fn holder(_: &nusb::DeviceInfo) -> Option<String> {
+    None
+}
+
+/// The name of a process other than `skip` with `node` open. Bounded: only on a busy phone,
+/// at most [`PROCS`] processes and [`FDS`] files each; unreadable processes are skipped.
+#[cfg(target_os = "linux")]
+fn holder_of(node: &std::path::Path, skip: u32) -> Option<String> {
+    const PROCS: usize = 65_536;
+    const FDS: usize = 4_096;
+    for p in std::fs::read_dir("/proc").ok()?.flatten().take(PROCS) {
+        let name = p.file_name();
+        let Some(pid) = name.to_str().and_then(|n| n.parse::<u32>().ok()) else {
+            continue;
+        };
+        if pid == skip {
+            continue;
+        }
+        let Ok(fds) = std::fs::read_dir(p.path().join("fd")) else {
+            continue;
+        };
+        let open = fds
+            .flatten()
+            .take(FDS)
+            .any(|fd| std::fs::read_link(fd.path()).is_ok_and(|t| t == node));
+        if open {
+            let comm = std::fs::read_to_string(p.path().join("comm")).unwrap_or_default();
+            let comm: String = comm
+                .trim()
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(32)
+                .collect();
+            return (!comm.is_empty()).then_some(comm);
+        }
+    }
+    None
+}
+
+/// A process name, for the user: the desktop's own phone mounts by what they are.
+fn who(comm: &str) -> String {
+    match comm {
+        "gvfsd-mtp" | "gvfsd-gphoto2" => "the desktop's file manager (GNOME Files)".to_owned(),
+        c if c.starts_with("kiod") => "the desktop's file manager (KDE)".to_owned(),
+        "adb" => "adb (Android Studio or another Android tool)".to_owned(),
+        c => format!("another program ({c})"),
+    }
+}
+
 fn open_error(e: nusb::Error) -> TransportError {
     match e.kind() {
         nusb::ErrorKind::Disconnected | nusb::ErrorKind::NotFound => TransportError::Disconnected,
@@ -188,11 +259,15 @@ impl UsbTransport {
     }
 
     fn open_with(candidate: &Candidate, exact: bool) -> Result<Self, TransportError> {
-        let device = candidate.info.open().wait().map_err(open_error)?;
+        let device = candidate
+            .info
+            .open()
+            .wait()
+            .map_err(|e| opened(e, &candidate.info))?;
         let interface = device
             .claim_interface(candidate.interface)
             .wait()
-            .map_err(open_error)?;
+            .map_err(|e| opened(e, &candidate.info))?;
         let (mut bulk_in_addr, mut bulk_out_addr) = (None, None);
         if let Some(desc) = interface.descriptor() {
             for ep in desc.endpoints() {
@@ -496,6 +571,31 @@ impl Drop for UsbTransport {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn programs_holding_a_phone_are_named_for_the_user() {
+        assert_eq!(who("gvfsd-mtp"), "the desktop's file manager (GNOME Files)");
+        assert_eq!(who("kiod6"), "the desktop's file manager (KDE)");
+        assert_eq!(who("jmtpfs"), "another program (jmtpfs)");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_process_holding_a_file_is_found() {
+        let dir = std::env::temp_dir().join(format!("fm-holder-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join("node");
+        let held = std::fs::File::create(&path).expect("create");
+        let found = holder_of(&path, 0);
+        assert!(found.is_some_and(|c| !c.is_empty()));
+        assert_eq!(
+            holder_of(&path, std::process::id()),
+            None,
+            "ourselves skipped"
+        );
+        drop(held);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn exact_reads_ask_for_whole_packets_and_no_more() {
