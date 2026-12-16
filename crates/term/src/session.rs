@@ -1,7 +1,9 @@
 use std::io::{Read, Write};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread::JoinHandle;
 
-use crossbeam_channel::{Receiver, Sender, TrySendError, bounded};
+use crossbeam_channel::{Receiver, Sender, bounded, unbounded};
 use fm_vfs::FmError;
 use portable_pty::{Child, MasterPty, PtySize, native_pty_system};
 
@@ -15,6 +17,9 @@ pub const MAX_INPUT: usize = 1024 * 1024;
 pub const PUMP_BUDGET: usize = 256 * 1024;
 const CHUNK: usize = 16 * 1024;
 const QUEUE_CHUNKS: usize = 64;
+/// Most input bytes waiting for the shell to read them. Counted in bytes, not writes: one
+/// keystroke is a write, and a shell busy with a build reads nothing for minutes.
+pub const MAX_QUEUED_INPUT: usize = 4 * MAX_INPUT;
 
 /// Whether a parent environment variable is handed to the child. App-internal and build
 /// variables stay out so the shell does not see (or leak) them.
@@ -52,6 +57,8 @@ pub struct TermSession {
     child: Box<dyn Child + Send + Sync>,
     output: Receiver<Vec<u8>>,
     input: Sender<Vec<u8>>,
+    /// Bytes sent to `input` and not yet written to the pty (at most [`MAX_QUEUED_INPUT`]).
+    queued: Arc<AtomicUsize>,
     status: Status,
     reader: Option<JoinHandle<()>>,
     dialect: Dialect,
@@ -138,16 +145,20 @@ impl TermSession {
             })
             .map_err(FmError::Io)?;
 
-        let (input, in_rx) = bounded::<Vec<u8>>(QUEUE_CHUNKS);
+        // Unbounded in count, bounded in bytes by `queued`: input waits for a busy shell.
+        let (input, in_rx) = unbounded::<Vec<u8>>();
+        let queued = Arc::new(AtomicUsize::new(0));
+        let written = Arc::clone(&queued);
         std::thread::Builder::new()
             .name("fm-term-write".into())
             .spawn(move || {
                 while let Ok(bytes) = in_rx.recv() {
-                    if writer
+                    let ok = writer
                         .write_all(&bytes)
                         .and_then(|()| writer.flush())
-                        .is_err()
-                    {
+                        .is_ok();
+                    written.fetch_sub(bytes.len(), Ordering::AcqRel);
+                    if !ok {
                         break;
                     }
                 }
@@ -160,6 +171,7 @@ impl TermSession {
             child,
             output,
             input,
+            queued,
             status: Status::Running,
             reader: Some(reader),
             dialect,
@@ -187,11 +199,30 @@ impl TermSession {
             }
             self.submitted.push((self.emulator.line_start(row), row));
         }
-        match self.input.try_send(bytes.to_vec()) {
-            Ok(()) => Ok(()),
-            Err(TrySendError::Full(_)) => Err(FmError::backend("term", "input queue full")),
-            Err(TrySendError::Disconnected(_)) => Ok(()),
+        if !self.queue(bytes) {
+            return Err(FmError::backend(
+                "term",
+                "the shell is not reading input (more than 4 MB is waiting)",
+            ));
         }
+        Ok(())
+    }
+
+    /// Hand `bytes` to the writer thread, after everything queued before; `false` when that
+    /// would put more than [`MAX_QUEUED_INPUT`] bytes in waiting. A shell that is gone takes
+    /// nothing and reports nothing.
+    fn queue(&self, bytes: &[u8]) -> bool {
+        let reserved = self
+            .queued
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |q| {
+                q.checked_add(bytes.len())
+                    .filter(|&total| total <= MAX_QUEUED_INPUT)
+            })
+            .is_ok();
+        if reserved && self.input.send(bytes.to_vec()).is_err() {
+            self.queued.fetch_sub(bytes.len(), Ordering::AcqRel);
+        }
+        reserved
     }
 
     /// Feed pending output to the parser (bounded by [`PUMP_BUDGET`]) and notice exit.
@@ -212,8 +243,8 @@ impl TermSession {
         }
         let replies = self.emulator.take_replies();
         if !replies.is_empty() {
-            // Best effort: a full queue only loses an answer, never blocks the frame.
-            let _ = self.input.try_send(replies);
+            // Best effort: past the cap an answer is lost; nothing blocks the frame.
+            let _ = self.queue(&replies);
         }
         let backlog = !self.output.is_empty();
         if !backlog
@@ -403,6 +434,25 @@ mod tests {
         let Some(mut s) = spawn() else { return };
         s.write(b"echo fm-$((20+22))-ok\r").expect("write");
         assert!(wait_for(&mut s, "fm-42-ok"), "echo output never arrived");
+    }
+
+    #[test]
+    fn typing_while_the_shell_is_busy_waits_instead_of_failing() {
+        let Some(mut s) = spawn() else { return };
+        s.write(b"echo ready\r").expect("write");
+        assert!(wait_for(&mut s, "ready"));
+        // Raw input, so the pty keeps every byte; then nothing reads for two seconds while
+        // 120 kB arrive one small write at a time, more than the pty itself holds.
+        s.write(
+            b"stty -icanon -echo; sleep 2; head -c 120000 | wc -c | sed 's/^/got=/'; stty sane\r",
+        )
+        .expect("write");
+        assert!(wait_for(&mut s, "sleep 2"));
+        for _ in 0..6000 {
+            s.write(b"0123456789abcdefghi\n")
+                .expect("queued, not refused");
+        }
+        assert!(wait_for(&mut s, "got=120000"), "every byte arrived");
     }
 
     #[test]
