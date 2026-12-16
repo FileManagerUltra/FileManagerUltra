@@ -36,7 +36,7 @@ const SCHEME: &str = "mtp";
 /// Files up to this size are read in one transaction straight into memory.
 const SMALL: u64 = 4 << 20;
 /// Large reads are split into parts of this size.
-const PART: u32 = 256 << 20;
+const PART: u32 = 32 << 20;
 /// Buffers queued between a transfer thread and its reader or writer.
 const QUEUE: usize = 8;
 /// A transfer whose phone moves no data for this long is stopped (devices that can be
@@ -1828,6 +1828,10 @@ mod tests {
             let _ = r.read(&mut first);
         }
         assert_eq!(names(&fs, &at(STORE)), ["big"]);
+        // The rest was read and dropped, never cancelled: a Pixel 7 stops answering after a
+        // cancel until it is plugged in again (a preview reads only a photo's start).
+        assert_eq!(dev.cancels(), 0);
+        assert_eq!(read(&fs, &at(&format!("{STORE}/big")), 0).len(), 6 * CHUNK);
     }
 
     #[test]

@@ -646,6 +646,9 @@ impl<T: Transport> Session<T> {
         cancel: &dyn Fn() -> bool,
     ) -> Result<Vec<u32>, MtpError> {
         let mut had_data = false;
+        // The sink stopped taking data (a reader dropped early): the data phase was read
+        // to its end and thrown away, and this is reported once the response is in.
+        let mut refused: Option<MtpError> = None;
         loop {
             let n = self.transport.receive(&mut self.rx)?;
             if n == 0 {
@@ -660,6 +663,9 @@ impl<T: Transport> Session<T> {
             match header.kind {
                 Kind::Response => {
                     let p = Params::decode(first)?;
+                    if let Some(e) = refused {
+                        return Err(e);
+                    }
                     return if p.code == rc::OK {
                         Ok(p.params)
                     } else {
@@ -671,7 +677,7 @@ impl<T: Transport> Session<T> {
                 }
                 Kind::Data if !had_data => {
                     had_data = true;
-                    self.receive_data(header, n, tid, sink, cancel)?;
+                    refused = self.receive_data(header, n, tid, sink, cancel)?;
                 }
                 _ => return Err(MtpError::Protocol("an unexpected container")),
             }
@@ -685,7 +691,7 @@ impl<T: Transport> Session<T> {
         tid: u32,
         sink: &mut In<'_>,
         cancel: &dyn Fn() -> bool,
-    ) -> Result<(), MtpError> {
+    ) -> Result<Option<MtpError>, MtpError> {
         let known = header.payload_len();
         if let (Some(len), Some(room)) = (known, sink.room())
             && len > room as u64
@@ -699,6 +705,7 @@ impl<T: Transport> Session<T> {
         }
         let mut n = first;
         let mut total = 0u64;
+        let mut refused: Option<MtpError> = None;
         let mut body = self.rx.get(HEADER..n).unwrap_or_default();
         loop {
             total += body.len() as u64;
@@ -706,9 +713,13 @@ impl<T: Transport> Session<T> {
                 let _ = self.transport.cancel(tid);
                 return Err(MtpError::Protocol("more data than announced"));
             }
-            if let Err(e) = sink.put(body) {
-                let _ = self.transport.cancel(tid);
-                return Err(e);
+            // A sink that stops taking data does not cancel the transfer: Android phones
+            // (a Pixel 7) stop answering after a class cancel until they are reconnected.
+            // The rest is read and dropped; reads ask for at most a part at a time.
+            if refused.is_none()
+                && let Err(e) = sink.put(body)
+            {
+                refused = Some(e);
             }
             let done = match known {
                 Some(len) => total == len,
@@ -716,7 +727,7 @@ impl<T: Transport> Session<T> {
                 None => n < self.rx.len(),
             };
             if done {
-                return Ok(());
+                return Ok(refused);
             }
             if cancel() {
                 self.transport.cancel(tid)?;

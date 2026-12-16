@@ -52,6 +52,8 @@ struct State {
     objects: BTreeMap<u32, Obj>,
     next: u32,
     ops: Vec<u16>,
+    /// Class cancel requests received (a Pixel 7 stops answering after one).
+    cancels: usize,
     faults: VecDeque<Fault>,
     gone: bool,
     inbox: Vec<u8>,
@@ -164,6 +166,10 @@ impl FakeDevice {
     /// Operations asked for since the last [`clear_ops`](Self::clear_ops).
     pub fn ops(&self) -> Vec<u16> {
         self.st().ops.clone()
+    }
+
+    pub fn cancels(&self) -> usize {
+        self.st().cancels
     }
 
     pub fn clear_ops(&self) {
@@ -602,6 +608,7 @@ impl Transport for FakeTransport {
         if s.gone {
             return Err(TransportError::Disconnected);
         }
+        s.cancels += 1;
         s.inbox.clear();
         s.outbox.clear();
         s.pending = None;
