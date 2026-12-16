@@ -473,9 +473,29 @@ mod tests {
             s.info
         );
         assert_eq!(s.phone_fast_path(&device), Some(FastPath::Released));
-        // A Devices scan leaves it closed; using the phone opens it again.
+        // A Devices scan, thumbnails and the tree leave it closed.
         s.connect_phone_links();
         assert!(!s.phone_links.connecting(&phone_key()));
+        assert!(names(&fs).is_empty());
+        let storage = device
+            .mount
+            .join("Internal shared storage")
+            .expect("storage");
+        s.ensure_read(storage.clone()).expect("tree read");
+        for _ in 0..500 {
+            s.poll();
+            if !matches!(s.dirs.state(&storage), crate::DirState::Loading { .. }) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(fs.is_released(&phone_key()));
+        // Going to it in a pane opens it again.
+        s.dirs.invalidate(&storage);
+        s.dispatch("nav.open", &json!({"uri": storage.to_string()}))
+            .expect("open");
+        let _ = s.ensure_read(storage);
+        assert!(!fs.is_released(&phone_key()));
         assert_eq!(names(&fs), ["over-mtp.txt"]);
         s.connect_phone_links();
         settle(&mut s);

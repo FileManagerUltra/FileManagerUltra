@@ -168,7 +168,8 @@ impl Fast {
     /// The phone was unplugged: connect again when it is back.
     fn unplugged(&self, key: &str) {
         let mut phones = lock(&self.phones);
-        if phones.contains_key(key) {
+        // A released phone stays closed until it is opened again.
+        if phones.contains_key(key) && !matches!(phones.get(key), Some(State::Released)) {
             phones.insert(key.to_owned(), State::Wanted);
             self.settled.notify_all();
         }
@@ -1041,7 +1042,14 @@ mod tests {
             !p.fs.fast_path_pending(&key()),
             "a Devices scan does not reconnect it"
         );
-        // Used again: MTP opens again, and fast transfers are due on the next scan.
+        // Background use (thumbnails, the tree) leaves it closed.
+        assert!(names(&p.fs, STORE).is_empty());
+        assert!(!p.fs.fast_path_pending(&key()));
+        // Unplugging and plugging it in again leaves it closed too.
+        p.fs.forget_device(&key());
+        assert_eq!(p.fs.fast_path(&key()), FastPath::Released);
+        // Opened again by the user: MTP opens, and fast transfers are due on the next scan.
+        p.fs.reopen(&key());
         assert_eq!(names(&p.fs, STORE), ["only-over-mtp.txt"]);
         assert!(p.fs.fast_path_pending(&key()));
         p.fs.connect_fast_path(&key()).expect("connect again");

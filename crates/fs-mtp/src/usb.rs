@@ -133,7 +133,7 @@ fn transport_error(e: nusb::transfer::TransferError) -> TransportError {
 fn opened(e: nusb::Error, info: &nusb::DeviceInfo) -> TransportError {
     match e.kind() {
         nusb::ErrorKind::Busy => {
-            TransportError::Busy(holder(info).map(|c| who(&c)).unwrap_or_default())
+            TransportError::Busy(holder(info).map(|(_, c)| who(&c)).unwrap_or_default())
         }
         _ => open_error(e),
     }
@@ -141,7 +141,7 @@ fn opened(e: nusb::Error, info: &nusb::DeviceInfo) -> TransportError {
 
 /// The program that has `info` open (Linux: the process holding its `/dev/bus/usb` node).
 #[cfg(target_os = "linux")]
-fn holder(info: &nusb::DeviceInfo) -> Option<String> {
+fn holder(info: &nusb::DeviceInfo) -> Option<(u32, String)> {
     let node = format!(
         "/dev/bus/usb/{:03}/{:03}",
         info.busnum(),
@@ -151,14 +151,14 @@ fn holder(info: &nusb::DeviceInfo) -> Option<String> {
 }
 
 #[cfg(not(target_os = "linux"))]
-fn holder(_: &nusb::DeviceInfo) -> Option<String> {
+fn holder(_: &nusb::DeviceInfo) -> Option<(u32, String)> {
     None
 }
 
-/// The name of a process other than `skip` with `node` open. Bounded: only on a busy phone,
+/// The process id and name of a process other than `skip` with `node` open. Bounded: only on a busy phone,
 /// at most [`PROCS`] processes and [`FDS`] files each; unreadable processes are skipped.
 #[cfg(target_os = "linux")]
-fn holder_of(node: &std::path::Path, skip: u32) -> Option<String> {
+fn holder_of(node: &std::path::Path, skip: u32) -> Option<(u32, String)> {
     const PROCS: usize = 65_536;
     const FDS: usize = 4_096;
     for p in std::fs::read_dir("/proc").ok()?.flatten().take(PROCS) {
@@ -184,7 +184,7 @@ fn holder_of(node: &std::path::Path, skip: u32) -> Option<String> {
                 .filter(|c| !c.is_control())
                 .take(32)
                 .collect();
-            return (!comm.is_empty()).then_some(comm);
+            return (!comm.is_empty()).then_some((pid, comm));
         }
     }
     None
@@ -220,9 +220,47 @@ pub fn reset(wanted: impl Fn(&Candidate) -> bool) {
 /// How long a reset phone takes at most to come back.
 const RESET_WAIT: Duration = Duration::from_secs(6);
 
-/// Whether GNOME's phone mount (`gvfsd-mtp`) holds `info`.
-fn held_by_gnome(info: &nusb::DeviceInfo) -> bool {
-    holder(info).as_deref() == Some("gvfsd-mtp")
+/// The process id of GNOME's phone mount (`gvfsd-mtp`) when it holds `info`.
+fn held_by_gnome(info: &nusb::DeviceInfo) -> Option<u32> {
+    holder(info).and_then(|(pid, comm)| (comm == "gvfsd-mtp").then_some(pid))
+}
+
+/// How long GNOME's phone mount is watched for a copy in progress.
+#[cfg(target_os = "linux")]
+const COPY_WATCH: Duration = Duration::from_millis(400);
+/// More data than this moved by GNOME's phone mount while watched means a copy is running
+/// (browsing and thumbnails move far less).
+#[cfg(target_os = "linux")]
+const COPY_BYTES: u64 = 1 << 20;
+
+/// What a phone GNOME Files is copying with says: it is not taken away mid-copy.
+pub(crate) const GNOME_COPYING: &str =
+    "the desktop's file manager (GNOME Files), which is copying files with it,";
+
+/// Whether process `pid` is moving file data (a copy to or from the phone in GNOME Files):
+/// its bytes read and written, from `/proc/<pid>/io`, grow by more than [`COPY_BYTES`]
+/// within [`COPY_WATCH`]. Unknown counts as not copying.
+#[cfg(target_os = "linux")]
+fn copying(pid: u32) -> bool {
+    let moved = || -> Option<u64> {
+        let io = std::fs::read_to_string(format!("/proc/{pid}/io")).ok()?;
+        let field = |name: &str| {
+            io.lines()
+                .find_map(|l| l.strip_prefix(name))
+                .and_then(|v| v.trim().parse::<u64>().ok())
+        };
+        Some(field("rchar:")?.saturating_add(field("wchar:")?))
+    };
+    let Some(before) = moved() else {
+        return false;
+    };
+    std::thread::sleep(COPY_WATCH);
+    moved().is_some_and(|after| after.saturating_sub(before) > COPY_BYTES)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn copying(_: u32) -> bool {
+    false
 }
 
 /// Ask GNOME to unmount its File transfer mount of `info` (`gio mount -u`, as Files' Eject
@@ -469,11 +507,14 @@ impl UsbTransport {
             Ok(i) => (i, candidate.info.id()),
             // GNOME mounts a phone's File transfer as soon as it is plugged in, and would
             // keep it from this app for good: ask it to let go, then take the phone.
-            Err(e)
-                if !exact
-                    && e.kind() == nusb::ErrorKind::Busy
-                    && held_by_gnome(&candidate.info) =>
-            {
+            Err(e) if !exact && e.kind() == nusb::ErrorKind::Busy => {
+                let Some(gnome) = held_by_gnome(&candidate.info) else {
+                    return Err(opened(e, &candidate.info));
+                };
+                // Never in the middle of a copy there: that copy would fail.
+                if copying(gnome) {
+                    return Err(TransportError::Busy(GNOME_COPYING.to_owned()));
+                }
                 drop(device);
                 release_from_gnome(&candidate.info);
                 take_after_release(candidate)?
@@ -807,13 +848,44 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
+    fn a_process_moving_data_is_copying_and_an_idle_one_is_not() {
+        use std::io::Write as _;
+        let mut child = std::process::Command::new("sleep")
+            .arg("5")
+            .spawn()
+            .expect("sleep");
+        assert!(!copying(child.id()), "an idle process");
+        let _ = child.kill();
+        let _ = child.wait();
+        assert!(!copying(u32::MAX), "no such process");
+        // This test's own process writes 8 MB while it is watched.
+        let path = std::env::temp_dir().join(format!("fm-copying-{}", std::process::id()));
+        let writer = std::thread::spawn({
+            let path = path.clone();
+            move || {
+                let mut f = std::fs::File::create(&path).expect("create");
+                let block = vec![0u8; 64 << 10];
+                for _ in 0..128 {
+                    f.write_all(&block).expect("write");
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+            }
+        });
+        let busy = copying(std::process::id());
+        writer.join().expect("writer");
+        let _ = std::fs::remove_file(&path);
+        assert!(busy);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
     fn the_process_holding_a_file_is_found() {
         let dir = std::env::temp_dir().join(format!("fm-holder-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
         let path = dir.join("node");
         let held = std::fs::File::create(&path).expect("create");
         let found = holder_of(&path, 0);
-        assert!(found.is_some_and(|c| !c.is_empty()));
+        assert!(found.is_some_and(|(pid, c)| pid == std::process::id() && !c.is_empty()));
         assert_eq!(
             holder_of(&path, std::process::id()),
             None,

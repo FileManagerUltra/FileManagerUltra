@@ -415,6 +415,7 @@ impl Session {
         if self.volumes.blocks(&uri) {
             return Err(FmError::backend("devices", "This volume is being removed"));
         }
+        self.reopen_released_phone(&uri);
         if let Some(id) = self.inflight.get(&uri) {
             return Ok(*id);
         }
@@ -451,6 +452,22 @@ impl Session {
         self.reads.insert(job, uri.clone());
         self.inflight.insert(uri, job);
         Ok(job)
+    }
+
+    /// A pane went to a released phone: the user opens it again. Other reads of it (the
+    /// tree, thumbnails, previews) leave it closed.
+    fn reopen_released_phone(&self, uri: &VfsUri) {
+        let (Some(key), Some(mtp)) = (uri.mtp_device(), self.backends.mtp()) else {
+            return;
+        };
+        let shown = self
+            .layout
+            .panes()
+            .into_iter()
+            .any(|p| self.layout.state(p).is_some_and(|st| st.location == *uri));
+        if shown {
+            mtp.reopen(key);
+        }
     }
 
     pub(crate) fn forget_volume_reads(&mut self, mount: &VfsUri) {

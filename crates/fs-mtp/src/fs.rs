@@ -12,7 +12,7 @@
 //! size they are held in memory (at most [`MAX_SPOOL`]) and sent at `flush`. Dropping a reader
 //! cancels its transfer; dropping an unfinished writer leaves no file on the phone.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{self, Cursor, Read, Write};
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
@@ -320,6 +320,12 @@ fn watched<R>(
 
 const STALLED: &str = "The phone stopped responding";
 
+/// What a released phone says until the user opens it again.
+const RELEASED: &str = "The phone was released. Open it from Devices to connect again";
+
+/// Longest a release waits for a call in progress to end.
+const RELEASE_WAIT: Duration = Duration::from_secs(3);
+
 /// What a transfer the watchdog stopped reports.
 fn stalled_error() -> FmError {
     FmError::backend(
@@ -339,6 +345,9 @@ pub struct MtpFs {
     /// Phones another program held at the last try, when, and the message.
     busy: Mutex<HashMap<String, (Instant, String)>>,
     reset: Option<Resetter>,
+    /// Phones the user released: not opened again (by thumbnails, previews, queued
+    /// listings) until [`MtpFs::reopen`].
+    released: Mutex<HashSet<String>>,
 }
 
 /// Resets a phone by device key, and waits for it to come back.
@@ -498,6 +507,7 @@ impl MtpFs {
             fast: Arc::new(fast::Fast::new(None)),
             busy: Mutex::new(HashMap::new()),
             reset: None,
+            released: Mutex::new(HashSet::new()),
             stale: Arc::new(Mutex::new(Stale::default())),
         }
     }
@@ -506,8 +516,9 @@ impl MtpFs {
         let key = uri
             .mtp_device()
             .ok_or_else(|| FmError::invalid_uri(uri.to_string()))?;
-        // Used again after a release: fast transfers connect on the next Devices scan.
-        self.fast_wake(key);
+        if lock(&self.released).contains(key) {
+            return Err(FmError::backend(SCHEME, RELEASED.to_owned()));
+        }
         let mut phones = self.phones.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(p) = phones.get(key) {
             let (broken, stuck) = {
@@ -670,6 +681,8 @@ impl MtpFs {
     /// ends with its session). The next use opens it again. Returns whether GNOME was asked
     /// to mount it again.
     pub fn release(&self, key: &str) -> bool {
+        // First, so nothing queued (thumbnails, previews) opens it again meanwhile.
+        lock(&self.released).insert(key.to_owned());
         self.fast_release(key);
         let phone = self
             .phones
@@ -677,10 +690,30 @@ impl MtpFs {
             .unwrap_or_else(PoisonError::into_inner)
             .remove(key);
         if let Some(phone) = phone {
-            let mut p = lock(&phone);
-            // A transfer thread still holding it stops at its next part.
-            p.broken = true;
-            p.folders.clear();
+            // A call in progress finishes first; one that hangs is not waited for.
+            let started = Instant::now();
+            loop {
+                match phone.try_lock() {
+                    Ok(mut p) => {
+                        // A transfer thread still holding it stops at its next part.
+                        p.broken = true;
+                        p.folders.clear();
+                        break;
+                    }
+                    Err(_) if started.elapsed() >= RELEASE_WAIT => {
+                        crate::log::warn(key, || {
+                            "a call to the phone is still running; releasing anyway".into()
+                        });
+                        break;
+                    }
+                    Err(_) => std::thread::sleep(Duration::from_millis(20)),
+                }
+            }
+            // The USB connection closes with the last holder of the session.
+            let started = Instant::now();
+            while Arc::strong_count(&phone) > 1 && started.elapsed() < RELEASE_WAIT {
+                std::thread::sleep(Duration::from_millis(20));
+            }
         }
         lock(&self.busy).remove(key);
         crate::log::info(key, || "released by the user".into());
@@ -689,6 +722,20 @@ impl MtpFs {
             crate::log::info(key, || "given back to GNOME Files".into());
         }
         back
+    }
+
+    /// The user opens phone `key` again after a release: connect it when next used (and its
+    /// fast transfers on the next Devices scan).
+    pub fn reopen(&self, key: &str) {
+        if lock(&self.released).remove(key) {
+            self.fast_wake(key);
+            crate::log::info(key, || "opened again by the user".into());
+        }
+    }
+
+    /// Whether phone `key` was released and not opened again.
+    pub fn is_released(&self, key: &str) -> bool {
+        lock(&self.released).contains(key)
     }
 
     /// Forget every phone (closing nothing: their sessions end when dropped or unplugged).
