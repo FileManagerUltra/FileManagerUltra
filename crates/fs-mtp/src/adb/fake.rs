@@ -70,6 +70,8 @@ struct State {
     connected: bool,
     streams: HashMap<u32, DevStream>,
     next: u32,
+    /// Time each message takes on the wire.
+    wire: Duration,
 }
 
 /// A phone with USB debugging on.
@@ -128,6 +130,7 @@ impl FakeAdb {
                 connected: false,
                 streams: HashMap::new(),
                 next: 100,
+                wire: Duration::ZERO,
             })),
         }
     }
@@ -142,6 +145,11 @@ impl FakeAdb {
         FakeAdbTransport {
             state: Arc::clone(&self.state),
         }
+    }
+
+    /// How long each message takes on the wire, as a USB read in flight would.
+    pub fn wire_delay(&self, d: Duration) {
+        lock(&self.state).wire = d;
     }
 
     pub fn user_allows(&self, allow: bool) {
@@ -740,7 +748,13 @@ impl Transport for FakeAdbTransport {
     }
 
     fn receive(&mut self, buf: &mut [u8]) -> Result<usize, TransportError> {
-        let next = lock(&self.state).out.pop_front();
+        let (next, wire) = {
+            let mut s = lock(&self.state);
+            (s.out.pop_front(), s.wire)
+        };
+        if next.is_some() && !wire.is_zero() {
+            std::thread::sleep(wire);
+        }
         let Some(mut item) = next else {
             std::thread::sleep(Duration::from_millis(2));
             return Err(TransportError::Timeout);

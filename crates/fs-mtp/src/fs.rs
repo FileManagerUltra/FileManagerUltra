@@ -839,9 +839,14 @@ impl Vfs for MtpFs {
             // ADB reads any size: from the middle too, by skipping (the phone sends from the
             // start either way).
             Opened::TooBig => {
-                return self
-                    .fast_open_read(uri, offset)
-                    .unwrap_or(Err(FmError::Unsupported(TOO_BIG)));
+                return self.fast_open_read(uri, offset).unwrap_or_else(|| {
+                    let connecting = uri.mtp_device().is_some_and(|k| self.fast.connecting(k));
+                    Err(if connecting {
+                        FmError::backend(SCHEME, fast::STILL_CONNECTING.to_owned())
+                    } else {
+                        FmError::Unsupported(TOO_BIG)
+                    })
+                });
             }
         };
         let phone = self.phone(uri)?;

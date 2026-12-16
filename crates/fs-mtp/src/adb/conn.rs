@@ -14,7 +14,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use super::key::{AdbKey, KeyError};
@@ -465,6 +465,9 @@ impl<T: Transport> Channel for Connection<T> {
 /// holds the connection for one message at a time.
 pub struct Shared<T: Transport> {
     conn: Arc<Mutex<Connection<T>>>,
+    /// Callers take the connection in turn: a plain mutex lets a stream that only receives
+    /// (a long read) take it back every time and starve a writer.
+    turns: Arc<Turns>,
     max: usize,
     features: Arc<Vec<String>>,
 }
@@ -473,6 +476,7 @@ impl<T: Transport> Clone for Shared<T> {
     fn clone(&self) -> Self {
         Self {
             conn: Arc::clone(&self.conn),
+            turns: Arc::clone(&self.turns),
             max: self.max,
             features: Arc::clone(&self.features),
         }
@@ -485,11 +489,17 @@ impl<T: Transport> Shared<T> {
             max: conn.max as usize,
             features: Arc::new(conn.banner.features.clone()),
             conn: Arc::new(Mutex::new(conn)),
+            turns: Arc::new(Turns::default()),
         }
     }
 
-    fn lock(&self) -> MutexGuard<'_, Connection<T>> {
-        self.conn.lock().unwrap_or_else(PoisonError::into_inner)
+    /// The connection, after every caller that asked before.
+    fn lock(&self) -> Held<'_, T> {
+        let turn = self.turns.take();
+        Held {
+            conn: self.conn.lock().unwrap_or_else(PoisonError::into_inner),
+            _turn: turn,
+        }
     }
 
     /// Like [`Connection::wait`], letting go of the connection between messages.
@@ -505,14 +515,66 @@ impl<T: Transport> Shared<T> {
                 }
                 c.dispatch()?;
             }
-            // Let a waiting stream in before taking the connection again.
-            std::thread::yield_now();
         }
     }
 
     /// Streams open now (for tests).
     pub fn open_streams(&self) -> usize {
         self.lock().open_streams()
+    }
+}
+
+/// First come, first served: a ticket per caller, served in order.
+#[derive(Default)]
+struct Turns {
+    /// The next ticket to hand out, and the ticket being served.
+    tickets: Mutex<(u64, u64)>,
+    served: Condvar,
+}
+
+impl Turns {
+    fn take(&self) -> Turn<'_> {
+        let mut t = self.tickets.lock().unwrap_or_else(PoisonError::into_inner);
+        let mine = t.0;
+        t.0 = t.0.wrapping_add(1);
+        while t.1 != mine {
+            t = self.served.wait(t).unwrap_or_else(PoisonError::into_inner);
+        }
+        Turn(self)
+    }
+}
+
+/// A caller's turn; dropping it serves the next ticket.
+struct Turn<'a>(&'a Turns);
+
+impl Drop for Turn<'_> {
+    fn drop(&mut self) {
+        let mut t = self
+            .0
+            .tickets
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        t.1 = t.1.wrapping_add(1);
+        self.0.served.notify_all();
+    }
+}
+
+/// The connection during a turn (released before the turn passes on).
+struct Held<'a, T: Transport> {
+    conn: MutexGuard<'a, Connection<T>>,
+    _turn: Turn<'a>,
+}
+
+impl<T: Transport> std::ops::Deref for Held<'_, T> {
+    type Target = Connection<T>;
+    fn deref(&self) -> &Connection<T> {
+        &self.conn
+    }
+}
+
+impl<T: Transport> std::ops::DerefMut for Held<'_, T> {
+    fn deref_mut(&mut self) -> &mut Connection<T> {
+        &mut self.conn
     }
 }
 
@@ -553,6 +615,8 @@ impl<T: Transport> Channel for Shared<T> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
     use super::*;
     use crate::adb::fake::{AdbFault, FakeAdb};
 
@@ -617,13 +681,12 @@ mod tests {
     }
 
     /// A sink that takes its time, like a slow disk, and counts what it got.
-    struct Slow(Arc<std::sync::atomic::AtomicUsize>);
+    struct Slow(Arc<AtomicUsize>);
 
     impl io::Write for Slow {
         fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
             std::thread::sleep(Duration::from_millis(5));
-            self.0
-                .fetch_add(buf.len(), std::sync::atomic::Ordering::SeqCst);
+            self.0.fetch_add(buf.len(), Ordering::SeqCst);
             Ok(buf.len())
         }
         fn flush(&mut self) -> io::Result<()> {
@@ -633,8 +696,6 @@ mod tests {
 
     #[test]
     fn a_listing_goes_between_the_payloads_of_a_long_read() {
-        use std::sync::atomic::{AtomicUsize, Ordering};
-
         use crate::adb::sync::Sync;
         use crate::session::never;
 
@@ -718,6 +779,66 @@ mod tests {
         up.join().expect("thread").expect("upload");
         assert!(phone.file("/sdcard/b.bin").expect("uploaded") == b);
         assert_eq!(shared.open_streams(), 0);
+    }
+
+    /// Counts what a download has received so far.
+    struct Counting(Arc<AtomicUsize>);
+
+    impl io::Write for Counting {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            self.0.fetch_add(buf.len(), Ordering::SeqCst);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_long_read_does_not_starve_an_upload() {
+        use crate::adb::sync::Sync;
+        use crate::session::never;
+
+        let phone = FakeAdb::new();
+        phone.wire_delay(Duration::from_micros(200));
+        let size = 32 << 20;
+        phone.add_file("/sdcard/big.bin", &vec![7u8; size]);
+        let c = Connection::connect(phone.transport(), &key(), Duration::from_secs(5))
+            .expect("connect");
+        let shared = Shared::new(c);
+        let got = Arc::new(AtomicUsize::new(0));
+        let reader = {
+            let (conn, got) = (shared.clone(), Arc::clone(&got));
+            std::thread::spawn(move || {
+                let mut s = Sync::open(conn)?;
+                s.recv("/sdcard/big.bin", &mut Counting(got), &never)?;
+                s.quit()
+            })
+        };
+        while got.load(Ordering::SeqCst) < (1 << 20) {
+            std::thread::yield_now();
+        }
+        let up: Vec<u8> = vec![1u8; 2 << 20];
+        let mut s = Sync::open(shared).expect("open");
+        s.send(
+            "/sdcard/up.bin",
+            0o644,
+            0,
+            up.len() as u64,
+            &mut &up[..],
+            &never,
+        )
+        .expect("upload");
+        s.quit().expect("quit");
+        let when = got.load(Ordering::SeqCst);
+        reader.join().expect("thread").expect("download");
+        // In turns the read gets about three times the upload's bytes here (it has more
+        // messages in flight); a free-for-all lock let it take up to ten times that.
+        assert!(
+            when < (1 << 20) + 4 * up.len(),
+            "upload finished after {when} of {size} bytes read"
+        );
+        assert!(phone.file("/sdcard/up.bin").expect("uploaded") == up);
     }
 
     #[test]

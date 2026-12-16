@@ -14,7 +14,7 @@
 use std::collections::HashMap;
 use std::io::{self, Cursor, Read, Write};
 use std::sync::mpsc::sync_channel;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, SystemTime};
 
 use fm_vfs::{Entry, EntryKind, FmError, VfsUri};
@@ -73,6 +73,8 @@ pub(crate) struct Fast {
     connect: Option<AdbConnector>,
     prompt: Duration,
     phones: Mutex<HashMap<String, State>>,
+    /// Signalled whenever a phone leaves `Connecting`.
+    settled: Condvar,
 }
 
 impl Fast {
@@ -81,6 +83,7 @@ impl Fast {
             connect,
             prompt: PROMPT,
             phones: Mutex::new(HashMap::new()),
+            settled: Condvar::new(),
         }
     }
 
@@ -92,6 +95,7 @@ impl Fast {
             phones.entry(key.to_owned()).or_insert(State::Wanted);
         } else {
             phones.remove(key);
+            self.settled.notify_all();
         }
     }
 
@@ -118,14 +122,14 @@ impl Fast {
         }
     }
 
-    /// The connection `link` broke; the next `connect` opens a new one.
-    pub(crate) fn lost(&self, key: &str, link: &Arc<Link>) {
+    /// The connection `link` broke (`e`); the next `connect` opens a new one.
+    pub(crate) fn lost(&self, key: &str, link: &Arc<Link>, e: &AdbError) {
         let mut phones = lock(&self.phones);
         if matches!(phones.get(key), Some(State::Ready(l)) if Arc::ptr_eq(l, link)) {
             phones.insert(
                 key.to_owned(),
                 State::Failed {
-                    why: "the USB debugging connection was lost".into(),
+                    why: format!("the USB debugging connection was lost ({e})"),
                     retry: true,
                 },
             );
@@ -137,6 +141,7 @@ impl Fast {
         let mut phones = lock(&self.phones);
         if phones.contains_key(key) {
             phones.insert(key.to_owned(), State::Wanted);
+            self.settled.notify_all();
         }
     }
 
@@ -149,7 +154,9 @@ impl Fast {
                         "fast transfers are off for this phone",
                     ));
                 }
-                Some(State::Ready(_) | State::Connecting) => return Ok(()),
+                Some(State::Ready(_)) => return Ok(()),
+                // Another caller is connecting: its outcome is this call's.
+                Some(State::Connecting) => return self.join(phones, key),
                 Some(_) => {}
             }
             phones.insert(key.to_owned(), State::Connecting);
@@ -163,10 +170,10 @@ impl Fast {
         };
         let mut phones = lock(&self.phones);
         if !matches!(phones.get(key), Some(State::Connecting)) {
-            // Switched off meanwhile.
-            return Ok(());
+            // Switched off or unplugged meanwhile.
+            return Err(FmError::Unsupported(GAVE_UP));
         }
-        match result {
+        let outcome = match result {
             Ok(conn) => {
                 let link = Link {
                     conn: Shared::new(conn),
@@ -193,9 +200,51 @@ impl Fast {
                 );
                 Err(FmError::backend(SCHEME, why))
             }
+        };
+        self.settled.notify_all();
+        outcome
+    }
+
+    /// Waits for another caller's connect to `key` to finish and reports its outcome.
+    fn join(
+        &self,
+        mut phones: std::sync::MutexGuard<'_, HashMap<String, State>>,
+        key: &str,
+    ) -> Result<(), FmError> {
+        // The other caller waits at most `prompt` for the user, plus the USB open.
+        let deadline = std::time::Instant::now() + self.prompt + Duration::from_secs(30);
+        while matches!(phones.get(key), Some(State::Connecting)) {
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            if left.is_zero() {
+                return Err(FmError::backend(SCHEME, STILL_CONNECTING.to_owned()));
+            }
+            phones = match self.settled.wait_timeout(phones, left) {
+                Ok((g, _)) => g,
+                Err(poisoned) => poisoned.into_inner().0,
+            };
+        }
+        match phones.get(key) {
+            Some(State::Ready(_)) => Ok(()),
+            Some(State::Failed { why, .. }) => Err(FmError::backend(SCHEME, why.clone())),
+            _ => Err(FmError::Unsupported(GAVE_UP)),
         }
     }
+
+    /// Whether phone `key` is still waiting for its fast path to connect.
+    pub(crate) fn connecting(&self, key: &str) -> bool {
+        matches!(
+            lock(&self.phones).get(key),
+            Some(State::Wanted | State::Connecting)
+        )
+    }
 }
+
+const GAVE_UP: &str =
+    "fast transfers were switched off or the phone was unplugged while connecting";
+
+/// Shown when a caller gives up waiting for another caller's connect.
+pub(crate) const STILL_CONNECTING: &str = "fast transfers for this phone are still connecting: \
+     unlock the phone and tap Allow on \"Allow USB debugging?\", then try again";
 
 const NO_ADB: &str =
     "USB debugging is off on this phone (turn it on in Developer options, then plug it in again)";
@@ -402,7 +451,8 @@ impl MtpFs {
             Ok(r) => Some(Ok(r)),
             Err(e) => {
                 if fatal(&e) {
-                    self.fast.lost(uri.mtp_device().unwrap_or_default(), &link);
+                    self.fast
+                        .lost(uri.mtp_device().unwrap_or_default(), &link, &e);
                     return None;
                 }
                 match adb_error(e, uri) {
@@ -422,10 +472,12 @@ impl MtpFs {
         let (link, path) = self.adb_route(uri)?;
         let r = f(&link.conn, &path);
         if matches!(&r, Err(FmError::Backend { .. }))
-            && stat(&link.conn, &path).is_err_and(|e| fatal(&e))
+            && let Err(e) = stat(&link.conn, &path)
+            && fatal(&e)
         {
             // A broken connection shows as a backend error; a stat tells.
-            self.fast.lost(uri.mtp_device().unwrap_or_default(), &link);
+            self.fast
+                .lost(uri.mtp_device().unwrap_or_default(), &link, &e);
         }
         self.stale(uri);
         Some(r)
@@ -464,7 +516,8 @@ impl MtpFs {
                 Ok(None) => return Some(Err(FmError::NotFound(uri.to_string()))),
                 Err(e) => {
                     if fatal(&e) {
-                        self.fast.lost(uri.mtp_device().unwrap_or_default(), &link);
+                        self.fast
+                            .lost(uri.mtp_device().unwrap_or_default(), &link, &e);
                     }
                     return None;
                 }
@@ -504,18 +557,16 @@ impl MtpFs {
     ) -> Option<Result<AdbTarget, FmError>> {
         let (link, path) = self.adb_route(uri)?;
         let (dir, name) = split(&path);
-        let checked = {
-            let parent = stat(&link.conn, &format!("{dir}/"));
-            let existing = parent.and_then(|p| Ok((p, stat(&link.conn, &path)?)));
-            existing.map_err(|e| (fatal(&e), adb_error(e, uri)))
-        };
+        let checked =
+            stat(&link.conn, &format!("{dir}/")).and_then(|p| Ok((p, stat(&link.conn, &path)?)));
         let (parent, existing) = match checked {
             Ok(found) => found,
-            Err((lost, e)) => {
-                if lost {
-                    self.fast.lost(uri.mtp_device().unwrap_or_default(), &link);
+            Err(e) => {
+                if fatal(&e) {
+                    self.fast
+                        .lost(uri.mtp_device().unwrap_or_default(), &link, &e);
                 }
-                return Some(Err(e));
+                return Some(Err(adb_error(e, uri)));
             }
         };
         if !parent.is_some_and(|p| p.is_dir()) {
@@ -619,7 +670,7 @@ impl AdbReader {
                     Err(AdbError::Io(e)) if e.kind() == io::ErrorKind::BrokenPipe => {}
                     Err(e) => {
                         if fatal(&e) {
-                            fast.lost(&key, &link);
+                            fast.lost(&key, &link, &e);
                         }
                         let uri_less = match &e {
                             AdbError::Refused(m) => capitalised(m),
@@ -721,7 +772,7 @@ impl Upload for AdbTarget {
             }
             Err(e) => {
                 if fatal(&e) {
-                    self.fast.lost(&self.key, &self.link);
+                    self.fast.lost(&self.key, &self.link, &e);
                 }
                 Err(adb_error(e, &self.uri))
             }
@@ -1086,6 +1137,38 @@ mod tests {
         fs.set_fast_path(&key(), false);
         fs.set_fast_path(&key(), true);
         assert!(fs.fast_path_pending(&key()));
+    }
+
+    #[test]
+    fn a_second_connect_waits_for_the_first_ones_outcome() {
+        let mtp = FakeDevice::new();
+        let adb = FakeAdb::new();
+        adb.user_allows(false);
+        let a = adb.clone();
+        let mut fs = MtpFs::with_transport(Box::new(move |_| {
+            Ok(Box::new(mtp.transport()) as Box<dyn Transport>)
+        }))
+        .with_adb(Box::new(move |_| {
+            Ok(Box::new(a.transport()) as Box<dyn Transport>)
+        }));
+        if let Some(f) = Arc::get_mut(&mut fs.fast) {
+            f.prompt = Duration::from_millis(300);
+        }
+        fs.set_fast_path(&key(), true);
+        let fs = Arc::new(fs);
+        let first = {
+            let fs = Arc::clone(&fs);
+            std::thread::spawn(move || fs.connect_fast_path(&key()))
+        };
+        while adb.prompts() == 0 {
+            std::thread::yield_now();
+        }
+        // The phone is asking: a second caller must not hear "connected".
+        let second = fs.connect_fast_path(&key());
+        assert!(first.join().expect("thread").is_err());
+        let err = second.expect_err("not allowed either");
+        assert!(err.to_string().contains("Allow"), "{err}");
+        assert_eq!(adb.prompts(), 1, "asked once");
     }
 
     #[test]
