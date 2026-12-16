@@ -38,6 +38,8 @@ impl std::fmt::Debug for ScanWaker {
 pub enum Removal {
     Eject,
     Dismount,
+    /// A phone: close this app's connections to it (`devices.release`).
+    Release,
     Unsupported(String),
 }
 
@@ -45,6 +47,7 @@ impl Removal {
     pub fn label(&self) -> &'static str {
         match self {
             Self::Eject => "Eject",
+            Self::Release => "Release",
             Self::Dismount | Self::Unsupported(_) => "Dismount",
         }
     }
@@ -52,6 +55,7 @@ impl Removal {
     pub fn command(&self) -> &'static str {
         match self {
             Self::Eject => "devices.eject",
+            Self::Release => "devices.release",
             _ => "devices.dismount",
         }
     }
@@ -355,8 +359,9 @@ impl Devices {
     }
 }
 
-/// What the Devices list says about unplugging a phone.
-pub const PHONE_REMOVAL: &str = "Unplug the phone when no copy to or from it is running";
+/// What a phone's Release button does.
+pub const PHONE_REMOVAL: &str = "Close this app's connection to the phone, so you can unplug it \
+or use it in another program; it is given back to GNOME Files if the app took it from there";
 
 /// Connected phones (over USB, or Windows Portable Devices on Windows), as Devices entries.
 /// Listing them failing only hides phones; it never fails the volume scan.
@@ -376,7 +381,7 @@ fn phone_device(phone: fm_fs_mtp::PhoneInfo) -> Option<Device> {
         total: None,
         free: None,
         identity: phone.key,
-        removal: Removal::Unsupported(PHONE_REMOVAL.into()),
+        removal: Removal::Release,
         image: None,
     })
 }
@@ -814,7 +819,7 @@ mod tests {
         assert_eq!(d.name, "Pixel 7");
         assert_eq!(d.mount.scheme(), fm_vfs::Scheme::Mtp);
         assert_eq!(d.mount.path_str(), "/");
-        assert_eq!(d.removal, Removal::Unsupported(PHONE_REMOVAL.into()));
+        assert_eq!(d.removal, Removal::Release);
         assert!(
             phone_device(fm_fs_mtp::PhoneInfo {
                 key: "not a key".into(),

@@ -47,6 +47,8 @@ pub enum FastPath {
     On,
     /// Switched on, but ADB cannot be used; why, worded for the user.
     Unavailable(String),
+    /// Switched on, and the phone was released: connects again when the phone is used.
+    Released,
 }
 
 /// A phone's ADB connection, shared by every request: each opens its own stream, so a
@@ -70,6 +72,8 @@ enum State {
         why: String,
         retry: bool,
     },
+    /// Released by the user: not connected again until the phone is used.
+    Released,
 }
 
 /// Every phone's fast path.
@@ -109,6 +113,7 @@ impl Fast {
             Some(State::Wanted | State::Connecting) => FastPath::Connecting,
             Some(State::Ready(_)) => FastPath::On,
             Some(State::Failed { why, .. }) => FastPath::Unavailable(why.clone()),
+            Some(State::Released) => FastPath::Released,
         }
     }
 
@@ -137,6 +142,23 @@ impl Fast {
                     retry: true,
                 },
             );
+        }
+    }
+
+    /// Close the connection and keep it closed until [`Fast::wake`].
+    fn release(&self, key: &str) {
+        let mut phones = lock(&self.phones);
+        if phones.contains_key(key) {
+            phones.insert(key.to_owned(), State::Released);
+            self.settled.notify_all();
+        }
+    }
+
+    /// The phone is used again: a released connection is due on the next connect.
+    fn wake(&self, key: &str) {
+        let mut phones = lock(&self.phones);
+        if matches!(phones.get(key), Some(State::Released)) {
+            phones.insert(key.to_owned(), State::Wanted);
         }
     }
 
@@ -502,6 +524,14 @@ impl MtpFs {
 
     /// Whether the fast path for `key` is off: then a busy phone's message says how to use
     /// it anyway.
+    pub(super) fn fast_release(&self, key: &str) {
+        self.fast.release(key);
+    }
+
+    pub(super) fn fast_wake(&self, key: &str) {
+        self.fast.wake(key);
+    }
+
     pub(super) fn fast_off(&self, key: &str) -> bool {
         self.fast.status(key) == FastPath::Off
     }
@@ -980,6 +1010,26 @@ mod tests {
                 .as_deref(),
             Some(&b"jpeg"[..])
         );
+    }
+
+    #[test]
+    fn a_released_phone_is_closed_until_used_again() {
+        let p = phone();
+        assert_eq!(names(&p.fs, STORE), ["DCIM", "Download"]);
+        assert!(
+            !p.fs.release(&key()),
+            "not taken from GNOME: nothing to give back"
+        );
+        assert_eq!(p.fs.fast_path(&key()), FastPath::Released);
+        assert!(
+            !p.fs.fast_path_pending(&key()),
+            "a Devices scan does not reconnect it"
+        );
+        // Used again: MTP opens again, and fast transfers are due on the next scan.
+        assert_eq!(names(&p.fs, STORE), ["only-over-mtp.txt"]);
+        assert!(p.fs.fast_path_pending(&key()));
+        p.fs.connect_fast_path(&key()).expect("connect again");
+        assert_eq!(names(&p.fs, STORE), ["DCIM", "Download"]);
     }
 
     #[test]

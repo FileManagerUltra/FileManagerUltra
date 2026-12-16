@@ -238,13 +238,55 @@ fn release_from_gnome(info: &nusb::DeviceInfo) {
     if let Some(uri) = gnome_mount(&listed, serial) {
         eprintln!("phone: asking GNOME to unmount {uri}");
         let _ = run_gio(&["mount", "-u", &uri]);
+        // Given back on release.
+        if let Ok(mut taken) = TAKEN.lock() {
+            taken.insert(crate::fs::device_key(&candidate_key(info)), uri);
+        }
     }
+}
+
+/// Phones taken from GNOME (device key → its `mtp://` mount), to give back on release.
+#[cfg(target_os = "linux")]
+static TAKEN: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, String>>> =
+    std::sync::LazyLock::new(Default::default);
+
+#[cfg(target_os = "linux")]
+fn candidate_key(info: &nusb::DeviceInfo) -> String {
+    format!(
+        "{:04x}-{:04x}-{}",
+        info.vendor_id(),
+        info.product_id(),
+        info.serial_number().unwrap_or_default()
+    )
+}
+
+/// Ask GNOME to mount phone `key` again if this app took it from GNOME; whether it did.
+#[cfg(target_os = "linux")]
+pub fn give_back(key: &str) -> bool {
+    let uri = TAKEN.lock().ok().and_then(|mut t| t.remove(key));
+    let Some(uri) = uri else {
+        return false;
+    };
+    // The phone may still be closing: a mount that fails at once is tried again shortly.
+    for _ in 0..3 {
+        std::thread::sleep(Duration::from_millis(500));
+        if run_gio(&["mount", &uri]).is_some() {
+            return true;
+        }
+    }
+    false
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn give_back(_: &str) -> bool {
+    false
 }
 
 #[cfg(not(target_os = "linux"))]
 fn release_from_gnome(_: &nusb::DeviceInfo) {}
 
-/// Run `gio` with `args` (no shell), for at most [`GIO_LIMIT`]; its output, capped.
+/// Run `gio` with `args` (no shell), for at most [`GIO_LIMIT`]; its output (capped) when
+/// it succeeded.
 #[cfg(target_os = "linux")]
 fn run_gio(args: &[&str]) -> Option<String> {
     use std::process::{Command, Stdio};
@@ -265,7 +307,11 @@ fn run_gio(args: &[&str]) -> Option<String> {
     let started = Instant::now();
     loop {
         match child.try_wait() {
-            Ok(Some(_)) => break,
+            Ok(Some(status)) if status.success() => break,
+            Ok(Some(_)) => {
+                let _ = reader.join();
+                return None;
+            }
             Ok(None) if started.elapsed() < GIO_LIMIT => {
                 std::thread::sleep(Duration::from_millis(20));
             }

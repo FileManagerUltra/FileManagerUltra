@@ -23,6 +23,11 @@ fn target(s: &Session, params: &Params, eject: bool) -> Result<Device, FmError> 
         })?;
     match &device.removal {
         Removal::Unsupported(reason) => return Err(FmError::backend("devices", reason)),
+        Removal::Release => {
+            return Err(FmError::InvalidParams(
+                "Use devices.release for this phone".into(),
+            ));
+        }
         Removal::Eject if !eject => {
             return Err(FmError::InvalidParams(
                 "Use devices.eject for this drive".into(),

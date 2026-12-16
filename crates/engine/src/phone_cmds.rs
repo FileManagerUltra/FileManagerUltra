@@ -25,10 +25,20 @@ use crate::registry::CommandSpec;
 pub const ALLOW_PROMPT: &str =
     "If the phone asks \"Allow USB debugging?\", unlock it and tap Allow";
 
-/// Connects in progress.
+/// Connects and releases in progress.
 #[derive(Debug, Default)]
 pub struct PhoneLinks {
     connecting: Vec<Connect>,
+    releasing: Vec<Release>,
+}
+
+/// A release running on its own thread (giving a phone back to GNOME takes a moment);
+/// `rx` says whether GNOME was asked to mount it again.
+#[derive(Debug)]
+struct Release {
+    key: String,
+    name: String,
+    rx: Receiver<bool>,
 }
 
 #[derive(Debug)]
@@ -53,6 +63,11 @@ impl PhoneLinks {
         if spawned.is_ok() {
             self.connecting.push(Connect { key, name, rx });
         }
+    }
+
+    /// Whether a release of `key` is running.
+    pub fn releasing(&self, key: &str) -> bool {
+        self.releasing.iter().any(|r| r.key == key)
     }
 
     /// Whether a connect is running for `key` (the phone may be asking the user).
@@ -99,12 +114,12 @@ impl Session {
         }
     }
 
-    /// Report finished connects.
+    /// Report finished connects and releases.
     pub(crate) fn pump_phone_links(&mut self) -> bool {
+        let mut changed = self.pump_releases();
         if self.phone_links.connecting.is_empty() {
-            return false;
+            return changed;
         }
-        let mut changed = false;
         let mut running = Vec::new();
         for c in std::mem::take(&mut self.phone_links.connecting) {
             let name = display_label(&c.name);
@@ -135,6 +150,105 @@ impl Session {
         self.phone_links.connecting = running;
         changed
     }
+}
+
+impl Session {
+    fn pump_releases(&mut self) -> bool {
+        let mut changed = false;
+        let mut running = Vec::new();
+        for r in std::mem::take(&mut self.phone_links.releasing) {
+            let name = display_label(&r.name);
+            let back = match r.rx.try_recv() {
+                Err(TryRecvError::Empty) => {
+                    running.push(r);
+                    continue;
+                }
+                Ok(back) => back,
+                Err(TryRecvError::Disconnected) => false,
+            };
+            changed = true;
+            let msg = if back {
+                format!("{name} is released and back in GNOME Files")
+            } else {
+                format!("{name} is released: you can unplug it, or use it in another program")
+            };
+            self.info = Some((msg, Instant::now()));
+        }
+        self.phone_links.releasing = running;
+        changed
+    }
+}
+
+fn release_invalid(message: &str) -> FmError {
+    FmError::InvalidParams(format!("devices.release: {message}"))
+}
+
+/// `devices.release`: close this app's connections to a listed phone.
+fn release(s: &mut Session, params: &Params) -> Result<(), FmError> {
+    let uri = params
+        .as_object()
+        .and_then(|o| o.get("uri"))
+        .and_then(Params::as_str)
+        .ok_or_else(|| release_invalid("expected {uri: string}"))?;
+    let uri = VfsUri::parse(uri)?;
+    let device = s
+        .volumes
+        .entries()
+        .iter()
+        .find(|d| d.mount == uri && d.removal == crate::devices::Removal::Release)
+        .cloned()
+        .ok_or_else(|| release_invalid("not a listed phone"))?;
+    let key = device
+        .mount
+        .mtp_device()
+        .filter(|k| is_phone_key(k))
+        .map(str::to_owned)
+        .ok_or_else(|| release_invalid("not a listed phone"))?;
+    let mtp = s
+        .backends
+        .mtp()
+        .cloned()
+        .ok_or(FmError::Unsupported("phones are not available"))?;
+    if s.phone_links.releasing(&key) {
+        return Err(FmError::backend("devices", "This phone is being released"));
+    }
+    if s.fileops.uses_volume(&device.mount) {
+        return Err(FmError::backend(
+            "devices",
+            "A copy to or from this phone is running. Wait for it to finish or cancel it first.",
+        ));
+    }
+    // Panes leave the phone, so they do not open it again at once.
+    if let Some(home) = s
+        .standard_places
+        .0
+        .iter()
+        .find(|p| p.kind == crate::places_cmds::PlaceKind::Home)
+        .map(|p| p.uri.clone())
+    {
+        s.evacuate_volume(&device.mount, &home);
+    }
+    s.dirs
+        .invalidate_where(|u| device.mount.is_same_or_descendant_of(u));
+    s.phone_links.connecting.retain(|c| c.key != key);
+    let (tx, rx) = sync_channel(1);
+    let k = key.clone();
+    std::thread::Builder::new()
+        .name("fm-phone-release".into())
+        .spawn(move || {
+            let _ = tx.send(mtp.release(&k));
+        })
+        .map_err(FmError::Io)?;
+    s.phone_links.releasing.push(Release {
+        key,
+        name: device.name.clone(),
+        rx,
+    });
+    s.info = Some((
+        format!("Releasing {}", display_label(&device.name)),
+        Instant::now(),
+    ));
+    Ok(())
 }
 
 fn invalid(message: &str) -> FmError {
@@ -191,22 +305,35 @@ fn set_fast_path(s: &mut Session, params: &Params) -> Result<(), FmError> {
     Ok(())
 }
 
+fn has_phone(s: &Session) -> bool {
+    s.backends.mtp().is_some()
+        && s.volumes
+            .entries()
+            .iter()
+            .any(|d| d.mount.mtp_device().is_some())
+}
+
 pub fn specs() -> Vec<CommandSpec> {
-    vec![CommandSpec {
-        id: "devices.phone_fast_path",
-        label: "Fast Phone Transfers",
-        menu: &["Go", "Devices", "Fast Phone Transfers"],
-        shortcut: None,
-        params: "{uri: string, on: bool} - a listed phone; on copies to and from its main storage over USB debugging",
-        enabled: |s| {
-            s.backends.mtp().is_some()
-                && s.volumes
-                    .entries()
-                    .iter()
-                    .any(|d| d.mount.mtp_device().is_some())
+    vec![
+        CommandSpec {
+            id: "devices.release",
+            label: "Release Phone",
+            menu: &["Go", "Devices", "Release Phone"],
+            shortcut: None,
+            params: "{uri: string} - a listed phone; closes this app's connections to it",
+            enabled: has_phone,
+            run: release,
         },
-        run: set_fast_path,
-    }]
+        CommandSpec {
+            id: "devices.phone_fast_path",
+            label: "Fast Phone Transfers",
+            menu: &["Go", "Devices", "Fast Phone Transfers"],
+            shortcut: None,
+            params: "{uri: string, on: bool} - a listed phone; on copies to and from its main storage over USB debugging",
+            enabled: has_phone,
+            run: set_fast_path,
+        },
+    ]
 }
 
 #[cfg(test)]
@@ -234,7 +361,7 @@ mod tests {
             total: None,
             free: None,
             identity: phone_key(),
-            removal: Removal::Unsupported("unplug".into()),
+            removal: Removal::Release,
             image: None,
         }
     }
@@ -306,6 +433,56 @@ mod tests {
         assert!(s.prefs.phones_fast_path.is_empty());
         assert_eq!(fs.fast_path(&phone_key()), FastPath::Off);
         assert_eq!(adb.prompts() + adb.sync_requests(), 0, "never touched ADB");
+    }
+
+    #[test]
+    fn releasing_closes_the_phone_until_it_is_used_again() {
+        let adb = FakeAdb::new();
+        adb.add_dir("/sdcard/Over ADB");
+        let (mut s, fs) = session(&adb);
+        let device = phone_device();
+        let target = json!({"uri": device.mount.to_string()});
+        s.dispatch(
+            "devices.phone_fast_path",
+            &json!({"uri": device.mount.to_string(), "on": true}),
+        )
+        .expect("on");
+        settle(&mut s);
+        assert_eq!(names(&fs), ["Download", "Over ADB"]);
+        for bad in [
+            Params::Null,
+            json!({}),
+            json!({"uri": 4}),
+            json!({"uri": "/"}),
+            json!({"uri": "mtp://0123456789abcdef/"}),
+            json!({"uri": "x".repeat(100_000)}),
+        ] {
+            assert!(s.dispatch("devices.release", &bad).is_err(), "{bad}");
+        }
+        s.dispatch("devices.release", &target).expect("release");
+        for _ in 0..500 {
+            s.pump_phone_links();
+            if !s.phone_links.releasing(&phone_key()) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(
+            s.info.as_ref().is_some_and(|i| i.0.contains("is released")),
+            "{:?}",
+            s.info
+        );
+        assert_eq!(s.phone_fast_path(&device), Some(FastPath::Released));
+        // A Devices scan leaves it closed; using the phone opens it again.
+        s.connect_phone_links();
+        assert!(!s.phone_links.connecting(&phone_key()));
+        assert_eq!(names(&fs), ["over-mtp.txt"]);
+        s.connect_phone_links();
+        settle(&mut s);
+        assert_eq!(s.phone_fast_path(&device), Some(FastPath::On));
+        // Removal commands for drives refuse a phone.
+        assert!(s.dispatch("devices.dismount", &target).is_err());
+        assert!(s.dispatch("devices.eject", &target).is_err());
     }
 
     #[test]

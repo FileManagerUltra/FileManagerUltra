@@ -197,6 +197,7 @@ pub fn phone_fast_path(ui: &mut Ui, s: &mut Session, device: &fm_engine::devices
         FastPath::Off => None,
         FastPath::Connecting => Some(fm_engine::phone_cmds::ALLOW_PROMPT.to_owned()),
         FastPath::On => Some("On for the phone's main storage".to_owned()),
+        FastPath::Released => Some("Released; connects again when you open the phone".to_owned()),
         FastPath::Unavailable(why) => Some(fm_engine::devices::display_label(why)),
     };
     if let Some(status) = status {
@@ -223,6 +224,7 @@ pub fn device_removal(ui: &mut Ui, s: &mut Session, device: &fm_engine::devices:
         _ if removing => "Removal requested for this volume; do not unplug it until confirmed",
         _ if s.volumes.removing() => "Wait for the other volume's removal to finish",
         Removal::Unsupported(reason) => reason.as_str(),
+        Removal::Release => fm_engine::devices::PHONE_REMOVAL,
         Removal::Eject => "Unmount and safely eject this drive",
         Removal::Dismount => "Unmount this volume without powering off its host disk",
     };
@@ -845,7 +847,7 @@ mod tests {
         phone.name = "Pixel 7".into();
         phone.mount = VfsUri::mtp_root(&key).expect("uri");
         phone.identity = key.clone();
-        phone.removal = Removal::Unsupported("Unplug the phone".into());
+        phone.removal = Removal::Release;
         s.volumes.replace(vec![device(), phone]);
         let mut h = Harness::builder()
             .with_size(vec2(450.0, 800.0))
@@ -874,5 +876,12 @@ mod tests {
         switch.click();
         h.run();
         assert_eq!(h.state().prefs.phones_fast_path, [key]);
+        // The phone's removal button releases it, and is available.
+        let release = h.get_by_label("Release");
+        assert_eq!(
+            release.accesskit_node().role(),
+            egui::accesskit::Role::Button
+        );
+        assert!(!release.accesskit_node().is_disabled());
     }
 }

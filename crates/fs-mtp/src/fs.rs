@@ -497,6 +497,8 @@ impl MtpFs {
         let key = uri
             .mtp_device()
             .ok_or_else(|| FmError::invalid_uri(uri.to_string()))?;
+        // Used again after a release: fast transfers connect on the next Devices scan.
+        self.fast_wake(key);
         let mut phones = self.phones.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(p) = phones.get(key) {
             let (broken, stuck) = {
@@ -621,6 +623,28 @@ impl MtpFs {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .remove(key);
+    }
+
+    /// Close this app's connections to phone `key` (File transfer and fast transfers), so it
+    /// can be unplugged or used by other programs, and give it back to GNOME Files if it was
+    /// taken from there. Waits for a call in progress (not for a streamed transfer, which
+    /// ends with its session). The next use opens it again. Returns whether GNOME was asked
+    /// to mount it again.
+    pub fn release(&self, key: &str) -> bool {
+        self.fast_release(key);
+        let phone = self
+            .phones
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(key);
+        if let Some(phone) = phone {
+            let mut p = lock(&phone);
+            // A transfer thread still holding it stops at its next part.
+            p.broken = true;
+            p.folders.clear();
+        }
+        lock(&self.busy).remove(key);
+        crate::usb::give_back(key)
     }
 
     /// Forget every phone (closing nothing: their sessions end when dropped or unplugged).
