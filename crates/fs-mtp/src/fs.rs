@@ -47,6 +47,19 @@ pub const MAX_SPOOL: usize = 64 << 20;
 /// Folders kept in the listing cache of one phone.
 const CACHED_FOLDERS: usize = 256;
 
+/// How long a listing is trusted to say a name is free or missing. Within it, copying many
+/// files into a folder does not list that folder again for every file (it did: a 250-photo
+/// upload listed the growing folder 500 times). Changes made on the phone itself meanwhile
+/// show at the next listing; `read_dir` always lists.
+const FRESH: Duration = Duration::from_secs(10);
+
+/// A folder's children as last listed, and when.
+#[derive(Clone)]
+struct Listing {
+    at: Instant,
+    items: Vec<Item>,
+}
+
 /// Opens a phone by device key.
 pub type Connector = Box<dyn Fn(&str) -> Result<Box<dyn Device>, MtpError> + Send + Sync>;
 
@@ -123,8 +136,8 @@ struct Phone {
     /// next use opens a new one.
     broken: bool,
     stores: Vec<Store>,
-    /// Folder path → its children as last listed.
-    folders: HashMap<String, Vec<Item>>,
+    /// Folder path → its children as last listed, kept up to date by our own changes.
+    folders: HashMap<String, Listing>,
 }
 
 type Shared = Arc<Mutex<Phone>>;
@@ -647,14 +660,57 @@ impl Phone {
         if self.folders.len() >= CACHED_FOLDERS {
             self.folders.clear();
         }
-        self.folders.insert(path.to_owned(), list.clone());
+        self.folders.insert(
+            path.to_owned(),
+            Listing {
+                at: Instant::now(),
+                items: list.clone(),
+            },
+        );
         Ok(list)
     }
 
     fn children(&mut self, path: &str, at: &Folder) -> Result<Vec<Item>, FmError> {
         match self.folders.get(path) {
-            Some(list) => Ok(list.clone()),
+            Some(l) => Ok(l.items.clone()),
             None => self.list(path, at),
+        }
+    }
+
+    /// Whether `path` was listed within [`FRESH`].
+    fn fresh(&self, path: &str) -> bool {
+        self.folders
+            .get(path)
+            .is_some_and(|l| l.at.elapsed() < FRESH)
+    }
+
+    /// The children of `path`, listed again unless the listing is [`FRESH`]: for checks
+    /// that a name is free or present before a change.
+    fn current(&mut self, path: &str, at: &Folder) -> Result<Vec<Item>, FmError> {
+        match self.folders.get(path) {
+            Some(l) if l.at.elapsed() < FRESH => Ok(l.items.clone()),
+            _ => self.list(path, at),
+        }
+    }
+
+    /// We created `item` in folder `parent`: add it to that folder's listing.
+    fn added(&mut self, parent: &str, item: Item) {
+        if let Some(l) = self.folders.get_mut(parent) {
+            l.items.retain(|o| o.name != item.name);
+            l.items.push(item);
+        }
+    }
+
+    /// We removed `uri`: drop it from its folder's listing, and its own listings.
+    fn removed(&mut self, uri: &VfsUri) {
+        let path = uri.path_str().to_owned();
+        let below = format!("{path}/");
+        self.folders
+            .retain(|k, _| *k != path && !k.starts_with(&below));
+        if let (Some(parent), Some(name)) = (uri.parent(), uri.file_name())
+            && let Some(l) = self.folders.get_mut(parent.path_str())
+        {
+            l.items.retain(|o| o.name != name);
         }
     }
 
@@ -698,7 +754,8 @@ impl Phone {
         for name in rest {
             let pick = |list: &[Item]| list.iter().find(|o| o.name == *name).cloned();
             let mut hit = pick(&self.children(&path, &at)?);
-            if hit.is_none() {
+            // Missing from a listing older than FRESH: perhaps new on the phone.
+            if hit.is_none() && !self.fresh(&path) {
                 hit = pick(&self.list(&path, &at)?);
             }
             let o = hit.ok_or_else(|| FmError::NotFound(uri.to_string()))?;
@@ -879,7 +936,7 @@ impl Vfs for MtpFs {
         }
         let (at, existing) = self.with(uri, |p| {
             let at = p.folder(&parent)?;
-            let list = p.list(parent.path_str(), &at)?;
+            let list = p.current(parent.path_str(), &at)?;
             let existing = list.into_iter().find(|o| o.name == name);
             if existing.as_ref().is_some_and(Item::is_dir) {
                 return Err(FmError::NotADirectory(uri.to_string()));
@@ -914,14 +971,25 @@ impl Vfs for MtpFs {
         }
         self.with(uri, |p| {
             let at = p.folder(&parent)?;
-            let list = p.list(parent.path_str(), &at)?;
+            let list = p.current(parent.path_str(), &at)?;
             if list.iter().any(|o| o.name == name) {
                 return Err(FmError::AlreadyExists(uri.to_string()));
             }
-            p.session
+            let id = p
+                .session
                 .create_folder(at.place(), name)
                 .map_err(|e| map(e, uri.path_str()))?;
-            p.invalidate(uri);
+            p.removed(uri);
+            p.added(
+                parent.path_str(),
+                Item {
+                    id,
+                    name: name.to_owned(),
+                    dir: true,
+                    size: None,
+                    modified: None,
+                },
+            );
             Ok(())
         })
     }
@@ -930,7 +998,30 @@ impl Vfs for MtpFs {
         if segments(uri).len() < 2 {
             return None;
         }
-        self.fast_remove_tree(uri)
+        if let Some(r) = self.fast_remove_tree(uri) {
+            return Some(r);
+        }
+        let done = self.with(uri, |p| {
+            // Not found or not a folder: the item-by-item way reports it.
+            let Ok(o) = p.object(uri) else {
+                return Ok(None);
+            };
+            if !o.is_dir() {
+                return Ok(None);
+            }
+            let Some(r) = p.session.delete_tree(&o.id) else {
+                return Ok(None);
+            };
+            // Gone or partly gone: whatever is left is listed again.
+            p.removed(uri);
+            r.map_err(|e| map(e, uri.path_str()))?;
+            Ok(Some(()))
+        });
+        match done {
+            Ok(Some(())) => Some(Ok(())),
+            Ok(None) => None,
+            Err(e) => Some(Err(e)),
+        }
     }
 
     fn remove(&self, uri: &VfsUri) -> Result<(), FmError> {
@@ -944,14 +1035,14 @@ impl Vfs for MtpFs {
             let o = p.object(uri)?;
             if o.is_dir() {
                 let at = p.folder(uri)?;
-                if !p.list(uri.path_str(), &at)?.is_empty() {
+                if !p.current(uri.path_str(), &at)?.is_empty() {
                     return Err(FmError::NotEmpty(uri.to_string()));
                 }
             }
             p.session
                 .delete(&o.id)
                 .map_err(|e| map(e, uri.path_str()))?;
-            p.invalidate(uri);
+            p.removed(uri);
             Ok(())
         })
     }
@@ -976,7 +1067,7 @@ impl Vfs for MtpFs {
         self.with(from, |p| {
             let o = p.object(from)?;
             let dest = p.folder(&to_parent)?;
-            let there = p.list(to_parent.path_str(), &dest)?;
+            let there = p.current(to_parent.path_str(), &dest)?;
             if there.iter().any(|x| x.name == name) {
                 return Err(FmError::AlreadyExists(to.to_string()));
             }
@@ -1305,7 +1396,19 @@ impl Target {
                 .rename(&handle, &self.name)
                 .map_err(|e| map(e, path))?;
         }
-        p.invalidate(&self.uri);
+        p.removed(&self.uri);
+        if let Some(parent) = self.uri.parent() {
+            p.added(
+                parent.path_str(),
+                Item {
+                    id: handle.clone(),
+                    name: self.name.clone(),
+                    dir: false,
+                    size: Some(len),
+                    modified: None,
+                },
+            );
+        }
         Ok(handle)
     }
 }
@@ -1709,7 +1812,87 @@ mod tests {
         let fs = fs(&dev);
         assert!(names(&fs, &at(STORE)).is_empty());
         dev.add_file(0, "new.jpg", b"jpeg");
+        // A folder shown again lists it again.
+        assert_eq!(names(&fs, &at(STORE)), ["new.jpg"]);
         assert_eq!(read(&fs, &at(&format!("{STORE}/new.jpg")), 0), b"jpeg");
+    }
+
+    #[test]
+    fn a_folder_goes_in_one_request() {
+        let dev = FakeDevice::new();
+        let trip = dev.add_folder(0, "Trip");
+        for i in 0..20 {
+            dev.add_file(trip, &format!("p{i}.jpg"), b"jpg");
+        }
+        let sub = dev.add_folder(trip, "Sub");
+        dev.add_file(sub, "x.jpg", b"x");
+        dev.add_file(0, "keep.jpg", b"k");
+        let fs = fs(&dev);
+        assert_eq!(names(&fs, &at(STORE)), ["Trip", "keep.jpg"]);
+        dev.clear_ops();
+        let r = fs.remove_tree(&at(&format!("{STORE}/Trip")));
+        assert!(matches!(r, Some(Ok(()))), "{r:?}");
+        let deletes = dev
+            .ops()
+            .iter()
+            .filter(|&&o| o == crate::ops::op::DELETE_OBJECT)
+            .count();
+        assert_eq!(deletes, 1);
+        assert_eq!(names(&fs, &at(STORE)), ["keep.jpg"]);
+        // A file is not a tree; a storage never is.
+        assert!(fs.remove_tree(&at(&format!("{STORE}/keep.jpg"))).is_none());
+        assert!(fs.remove_tree(&at(STORE)).is_none());
+    }
+
+    #[test]
+    fn copying_many_files_in_does_not_list_the_folder_for_each() {
+        let dev = FakeDevice::new();
+        dev.add_folder(0, "Up");
+        let fs = fs(&dev);
+        let dir = format!("{STORE}/Up");
+        assert!(names(&fs, &at(&dir)).is_empty());
+        dev.clear_ops();
+        for i in 0..50 {
+            let uri = at(&format!("{dir}/p{i}.jpg"));
+            // What a copy job does: look for a clash, then write.
+            assert!(matches!(fs.stat(&uri), Err(FmError::NotFound(_))));
+            let mut w = fs
+                .open_write(
+                    &uri,
+                    WriteOpts {
+                        size: Some(3),
+                        ..WriteOpts::default()
+                    },
+                )
+                .expect("open");
+            w.write_all(b"jpg").expect("write");
+            w.flush().expect("flush");
+        }
+        let lists = dev
+            .ops()
+            .iter()
+            .filter(|&&o| o == crate::ops::op::GET_OBJECT_PROP_LIST)
+            .count();
+        assert!(
+            lists <= crate::session::LISTED.len(),
+            "{lists} listing requests"
+        );
+        assert_eq!(names(&fs, &at(&dir)).len(), 50);
+        // Deleting them does not list for each either.
+        dev.clear_ops();
+        for i in 0..50 {
+            fs.remove(&at(&format!("{dir}/p{i}.jpg"))).expect("remove");
+        }
+        let lists = dev
+            .ops()
+            .iter()
+            .filter(|&&o| o == crate::ops::op::GET_OBJECT_PROP_LIST)
+            .count();
+        assert!(
+            lists <= crate::session::LISTED.len(),
+            "{lists} listing requests"
+        );
+        assert!(names(&fs, &at(&dir)).is_empty());
     }
 
     #[test]

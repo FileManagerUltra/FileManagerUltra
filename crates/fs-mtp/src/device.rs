@@ -123,6 +123,12 @@ pub trait Device: Send {
         cancel: &dyn Fn() -> bool,
     ) -> Result<Id, MtpError>;
     fn delete(&mut self, id: &Id) -> Result<(), MtpError>;
+    /// Delete folder `id` with everything in it in one request. `None`: not offered (the
+    /// caller deletes item by item). Android deletes a folder's contents with it.
+    fn delete_tree(&mut self, id: &Id) -> Option<Result<(), MtpError>> {
+        let _ = id;
+        None
+    }
     fn rename(&mut self, id: &Id, name: &str) -> Result<(), MtpError>;
     fn move_to(&mut self, id: &Id, place: Place<'_>) -> Result<(), MtpError>;
 }
@@ -226,6 +232,10 @@ impl<T: Transport> Device for Session<T> {
 
     fn delete(&mut self, id: &Id) -> Result<(), MtpError> {
         Session::delete(self, handle(id)?)
+    }
+
+    fn delete_tree(&mut self, id: &Id) -> Option<Result<(), MtpError>> {
+        Some(handle(id).and_then(|h| Session::delete(self, h)))
     }
 
     fn rename(&mut self, id: &Id, name: &str) -> Result<(), MtpError> {

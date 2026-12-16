@@ -135,6 +135,15 @@ pub fn describe(code: u16) -> &'static str {
 }
 
 /// Never cancelled.
+/// The properties a listing asks for, one request each.
+pub(crate) const LISTED: [u16; 5] = [
+    prop::OBJECT_FILE_NAME,
+    prop::OBJECT_FORMAT,
+    prop::OBJECT_SIZE,
+    prop::DATE_MODIFIED,
+    prop::STORAGE_ID,
+];
+
 pub fn never() -> bool {
     false
 }
@@ -299,17 +308,24 @@ impl<T: Transport> Session<T> {
         Ok(objects)
     }
 
+    /// One request per property we use, for all children at once: asking for every
+    /// property makes Android look each file up in its media database (about 4 ms a file on
+    /// a Pixel 7); these few come from the file itself.
     fn list_props(&mut self, parent: u32) -> Result<Vec<Object>, MtpError> {
-        let bytes = self.collect(
-            op::GET_OBJECT_PROP_LIST,
-            &[parent, 0, special::ALL, 0, 1],
-            MAX_DATASET,
-        )?;
-        let props = decode_prop_list(&bytes)?;
-        Ok(objects_from_props(&props)
-            .into_iter()
-            .filter(|o| o.parent == parent && o.handle != parent)
-            .collect())
+        let mut props = Vec::new();
+        for code in LISTED {
+            let bytes = self.collect(
+                op::GET_OBJECT_PROP_LIST,
+                &[parent, 0, u32::from(code), 0, 1],
+                MAX_DATASET,
+            )?;
+            props.extend(decode_prop_list(&bytes)?);
+        }
+        let mut objects = objects_from_props(&props);
+        for o in &mut objects {
+            o.parent = parent;
+        }
+        Ok(objects.into_iter().filter(|o| o.handle != parent).collect())
     }
 
     fn list_each(&mut self, storage: u32, parent: u32) -> Result<Vec<Object>, MtpError> {
@@ -789,8 +805,8 @@ mod tests {
         assert_eq!(photos[0].size, Some(4));
         assert_eq!(
             dev.ops(),
-            [op::GET_OBJECT_PROP_LIST],
-            "one request for 300 files"
+            [op::GET_OBJECT_PROP_LIST; LISTED.len()],
+            "one request per property, for 300 files at once"
         );
     }
 

@@ -428,6 +428,11 @@ impl State {
                         entries.push(e(prop::DATE_MODIFIED, Value::Str(format_date(m))));
                     }
                 }
+                // One property, or all of them.
+                let wanted = arg(2);
+                if wanted != special::ALL {
+                    entries.retain(|e| u32::from(e.code) == wanted);
+                }
                 self.send_data(p.code, tid, &encode_prop_list(&entries));
                 self.respond(rc::OK, tid, vec![]);
             }
