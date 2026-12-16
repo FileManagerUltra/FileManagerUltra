@@ -135,6 +135,9 @@ impl Fast {
     pub(crate) fn lost(&self, key: &str, link: &Arc<Link>, e: &AdbError) {
         let mut phones = lock(&self.phones);
         if matches!(phones.get(key), Some(State::Ready(l)) if Arc::ptr_eq(l, link)) {
+            crate::log::warn(key, || {
+                format!("fast transfers (USB debugging) connection lost: {e}")
+            });
             phones.insert(
                 key.to_owned(),
                 State::Failed {
@@ -187,6 +190,10 @@ impl Fast {
             }
             phones.insert(key.to_owned(), State::Connecting);
         }
+        crate::log::info(key, || {
+            "fast transfers (USB debugging) connecting; tap Allow on the phone if it asks".into()
+        });
+        let started = std::time::Instant::now();
         let result = match &self.connect {
             None => Err(AdbError::Transport(TransportError::Other(NO_ADB.into()))),
             Some(open) => AdbKey::session()
@@ -206,6 +213,12 @@ impl Fast {
                     primary: Mutex::new(None),
                 };
                 phones.insert(key.to_owned(), State::Ready(Arc::new(link)));
+                crate::log::info(key, || {
+                    format!(
+                        "fast transfers (USB debugging) connected ({:.2} s)",
+                        started.elapsed().as_secs_f64()
+                    )
+                });
                 Ok(())
             }
             Err(e) => {
@@ -217,6 +230,9 @@ impl Fast {
                     e,
                     AdbError::Transport(TransportError::Timeout | TransportError::Other(_))
                 );
+                crate::log::warn(key, || {
+                    format!("fast transfers (USB debugging) not available: {why}")
+                });
                 phones.insert(
                     key.to_owned(),
                     State::Failed {
@@ -828,9 +844,9 @@ impl Upload for AdbTarget {
         &self.flight
     }
 
-    fn watchdog(&self) -> (Option<Interrupt>, Duration) {
+    fn watchdog(&self) -> (Option<Interrupt>, Duration, String) {
         // A silent phone ends the transfer with the USB timeout.
-        (None, Duration::MAX)
+        (None, Duration::MAX, String::new())
     }
 
     fn upload(&mut self, src: &mut dyn Read, len: u64, _spooled: bool) -> Result<(), FmError> {

@@ -236,11 +236,18 @@ fn release_from_gnome(info: &nusb::DeviceInfo) {
         return;
     };
     if let Some(uri) = gnome_mount(&listed, serial) {
-        eprintln!("phone: asking GNOME to unmount {uri}");
-        let _ = run_gio(&["mount", "-u", &uri]);
+        let key = crate::fs::device_key(&candidate_key(info));
+        crate::log::info(&key, || {
+            "GNOME Files holds it; asking GNOME to let go".into()
+        });
+        if run_gio(&["mount", "-u", &uri]).is_none() {
+            crate::log::warn(&key, || {
+                "GNOME Files did not let go (a file of it may be in use there)".into()
+            });
+        }
         // Given back on release.
         if let Ok(mut taken) = TAKEN.lock() {
-            taken.insert(crate::fs::device_key(&candidate_key(info)), uri);
+            taken.insert(key, uri);
         }
     }
 }
@@ -274,6 +281,7 @@ pub fn give_back(key: &str) -> bool {
             return true;
         }
     }
+    crate::log::warn(key, || "GNOME Files did not mount it again".into());
     false
 }
 

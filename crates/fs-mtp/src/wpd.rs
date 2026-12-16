@@ -39,6 +39,7 @@ pub(crate) fn phones() -> Result<Vec<PhoneInfo>, FmError> {
         .map(|(key, d)| PhoneInfo { key, name: d.name })
         .collect();
     crate::fs::add_charging_only(&mut list);
+    crate::fs::named(&list);
     Ok(list)
 }
 

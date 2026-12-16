@@ -169,7 +169,7 @@ pub fn specs() -> Vec<CommandSpec> {
             label: "Filter Console",
             menu: &["View", "Filter Console"],
             shortcut: None,
-            params: "{source?: job|sync|sftp|smb|local|git|app|all, level?: debug|info|warn|error|all, text?: string} (absent keys stay; null or \"all\" clears)",
+            params: "{source?: job|sync|sftp|smb|local|git|phone|app|all, level?: debug|info|warn|error|all, text?: string} (absent keys stay; null or \"all\" clears)",
             enabled: |_s| true,
             run: |s, p: &Params| apply_filter_params(&mut s.console.filter, p),
         },

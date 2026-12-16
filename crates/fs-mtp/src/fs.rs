@@ -147,6 +147,8 @@ struct Store {
 }
 
 struct Phone {
+    /// Its device key, for the Console's lines.
+    key: String,
     session: Box<dyn Device>,
     interrupt: Option<Interrupt>,
     stall: Duration,
@@ -267,7 +269,7 @@ impl Flight {
     /// phone's call flight lives as long as the phone): when the phone answers nothing for
     /// `limit` while a call holds it, interrupt the call. Only for devices that can be
     /// interrupted; USB transfers time out in the transport.
-    fn watch(&self, interrupt: Interrupt, limit: Duration) {
+    fn watch(&self, interrupt: Interrupt, limit: Duration, key: String) {
         let flight: Weak<(Mutex<FlightState>, Condvar)> = Arc::downgrade(&self.0);
         let tick = (limit / 4).clamp(Duration::from_millis(10), Duration::from_secs(1));
         let _ = std::thread::Builder::new()
@@ -285,10 +287,9 @@ impl Flight {
                         // Interrupt outside the lock: a wedged driver may block in its
                         // cancel, and the transfer must still be able to report the stall.
                         drop(g);
-                        eprintln!(
-                            "phone: no answer for {} s; interrupting the call",
-                            limit.as_secs()
-                        );
+                        crate::log::warn(&key, || {
+                            format!("no answer for {} s; interrupting the call", limit.as_secs())
+                        });
                         interrupt();
                         continue;
                     }
@@ -404,7 +405,15 @@ pub fn phones() -> Result<Vec<PhoneInfo>, FmError> {
             })
             .collect();
         add_charging_only(&mut list);
+        named(&list);
         Ok(list)
+    }
+}
+
+/// Remember the phones' names for the Console's lines.
+pub(crate) fn named(list: &[PhoneInfo]) {
+    for p in list {
+        crate::log::name(&p.key, &p.name);
     }
 }
 
@@ -512,13 +521,23 @@ impl MtpFs {
             // A phone that stopped answering stays silent until it is reconnected (a Pixel
             // 7 after an interrupted transfer): reset it, as unplugging it would.
             if stuck && let Some(reset) = &self.reset {
-                eprintln!("phone: it stopped responding; resetting its USB connection");
+                crate::log::warn(key, || {
+                    "it stopped responding; resetting its USB connection".into()
+                });
+                let started = Instant::now();
                 reset(key);
+                crate::log::info(key, || {
+                    format!("USB connection reset ({})", secs(started.elapsed()))
+                });
             }
         }
         if let Some(why) = self.refused(key) {
             return Err(why);
         }
+        crate::log::phone(crate::log::LogLevel::Debug, key, || {
+            "opening File transfer (MTP)".into()
+        });
+        let started = Instant::now();
         let mut session = match (self.connect)(key) {
             Ok(s) => s,
             Err(e) => {
@@ -540,10 +559,24 @@ impl MtpFs {
                         lock(&self.busy).insert(key.to_owned(), (Instant::now(), message.clone()));
                     }
                 }
+                let level = if busy {
+                    crate::log::LogLevel::Warn
+                } else {
+                    crate::log::LogLevel::Error
+                };
+                crate::log::phone(level, key, || {
+                    format!("File transfer (MTP) not opened: {}", plain(&why))
+                });
                 return Err(why);
             }
         };
         lock(&self.busy).remove(key);
+        crate::log::info(key, || {
+            format!(
+                "File transfer (MTP) connected ({})",
+                secs(started.elapsed())
+            )
+        });
         let interrupt = session.interrupter();
         let calls = Flight::default();
         if let Some(stop) = &interrupt {
@@ -554,9 +587,10 @@ impl MtpFs {
                 }
             });
             session.set_progress(hook);
-            calls.watch(Arc::clone(stop), self.stall);
+            calls.watch(Arc::clone(stop), self.stall, key.to_owned());
         }
         let phone = Arc::new(Mutex::new(Phone {
+            key: key.to_owned(),
             interrupt,
             stall: self.stall,
             calls,
@@ -619,10 +653,15 @@ impl MtpFs {
     /// fast path connects again when asked to.
     pub fn forget_device(&self, key: &str) {
         self.fast_unplugged(key);
-        self.phones
+        let had = self
+            .phones
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .remove(key);
+            .remove(key)
+            .is_some();
+        if had {
+            crate::log::info(key, || "unplugged".into());
+        }
     }
 
     /// Close this app's connections to phone `key` (File transfer and fast transfers), so it
@@ -644,7 +683,12 @@ impl MtpFs {
             p.folders.clear();
         }
         lock(&self.busy).remove(key);
-        crate::usb::give_back(key)
+        crate::log::info(key, || "released by the user".into());
+        let back = crate::usb::give_back(key);
+        if back {
+            crate::log::info(key, || "given back to GNOME Files".into());
+        }
+        back
     }
 
     /// Forget every phone (closing nothing: their sessions end when dropped or unplugged).
@@ -664,6 +708,20 @@ fn transport_error(e: &TransportError) -> FmError {
             other => capitalised(&other.to_string()),
         },
     )
+}
+
+/// An error's message without the "backend mtp:" prefix, for the Console (whose lines
+/// already say they are about a phone).
+fn plain(e: &FmError) -> String {
+    match e {
+        FmError::Backend { message, .. } => message.clone(),
+        other => other.to_string(),
+    }
+}
+
+/// `d` for people: "0.58 s".
+fn secs(d: Duration) -> String {
+    format!("{:.2} s", d.as_secs_f64())
 }
 
 fn capitalised(s: &str) -> String {
@@ -744,8 +802,18 @@ impl Phone {
     /// after a reset when the phone stopped responding.
     fn lost(&mut self, e: &FmError) {
         if session_lost(e) {
+            let was = self.broken;
             self.broken = true;
             self.stuck = !is_disconnected(e);
+            if !was {
+                if self.stuck {
+                    crate::log::error(&self.key, || {
+                        format!("File transfer (MTP) connection lost: {}", plain(e))
+                    });
+                } else {
+                    crate::log::warn(&self.key, || "disconnected".into());
+                }
+            }
         }
     }
 
@@ -1336,9 +1404,9 @@ impl PhoneReader {
     fn start(phone: Shared, o: Item, offset: u64, ranges: bool) -> Self {
         let (tx, rx) = sync_channel(QUEUE);
         let failed = tx.clone();
-        let (interrupt, stall) = {
+        let (interrupt, stall, key) = {
             let p = lock(&phone);
-            (p.interrupt.clone(), p.stall)
+            (p.interrupt.clone(), p.stall, p.key.clone())
         };
         let flight = Flight::default();
         let in_thread = flight.clone();
@@ -1368,7 +1436,7 @@ impl PhoneReader {
         match spawned {
             Ok(_) => {
                 if let Some(stop) = &interrupt {
-                    flight.watch(Arc::clone(stop), stall);
+                    flight.watch(Arc::clone(stop), stall, key);
                 }
             }
             Err(e) => {
@@ -1464,7 +1532,8 @@ trait Upload: Send + 'static {
     /// The transfer's flight, for the watchdog.
     fn flight(&self) -> &Flight;
     /// How to interrupt a silent phone, and after how long.
-    fn watchdog(&self) -> (Option<Interrupt>, Duration);
+    /// The interrupt, stall limit and device key (for the Console) of its watchdog.
+    fn watchdog(&self) -> (Option<Interrupt>, Duration, String);
     /// Upload `len` bytes from `src`; a later upload replaces this one.
     fn upload(&mut self, src: &mut dyn Read, len: u64, spooled: bool) -> Result<(), FmError>;
 }
@@ -1486,9 +1555,9 @@ impl Upload for Target {
         &self.flight
     }
 
-    fn watchdog(&self) -> (Option<Interrupt>, Duration) {
+    fn watchdog(&self) -> (Option<Interrupt>, Duration, String) {
         let p = lock(&self.phone);
-        (p.interrupt.clone(), p.stall)
+        (p.interrupt.clone(), p.stall, p.key.clone())
     }
 
     fn upload(&mut self, src: &mut dyn Read, len: u64, spooled: bool) -> Result<(), FmError> {
@@ -1611,7 +1680,7 @@ impl StreamWriter {
     fn start(mut target: impl Upload, size: u64) -> Self {
         let (tx, rx) = sync_channel::<Vec<u8>>(QUEUE);
         let flight = target.flight().clone();
-        let (interrupt, stall) = target.watchdog();
+        let (interrupt, stall, key) = target.watchdog();
         let thread = std::thread::Builder::new()
             .name("fm-mtp-write".into())
             .spawn(move || {
@@ -1627,7 +1696,7 @@ impl StreamWriter {
         if thread.is_some()
             && let Some(stop) = &interrupt
         {
-            flight.watch(Arc::clone(stop), stall);
+            flight.watch(Arc::clone(stop), stall, key);
         }
         Self {
             tx: Some(tx),
@@ -1910,6 +1979,62 @@ mod tests {
         assert!(fs.stat(&at(&format!("{STORE}/b.jpg"))).is_err());
         let _ = fs.stat(&at(&format!("{STORE}/b.jpg")));
         assert_eq!(resets.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn connections_losses_and_releases_go_to_the_console() {
+        use crate::log::LogLevel;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        // A key of its own: other tests' lines may reach the sink while this one runs.
+        let key = device_key("18d1-4ee1-LOGTEST");
+        let file = VfsUri::mtp_root(&key)
+            .and_then(|r| r.with_path(&format!("{STORE}/a.jpg")))
+            .unwrap_or_else(|_| VfsUri::root_file());
+        let dev = FakeDevice::new();
+        dev.add_file(0, "a.jpg", b"jpg");
+        let stuck = Arc::new(AtomicBool::new(false));
+        let (d, st, st2) = (dev.clone(), Arc::clone(&stuck), Arc::clone(&stuck));
+        let d2 = dev.clone();
+        let fs = MtpFs::with_transport(Box::new(move |_| {
+            Ok(Box::new(Silent {
+                inner: Box::new(d.transport()),
+                stuck: Arc::clone(&st),
+            }) as Box<dyn Transport>)
+        }))
+        .with_reset(Box::new(move |_| {
+            st2.store(false, Ordering::SeqCst);
+            let _ = d2.transport().cancel(0);
+        }));
+        let lines = crate::log::tests::capture(|| {
+            crate::log::name(&key, "Pixel 7");
+            assert_eq!(read(&fs, &file, 0), b"jpg");
+            stuck.store(true, Ordering::SeqCst);
+            assert!(fs.open_read(&file).is_err());
+            assert_eq!(read(&fs, &file, 0), b"jpg");
+            dev.fault(Fault::Disconnect);
+            assert!(fs.open_read(&file).is_err());
+            fs.release(&key);
+        });
+        let short: String = key.chars().take(8).collect();
+        let ours: Vec<(LogLevel, String)> = lines
+            .into_iter()
+            .filter_map(|(l, t)| {
+                t.strip_prefix(&format!("Pixel 7 ({short}): "))
+                    .map(|t| (l, t.to_owned()))
+            })
+            .filter(|(l, _)| *l != LogLevel::Debug)
+            .collect();
+        let has = |level: LogLevel, start: &str| {
+            ours.iter()
+                .position(|(l, t)| *l == level && t.starts_with(start))
+                .unwrap_or_else(|| panic!("no {level:?} {start:?} in {ours:#?}"))
+        };
+        let connected = has(LogLevel::Info, "File transfer (MTP) connected");
+        let lost = has(LogLevel::Error, "File transfer (MTP) connection lost");
+        let reset = has(LogLevel::Warn, "it stopped responding; resetting");
+        let gone = has(LogLevel::Warn, "disconnected");
+        let released = has(LogLevel::Info, "released by the user");
+        assert!(connected < lost && lost < reset && reset < gone && gone < released);
     }
 
     #[test]

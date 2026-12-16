@@ -36,17 +36,19 @@ pub enum Source {
     Smb,
     Local,
     Git,
+    Phone,
     App,
 }
 
 impl Source {
-    pub const ALL: [Source; 7] = [
+    pub const ALL: [Source; 8] = [
         Source::Job,
         Source::Sync,
         Source::Sftp,
         Source::Smb,
         Source::Local,
         Source::Git,
+        Source::Phone,
         Source::App,
     ];
 
@@ -58,6 +60,7 @@ impl Source {
             Source::Smb => "smb",
             Source::Local => "local",
             Source::Git => "git",
+            Source::Phone => "phone",
             Source::App => "app",
         }
     }
@@ -201,7 +204,7 @@ impl DetailBuilder {
 const MAX_PENDING_TRACE: usize = 5_000;
 
 /// Protocol trace lines sent from worker threads, turned into entries by `poll`.
-type TraceInbox = Arc<Mutex<VecDeque<(jiff::Timestamp, Source, String)>>>;
+type TraceInbox = Arc<Mutex<VecDeque<(jiff::Timestamp, Source, Level, String)>>>;
 
 /// Outcomes of `console.save` jobs, drained by `Session::poll`.
 pub(crate) type SaveInbox = Arc<Mutex<Vec<(PathBuf, Result<(), String>)>>>;
@@ -431,13 +434,19 @@ impl ConsoleLog {
     /// A function that worker threads call with technical detail lines of `source`; they
     /// become `debug` entries at the next [`Self::drain_trace`]. Never blocks for long.
     pub fn trace_sink(&self, source: Source) -> impl Fn(String) + Send + Sync + 'static {
+        let sink = self.sink(source);
+        move |line| sink(Level::Debug, line)
+    }
+
+    /// Like [`Self::trace_sink`], for lines of any level (connections, errors).
+    pub fn sink(&self, source: Source) -> impl Fn(Level, String) + Send + Sync + 'static {
         let inbox = self.trace.clone();
-        move |line| {
+        move |level, line| {
             let mut queue = inbox.lock().unwrap_or_else(|p| p.into_inner());
             if queue.len() >= MAX_PENDING_TRACE {
                 queue.pop_front();
             }
-            queue.push_back((jiff::Timestamp::now(), source, line));
+            queue.push_back((jiff::Timestamp::now(), source, level, line));
         }
     }
 
@@ -445,8 +454,8 @@ impl ConsoleLog {
     pub(crate) fn drain_trace(&mut self) -> bool {
         let lines = std::mem::take(&mut *self.trace.lock().unwrap_or_else(|p| p.into_inner()));
         let changed = !lines.is_empty();
-        for (at, source, line) in lines {
-            self.push_at(at, source, Level::Debug, &line, None);
+        for (at, source, level, line) in lines {
+            self.push_at(at, source, level, &line, None);
         }
         changed
     }
@@ -819,5 +828,22 @@ mod tests {
         assert!(e.text.contains("SSH_FXP_LSTAT") && !e.text.contains("hunter2"));
         l.filter.min_level = Some(Level::Info);
         assert_eq!(l.visible().count(), 0);
+    }
+
+    #[test]
+    fn phone_events_keep_their_level_and_can_be_filtered() {
+        let mut l = ConsoleLog::default();
+        let sink = l.sink(Source::Phone);
+        sink(Level::Info, "Pixel 7: File transfer (MTP) connected".into());
+        sink(Level::Error, "Pixel 7: connection lost".into());
+        assert!(l.drain_trace());
+        let got: Vec<_> = l.entries().map(|e| (e.source, e.level)).collect();
+        assert_eq!(
+            got,
+            [(Source::Phone, Level::Info), (Source::Phone, Level::Error)]
+        );
+        let mut f = Filter::default();
+        apply_filter_params(&mut f, &serde_json::json!({"source": "phone"})).expect("filter");
+        assert_eq!(f.source, Some(Source::Phone));
     }
 }

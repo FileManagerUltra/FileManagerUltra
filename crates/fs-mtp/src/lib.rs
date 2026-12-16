@@ -13,6 +13,7 @@ pub mod codec;
 pub mod dataset;
 pub mod device;
 mod fs;
+mod log;
 pub mod ops;
 pub mod session;
 pub mod usb;
@@ -23,6 +24,7 @@ pub use fs::{
     AdbConnector, Connector, FastPath, MAX_SPOOL, MtpFs, PRIMARY_ROOT, PhoneInfo, Resetter,
     TransportConnector, device_key, phones,
 };
+pub use log::{LogLevel, set_log};
 
 #[cfg(any(test, feature = "fake"))]
 pub mod fake;

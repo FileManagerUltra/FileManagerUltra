@@ -312,12 +312,25 @@ impl Session {
                 (jiff::tz::TimeZone::UTC, Some(message))
             }
         };
-        Ok(Self {
+        let session = Self {
             registry: Registry::from_specs(commands::specs())?,
             file_time_zone,
             notice,
             ..Default::default()
-        })
+        };
+        // Phone connections, losses and releases show in the Console.
+        let phone = session.console.sink(crate::console::Source::Phone);
+        fm_fs_mtp::set_log(move |level, line| {
+            use crate::console::Level;
+            let level = match level {
+                fm_fs_mtp::LogLevel::Debug => Level::Debug,
+                fm_fs_mtp::LogLevel::Info => Level::Info,
+                fm_fs_mtp::LogLevel::Warn => Level::Warn,
+                fm_fs_mtp::LogLevel::Error => Level::Error,
+            };
+            phone(level, line);
+        });
+        Ok(session)
     }
 
     /// The single entry point for all behaviour. Untrusted `params` are capped
