@@ -80,6 +80,15 @@ pub trait Vfs: Send + Sync {
 
     fn remove(&self, uri: &VfsUri) -> Result<(), FmError>;
 
+    /// Remove folder `uri` and everything in it in one step, when the backend can do that
+    /// much faster than item by item (a phone over USB debugging: one command instead of
+    /// one per photo). `None`: not offered, remove item by item. Links inside are removed,
+    /// never followed. Callers must have confirmed with the user first.
+    fn remove_tree(&self, uri: &VfsUri) -> Option<Result<(), FmError>> {
+        let _ = uri;
+        None
+    }
+
     /// Create a symbolic link at `link` holding `target` verbatim (never resolved or
     /// followed). Backends that cannot represent links keep this default.
     fn create_symlink(&self, target: &str, link: &VfsUri) -> Result<(), FmError> {

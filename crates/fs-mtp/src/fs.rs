@@ -926,6 +926,13 @@ impl Vfs for MtpFs {
         })
     }
 
+    fn remove_tree(&self, uri: &VfsUri) -> Option<Result<(), FmError>> {
+        if segments(uri).len() < 2 {
+            return None;
+        }
+        self.fast_remove_tree(uri)
+    }
+
     fn remove(&self, uri: &VfsUri) -> Result<(), FmError> {
         if segments(uri).len() < 2 {
             return Err(FmError::Unsupported("phones cannot remove a storage"));

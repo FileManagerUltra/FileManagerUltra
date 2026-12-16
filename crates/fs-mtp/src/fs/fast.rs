@@ -619,6 +619,28 @@ impl MtpFs {
         })
     }
 
+    /// Folder `uri` and everything in it, in one command. `None` when ADB does not serve it
+    /// or it is not a folder (removed the usual way then). Never the storage itself.
+    pub(super) fn fast_remove_tree(&self, uri: &VfsUri) -> Option<Result<(), FmError>> {
+        let (link, path) = self.adb_route(uri)?;
+        // `/sdcard/` plus at least one name: never the whole storage.
+        let below = path.strip_prefix(&format!("{PRIMARY_ROOT}/"))?;
+        if below.is_empty()
+            || below
+                .split('/')
+                .any(|s| s.is_empty() || s == "." || s == "..")
+        {
+            return None;
+        }
+        match stat(&link.conn, &path) {
+            Ok(Some(st)) if st.is_dir() => {}
+            _ => return None,
+        }
+        self.adb_change(uri, |c, path| {
+            shell::run(c.clone(), &["rm", "-rf", "--", path]).map_err(|e| adb_error(e, uri))
+        })
+    }
+
     /// A move or rename within the main storage.
     pub(super) fn fast_rename(&self, from: &VfsUri, to: &VfsUri) -> Option<Result<(), FmError>> {
         let (_, to_path) = self.adb_route(to)?;
@@ -1189,6 +1211,31 @@ mod tests {
             assert!(&got == data, "photo {i}");
         }
         assert_eq!(p.fs.fast_path(&key()), FastPath::On);
+    }
+
+    #[test]
+    fn a_folder_of_photos_goes_in_one_command() {
+        let p = phone();
+        for i in 0..20 {
+            p.adb
+                .add_file(&format!("/sdcard/DCIM/Trip/p{i}.jpg"), b"jpg");
+        }
+        p.adb.add_file("/sdcard/DCIM/Trip/Sub/x.jpg", b"x");
+        p.adb.add_file("/sdcard/DCIM/keep.jpg", b"k");
+        let before = p.adb.commands().len();
+        let r = p.fs.remove_tree(&at(&format!("{STORE}/DCIM/Trip")));
+        assert!(matches!(r, Some(Ok(()))), "{r:?}");
+        assert_eq!(p.adb.commands().len() - before, 1, "one command");
+        assert!(!p.adb.exists("/sdcard/DCIM/Trip"));
+        assert!(!p.adb.exists("/sdcard/DCIM/Trip/Sub/x.jpg"));
+        assert!(p.adb.exists("/sdcard/DCIM/keep.jpg"));
+        // Never a storage, and a file goes the usual way.
+        assert!(p.fs.remove_tree(&at(STORE)).is_none());
+        assert!(
+            p.fs.remove_tree(&at(&format!("{STORE}/DCIM/keep.jpg")))
+                .is_none()
+        );
+        assert!(p.adb.exists("/sdcard/DCIM/keep.jpg"));
     }
 
     #[test]

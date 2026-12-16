@@ -408,6 +408,16 @@ impl State {
                     Ok(())
                 }
             },
+            ["rm", "-rf", "--", path] => {
+                let below = format!("{path}/");
+                if self.is_denied(path) {
+                    Err(format!("rm: {path}: Permission denied"))
+                } else {
+                    self.files
+                        .retain(|k, _| k != path && !k.starts_with(&below));
+                    Ok(())
+                }
+            }
             ["rmdir", "--", path] => {
                 let below = format!("{path}/");
                 match self.files.get(*path) {

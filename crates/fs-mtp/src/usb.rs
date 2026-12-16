@@ -22,6 +22,8 @@ pub const DEPTH: usize = 4;
 /// may take a while to start a large file or to list a big folder.
 const TIMEOUT: Duration = Duration::from_secs(30);
 const CONTROL_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long a failed transfer waits for the system to report an unplugged phone gone.
+const GONE_GRACE: Duration = Duration::from_millis(1500);
 /// PTP class requests (Still Image Capture Device class, section 5).
 const CANCEL_REQUEST: u8 = 0x64;
 const GET_DEVICE_STATUS: u8 = 0x67;
@@ -169,6 +171,8 @@ pub struct UsbTransport {
     exact: bool,
     /// The buffer of the last exact read, reused for the next.
     in_spare: Option<Buffer>,
+    /// Which device this is, to tell an unplugged phone from a failed transfer.
+    id: nusb::DeviceId,
 }
 
 impl UsbTransport {
@@ -218,6 +222,7 @@ impl UsbTransport {
             partial: VecDeque::new(),
             exact,
             in_spare: None,
+            id: candidate.info.id(),
         };
         t.prime();
         Ok(t)
@@ -239,7 +244,7 @@ impl UsbTransport {
             let Some(done) = self.bulk_out.wait_next_complete(TIMEOUT) else {
                 return Err(TransportError::Timeout);
             };
-            done.status.map_err(transport_error)?;
+            done.status.map_err(|e| self.failed(e))?;
             let mut buf = done.buffer;
             buf.clear();
             self.spare.push(buf);
@@ -251,6 +256,34 @@ impl UsbTransport {
         self.spare
             .pop()
             .unwrap_or_else(|| self.bulk_out.allocate(CHUNK))
+    }
+
+    /// What a failed transfer means. Unplugging shows on some systems as a stalled or
+    /// failed transfer (Windows: "endpoint stalled") before the device is gone from the
+    /// list: if it goes within a moment, the phone was disconnected.
+    fn failed(&self, e: nusb::transfer::TransferError) -> TransportError {
+        let err = transport_error(e);
+        if !matches!(err, TransportError::Other(_)) {
+            return err;
+        }
+        let deadline = Instant::now() + GONE_GRACE;
+        loop {
+            if !self.present() {
+                return TransportError::Disconnected;
+            }
+            if Instant::now() >= deadline {
+                return err;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    /// Whether the device is still plugged in (true when the list cannot be read).
+    fn present(&self) -> bool {
+        nusb::list_devices()
+            .wait()
+            .map(|mut all| all.any(|d| d.id() == self.id))
+            .unwrap_or(true)
     }
 
     /// One read of `buf.len()` bytes rounded up to whole packets (at most [`CHUNK`]).
@@ -271,7 +304,7 @@ impl UsbTransport {
         };
         if let Err(e) = done.status {
             self.in_spare = Some(done.buffer);
-            return Err(transport_error(e));
+            return Err(self.failed(e));
         }
         let data = done.buffer.get(..done.actual_len).unwrap_or_default();
         let n = buf.len().min(data.len());
@@ -352,7 +385,7 @@ impl Transport for UsbTransport {
         if let Err(e) = done.status {
             // Re-queue so the endpoint stays usable after a stall is cleared.
             self.bulk_in.submit(done.buffer);
-            return Err(transport_error(e));
+            return Err(self.failed(e));
         }
         let data = done.buffer.get(..done.actual_len).unwrap_or_default();
         let n = buf.len().min(data.len());
@@ -415,7 +448,7 @@ impl Transport for UsbTransport {
                 CONTROL_TIMEOUT,
             )
             .wait()
-            .map_err(transport_error)?;
+            .map_err(|e| self.failed(e))?;
         // Wait until the phone says it is ready again.
         let deadline = Instant::now() + TIMEOUT;
         loop {
@@ -433,7 +466,7 @@ impl Transport for UsbTransport {
                     CONTROL_TIMEOUT,
                 )
                 .wait()
-                .map_err(transport_error)?;
+                .map_err(|e| self.failed(e))?;
             let code = status
                 .get(2..4)
                 .and_then(|c| <[u8; 2]>::try_from(c).ok())

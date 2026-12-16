@@ -56,37 +56,74 @@ pub fn delete_permanent(
     ctx: &mut OpCtx<'_>,
 ) -> Result<OpReport, FmError> {
     let limits = PlanLimits::default();
-    let mut order: Vec<VfsUri> = Vec::new();
+    // Each source with everything in it, bottom-up.
+    let mut trees: Vec<Vec<VfsUri>> = Vec::new();
+    let mut listed = 0;
     for src in sources {
         if src.file_name().is_none() {
             return Err(FmError::InvalidParams(
                 "cannot delete a filesystem root".into(),
             ));
         }
+        let mut order = Vec::new();
         collect_post_order(backends, src, 0, limits, &mut order)?;
+        listed += order.len();
+        if listed > limits.max_items {
+            return Err(FmError::InvalidParams(
+                "selection too large or too deeply nested to delete".into(),
+            ));
+        }
+        trees.push(order);
     }
     let mut report = OpReport::default();
     let mut progress = crate::ctx::Progress::default();
-    progress.items.total = order.len() as u64;
+    progress.items.total = listed as u64;
     (ctx.on_progress)(&progress);
-    for uri in order {
+    for tree in trees {
         if ctx.cancel.is_cancelled() {
             report.cancelled = true;
             break;
         }
-        progress.current = uri.file_name().unwrap_or_default().to_string();
-        match backends.vfs(&uri).and_then(|vfs| vfs.remove(&uri)) {
-            Ok(()) | Err(FmError::NotFound(_)) => {
-                report.done += 1;
-                ctx.item(ItemEvent::Deleted(&uri));
-            }
-            Err(e) => {
-                ctx.item(ItemEvent::Failed(&uri, &e.to_string()));
-                report.failed.push((uri, e));
+        // A folder with contents goes in one step where the backend offers it; item by
+        // item otherwise, or after that step failed (what is left).
+        if let [.., root] = tree.as_slice()
+            && tree.len() > 1
+        {
+            progress.current = root.file_name().unwrap_or_default().to_string();
+            (ctx.on_progress)(&progress);
+            let whole = backends
+                .vfs(root)
+                .ok()
+                .and_then(|vfs| vfs.remove_tree(root));
+            if let Some(Ok(())) = whole {
+                for uri in &tree {
+                    report.done += 1;
+                    ctx.item(ItemEvent::Deleted(uri));
+                }
+                progress.items.done += tree.len() as u64;
+                (ctx.on_progress)(&progress);
+                continue;
             }
         }
-        progress.items.done += 1;
-        (ctx.on_progress)(&progress);
+        for uri in tree {
+            if ctx.cancel.is_cancelled() {
+                report.cancelled = true;
+                break;
+            }
+            progress.current = uri.file_name().unwrap_or_default().to_string();
+            match backends.vfs(&uri).and_then(|vfs| vfs.remove(&uri)) {
+                Ok(()) | Err(FmError::NotFound(_)) => {
+                    report.done += 1;
+                    ctx.item(ItemEvent::Deleted(&uri));
+                }
+                Err(e) => {
+                    ctx.item(ItemEvent::Failed(&uri, &e.to_string()));
+                    report.failed.push((uri, e));
+                }
+            }
+            progress.items.done += 1;
+            (ctx.on_progress)(&progress);
+        }
     }
     Ok(report)
 }
@@ -215,6 +252,87 @@ mod tests {
         assert!(report.trashed.is_empty());
         assert!(!fs.exists(&uri("/d")));
         assert!(fs.exists(&uri("/keep.txt")));
+    }
+
+    /// A backend that removes whole folders in one step, or refuses to.
+    struct Trees {
+        fs: MemFs,
+        refuse: bool,
+        calls: std::sync::atomic::AtomicUsize,
+    }
+
+    impl fm_vfs::Vfs for Trees {
+        fn scheme(&self) -> fm_vfs::Scheme {
+            self.fs.scheme()
+        }
+        fn read_dir(&self, uri: &VfsUri) -> Result<Vec<fm_vfs::Entry>, FmError> {
+            self.fs.read_dir(uri)
+        }
+        fn stat(&self, uri: &VfsUri) -> Result<fm_vfs::Entry, FmError> {
+            self.fs.stat(uri)
+        }
+        fn open_read(&self, uri: &VfsUri) -> Result<Box<dyn std::io::Read + Send>, FmError> {
+            self.fs.open_read(uri)
+        }
+        fn open_write(
+            &self,
+            uri: &VfsUri,
+            opts: fm_vfs::WriteOpts,
+        ) -> Result<Box<dyn std::io::Write + Send>, FmError> {
+            self.fs.open_write(uri, opts)
+        }
+        fn create_dir(&self, uri: &VfsUri) -> Result<(), FmError> {
+            self.fs.create_dir(uri)
+        }
+        fn remove(&self, uri: &VfsUri) -> Result<(), FmError> {
+            self.fs.remove(uri)
+        }
+        fn remove_tree(&self, uri: &VfsUri) -> Option<Result<(), FmError>> {
+            self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            if self.refuse {
+                return Some(Err(FmError::Unsupported("not today")));
+            }
+            let mut order = Vec::new();
+            let b = SingleBackend(Arc::new(self.fs.clone()));
+            if let Err(e) = collect_post_order(&b, uri, 0, PlanLimits::default(), &mut order) {
+                return Some(Err(e));
+            }
+            Some(order.iter().try_for_each(|u| self.fs.remove(u)))
+        }
+        fn rename(&self, from: &VfsUri, to: &VfsUri) -> Result<(), FmError> {
+            self.fs.rename(from, to)
+        }
+        fn same_device(&self, a: &VfsUri, b: &VfsUri) -> bool {
+            self.fs.same_device(a, b)
+        }
+        fn space(&self, uri: &VfsUri) -> Result<Option<fm_vfs::SpaceInfo>, FmError> {
+            self.fs.space(uri)
+        }
+    }
+
+    #[test]
+    fn a_folder_goes_in_one_step_where_the_backend_offers_it() {
+        for refuse in [false, true] {
+            let fs = MemFs::new();
+            fs.put_str("/d/a/b/f.txt", b"1").expect("put");
+            fs.put_str("/d/a/g.txt", b"2").expect("put");
+            fs.put_str("/one.txt", b"3").expect("put");
+            fs.put_str("/keep.txt", b"4").expect("put");
+            let trees = Arc::new(Trees {
+                fs: fs.clone(),
+                refuse,
+                calls: std::sync::atomic::AtomicUsize::new(0),
+            });
+            let b = SingleBackend(trees.clone());
+            let report = ctx_run(|ctx| delete_permanent(&b, &[uri("/d"), uri("/one.txt")], ctx))
+                .expect("delete");
+            assert!(report.is_clean(), "refuse {refuse}");
+            assert_eq!(report.done, 6, "every item counted, refuse {refuse}");
+            // Only the folder is offered; a single file goes the usual way.
+            assert_eq!(trees.calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+            assert!(!fs.exists(&uri("/d")) && !fs.exists(&uri("/one.txt")));
+            assert!(fs.exists(&uri("/keep.txt")));
+        }
     }
 
     #[test]
