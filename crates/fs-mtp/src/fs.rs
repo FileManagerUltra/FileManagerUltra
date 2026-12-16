@@ -43,6 +43,11 @@ const QUEUE: usize = 8;
 /// interrupted: Windows). Generous, so a phone finishing a large file is not cut off.
 const STALL: Duration = Duration::from_secs(60);
 
+/// A phone set to charge only, with USB debugging on.
+const CHARGING_ONLY: &str = "The phone is set to charge only. On the phone, tap the USB \
+     notification and choose File transfer, or turn on Fast transfers (USB debugging) in the \
+     phone's menu in the sidebar";
+
 /// How long a phone held by another program is not tried again.
 const BUSY_AGAIN: Duration = Duration::from_secs(3);
 
@@ -91,10 +96,18 @@ impl Transport for Box<dyn Transport> {
 }
 
 /// The device key for a USB identity (`vendor-product-serial`): 16 lowercase hex digits
-/// (FNV-1a), stable across plug-ins, not a secret.
+/// (FNV-1a), stable across plug-ins, not a secret. A phone reports another product id in
+/// each USB mode (Pixel: File transfer, File transfer + debugging, Charging + debugging),
+/// so the key is vendor and serial, any case; without a serial, vendor and product.
 pub fn device_key(identity: &str) -> String {
+    let lower = identity.to_lowercase();
+    let mut parts = lower.splitn(3, '-');
+    let basis = match (parts.next(), parts.next(), parts.next()) {
+        (Some(vid), Some(_), Some(serial)) if !serial.is_empty() => format!("{vid}-{serial}"),
+        _ => lower.clone(),
+    };
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    for b in identity.bytes() {
+    for b in basis.bytes() {
         h ^= u64::from(b);
         h = h.wrapping_mul(0x0100_0000_01b3);
     }
@@ -140,9 +153,11 @@ struct Phone {
     /// Every call that is not a streamed transfer (listings, small reads, spooled writes,
     /// renames): watched like a transfer, with progress reported by the device itself.
     calls: Flight,
-    /// The session failed (disconnected, or stopped responding) in a transfer thread; the
-    /// next use opens a new one.
+    /// The session failed (disconnected, or stopped responding); the next use opens a new
+    /// one.
     broken: bool,
+    /// It failed by not responding: the next use resets the phone first.
+    stuck: bool,
     stores: Vec<Store>,
     /// Folder path → its children as last listed, kept up to date by our own changes.
     folders: HashMap<String, Listing>,
@@ -322,7 +337,11 @@ pub struct MtpFs {
     stale: Arc<Mutex<Stale>>,
     /// Phones another program held at the last try, when, and the message.
     busy: Mutex<HashMap<String, (Instant, String)>>,
+    reset: Option<Resetter>,
 }
+
+/// Resets a phone by device key, and waits for it to come back.
+pub type Resetter = Box<dyn Fn(&str) + Send + Sync>;
 
 /// Per phone (device key): folders whose cached MTP listing is out of date; `None` when
 /// there were too many to track, and every listing is.
@@ -377,14 +396,41 @@ pub fn phones() -> Result<Vec<PhoneInfo>, FmError> {
     {
         let found =
             crate::usb::candidates().map_err(|e| FmError::backend(SCHEME, e.to_string()))?;
-        Ok(found
+        let mut list: Vec<PhoneInfo> = found
             .iter()
             .map(|c| PhoneInfo {
                 key: device_key(&c.key()),
                 name: c.name(),
             })
-            .collect())
+            .collect();
+        add_charging_only(&mut list);
+        Ok(list)
     }
+}
+
+/// Phones with USB debugging but no File transfer (set to charge only): usable through
+/// fast transfers, so listed too.
+pub(crate) fn add_charging_only(list: &mut Vec<PhoneInfo>) {
+    for c in crate::usb::adb_candidates().unwrap_or_default() {
+        let key = device_key(&c.key());
+        if !list.iter().any(|p| p.key == key) {
+            list.push(PhoneInfo {
+                key,
+                name: c.name(),
+            });
+        }
+    }
+}
+
+/// Whether phone `key` is connected with USB debugging but without File transfer.
+fn charging_only(key: &str) -> bool {
+    let has = |found: Result<Vec<crate::usb::Candidate>, TransportError>| {
+        found
+            .unwrap_or_default()
+            .iter()
+            .any(|c| device_key(&c.key()) == key)
+    };
+    has(crate::usb::adb_candidates()) && !has(crate::usb::candidates())
 }
 
 impl Default for MtpFs {
@@ -404,7 +450,8 @@ impl MtpFs {
         fs.with_adb(Self::usb_adb())
     }
 
-    /// Phones over USB, with our own MTP session.
+    /// Phones over USB, with our own MTP session; a phone that stopped responding is
+    /// reset (like plugging it in again) before it is opened again.
     pub fn usb() -> Self {
         Self::with_transport(Box::new(|key| {
             let found = crate::usb::candidates()?;
@@ -414,6 +461,16 @@ impl MtpFs {
                 .ok_or(TransportError::Disconnected)?;
             Ok(Box::new(crate::usb::UsbTransport::open(c)?) as Box<dyn Transport>)
         }))
+        .with_reset(Box::new(|key| {
+            crate::usb::reset(|c| device_key(&c.key()) == key);
+        }))
+    }
+
+    /// How to reset a phone that stopped responding (by device key). Without one, such a
+    /// phone is only opened again.
+    pub fn with_reset(mut self, reset: Resetter) -> Self {
+        self.reset = Some(reset);
+        self
     }
 
     /// Phones over MTP transports from `connect`, each with an MTP session.
@@ -431,6 +488,7 @@ impl MtpFs {
             phones: Mutex::new(HashMap::new()),
             fast: Arc::new(fast::Fast::new(None)),
             busy: Mutex::new(HashMap::new()),
+            reset: None,
             stale: Arc::new(Mutex::new(Stale::default())),
         }
     }
@@ -441,10 +499,20 @@ impl MtpFs {
             .ok_or_else(|| FmError::invalid_uri(uri.to_string()))?;
         let mut phones = self.phones.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(p) = phones.get(key) {
-            if !lock(p).broken {
+            let (broken, stuck) = {
+                let p = lock(p);
+                (p.broken, p.stuck)
+            };
+            if !broken {
                 return Ok(Arc::clone(p));
             }
             phones.remove(key);
+            // A phone that stopped answering stays silent until it is reconnected (a Pixel
+            // 7 after an interrupted transfer): reset it, as unplugging it would.
+            if stuck && let Some(reset) = &self.reset {
+                eprintln!("phone: it stopped responding; resetting its USB connection");
+                reset(key);
+            }
         }
         if let Some(why) = self.refused(key) {
             return Err(why);
@@ -452,10 +520,16 @@ impl MtpFs {
         let mut session = match (self.connect)(key) {
             Ok(s) => s,
             Err(e) => {
-                let busy = matches!(e, MtpError::Transport(TransportError::Busy(_)));
+                let mut busy = matches!(e, MtpError::Transport(TransportError::Busy(_)));
                 let mut why = map(e, "");
+                let charging = !busy && charging_only(key);
+                if charging {
+                    why = FmError::backend(SCHEME, CHARGING_ONLY.to_owned());
+                    busy = true;
+                }
                 if busy {
-                    if self.fast_off(key)
+                    if !charging
+                        && self.fast_off(key)
                         && let FmError::Backend { message, .. } = &why
                     {
                         why = FmError::backend(SCHEME, format!("{message}. {USE_ANYWAY}"));
@@ -485,6 +559,7 @@ impl MtpFs {
             stall: self.stall,
             calls,
             broken: false,
+            stuck: false,
             session,
             stores: Vec::new(),
             folders: HashMap::new(),
@@ -527,11 +602,8 @@ impl MtpFs {
             lock(&self.stale).apply(key, &mut p);
         }
         let result = watched(&mut p, f);
-        drop(p);
-        if let Err(e) = &result
-            && session_lost(e)
-        {
-            self.forget(uri);
+        if let Err(e) = &result {
+            p.lost(e);
         }
         result
     }
@@ -539,15 +611,6 @@ impl MtpFs {
     /// `uri`'s folder changed behind MTP's back.
     fn stale(&self, uri: &VfsUri) {
         lock(&self.stale).add(uri);
-    }
-
-    fn forget(&self, uri: &VfsUri) {
-        if let Some(key) = uri.mtp_device() {
-            self.phones
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .remove(key);
-        }
     }
 
     /// Forget one phone's session (it was unplugged); the next use opens a new one, and its
@@ -653,6 +716,15 @@ fn usable(name: &str) -> bool {
 }
 
 impl Phone {
+    /// After a failed call: a session that is no use any more is replaced at the next use,
+    /// after a reset when the phone stopped responding.
+    fn lost(&mut self, e: &FmError) {
+        if session_lost(e) {
+            self.broken = true;
+            self.stuck = !is_disconnected(e);
+        }
+    }
+
     fn refresh_stores(&mut self) -> Result<(), FmError> {
         let list = self.session.storages().map_err(|e| map(e, "/"))?;
         let mut stores: Vec<Store> = Vec::with_capacity(list.len());
@@ -1265,9 +1337,7 @@ impl PhoneReader {
                     } else {
                         map(e, &o.name)
                     };
-                    if session_lost(&e) {
-                        lock(&phone).broken = true;
-                    }
+                    lock(&phone).lost(&e);
                     let _ = sink.tx.send(Err(io::Error::other(e.to_string())));
                 }
             });
@@ -1404,9 +1474,7 @@ impl Upload for Target {
                 Ok(())
             }
             Err(e) => {
-                if session_lost(&e) {
-                    lock(&self.phone).broken = true;
-                }
+                lock(&self.phone).lost(&e);
                 Err(e)
             }
         }
@@ -1734,6 +1802,91 @@ mod tests {
     }
 
     const STORE: &str = "/Internal shared storage";
+
+    #[test]
+    fn a_phone_keeps_its_key_in_every_usb_mode() {
+        // Pixel 7: File transfer + debugging, charging + debugging, File transfer only.
+        let modes = [
+            "18d1-4ee2-2C191FDH2007AC",
+            "18d1-4ee7-2C191FDH2007AC",
+            "18d1-4ee1-2c191fdh2007ac",
+        ];
+        let keys: Vec<String> = modes.iter().map(|m| device_key(m)).collect();
+        assert!(keys.iter().all(|k| *k == keys[0]), "{keys:?}");
+        assert_ne!(keys[0], device_key("18d1-4ee2-OTHERPHONE"));
+        // Without a serial, product ids still tell devices apart.
+        assert_ne!(device_key("18d1-4ee2-"), device_key("18d1-4ee7-"));
+    }
+
+    /// A transport that stops answering until it is reset.
+    struct Silent {
+        inner: Box<dyn Transport>,
+        stuck: Arc<std::sync::atomic::AtomicBool>,
+    }
+
+    impl Transport for Silent {
+        fn send(&mut self, bytes: &[u8], end: bool) -> Result<(), TransportError> {
+            self.inner.send(bytes, end)
+        }
+        fn receive(&mut self, buf: &mut [u8]) -> Result<usize, TransportError> {
+            if self.stuck.load(std::sync::atomic::Ordering::SeqCst) {
+                return Err(TransportError::Timeout);
+            }
+            self.inner.receive(buf)
+        }
+        fn cancel(&mut self, t: u32) -> Result<(), TransportError> {
+            self.inner.cancel(t)
+        }
+        fn discard_stale(&mut self, quiet: Duration) {
+            self.inner.discard_stale(quiet);
+        }
+    }
+
+    #[test]
+    fn a_phone_that_stops_responding_is_reset_and_opened_again() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        let dev = FakeDevice::new();
+        dev.add_file(0, "a.jpg", b"jpg");
+        let stuck = Arc::new(AtomicBool::new(false));
+        let resets = Arc::new(AtomicUsize::new(0));
+        let (d, st) = (dev.clone(), Arc::clone(&stuck));
+        let (st2, r, d2) = (Arc::clone(&stuck), Arc::clone(&resets), dev.clone());
+        let fs = MtpFs::with_transport(Box::new(move |_| {
+            Ok(Box::new(Silent {
+                inner: Box::new(d.transport()),
+                stuck: Arc::clone(&st),
+            }) as Box<dyn Transport>)
+        }))
+        .with_reset(Box::new(move |_| {
+            r.fetch_add(1, Ordering::SeqCst);
+            st2.store(false, Ordering::SeqCst);
+            // What a reset does to the link: nothing half-sent is left.
+            let _ = d2.transport().cancel(0);
+        }));
+        assert_eq!(names(&fs, &at(STORE)), ["a.jpg"]);
+        stuck.store(true, Ordering::SeqCst);
+        let e = fs
+            .open_read(&at(&format!("{STORE}/a.jpg")))
+            .err()
+            .map(|e| e.to_string());
+        assert!(
+            e.as_deref()
+                .is_some_and(|e| e.contains("stopped responding")),
+            "{e:?}"
+        );
+        assert_eq!(
+            resets.load(Ordering::SeqCst),
+            0,
+            "reset on the next use, not mid-call"
+        );
+        assert_eq!(read(&fs, &at(&format!("{STORE}/a.jpg")), 0), b"jpg");
+        assert_eq!(resets.load(Ordering::SeqCst), 1);
+        // A phone that was unplugged is not reset, only opened again.
+        dev.fault(Fault::Disconnect);
+        assert!(fs.stat(&at(&format!("{STORE}/b.jpg"))).is_err());
+        let _ = fs.stat(&at(&format!("{STORE}/b.jpg")));
+        assert_eq!(resets.load(Ordering::SeqCst), 1);
+    }
 
     #[test]
     fn keys_are_hex_and_parse_as_locations() {

@@ -20,7 +20,7 @@ pub mod usb;
 mod wpd;
 
 pub use fs::{
-    AdbConnector, Connector, FastPath, MAX_SPOOL, MtpFs, PRIMARY_ROOT, PhoneInfo,
+    AdbConnector, Connector, FastPath, MAX_SPOOL, MtpFs, PRIMARY_ROOT, PhoneInfo, Resetter,
     TransportConnector, device_key, phones,
 };
 

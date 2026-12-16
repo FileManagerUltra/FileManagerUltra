@@ -190,6 +190,36 @@ fn holder_of(node: &std::path::Path, skip: u32) -> Option<String> {
     None
 }
 
+/// Reset the first phone `wanted` picks (as unplugging it would), and wait up to
+/// [`RESET_WAIT`] for it to come back. A phone that stopped responding needs it: it answers
+/// nothing until it is reconnected. Not on Windows (nusb cannot reset there).
+pub fn reset(wanted: impl Fn(&Candidate) -> bool) {
+    let all = || {
+        let mut c = candidates().unwrap_or_default();
+        c.extend(adb_candidates().unwrap_or_default());
+        c
+    };
+    let Some(c) = all().into_iter().find(&wanted) else {
+        return;
+    };
+    if let Ok(device) = c.info.open().wait() {
+        // Fails with "disconnected" as the phone drops off the bus: that is the reset.
+        let _ = device.reset().wait();
+    }
+    let started = Instant::now();
+    // Give it time to leave the bus before looking for it again.
+    std::thread::sleep(Duration::from_millis(300));
+    while started.elapsed() < RESET_WAIT {
+        if all().iter().any(&wanted) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// How long a reset phone takes at most to come back.
+const RESET_WAIT: Duration = Duration::from_secs(6);
+
 /// Whether GNOME's phone mount (`gvfsd-mtp`) holds `info`.
 fn held_by_gnome(info: &nusb::DeviceInfo) -> bool {
     holder(info).as_deref() == Some("gvfsd-mtp")

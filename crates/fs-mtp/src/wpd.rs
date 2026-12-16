@@ -34,10 +34,12 @@ fn devices() -> Result<Vec<(String, wpd::PhoneDevice)>, wpd::Error> {
 
 pub(crate) fn phones() -> Result<Vec<PhoneInfo>, FmError> {
     let found = devices().map_err(|e| FmError::backend("mtp", e.to_string()))?;
-    Ok(found
+    let mut list: Vec<PhoneInfo> = found
         .into_iter()
         .map(|(key, d)| PhoneInfo { key, name: d.name })
-        .collect())
+        .collect();
+    crate::fs::add_charging_only(&mut list);
+    Ok(list)
 }
 
 /// Open the phone whose key is `key`.

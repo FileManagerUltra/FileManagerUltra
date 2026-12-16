@@ -1326,6 +1326,7 @@ pub(crate) fn render_budgeted(
     filters: crate::content_types::ContentFilters,
     budget: Duration,
 ) -> Content {
+    let phone = entry.uri.scheme() == fm_vfs::Scheme::Mtp;
     run_budgeted(budget, move || {
         let rules = match filters.compile() {
             Ok(rules) => rules,
@@ -1351,7 +1352,14 @@ pub(crate) fn render_budgeted(
             kind,
         )
     })
-    .unwrap_or_else(|| Content::Error("the preview took too long and was abandoned".into()))
+    .unwrap_or_else(|| {
+        Content::Error(if phone {
+            // A phone that stops answering is reset at its next use (fm-fs-mtp).
+            "the phone did not send the file in time; select the file again to retry".into()
+        } else {
+            "the preview took too long and was abandoned".into()
+        })
+    })
 }
 
 pub(crate) fn has_content(s: &Session) -> bool {
