@@ -62,8 +62,10 @@ const BATCH: usize = 64;
 const STALL: Duration = Duration::from_secs(60);
 /// Impersonation, so WPD may act for this user (`SECURITY_IMPERSONATION`).
 const QOS_IMPERSONATION: u32 = 0x0002_0000;
-/// `PORTABLE_DEVICE_DELETE_NO_RECURSION`: folders are emptied first by the caller.
+/// `PORTABLE_DEVICE_DELETE_NO_RECURSION`: a folder must be empty.
 const DELETE_NO_RECURSION: u32 = 0;
+/// `PORTABLE_DEVICE_DELETE_WITH_RECURSION`: a folder goes with its contents.
+const DELETE_WITH_RECURSION: u32 = 1;
 
 thread_local! {
     static COM_READY: Cell<bool> = const { Cell::new(false) };
@@ -884,12 +886,18 @@ impl Device {
         }
     }
 
-    pub(crate) fn delete(&self, id: &str) -> Result<(), Error> {
+    /// Delete one object; `tree`: a folder with everything in it.
+    pub(crate) fn delete(&self, id: &str, tree: bool) -> Result<(), Error> {
         let list = ids([id])?;
+        let how = if tree {
+            DELETE_WITH_RECURSION
+        } else {
+            DELETE_NO_RECURSION
+        };
         // SAFETY: `list` is live; a null results pointer is allowed.
         unsafe {
             self.content
-                .Delete(DELETE_NO_RECURSION, &list, std::ptr::null_mut())
+                .Delete(how, &list, std::ptr::null_mut())
                 .map_err(err)
         }
     }

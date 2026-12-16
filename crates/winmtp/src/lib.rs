@@ -306,10 +306,24 @@ impl Device {
         }
     }
 
+    /// Delete an object; a folder must be empty.
     pub fn delete(&self, id: &str) -> Result<(), Error> {
         #[cfg(windows)]
         {
-            self.inner.delete(id)
+            self.inner.delete(id, false)
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = id;
+            Err(Error::Unsupported)
+        }
+    }
+
+    /// Delete a folder with everything in it, in one request.
+    pub fn delete_tree(&self, id: &str) -> Result<(), Error> {
+        #[cfg(windows)]
+        {
+            self.inner.delete(id, true)
         }
         #[cfg(not(windows))]
         {

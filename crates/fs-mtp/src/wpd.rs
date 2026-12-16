@@ -208,6 +208,10 @@ impl Device for Wpd {
         self.0.delete(name(id)?).map_err(error)
     }
 
+    fn delete_tree(&mut self, id: &Id) -> Option<Result<(), MtpError>> {
+        Some(name(id).and_then(|n| self.0.delete_tree(n).map_err(error)))
+    }
+
     fn rename(&mut self, id: &Id, to: &str) -> Result<(), MtpError> {
         self.0.rename(name(id)?, to).map_err(error)
     }
