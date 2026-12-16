@@ -147,6 +147,14 @@ impl FakeAdb {
         }
     }
 
+    /// The phone was allowed after the previous program gave up: its "connected" is still
+    /// queued for whoever reads next, and the phone waits for that old key.
+    pub fn leave_stale_connect(&self) {
+        let mut s = lock(&self.state);
+        s.accept();
+        s.connected = false;
+    }
+
     /// How long each message takes on the wire, as a USB read in flight would.
     pub fn wire_delay(&self, d: Duration) {
         lock(&self.state).wire = d;
@@ -771,5 +779,9 @@ impl Transport for FakeAdbTransport {
 
     fn cancel(&mut self, _transaction: u32) -> Result<(), TransportError> {
         Ok(())
+    }
+
+    fn discard_stale(&mut self, _quiet: Duration) {
+        lock(&self.state).out.clear();
     }
 }

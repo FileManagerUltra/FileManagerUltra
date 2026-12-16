@@ -28,6 +28,8 @@ use crate::session::{Transport, TransportError};
 const HOST_BANNER: &str = "host::features=shell_v2,cmd,stat_v2,ls_v2,fixed_push_mkdir";
 /// How long the phone may take to answer during the handshake (before it shows a prompt).
 const HANDSHAKE: Duration = Duration::from_secs(10);
+/// How long the phone must stay silent before a connection starts: what came before is stale.
+const STALE_QUIET: Duration = Duration::from_millis(200);
 /// How long we wait for the user to allow USB debugging on the phone.
 pub const PROMPT: Duration = Duration::from_secs(60);
 /// Smallest payload size we accept from a phone's banner.
@@ -203,6 +205,10 @@ impl<T: Transport> Connection<T> {
             opening: HashSet::new(),
             broken: None,
         };
+        // A phone allowed after an earlier program gave up still has its "connected"
+        // queued; read as this connection's answer, the phone would be waiting for this
+        // key while requests went unanswered, and it would never ask the user.
+        c.t.discard_stale(STALE_QUIET);
         let mut hello = HOST_BANNER.as_bytes().to_vec();
         hello.push(0);
         c.send(&Message::new(CNXN, VERSION, MAX_PAYLOAD, hello))?;
@@ -636,6 +642,17 @@ mod tests {
         let _again = Connection::connect(phone.transport(), &key(), Duration::from_secs(5))
             .expect("reconnect");
         assert_eq!(phone.prompts(), 1);
+    }
+
+    #[test]
+    fn an_answer_left_from_an_earlier_program_is_not_taken_as_this_ones() {
+        let phone = FakeAdb::new();
+        let t = phone.transport();
+        phone.leave_stale_connect();
+        let mut c = Connection::connect(t, &key(), Duration::from_secs(5)).expect("connect");
+        assert_eq!(phone.prompts(), 1, "this key was offered and allowed");
+        let s = c.open("sync:").expect("the phone answers");
+        c.close(s).expect("close");
     }
 
     #[test]

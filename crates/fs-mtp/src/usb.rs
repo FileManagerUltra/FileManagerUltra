@@ -306,6 +306,21 @@ impl Transport for UsbTransport {
         Ok(n)
     }
 
+    fn discard_stale(&mut self, quiet: Duration) {
+        self.prime();
+        // Bounded: a device that keeps talking is not stale, and the handshake copes.
+        for _ in 0..64 {
+            let Some(done) = self.bulk_in.wait_next_complete(quiet) else {
+                break;
+            };
+            let mut again = done.buffer;
+            again.clear();
+            again.set_requested_len(CHUNK);
+            self.bulk_in.submit(again);
+        }
+        self.partial.clear();
+    }
+
     fn cancel(&mut self, transaction: u32) -> Result<(), TransportError> {
         self.drain();
         let mut data = Vec::with_capacity(6);
