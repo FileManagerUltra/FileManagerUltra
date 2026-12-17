@@ -2807,6 +2807,13 @@ mod folder_tests {
             .find(|p| s.pane_kind(*p) == Some(fm_layout::PaneKind::Content))
             .expect("content");
         pump(&mut s, 500);
+        // From a Files pane the preview comes first: choose Diff, as the user would.
+        s.dispatch(
+            "content.diff.toggle",
+            &serde_json::json!({"pane": pane, "show": true}),
+        )
+        .expect("diff");
+        pump(&mut s, 100);
         assert!(s.pane_diff(pane).is_some_and(|d| d.active));
         let tokens = Tokens::dark();
         let mut harness = Harness::builder()
