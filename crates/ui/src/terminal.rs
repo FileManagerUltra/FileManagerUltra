@@ -137,10 +137,17 @@ struct Metrics {
 
 /// Row height for a glyph height and line spacing: whole physical pixels, never shorter than
 /// the glyph itself.
+/// Row height in points for a glyph height and line spacing: whole pixels, never below the
+/// glyph from 100 % up; below 100 % (tight spacing) rows are shorter than the glyph.
 fn row_height(glyph: f32, spacing: f32, ppp: f32) -> f32 {
     let ppp = ppp.max(0.1);
-    let spaced = (glyph * spacing.max(1.0) * ppp).round();
-    spaced.max((glyph * ppp).ceil()).max(1.0) / ppp
+    let spaced = (glyph * spacing.max(0.5) * ppp).round();
+    let least = if spacing >= 1.0 {
+        (glyph * ppp).ceil()
+    } else {
+        1.0
+    };
+    spaced.max(least).max(1.0) / ppp
 }
 
 fn metrics(ui: &Ui, tokens: &Tokens) -> Metrics {
@@ -841,7 +848,7 @@ fn paint(
     let ppp = ui.ctx().pixels_per_point().max(0.1);
     let snap_px = |v: f32| (v * ppp).round() / ppp;
     let origin = Pos2::new(snap_px(rect.left() + PAD), snap_px(rect.top() + m.top));
-    // The text sits centred in the (taller) row.
+    // The text sits centred in the row; below 100 % spacing it reaches into its neighbours.
     let text_dy = snap_px((m.ch - m.glyph) / 2.0);
     let font = tokens.term_font();
     let selection = s.terminal_selection.filter(|x| x.pane == pane).map(|x| {
@@ -852,6 +859,53 @@ fn paint(
         }
     });
 
+    let cell_rect = |row: u16, col: u16| {
+        let (x, y) = (
+            origin.x + f32::from(col) * m.cw,
+            origin.y + f32::from(row) * m.ch,
+        );
+        Rect::from_min_max(Pos2::new(x, y), Pos2::new(x + m.cw, y + m.ch))
+    };
+    // Backgrounds, selection, cursor and the app-drawn box and block characters of every row
+    // first, then the text: with tight spacing letters overhang their row, and a later row's
+    // cells must not cover them.
+    let mut drawn = vec![false; usize::from(snap.rows) * usize::from(snap.cols)];
+    for row in 0..snap.rows {
+        for col in 0..snap.cols {
+            let Some(cell) = snap.cell(row, col) else {
+                continue;
+            };
+            let (fg, bg) = cell_colors(tokens, cell);
+            let rect = cell_rect(row, col);
+            if bg != tokens.term_bg {
+                painter.rect_filled(rect, 0.0, bg);
+            }
+            let buffer_cell = snap.buffer_cell((row, col));
+            if selection.is_some_and(|(a, b)| buffer_cell >= a && buffer_cell <= b) {
+                painter.rect_filled(rect, 0.0, tokens.term_selection);
+            }
+            if snap.cursor == Some((row, col)) {
+                if focused {
+                    painter.rect_filled(rect, 0.0, tokens.term_cursor.gamma_multiply(0.85));
+                } else {
+                    painter.rect_stroke(
+                        rect,
+                        0.0,
+                        Stroke::new(1.0, tokens.term_cursor),
+                        egui::StrokeKind::Inside,
+                    );
+                }
+            }
+            if !cell.wide_continuation
+                && !cell.text.is_empty()
+                && terminal_glyphs::paint(&painter, rect, &cell.text, fg)
+                && let Some(slot) =
+                    drawn.get_mut(usize::from(row) * usize::from(snap.cols) + usize::from(col))
+            {
+                *slot = true;
+            }
+        }
+    }
     for row in 0..snap.rows {
         let y = origin.y + f32::from(row) * m.ch;
         let mut run = String::new();
@@ -887,38 +941,7 @@ fn paint(
             let Some(cell) = snap.cell(row, col) else {
                 continue;
             };
-            let (mut fg, mut bg) = (
-                tokens.term_color(cell.fg, true),
-                tokens.term_color(cell.bg, false),
-            );
-            if cell.inverse {
-                std::mem::swap(&mut fg, &mut bg);
-            }
-            if cell.dim {
-                fg = fg.gamma_multiply(0.6);
-            }
-            let x = origin.x + f32::from(col) * m.cw;
-            let x_end = origin.x + f32::from(col + 1) * m.cw;
-            let cell_rect = Rect::from_min_max(Pos2::new(x, y), Pos2::new(x_end, y + m.ch));
-            if bg != tokens.term_bg {
-                painter.rect_filled(cell_rect, 0.0, bg);
-            }
-            let buffer_cell = snap.buffer_cell((row, col));
-            if selection.is_some_and(|(a, b)| buffer_cell >= a && buffer_cell <= b) {
-                painter.rect_filled(cell_rect, 0.0, tokens.term_selection);
-            }
-            if snap.cursor == Some((row, col)) {
-                if focused {
-                    painter.rect_filled(cell_rect, 0.0, tokens.term_cursor.gamma_multiply(0.85));
-                } else {
-                    painter.rect_stroke(
-                        cell_rect,
-                        0.0,
-                        Stroke::new(1.0, tokens.term_cursor),
-                        egui::StrokeKind::Inside,
-                    );
-                }
-            }
+            let (fg, _) = cell_colors(tokens, cell);
             if cell.wide_continuation {
                 continue;
             }
@@ -928,7 +951,11 @@ fn paint(
                 run_style = Some(style);
                 run_start = col;
             }
-            if cell.text.is_empty() || terminal_glyphs::paint(&painter, cell_rect, &cell.text, fg) {
+            let painted = drawn
+                .get(usize::from(row) * usize::from(snap.cols) + usize::from(col))
+                .copied()
+                .unwrap_or(false);
+            if cell.text.is_empty() || painted {
                 run.push(' ');
             } else {
                 run.push_str(&cell.text);
@@ -936,6 +963,21 @@ fn paint(
         }
         flush(&mut run, run_start, run_style);
     }
+}
+
+/// A cell's text and background colours, after inverse video and dimming.
+fn cell_colors(tokens: &Tokens, cell: &fm_term::Cell) -> (Color32, Color32) {
+    let (mut fg, mut bg) = (
+        tokens.term_color(cell.fg, true),
+        tokens.term_color(cell.bg, false),
+    );
+    if cell.inverse {
+        std::mem::swap(&mut fg, &mut bg);
+    }
+    if cell.dim {
+        fg = fg.gamma_multiply(0.6);
+    }
+    (fg, bg)
 }
 
 fn banner(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens, rect: Rect, code: i32) {
@@ -1768,10 +1810,16 @@ mod tests {
     #[test]
     fn row_height_is_whole_pixels_and_never_below_the_glyph() {
         for ppp in [1.0_f32, 1.25, 1.5, 1.75] {
-            for spacing in [1.0_f32, 1.1, 1.3, 1.5, 2.0] {
+            for spacing in [0.75_f32, 0.9, 1.0, 1.1, 1.3, 1.5, 2.0] {
                 let glyph = 15.3;
                 let ch = row_height(glyph, spacing, ppp);
-                assert!(ch >= glyph, "{ppp} {spacing}");
+                if spacing >= 1.0 {
+                    assert!(ch >= glyph, "{ppp} {spacing}");
+                } else {
+                    // Tight: shorter than the glyph, but no more than half a pixel off.
+                    assert!(ch < glyph, "{ppp} {spacing}");
+                    assert!(ch >= glyph * spacing - 0.5 / ppp - 1e-3, "{ppp} {spacing}");
+                }
                 assert!(
                     (ch * ppp - (ch * ppp).round()).abs() < 1e-3,
                     "{ppp} {spacing}: {ch}"
@@ -1783,6 +1831,12 @@ mod tests {
         assert_eq!(row_height(16.0, 1.0, 1.0), 16.0);
         assert_eq!(row_height(16.0, 1.5, 1.0), 24.0);
         assert_eq!(row_height(16.0, 2.0, 1.0), 32.0);
+        assert_eq!(row_height(16.0, 0.75, 1.0), 12.0);
+        // Never taller at a smaller spacing.
+        let heights: Vec<f32> = (15..=40)
+            .map(|pct| row_height(15.3, pct as f32 * 0.05, 1.25))
+            .collect();
+        assert!(heights.windows(2).all(|w| w[0] <= w[1]), "{heights:?}");
     }
 
     #[test]
@@ -1792,6 +1846,7 @@ mod tests {
             let ch = row_height(16.0, spacing, 1.0);
             ((height - 2.0 * PAD) / ch).floor() as u16
         };
+        assert_eq!(rows_at(0.75), 40);
         assert_eq!(rows_at(1.0), 30);
         assert_eq!(rows_at(1.1), 26);
         assert_eq!(rows_at(1.5), 20);

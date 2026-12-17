@@ -13,7 +13,7 @@ use crate::registry::CommandSpec;
 use crate::session::Session;
 
 const KEYS: &str = "accent (\"default\"|\"#rrggbb\"), density (compact|normal|comfortable), \
-    font_size 9-24, terminal_font_size 9-24, terminal_line_spacing_pct 100-200 (steps of 5), terminal_scroll_speed_pct 50-300, terminal_wheel_acceleration (bool), terminal_announce_output (bool), terminal_scrollback_rows 5000-1000000, size_units (binary|decimal|bytes), \
+    font_size 9-24, terminal_font_size 9-24, terminal_line_spacing_pct 75-200 (steps of 5), terminal_scroll_speed_pct 50-300, terminal_wheel_acceleration (bool), terminal_announce_output (bool), terminal_scrollback_rows 5000-1000000, size_units (binary|decimal|bytes), \
     date_format (iso|isoseconds|us|eu), show_hidden, single_click_open, minimal_pane_headers, confirm_delete, \
     confirm_run (bool), git_enabled, git_gutter, git_tint, preview_audio_autoplay, preview_video_autoplay, media_background_audio, media_gapless (bool), media_hardware_decoding (bool), media_autoplay_on_add (bool), diagnostics_log (bool), windows_renderer (direct3d|opengl), workspace_tab_order (recent|cycle), unsaved_workspaces (ask|save|discard), media_skip_back_secs 5-300, media_skip_forward_secs 5-300, thumb_memory_mib 32-2048, thumb_disk_mib 32-8192, thumb_cache_dir (\"default\"|absolute path), preview_time_secs 2-120, archives_rar_tool (\"\"|absolute path of 7-Zip or unrar), archives_patterns (\"cbz=zip, epub=zip\"), archives_spool_gib 1-1024";
 
@@ -489,7 +489,7 @@ mod tests {
             ("scroll_speed_pct", json!(10)),
             ("scroll_speed_pct", json!(1000)),
             ("scroll_speed_pct", json!("fast")),
-            ("terminal_line_spacing_pct", json!(95)),
+            ("terminal_line_spacing_pct", json!(70)),
             ("terminal_line_spacing_pct", json!(205)),
             ("terminal_line_spacing_pct", json!(112)),
             ("terminal_line_spacing_pct", json!(1.1)),
@@ -516,7 +516,7 @@ mod tests {
     fn terminal_view_prefs_persist_and_bound_hand_edits() {
         let mut s = Session::new().expect("session");
         assert_eq!(s.prefs.term_line_spacing(), 1.3);
-        for pct in [100, 110, 130, 200] {
+        for pct in [75, 95, 100, 110, 130, 200] {
             set_via(&mut s, "terminal_line_spacing_pct", json!(pct)).expect("spacing");
             assert_eq!(s.prefs.term_line_spacing(), pct as f32 / 100.0);
         }
@@ -527,7 +527,13 @@ mod tests {
         assert!(!s.prefs.terminal_wheel_acceleration && !s.prefs.terminal_announce_output);
         let defaults = Prefs::default();
         assert!(defaults.terminal_wheel_acceleration && defaults.terminal_announce_output);
-        for (stored, want) in [(300, 2.0), (7, 1.0), (0, 1.0), (112, 1.1), (u64::MAX, 2.0)] {
+        for (stored, want) in [
+            (300, 2.0),
+            (7, 0.75),
+            (0, 0.75),
+            (112, 1.1),
+            (u64::MAX, 2.0),
+        ] {
             let prefs = Prefs {
                 terminal_line_spacing_pct: stored,
                 terminal_scroll_speed_pct: stored,

@@ -32,6 +32,13 @@
 - [ ] 5.3 Clippy and tests on Windows (Windows desktop session when reachable, otherwise CI)
 - [ ] 5.4 Manual check on Windows 11 at 100/125/150 % scaling: PowerShell with oh-my-posh, cmd, WSL with mc and btop, slider drag with PowerShell open; add the steps to `docs/development.md`
 
+## 6a. Tighter than the font (user request, 2026-12-17)
+
+- [x] 6a.1 Range 75–200 % (`TERMINAL_LINE_SPACING_RANGE`, params doc, theme bound); `prefs.set` refuses 70; hand-edited 7/0 read as 75 %
+- [x] 6a.2 `row_height` may go below the glyph only under 100 %; whole pixels; monotone in the spacing
+- [x] 6a.3 Two-pass grid paint (backgrounds, selection, cursor, box/block glyphs, then text); snapshots at 100 %+ unchanged
+- [x] 6a.4 Snapshot `terminal_tight_spacing` (descenders over a coloured row, reverse video, blocks, selection) dark and light; preference hint updated
+
 ## 6. Wrap-up
 
 - [x] 6.1 `CHANGELOG.md` `[Unreleased]`: Added: Line spacing setting for terminals (default 130 %); Changed: terminal rows are slightly roomier; box and block characters join at any spacing

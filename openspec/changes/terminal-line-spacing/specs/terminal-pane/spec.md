@@ -2,11 +2,13 @@
 
 ### Requirement: Terminal line spacing
 Terminal rows SHALL be spaced by the Line spacing preference (Preferences › Terminal only, key
-`terminal_line_spacing_pct`, 100–200 % of the font's line height in 5 % steps, default 130 %). The
+`terminal_line_spacing_pct`, 75–200 % of the font's line height in 5 % steps, default 130 %). The
 setting SHALL apply to every terminal at once, without restarting, on top of each terminal's own
 zoom, and SHALL NOT be offered in the pane header, context menu or a shortcut. Text SHALL be centred
 vertically in each row and stay sharp; cell backgrounds, selection, cursor and link highlights
-SHALL fill the whole row. Pointer actions, links and the rows reported to the shell SHALL use the
+SHALL fill the whole row. Below 100 % rows are shorter than the font's line height and letters may
+reach into the neighbouring rows: all text SHALL then be drawn above every row's backgrounds,
+selection, cursor and app-drawn box and block characters, so no part of a letter is covered. Pointer actions, links and the rows reported to the shell SHALL use the
 spaced row height. `prefs.set` SHALL refuse values outside the range, not on a 5 % step, fractional
 or of the wrong type without changing preferences; hand-edited values SHALL be bounded to the range
 and step when read. The setting SHALL be exposed to screen readers as a labelled slider with its
@@ -24,12 +26,16 @@ percentage and be operable from the keyboard.
 - **WHEN** the user sets Line spacing to 100 %
 - **THEN** rows are exactly the font's line height, as before this change
 
+#### Scenario: Tight spacing
+- **WHEN** the user sets Line spacing to 75 %
+- **THEN** rows are 75 % of the font's line height, the shell is told the matching (larger) number of rows, and the descenders of a line stay visible over a coloured background, selection or block characters in the line below
+
 #### Scenario: Selection fills the row
 - **WHEN** the user selects three lines at 130 %
 - **THEN** the selection highlight is one continuous block with no gaps between rows
 
 #### Scenario: Bad values
-- **WHEN** `prefs.set` is given `terminal_line_spacing_pct` 95, 205, 112, 1.1 or "wide"
+- **WHEN** `prefs.set` is given `terminal_line_spacing_pct` 70, 205, 112, 1.1 or "wide"
 - **THEN** it returns an error and the previous value stays
 
 ### Requirement: Terminal line spacing on Windows

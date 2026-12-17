@@ -1578,7 +1578,7 @@ mod tests {
             }
             assert!(row_height > 0.0 && padding > 0.0 && font_size > 0.0);
             assert!(term_font_size > 0.0);
-            assert!((1.0..=2.0).contains(&term_line_spacing));
+            assert!((0.75..=2.0).contains(&term_line_spacing));
             assert_eq!(zoom, 1.0);
             assert!(corner_radius >= 0.0 && border_width > 0.0);
             let _ = dark;

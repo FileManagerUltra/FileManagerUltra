@@ -524,7 +524,8 @@ fn default_scroll_speed() -> u64 {
 }
 
 /// Allowed terminal line spacings, in percent of the font's line height.
-pub const TERMINAL_LINE_SPACING_RANGE: std::ops::RangeInclusive<u64> = 100..=200;
+/// Below 100 % rows are shorter than the font's line height, for people who want them tight.
+pub const TERMINAL_LINE_SPACING_RANGE: std::ops::RangeInclusive<u64> = 75..=200;
 /// Granularity of the terminal line spacing, in percent.
 pub const TERMINAL_LINE_SPACING_STEP: u64 = 5;
 

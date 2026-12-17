@@ -1155,7 +1155,7 @@ fn settings(ui: &mut egui::Ui, s: &mut Session, tokens: &Tokens, topic: Topic) {
             hint(
                 ui,
                 tokens,
-                "Applies to every terminal. 100 % packs rows as tightly as the font allows.",
+                "Applies to every terminal. Below 100 %, letters may reach into the next line.",
             );
             ui.add_space(18.0);
             section_heading(ui, tokens, "Scrolling");

@@ -19,11 +19,16 @@ settings exist or can follow); drawing braille, Powerline or legacy-computing (U
 
 ### D1. Preference and token
 
-`terminal_line_spacing_pct: u64` with `#[serde(default = 130)]`, range 100–200, step 5;
+`terminal_line_spacing_pct: u64` with `#[serde(default = 130)]`, range 75–200, step 5;
 `prefs.set` refuses values out of range, not a multiple of 5, fractional or wrong-typed; a
 hand-edited value is clamped and rounded to the step when read. `Tokens` gets
-`term_line_spacing: f32` (1.0–2.0) filled from prefs next to `term_font_size`, so the terminal never
+`term_line_spacing: f32` (0.75–2.0) filled from prefs next to `term_font_size`, so the terminal never
 reads prefs directly. Shown only on Preferences › Terminal as a labelled slider with a percentage.
+
+Below 100 % (added after 0.5.0 at the user's request, for people who want rows tight) a row is
+shorter than the glyph, so letters overhang it. The grid is painted in two passes: first every
+row's backgrounds, selection, cursor and app-drawn box/block characters, then all text, so a later
+row never covers the descenders of the row above. From 100 % up the picture is unchanged.
 
 *Alternative:* a fixed 130 %. Rejected: low-vision users may want more, some want the old density.
 

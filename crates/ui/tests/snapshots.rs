@@ -8555,6 +8555,23 @@ fn terminal_selection_across_rows_at_wide_spacing() {
     );
 }
 
+/// At the tightest spacing letters overhang their row: coloured backgrounds and the
+/// selection of the next row must not cut off descenders (g, j, p, q, y) of the row above.
+#[cfg(unix)]
+#[test]
+fn terminal_tight_spacing_keeps_letters_whole() {
+    terminal_scene(
+        "terminal_tight_spacing",
+        0.75,
+        "gjpqy Agjpqy gjpqy\r\n\
+         \x1b[42mÁÉ bright highlight\x1b[0m below gjpqy\r\n\
+         \x1b[7mreverse video row\x1b[0m ┌──┐ ████\r\n\
+         plain row with gjpqy └──┘ ▀▀▄▄\r\n\
+         last selected line",
+        Some(((3, 0), (4, 8))),
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn terminal_box_and_block_characters_join_at_largest_spacing() {
