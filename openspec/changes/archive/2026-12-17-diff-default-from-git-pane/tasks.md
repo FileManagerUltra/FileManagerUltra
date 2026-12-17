@@ -8,4 +8,4 @@
 
 - [x] 2.1 `docs/architecture.md` diff paragraph; CHANGELOG Changed line
 - [x] 2.2 Gate: fm-engine tests, clippy (engine, ui, app), fmt, layers, brand-check
-- [ ] 2.3 Manual check (user): modified file in Files → preview; same file in Git pane → diff
+- [x] 2.3 Manual check (user): modified file in Files → preview; same file in Git pane → diff

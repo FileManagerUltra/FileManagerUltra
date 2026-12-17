@@ -105,7 +105,7 @@ An **Ignore** button beside Add SHALL add the ticked *Unversioned Files* rows to
 - **THEN** `LICENSE` is back with its committed content, `docs/LICENSE` is in the trash, and the pane shows no change
 
 ### Requirement: Diff and navigation from the tree
-Selecting a row SHALL show its diff in the linked Content pane (staged rows diff index against HEAD, unstaged rows worktree against index; when the file has nothing staged the index equals HEAD, so its old side is shown as HEAD rather than "staged"); for a renamed row the left side SHALL be the old path's content, so the diff shows what changed in the move. Double-clicking SHALL reveal the file in a Files pane.
+Selecting a row SHALL show its diff in the linked Content pane (staged rows diff index against HEAD, unstaged rows worktree against index; when the file has nothing staged the index equals HEAD, so its old side is shown as HEAD rather than "staged"); for a renamed row the left side SHALL be the old path's content, so the diff shows what changed in the move. Double-clicking SHALL reveal the file in a Files pane. The diff SHALL show without the user choosing Diff, unlike a file selected in a Files pane, which opens in the preview (see `git-diff`).
 
 #### Scenario: Staged diff
 - **WHEN** a staged row is selected
@@ -114,6 +114,10 @@ Selecting a row SHALL show its diff in the linked Content pane (staged rows diff
 #### Scenario: Diff of a move
 - **WHEN** the row of a file moved without edits is selected
 - **THEN** the diff shows no changed lines
+
+#### Scenario: A changed row opens as a diff
+- **WHEN** an unstaged row of a modified text file is selected
+- **THEN** the linked Content pane shows the diff, not the preview, without the user choosing Diff
 
 ### Requirement: Show in Files and copying from a row
 Every file and folder row SHALL show a Show in Files button at its end while hovered or selected; it reveals the item in the latest Files pane, as double-clicking does. Right-clicking a row SHALL select it (file rows) and offer Show in Files, Copy Name, Copy Relative Path (from the repository root, `git.copy_path`) and Copy Full Path. Ctrl+C in a focused Git pane SHALL copy the selected row as Copy does in a Files pane (`file.clip_copy`: pastable into a Files pane, its full path on the OS clipboard); Cut and Paste SHALL NOT act on Git rows.
