@@ -176,7 +176,6 @@ impl Session {
         self.terminal_selection = selection;
     }
 
-    /// Drop a pane's shell (pane closed or restarted); the child is killed.
     /// Whether the pane's terminal is running a command besides its shell.
     pub fn terminal_busy(&self, pane: PaneId) -> bool {
         self.terminals
@@ -184,6 +183,21 @@ impl Session {
             .is_some_and(|t| t.has_foreground_job())
     }
 
+    /// One readable line for each of `panes` whose terminal runs a program besides its
+    /// shell (closing or quitting would end it), named where the OS tells.
+    pub(crate) fn busy_terminals(&self, panes: &[PaneId]) -> Vec<String> {
+        panes
+            .iter()
+            .filter_map(|pane| self.terminals.get(pane))
+            .filter(|t| t.has_foreground_job())
+            .map(|t| match t.foreground_name() {
+                Some(name) => format!("\u{201c}{name}\u{201d} in a terminal"),
+                None => "A program in a terminal".to_string(),
+            })
+            .collect()
+    }
+
+    /// Drop a pane's shell (pane closed or restarted); the child is killed.
     pub fn drop_terminal(&mut self, pane: PaneId) {
         self.terminals.remove(&pane);
         self.announcers.remove(&pane);

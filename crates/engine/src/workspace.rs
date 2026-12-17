@@ -162,7 +162,8 @@ pub struct UnsavedPrompt {
     pub archives: Vec<(VfsUri, String)>,
     /// Editors with unsaved text (autosave off): pane and file name.
     pub editors: Vec<(PaneId, String)>,
-    /// On quit: work still running, one line each.
+    /// Work still running that the quit or close would stop, one line each: on quit
+    /// everything, on closing a pane or tab the programs in its terminals.
     pub busy: Vec<String>,
 }
 

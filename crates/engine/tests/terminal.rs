@@ -519,3 +519,74 @@ fn drop_paths_rejects_bad_params_and_remote_only_drops() {
         assert!(s.dispatch("term.drop_paths", &p).is_err(), "{p}");
     }
 }
+
+/// Closing a pane or a workspace tab whose terminal runs a program asks first, listing the
+/// program; Cancel keeps it running, Close anyway ends it. An idle shell closes unasked.
+#[cfg(unix)]
+#[test]
+fn closing_a_busy_terminal_pane_or_tab_asks_first() {
+    let dir = tempfile::tempdir().expect("tmp");
+    let mut s = session_in(dir.path());
+    s.dispatch("pane.split.vertical", &json!({}))
+        .expect("split");
+    if !has_pty(&mut s) {
+        return;
+    }
+    let pane = s.layout.focused();
+    s.dispatch("term.input", &json!({"data": "sleep 30\r"}))
+        .expect("input");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !s.terminal_busy(pane) && Instant::now() < deadline {
+        s.poll();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(s.terminal_busy(pane), "sleep should own the terminal");
+
+    // Closing the pane asks; Cancel keeps both the pane and the program.
+    s.dispatch("pane.close", &json!({"pane": pane}))
+        .expect("close");
+    let busy = s.unsaved_prompt.as_ref().map(|p| p.busy.clone());
+    let busy = busy.expect("closing asks first");
+    assert_eq!(busy.len(), 1, "{busy:?}");
+    #[cfg(target_os = "linux")]
+    assert_eq!(busy[0], "\u{201c}sleep\u{201d} in a terminal");
+    s.dispatch("workspace.prompt", &json!({"choice": "cancel"}))
+        .expect("cancel");
+    assert!(s.layout.panes().contains(&pane));
+    assert!(s.terminal_busy(pane), "cancel keeps the program running");
+
+    // Closing the tab asks the same way.
+    s.dispatch("workspace.close", &json!({}))
+        .expect("close tab");
+    assert!(s.unsaved_prompt.as_ref().is_some_and(|p| p.busy == busy));
+    s.dispatch("workspace.prompt", &json!({"choice": "cancel"}))
+        .expect("cancel");
+    assert!(s.terminal_busy(pane));
+
+    // Close anyway ends it.
+    s.dispatch("pane.close", &json!({"pane": pane}))
+        .expect("close");
+    s.dispatch("workspace.prompt", &json!({"choice": "discard"}))
+        .expect("close anyway");
+    assert!(!s.layout.panes().contains(&pane));
+    assert!(s.terminal(pane).is_none());
+    assert!(s.unsaved_prompt.is_none());
+}
+
+/// An idle shell is nothing to lose: its pane closes without a question.
+#[test]
+fn closing_an_idle_terminal_pane_does_not_ask() {
+    let dir = tempfile::tempdir().expect("tmp");
+    let mut s = session_in(dir.path());
+    s.dispatch("pane.split.vertical", &json!({}))
+        .expect("split");
+    if !has_pty(&mut s) {
+        return;
+    }
+    let pane = s.layout.focused();
+    s.dispatch("pane.close", &json!({"pane": pane}))
+        .expect("close");
+    assert!(s.unsaved_prompt.is_none());
+    assert!(!s.layout.panes().contains(&pane));
+    assert!(s.terminal(pane).is_none());
+}

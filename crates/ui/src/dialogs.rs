@@ -757,7 +757,8 @@ fn pattern_dialog(
 
 /// Quitting while copies or syncs are still running in the background.
 /// The one prompt before quitting or closing loses anything: unsaved workspaces, PDFs and
-/// archives, and (on quit) work still running, listed together.
+/// archives, programs running in closing terminals and (on quit) other work still running,
+/// listed together.
 fn unsaved_dialog(ctx: &Context, s: &mut Session, tokens: &Tokens) {
     use fm_engine::workspace::AfterPrompt;
     let Some(prompt) = s.unsaved_prompt.clone() else {
@@ -773,7 +774,8 @@ fn unsaved_dialog(ctx: &Context, s: &mut Session, tokens: &Tokens) {
     let remember_id = Id::NULL.with("fm-unsaved-remember");
     let mut remember = ctx.data(|d| d.get_temp::<bool>(remember_id).unwrap_or(false));
     let title = match (unsaved, quitting) {
-        (false, _) => "Quit while work is running?",
+        (false, true) => "Quit while work is running?",
+        (false, false) => "Close while a program is running?",
         (true, true) => "Quit with unsaved changes?",
         (true, false) => "Close with unsaved changes?",
     };
@@ -821,10 +823,13 @@ fn unsaved_dialog(ctx: &Context, s: &mut Session, tokens: &Tokens) {
                 ui,
                 "Still running:",
                 &prompt.busy,
-                Some(
-                    "Quitting stops it: a copy keeps the files finished so far, and keeping \
-                     folders in sync stops until you start it again.",
-                ),
+                Some(if quitting {
+                    "Quitting stops it: a copy keeps the files finished so far, keeping \
+                     folders in sync stops until you start it again, and programs running \
+                     in terminals are ended."
+                } else {
+                    "Closing ends the programs running in these terminals."
+                }),
             );
             if !prompt.names.is_empty() {
                 ui.add_space(4.0);
@@ -879,24 +884,25 @@ fn unsaved_dialog(ctx: &Context, s: &mut Session, tokens: &Tokens) {
                         choice = Some("cancel");
                     }
                 } else {
-                    if crate::kit::button(
-                        ui,
-                        crate::kit::Glyph::Back,
-                        "Keep running",
-                        "Do not quit; let the running jobs finish (Esc)",
-                    )
-                    .clicked()
+                    let (keep_tip, go, go_tip) = if quitting {
+                        (
+                            "Do not quit; let the running jobs finish (Esc)",
+                            "Quit anyway",
+                            "Quit now and stop the running jobs",
+                        )
+                    } else {
+                        (
+                            "Do not close; let the programs keep running (Esc)",
+                            "Close anyway",
+                            "Close now and end the programs running in these terminals",
+                        )
+                    };
+                    if crate::kit::button(ui, crate::kit::Glyph::Back, "Keep running", keep_tip)
+                        .clicked()
                     {
                         choice = Some("cancel");
                     }
-                    if crate::kit::danger(
-                        ui,
-                        true,
-                        crate::kit::Glyph::Cross,
-                        "Quit anyway",
-                        "Quit now and stop the running jobs",
-                    )
-                    .clicked()
+                    if crate::kit::danger(ui, true, crate::kit::Glyph::Cross, go, go_tip).clicked()
                     {
                         choice = Some("discard");
                     }

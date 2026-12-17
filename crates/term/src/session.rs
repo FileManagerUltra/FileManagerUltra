@@ -295,6 +295,31 @@ impl TermSession {
         false
     }
 
+    /// The name of the program running in the foreground, where the OS shows it without FFI
+    /// (Linux: `/proc/<group>/comm`). `None` while only the shell runs or where it cannot be
+    /// read. The name comes from another process, so it is cleaned: control characters are
+    /// dropped and it is capped at 32 characters.
+    pub fn foreground_name(&self) -> Option<String> {
+        if !self.has_foreground_job() {
+            return None;
+        }
+        #[cfg(target_os = "linux")]
+        {
+            let group = self.master.process_group_leader()?;
+            let raw = std::fs::read(format!("/proc/{group}/comm")).ok()?;
+            let raw = raw.get(..raw.len().min(256)).unwrap_or_default();
+            let name: String = String::from_utf8_lossy(raw)
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(32)
+                .collect();
+            let name = name.trim();
+            return (!name.is_empty()).then(|| name.to_string());
+        }
+        #[allow(unreachable_code)]
+        None
+    }
+
     pub fn process_id(&self) -> Option<u32> {
         self.child.process_id()
     }
@@ -434,6 +459,32 @@ mod tests {
         let Some(mut s) = spawn() else { return };
         s.write(b"echo fm-$((20+22))-ok\r").expect("write");
         assert!(wait_for(&mut s, "fm-42-ok"), "echo output never arrived");
+    }
+
+    #[test]
+    fn a_running_command_is_seen_as_a_foreground_job() {
+        let Some(mut s) = spawn() else { return };
+        s.write(b"echo ready\r").expect("write");
+        assert!(wait_for(&mut s, "ready"));
+        assert!(!s.has_foreground_job(), "only the shell runs");
+        assert_eq!(s.foreground_name(), None);
+        s.write(b"sleep 30\r").expect("write");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !s.has_foreground_job() {
+            assert!(Instant::now() < deadline, "sleep never took the terminal");
+            s.pump();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        #[cfg(target_os = "linux")]
+        assert_eq!(s.foreground_name().as_deref(), Some("sleep"));
+        // Ctrl+C ends it and the shell has the terminal again.
+        s.write(b"\x03").expect("interrupt");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while s.has_foreground_job() {
+            assert!(Instant::now() < deadline, "sleep kept the terminal");
+            s.pump();
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 
     #[test]

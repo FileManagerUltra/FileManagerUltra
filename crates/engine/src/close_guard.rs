@@ -1,7 +1,8 @@
 //! One question before anything is lost (quit, closing a pane, closing a workspace tab):
-//! unsaved workspaces, filled-in PDFs, archives with staged changes, edited text, and, on quit,
-//! work still running, are listed together in a single "Save / Don't save / Cancel"
-//! prompt instead of one prompt after another.
+//! unsaved workspaces, filled-in PDFs, archives with staged changes, edited text, programs
+//! running in the terminals that close, and, on quit, all other work still running, are
+//! listed together in a single "Save / Don't save / Cancel" prompt instead of one prompt
+//! after another.
 
 use fm_layout::PaneId;
 use fm_vfs::{FmError, VfsUri};
@@ -121,7 +122,8 @@ impl Session {
             .collect();
         let busy = match after {
             AfterPrompt::Quit => self.background_work(),
-            _ => Vec::new(),
+            // Closing a pane or a tab ends the programs running in its terminals.
+            _ => self.busy_terminals(&closing),
         };
         let editors = self.closing_editors(after, &closing);
         if workspaces.is_empty()

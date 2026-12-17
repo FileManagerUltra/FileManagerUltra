@@ -41,6 +41,10 @@ impl crate::session::Session {
                 out.push(format!("Keeping \u{201c}{name}\u{201d} in sync"));
             }
         }
+        // Programs running in terminals (not an idle shell): quitting ends them.
+        let mut panes: Vec<_> = self.terminals.keys().copied().collect();
+        panes.sort_unstable();
+        out.extend(self.busy_terminals(&panes));
         out
     }
 }
@@ -87,6 +91,63 @@ mod tests {
         let mut session = Session::default();
         (quit().run)(&mut session, &Params::Null).expect("run");
         assert!(!session.running);
+    }
+
+    /// A program running in a terminal holds up quitting like a running copy does, and is
+    /// listed by name where the OS gives it; an idle shell does not.
+    #[cfg(unix)]
+    #[test]
+    fn quitting_asks_while_a_terminal_runs_a_program() {
+        use std::time::{Duration, Instant};
+        let Ok(mut term) =
+            fm_term::TermSession::spawn(fm_term::Shell::Default, Some("/tmp"), 24, 80)
+        else {
+            return;
+        };
+        let mut session = Session::default();
+        // Wait for the shell's prompt before typing.
+        let ready = |t: &mut fm_term::TermSession, needle: &str| {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            loop {
+                t.pump();
+                let snap = t.snapshot();
+                if snap
+                    .text_between((0, 0), (snap.rows - 1, snap.cols - 1))
+                    .contains(needle)
+                {
+                    return true;
+                }
+                if Instant::now() > deadline {
+                    return false;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        };
+        term.write(b"echo idle-ok\r").expect("write");
+        assert!(ready(&mut term, "idle-ok"));
+        session.terminals.insert(7, term);
+        assert!(
+            session.background_work().is_empty(),
+            "an idle shell is no work"
+        );
+
+        if let Some(t) = session.terminals.get_mut(&7) {
+            t.write(b"sleep 30\r").expect("write");
+        }
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !session.terminal_busy(7) {
+            assert!(Instant::now() < deadline, "sleep never took the terminal");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let work = session.background_work();
+        assert_eq!(work.len(), 1, "{work:?}");
+        #[cfg(target_os = "linux")]
+        assert_eq!(work[0], "\u{201c}sleep\u{201d} in a terminal");
+
+        (quit().run)(&mut session, &Params::Null).expect("run");
+        assert!(session.running, "quit waits for an answer");
+        let busy = session.unsaved_prompt.as_ref().map(|p| p.busy.clone());
+        assert_eq!(busy, Some(work));
     }
 
     #[test]

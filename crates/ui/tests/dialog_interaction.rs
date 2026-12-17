@@ -743,6 +743,49 @@ fn quitting_with_background_work_asks_first() {
     }
 }
 
+/// Closing a pane whose terminal runs a program asks in closing words, not quitting ones.
+#[test]
+fn closing_a_pane_with_a_running_program_asks_first() {
+    use fm_engine::workspace::AfterPrompt;
+    for tokens in [Tokens::dark(), Tokens::light()] {
+        let mut s = Session::new().expect("session");
+        s.dispatch("pane.split.vertical", &json!({}))
+            .expect("split");
+        let pane = s.layout.focused();
+        let ask = || fm_engine::workspace::UnsavedPrompt {
+            after: AfterPrompt::ClosePane(pane),
+            ..busy(&["\u{201c}cargo\u{201d} in a terminal"])
+        };
+        s.unsaved_prompt = Some(ask());
+        let mut h = Harness::builder()
+            .with_size(egui::vec2(1000.0, 800.0))
+            .build_ui_state(
+                move |ui, (dialogs, s): &mut (Dialogs, Session)| {
+                    fm_ui::theme::apply_to(ui.ctx(), &tokens);
+                    dialogs.show(ui.ctx(), s, &tokens);
+                },
+                (Dialogs::default(), s),
+            );
+        h.run();
+        assert!(
+            h.query_by_label("Close while a program is running?")
+                .is_some()
+        );
+        assert!(h.query_by_label_contains("cargo").is_some());
+        assert!(h.query_by_label("Quit anyway").is_none());
+        h.get_by_label("Keep running").click();
+        h.run();
+        assert!(h.state().1.unsaved_prompt.is_none());
+        assert!(h.state().1.layout.panes().contains(&pane), "kept open");
+        h.state_mut().1.unsaved_prompt = Some(ask());
+        h.run();
+        h.get_by_label("Close anyway").click();
+        h.run();
+        assert!(!h.state().1.layout.panes().contains(&pane), "closed");
+        assert!(h.state().1.running, "closing a pane never quits");
+    }
+}
+
 #[test]
 fn pane_back_forward_arrows_and_mouse_thumb_buttons_walk_the_history() {
     use egui_kittest::kittest::Queryable;
