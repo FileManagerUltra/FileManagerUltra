@@ -1460,7 +1460,13 @@ fn tight_rows(ui: &mut Ui) {
 }
 
 fn text_view(ui: &mut Ui, pane: PaneId, tokens: &Tokens, d: &TextDoc, wrap: bool) {
-    if d.truncated {
+    if d.loading {
+        ui.label(tokens.muted(format!(
+            "Loading the rest of the file: showing the first {} lines of {}",
+            d.line_count(),
+            crate::listing::human_size(d.total_bytes)
+        )));
+    } else if d.truncated {
         ui.label(tokens.muted(format!(
             "Showing the first {} lines of {} bytes",
             d.line_count(),
@@ -1642,7 +1648,7 @@ fn wrap_starts(ui: &Ui, pane: PaneId, d: &TextDoc, cols: usize) -> Arc<[u32]> {
     let mut at: u32 = 0;
     starts.push(at);
     for i in 0..d.len() {
-        at = at.saturating_add(wrapped_lines(d.row(i).unwrap_or(""), cols));
+        at = at.saturating_add(wrapped_lines(d.row_cells(i), cols));
         starts.push(at);
     }
     let starts: Arc<[u32]> = starts.into();
@@ -1650,20 +1656,8 @@ fn wrap_starts(ui: &Ui, pane: PaneId, d: &TextDoc, cols: usize) -> Arc<[u32]> {
     starts
 }
 
-/// Lines a row takes wrapped at `cols` monospace cells: a tab is four, wide (CJK) characters
-/// two, at least one line.
-fn wrapped_lines(row: &str, cols: usize) -> u32 {
-    let cells: usize = if row.is_ascii() {
-        row.len() + 3 * row.bytes().filter(|b| *b == b'\t').count()
-    } else {
-        row.chars()
-            .map(|c| match c {
-                '\t' => 4,
-                c if c >= '\u{1100}' => 2,
-                _ => 1,
-            })
-            .sum()
-    };
+/// Lines a row of `cells` monospace cells takes wrapped at `cols`: at least one.
+fn wrapped_lines(cells: usize, cols: usize) -> u32 {
     u32::try_from(cells.div_ceil(cols.max(1)).max(1)).unwrap_or(u32::MAX)
 }
 
@@ -3864,6 +3858,46 @@ mod tests {
                 "wrap {on}: middle {now}, was {before}"
             );
         }
+    }
+
+    /// A file of one 13 MB line (no line break) scrolls when wrapped, all the way down.
+    #[test]
+    fn a_wrapped_single_line_file_scrolls() {
+        let line = "{\"sku\": \"1358633\", \"name\": \"Gallagher S200\"}, ".repeat(260_000);
+        let doc = fm_content::text::make_doc_owned(
+            line,
+            "json",
+            &fm_content::Limits::default(),
+            false,
+            0,
+        );
+        let tokens = Tokens::dark();
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(vec2(700.0, 400.0))
+            .build_ui(|ui| text_view(ui, 1, &tokens, &doc, true));
+        harness.run_steps(2);
+        let offset = |h: &egui_kittest::Harness<'_>| {
+            let id = h.ctx.data(|d| d.get_temp::<Id>(Id::NULL.with("probe")));
+            let _ = id;
+            h.ctx
+                .data(|d| d.get_temp::<(usize, bool)>(Id::NULL.with(("pv-text-mid", 1u64))))
+                .map(|(row, _)| row)
+                .unwrap_or_default()
+        };
+        let before = offset(&harness);
+        for _ in 0..5 {
+            harness.hover_at(egui::pos2(300.0, 200.0));
+            harness.event(egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: vec2(0.0, -20_000.0),
+                modifiers: egui::Modifiers::NONE,
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Wheel,
+            });
+            harness.run_steps(3);
+        }
+        let after = offset(&harness);
+        assert!(after > before, "row in the middle: {before} -> {after}");
     }
 
     /// Wrapped, only the rows in sight are laid out: a 50 000-line file costs a screenful,

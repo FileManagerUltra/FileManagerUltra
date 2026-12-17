@@ -718,6 +718,33 @@ fn text_selection_renders_and_follows_the_cursor() {
     assert_eq!(t.lang, "rs");
 }
 
+/// A text file larger than the first screen shows whole in the end, and while only its
+/// start is shown the pane counts as busy (so the view keeps polling for the rest).
+#[test]
+fn a_large_text_file_arrives_whole_after_its_start() {
+    let big = "a line of text\n".repeat(300_000);
+    let mut r = rig(&[("big.txt", big.as_bytes())]);
+    r.cursor("big.txt");
+    let p = r.content;
+    assert!(pump(&mut r.s, |s| matches!(
+        s.content_slot(p).map(|x| &x.body),
+        Some(Body::Static(c)) if matches!(&**c, Content::Text(d) if !d.loading)
+    )));
+    let Content::Text(t) = &*r.wait_static() else {
+        panic!("text")
+    };
+    assert_eq!(t.line_count(), 300_000);
+    assert!(!t.truncated);
+    assert!(!r.s.content_slot(p).expect("slot").loading_rest());
+    // The start alone keeps the pane busy.
+    let mut start = t.clone();
+    start.loading = true;
+    r.s.contents.slots.get_mut(&p).expect("slot").body =
+        Body::Static(std::sync::Arc::new(Content::Text(start)));
+    assert!(r.s.content_slot(p).expect("slot").loading_rest());
+    assert!(r.s.contents.is_busy());
+}
+
 #[test]
 fn parent_row_and_directories() {
     let mut r = rig(&[("a.txt", b"x")]);

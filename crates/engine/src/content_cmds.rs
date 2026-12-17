@@ -222,6 +222,18 @@ impl ContentSlot {
             .unwrap_or_else(|| default || self.has_long_lines())
     }
 
+    /// The shown text is the first part of a large file whose rest is still being read.
+    pub fn loading_rest(&self) -> bool {
+        match &self.body {
+            Body::Static(content) => match content.as_ref() {
+                Content::Text(doc) => doc.loading,
+                Content::Structured(doc) => doc.raw.loading,
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
     /// The shown text has a line split over several rows.
     fn has_long_lines(&self) -> bool {
         let Body::Static(content) = &self.body else {
@@ -338,6 +350,7 @@ impl ContentSlot {
         self.pending.is_some()
             || self.live.as_ref().is_some_and(|l| l.due.is_some())
             || matches!(self.body, Body::Loading)
+            || self.loading_rest()
             || self.log().is_some_and(|l| l.busy || l.follow)
             || self.table().is_some_and(|t| t.is_busy())
     }
@@ -839,24 +852,25 @@ impl Session {
             return true;
         }
         self.jobs.submit(lane_for(entry.uri.scheme()), move |_ctx| {
-            let content = render_budgeted(
+            let job = RenderJob {
                 vfs,
                 entry,
-                Limits::default(),
+                limits: Limits::default(),
                 recursive,
                 show_hidden,
-                log_limits,
+                logs: log_limits,
                 filters,
-                budget,
-            );
-            ContentHub::push(
-                &inbox,
-                Msg::Rendered {
-                    pane,
-                    token,
-                    content: Box::new(content),
-                },
-            );
+            };
+            render_progressive(job, budget, move |content| {
+                ContentHub::push(
+                    &inbox,
+                    Msg::Rendered {
+                        pane,
+                        token,
+                        content: Box::new(content),
+                    },
+                );
+            });
             Ok(())
         });
         true
@@ -1331,6 +1345,69 @@ fn no_log() -> FmError {
     FmError::InvalidParams("the Content pane is not showing a log".to_string())
 }
 
+/// What a single-file preview renders.
+pub(crate) struct RenderJob {
+    pub vfs: Arc<dyn Vfs>,
+    pub entry: Entry,
+    pub limits: Limits,
+    pub recursive: bool,
+    pub show_hidden: bool,
+    pub logs: LogLimits,
+    pub filters: crate::content_types::ContentFilters,
+}
+
+impl RenderJob {
+    /// Render now, handing a large text file's first part to `first` when given.
+    fn run(self, first: Option<&dyn Fn(Content)>) -> Content {
+        let rules = match self.filters.compile() {
+            Ok(rules) => rules,
+            Err(error) => return Content::Error(error.to_string()),
+        };
+        let entry = &self.entry;
+        // A gzipped log is a document: the log viewer reads it compressed. Enter still
+        // browses inside it like any single compressed file.
+        let kind = rules.kind(&entry.name);
+        let document = kind == Some(fm_content::Kind::Log)
+            || fm_content::sniff::is_compressed_log(&entry.name);
+        if !document && let Some(card) = crate::archive_content::card(&self.vfs, entry) {
+            return card;
+        }
+        let opts = fm_content::RenderOpts {
+            recursive: self.recursive,
+            show_hidden: self.show_hidden,
+        };
+        match first {
+            Some(first) => fm_content::render_configured_progressive(
+                &*self.vfs,
+                entry,
+                &self.limits,
+                opts,
+                &self.logs,
+                kind,
+                first,
+            ),
+            None => fm_content::render_configured(
+                &*self.vfs,
+                entry,
+                &self.limits,
+                opts,
+                &self.logs,
+                kind,
+            ),
+        }
+    }
+
+    /// The error shown when the preview took longer than its budget.
+    fn too_slow(&self) -> Content {
+        Content::Error(if self.entry.uri.scheme() == fm_vfs::Scheme::Mtp {
+            // A phone that stops answering is reset at its next use (fm-fs-mtp).
+            "the phone did not send the file in time; select the file again to retry".into()
+        } else {
+            "the preview took too long and was abandoned".into()
+        })
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn render_budgeted(
     vfs: Arc<dyn Vfs>,
@@ -1342,40 +1419,69 @@ pub(crate) fn render_budgeted(
     filters: crate::content_types::ContentFilters,
     budget: Duration,
 ) -> Content {
-    let phone = entry.uri.scheme() == fm_vfs::Scheme::Mtp;
-    run_budgeted(budget, move || {
-        let rules = match filters.compile() {
-            Ok(rules) => rules,
-            Err(error) => return Content::Error(error.to_string()),
-        };
-        // A gzipped log is a document: the log viewer reads it compressed. Enter still
-        // browses inside it like any single compressed file.
-        let kind = rules.kind(&entry.name);
-        let document = kind == Some(fm_content::Kind::Log)
-            || fm_content::sniff::is_compressed_log(&entry.name);
-        if !document && let Some(card) = crate::archive_content::card(&vfs, &entry) {
-            return card;
+    let job = RenderJob {
+        vfs,
+        entry,
+        limits,
+        recursive,
+        show_hidden,
+        logs,
+        filters,
+    };
+    let slow = job.too_slow();
+    run_budgeted(budget, move || job.run(None)).unwrap_or(slow)
+}
+
+/// Render `job`, delivering through `deliver`: a large text file's first part as soon as it
+/// is read, then the whole. Once a first part is shown the whole is delivered whenever it is
+/// done; otherwise the job gives up after `budget`, as [`render_budgeted`] does.
+pub(crate) fn render_progressive(
+    job: RenderJob,
+    budget: Duration,
+    deliver: impl Fn(Content) + Send + Sync + 'static,
+) {
+    use std::sync::atomic::{AtomicU8, Ordering};
+    const RUNNING: u8 = 0;
+    const SHOWN: u8 = 1;
+    const ABANDONED: u8 = 2;
+    let state = Arc::new(AtomicU8::new(RUNNING));
+    let deliver = Arc::new(deliver);
+    let slow = job.too_slow();
+    let (tx, rx) = crossbeam_channel::bounded(1);
+    let (worker_state, worker_deliver) = (state.clone(), deliver.clone());
+    let spawned = std::thread::Builder::new()
+        .name("fm-content".into())
+        .spawn(move || {
+            let first = |content: Content| {
+                let now = worker_state
+                    .compare_exchange(RUNNING, SHOWN, Ordering::AcqRel, Ordering::Acquire)
+                    .unwrap_or_else(|s| s);
+                if now != ABANDONED {
+                    worker_deliver(content);
+                }
+            };
+            let content = job.run(Some(&first));
+            if worker_state.load(Ordering::Acquire) == SHOWN {
+                worker_deliver(content);
+            } else {
+                let _ = tx.send(content);
+            }
+        });
+    if spawned.is_err() {
+        deliver(Content::Error("could not start the preview".into()));
+        return;
+    }
+    match rx.recv_timeout(budget) {
+        Ok(content) => deliver(content),
+        Err(_) => {
+            if state
+                .compare_exchange(RUNNING, ABANDONED, Ordering::AcqRel, Ordering::Acquire)
+                .is_ok()
+            {
+                deliver(slow);
+            }
         }
-        fm_content::render_configured(
-            &*vfs,
-            &entry,
-            &limits,
-            fm_content::RenderOpts {
-                recursive,
-                show_hidden,
-            },
-            &logs,
-            kind,
-        )
-    })
-    .unwrap_or_else(|| {
-        Content::Error(if phone {
-            // A phone that stops answering is reset at its next use (fm-fs-mtp).
-            "the phone did not send the file in time; select the file again to retry".into()
-        } else {
-            "the preview took too long and was abandoned".into()
-        })
-    })
+    }
 }
 
 pub(crate) fn has_content(s: &Session) -> bool {

@@ -22,7 +22,7 @@
 - [x] 3b.1 Wrapped text/structured views virtualized by character count (prefix sums per document and columns); toggling Wrap keeps the middle line
 - [x] 3b.2 Auto-Wrap per file when a line exceeds 4 000 characters
 - [x] 3b.3 Caps: read up to 1 GiB on the file's lane (new `text_view_bytes`/`text_rows` limits, the others unchanged), no second copy while loading; colour the first 20 000 lines within 1 MiB; Pretty up to 16 MiB; the existing notice past 1 GiB
-- [ ] 3b.3a First screen first: show the head while the rest of a large file is still read
+- [x] 3b.3a First screen first: a text or data file over 1 MiB shows its first 1 MiB (raw, marked loading, Pretty refused until done) while the rest is read; the pane counts as busy meanwhile; once the start is shown the whole is delivered even past the preview time budget; rows carry their cell widths so a wrapped view of the whole never scans the text on the UI thread
 - [x] 3b.4 Tests: only the rows in sight laid out (50 000 lines wrapped); auto-wrap; 12 MB one-line file kept whole
 
 ## 3c. Past 1 GiB (stage 4)

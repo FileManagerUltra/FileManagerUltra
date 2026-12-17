@@ -14,15 +14,21 @@ type Runs = Vec<(u16, Class)>;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TextDoc {
-    /// The text held, line endings as stored.
-    text: Arc<str>,
+    /// The text held, line endings as stored (an `Arc<String>`: made from the read text
+    /// without copying it).
+    text: Arc<String>,
     /// Byte offset where each row starts.
     rows: Arc<[u32]>,
     /// Sorted indices of rows that continue the row before (a long line split up).
     continued: Arc<[u32]>,
     /// Colour runs of the first rows; rows past the end (or with no runs) are plain.
     colours: Arc<[Runs]>,
+    /// Monospace cells of each row (a tab four, a wide character two), so a wrapped view
+    /// knows every row's height without scanning the text.
+    cells: Arc<[u16]>,
     pub lang: String,
+    /// Only the start of the file so far; the rest is still being read.
+    pub loading: bool,
     /// The file is longer than what was read or kept.
     pub truncated: bool,
     pub total_bytes: u64,
@@ -61,6 +67,21 @@ fn runs(line: &str, spans: &[Span]) -> Option<Runs> {
         at += span.text.len();
     }
     (at == line.len()).then_some(out)
+}
+
+/// Monospace cells of `row`: a tab is four, a wide (CJK) character two.
+fn cells(row: &str) -> usize {
+    if row.is_ascii() {
+        row.len() + 3 * row.bytes().filter(|b| *b == b'\t').count()
+    } else {
+        row.chars()
+            .map(|c| match c {
+                '\t' => 4,
+                c if c >= '\u{1100}' => 2,
+                _ => 1,
+            })
+            .sum()
+    }
 }
 
 impl TextDoc {
@@ -113,15 +134,26 @@ impl TextDoc {
         if let Some(end) = cut {
             text.truncate(end.min(text.len()));
         }
-        Self {
-            text: Arc::from(text),
+        let mut doc = Self {
+            text: Arc::new(text),
             rows: rows.into(),
             continued: continued.into(),
             colours: colours.into(),
+            cells: Arc::from([]),
             lang: lang.to_string(),
+            loading: false,
             truncated: truncated || cut.is_some(),
             total_bytes,
-        }
+        };
+        doc.cells = (0..doc.len())
+            .map(|i| u16::try_from(cells(doc.row(i).unwrap_or(""))).unwrap_or(u16::MAX))
+            .collect();
+        doc
+    }
+
+    /// Monospace cells of `row`: a tab is four, a wide (CJK) character two.
+    pub fn row_cells(&self, row: usize) -> usize {
+        self.cells.get(row).map_or(0, |c| usize::from(*c))
     }
 
     /// A document of the given lines, each one row (tests and small built documents).

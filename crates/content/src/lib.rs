@@ -319,7 +319,7 @@ pub fn render_with_log_limits(
     opts: RenderOpts,
     logs: &log::LogLimits,
 ) -> Content {
-    render_caught(vfs, entry, limits, opts, logs, Detection::Builtin)
+    render_caught(vfs, entry, limits, opts, logs, Detection::Builtin, None)
 }
 
 /// Render using user filename associations, with content-only fallback when unmatched.
@@ -338,7 +338,67 @@ pub fn render_configured(
         opts,
         logs,
         Detection::Configured(association),
+        None,
     )
+}
+
+/// Files larger than this show their first part while the rest is read.
+pub const FIRST_SCREEN_BYTES: usize = 1 << 20;
+
+/// [`render_configured`], handing a text or data file larger than [`FIRST_SCREEN_BYTES`]
+/// to `first` as soon as its start is read (marked `loading`), then returning the whole.
+pub fn render_configured_progressive(
+    vfs: &dyn Vfs,
+    entry: &Entry,
+    limits: &Limits,
+    opts: RenderOpts,
+    logs: &log::LogLimits,
+    association: Option<Kind>,
+    first: &dyn Fn(Content),
+) -> Content {
+    render_caught(
+        vfs,
+        entry,
+        limits,
+        opts,
+        logs,
+        Detection::Configured(association),
+        Some(first),
+    )
+}
+
+/// The start of a large text or data file, shown while the rest is read.
+fn first_screen(vfs: &dyn Vfs, entry: &Entry, limits: &Limits, kind: &Kind) -> Option<Content> {
+    let large = entry
+        .size
+        .is_some_and(|size| size > FIRST_SCREEN_BYTES as u64)
+        && limits.text_view_bytes > FIRST_SCREEN_BYTES;
+    if !large {
+        return None;
+    }
+    let head = Limits {
+        text_view_bytes: FIRST_SCREEN_BYTES,
+        pretty_bytes: 0,
+        ..*limits
+    };
+    match kind {
+        Kind::Text(lang) => match text::render_text(vfs, entry, &head, lang).ok()? {
+            Content::Text(mut doc) => {
+                doc.loading = true;
+                Some(Content::Text(doc))
+            }
+            _ => None,
+        },
+        Kind::Structured(f) => match structured::render(vfs, entry, &head, *f).ok()? {
+            Content::Structured(mut doc) => {
+                doc.raw.loading = true;
+                doc.pretty = Err("the file is still loading".into());
+                Some(Content::Structured(doc))
+            }
+            _ => None,
+        },
+        _ => None,
+    }
 }
 
 enum Detection {
@@ -353,9 +413,11 @@ fn render_caught(
     opts: RenderOpts,
     logs: &log::LogLimits,
     detection: Detection,
+    first: Option<&dyn Fn(Content)>,
 ) -> Content {
-    let run =
-        std::panic::AssertUnwindSafe(|| render_inner(vfs, entry, limits, opts, logs, detection));
+    let run = std::panic::AssertUnwindSafe(|| {
+        render_inner(vfs, entry, limits, opts, logs, detection, first)
+    });
     match std::panic::catch_unwind(run) {
         Ok(Ok(p)) => p,
         Ok(Err(e)) => Content::Error(e.to_string()),
@@ -370,6 +432,7 @@ fn render_inner(
     opts: RenderOpts,
     logs: &log::LogLimits,
     detection: Detection,
+    first: Option<&dyn Fn(Content)>,
 ) -> Result<Content, FmError> {
     if entry.is_dir_like() {
         return dir::summarize_cancellable(
@@ -399,6 +462,11 @@ fn render_inner(
         }
         Detection::Builtin => sniff::sniff(entry.uri.path_str(), &head),
     };
+    if let Some(first) = first
+        && let Some(content) = first_screen(vfs, entry, limits, &kind)
+    {
+        first(content);
+    }
     match kind {
         // Camera RAW photos (TIFF structure) are read in pieces: only their embedded JPEG.
         Kind::Image(_) if raw_prev::is_tiff(&head) => raw_prev::render(vfs, entry, limits),
@@ -424,4 +492,73 @@ pub fn read_head(vfs: &dyn Vfs, entry: &Entry, n: usize) -> Result<Vec<u8>, FmEr
     let mut buf = Vec::with_capacity(n.min(1 << 16));
     r.by_ref().take(n as u64).read_to_end(&mut buf)?;
     Ok(buf)
+}
+
+#[cfg(test)]
+mod progressive_tests {
+    use super::*;
+    use fm_testkit::MemFs;
+    use fm_vfs::VfsUri;
+    use std::sync::Mutex;
+
+    fn open(vfs: &MemFs, path: &str, kind: Option<Kind>, firsts: &Mutex<Vec<Content>>) -> Content {
+        let entry = vfs.stat(&VfsUri::parse(path).expect("uri")).expect("stat");
+        render_configured_progressive(
+            vfs,
+            &entry,
+            &Limits::default(),
+            RenderOpts::default(),
+            &log::LogLimits::default(),
+            kind,
+            &|c| firsts.lock().expect("lock").push(c),
+        )
+    }
+
+    #[test]
+    fn a_large_text_file_shows_its_start_first_then_the_whole() {
+        let vfs = MemFs::new();
+        let text = "line of text\n".repeat(200_000);
+        vfs.put_str("/big.txt", text.as_bytes()).expect("file");
+        let firsts = Mutex::new(Vec::new());
+        let whole = open(&vfs, "/big.txt", None, &firsts);
+        let firsts = firsts.into_inner().expect("lock");
+        let [Content::Text(first)] = firsts.as_slice() else {
+            panic!("one first part, got {}", firsts.len());
+        };
+        assert!(first.loading && first.truncated);
+        assert!(first.text().len() <= FIRST_SCREEN_BYTES);
+        let Content::Text(whole) = whole else {
+            panic!("text");
+        };
+        assert!(!whole.loading && !whole.truncated);
+        assert_eq!(whole.line_count(), 200_000);
+    }
+
+    #[test]
+    fn large_data_shows_raw_first_and_small_files_come_once() {
+        let vfs = MemFs::new();
+        let json = format!("[{}0]", "1, ".repeat(600_000));
+        vfs.put_str("/big.json", json.as_bytes()).expect("file");
+        let firsts = Mutex::new(Vec::new());
+        let whole = open(
+            &vfs,
+            "/big.json",
+            Some(Kind::Structured(Format::Json)),
+            &firsts,
+        );
+        let firsts = firsts.into_inner().expect("lock");
+        let [Content::Structured(first)] = firsts.as_slice() else {
+            panic!("one first part, got {}", firsts.len());
+        };
+        assert!(first.raw.loading && first.pretty.is_err());
+        let Content::Structured(whole) = whole else {
+            panic!("structured");
+        };
+        assert!(!whole.raw.loading && whole.pretty.is_ok());
+
+        vfs.put_str("/small.txt", b"hi\n").expect("file");
+        let firsts = Mutex::new(Vec::new());
+        open(&vfs, "/small.txt", None, &firsts);
+        assert!(firsts.into_inner().expect("lock").is_empty());
+    }
 }
