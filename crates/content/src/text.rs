@@ -121,6 +121,56 @@ pub fn render_text(
     )))
 }
 
+/// The part of a file larger than the preview holds that starts near byte `from`: read from
+/// the first line start at or after `from` (the file's start for 0), at most
+/// `limits.text_view_bytes`. `anchor` is a known `(line start byte, line number)` inside the
+/// part, so its first line number can be worked out without reading what comes before.
+pub fn read_part(
+    vfs: &dyn Vfs,
+    entry: &Entry,
+    limits: &Limits,
+    lang: &str,
+    from: u64,
+    anchor: (u64, u64),
+) -> Result<TextDoc, FmError> {
+    let cap = limits.text_view_bytes;
+    let mut r = vfs.open_read_at(&entry.uri, from)?;
+    let mut bytes = Vec::new();
+    r.by_ref().take(cap as u64 + 1).read_to_end(&mut bytes)?;
+    let more = bytes.len() > cap;
+    bytes.truncate(cap);
+    // Start on a line: drop the end of the line `from` falls in (unless that is all there is).
+    let skip = if from == 0 {
+        0
+    } else {
+        bytes
+            .iter()
+            .position(|b| *b == b'\n')
+            .map_or(0, |ix| ix + 1)
+    };
+    let start = from + skip as u64;
+    let first_line = match anchor.0.checked_sub(start) {
+        Some(before) => {
+            // Lines from the part's start up to the anchor's line.
+            let upto = skip
+                .saturating_add(usize::try_from(before).unwrap_or(usize::MAX))
+                .min(bytes.len());
+            let newlines = bytes
+                .get(skip..upto)
+                .map_or(0, |b| b.iter().filter(|c| **c == b'\n').count());
+            anchor.1.saturating_sub(newlines as u64)
+        }
+        None => anchor.1,
+    };
+    bytes.drain(..skip);
+    let total = entry.size.unwrap_or(start + bytes.len() as u64);
+    let text = decode_owned(bytes);
+    let mut doc = make_doc_owned(text, lang, limits, more || start > 0, total);
+    doc.start_byte = start;
+    doc.first_line = first_line;
+    Ok(doc)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

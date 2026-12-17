@@ -29,6 +29,10 @@ pub struct TextDoc {
     pub lang: String,
     /// Only the start of the file so far; the rest is still being read.
     pub loading: bool,
+    /// Where the held text starts in the file: byte offset and (0-based) line number. Not 0
+    /// for a part of a file larger than the preview holds.
+    pub start_byte: u64,
+    pub first_line: u64,
     /// The file is longer than what was read or kept.
     pub truncated: bool,
     pub total_bytes: u64,
@@ -142,6 +146,8 @@ impl TextDoc {
             cells: Arc::from([]),
             lang: lang.to_string(),
             loading: false,
+            start_byte: 0,
+            first_line: 0,
             truncated: truncated || cut.is_some(),
             total_bytes,
         };
@@ -149,6 +155,28 @@ impl TextDoc {
             .map(|i| u16::try_from(cells(doc.row(i).unwrap_or(""))).unwrap_or(u16::MAX))
             .collect();
         doc
+    }
+
+    /// The file's line number (0-based) of `row`.
+    pub fn file_line_of(&self, row: usize) -> u64 {
+        self.first_line + self.line_of(row) as u64
+    }
+
+    /// The file's lines this document ends at (one past its last line).
+    pub fn last_file_line(&self) -> u64 {
+        self.first_line + self.line_count() as u64
+    }
+
+    /// Bytes of the file held (from `start_byte`).
+    pub fn held_bytes(&self) -> u64 {
+        self.text.len() as u64
+    }
+
+    /// A part of the file, not all of it: it starts later, or was cut before the end (a
+    /// source view that stands in for parts of the file, as RTF pictures, is not a part).
+    pub fn is_part(&self) -> bool {
+        self.start_byte > 0
+            || (self.truncated && self.start_byte + self.held_bytes() < self.total_bytes)
     }
 
     /// Monospace cells of `row`: a tab is four, a wide (CJK) character two.

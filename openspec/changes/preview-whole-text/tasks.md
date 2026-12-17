@@ -27,8 +27,8 @@
 
 ## 3c. Past 1 GiB (stage 4)
 
-- [ ] 3c.1 The held text is a 1 GiB window; Find scans the rest from disk on the lane (streaming, cancellable, offsets and line numbers); going to such a match (and Go to line) moves the window; strip ticks for the whole file
-- [ ] 3c.2 Tests with a shrunk window on MemFs
+- [x] 3c.1 A file over 1 GiB shows a 1 GiB part (from a line start; `TextDoc.start_byte`/`first_line`, gutter numbers are the file's, notice "Showing lines a–b of a N file"); Find also scans the rest of the file from disk on its own thread (`content_find_far`: streamed 4 MiB chunks, lines over 16 MiB in overlapping pieces, cancelled when the search is replaced), counting every match and keeping offset + line of up to 1 000 000 outside the part; Next/Previous to such a match loads the part around it and makes it current. Not done: the overview strip marks matches of the shown part only; the text preview has no Go to line of its own (Edit mode cannot open files over 1 GiB)
+- [x] 3c.2 Tests: disk scan (offsets, lines, chunk and piece boundaries, cancel); with the part shrunk to 2 000 bytes, every match of a 400-line file reached both ways, the part following
 
 ## 4. Wrap-up
 

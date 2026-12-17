@@ -745,6 +745,76 @@ fn a_large_text_file_arrives_whole_after_its_start() {
     assert!(r.s.contents.is_busy());
 }
 
+/// A file larger than the preview holds (shrunk to 2 000 bytes here) shows the part around
+/// a spot; Find counts and reaches every match in the whole file, loading the part around a
+/// match outside the shown part when it is gone to.
+#[test]
+fn find_reaches_matches_outside_the_part_of_a_large_file() {
+    use fm_engine::content_find_cmds::prepare;
+    let text: String = (0..400)
+        .map(|i| {
+            if [10, 100, 390].contains(&i) {
+                format!("line {i} needle\n")
+            } else {
+                format!("line {i}\n")
+            }
+        })
+        .collect();
+    let mut r = rig(&[("big.txt", text.as_bytes())]);
+    r.s.contents.text_part_bytes = Some(2_000);
+    r.cursor("big.txt");
+    let p = r.content;
+    let Content::Text(t) = &*r.wait_static() else {
+        panic!("text")
+    };
+    assert!(t.is_part() && t.first_line == 0 && t.last_file_line() < 390);
+    r.s.dispatch("content.find.open", &json!({})).expect("open");
+    r.s.dispatch("content.find.set", &json!({"query": "needle"}))
+        .expect("query");
+    // The line of the current match, once Find settled.
+    let settle = |s: &mut Session| -> (usize, usize, u64) {
+        assert!(pump(s, |s| {
+            prepare(s, p);
+            !s.content_slot(p).expect("slot").find.busy
+        }));
+        let slot = s.content_slot(p).expect("slot");
+        let find = &slot.find;
+        let Body::Static(c) = &slot.body else {
+            panic!("static")
+        };
+        let Content::Text(doc) = &**c else {
+            panic!("text")
+        };
+        let hit = find
+            .matches
+            .as_ref()
+            .and_then(|m| m.hits.get(find.current))
+            .expect("current match shown");
+        (
+            find.current_index(),
+            find.total(),
+            doc.file_line_of(hit.segment),
+        )
+    };
+    assert_eq!(settle(&mut r.s), (0, 3, 10));
+    let step = |s: &mut Session, dir: &str| {
+        s.dispatch(&format!("content.find.{dir}"), &json!({}))
+            .expect("step");
+        settle(s)
+    };
+    assert_eq!(step(&mut r.s, "next"), (1, 3, 100));
+    // Past the part: the part around line 390 is loaded and its match is current.
+    assert_eq!(step(&mut r.s, "next"), (2, 3, 390));
+    assert!(matches!(
+        &*r.wait_static(),
+        Content::Text(d) if d.first_line > 200 && d.is_part()
+    ));
+    // Back before the new part, and wrapping round from the first match to the last.
+    assert_eq!(step(&mut r.s, "previous"), (1, 3, 100));
+    assert_eq!(step(&mut r.s, "previous"), (0, 3, 10));
+    assert_eq!(step(&mut r.s, "previous"), (2, 3, 390));
+}
+
 #[test]
 fn parent_row_and_directories() {
     let mut r = rig(&[("a.txt", b"x")]);

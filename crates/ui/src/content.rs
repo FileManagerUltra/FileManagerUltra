@@ -1466,6 +1466,13 @@ fn text_view(ui: &mut Ui, pane: PaneId, tokens: &Tokens, d: &TextDoc, wrap: bool
             d.line_count(),
             crate::listing::human_size(d.total_bytes)
         )));
+    } else if d.is_part() {
+        ui.label(tokens.muted(format!(
+            "Showing lines {}–{} of a {} file: the part around here. Find searches the whole file.",
+            d.first_line + 1,
+            d.last_file_line(),
+            crate::listing::human_size(d.total_bytes)
+        )));
     } else if d.truncated {
         ui.label(tokens.muted(format!(
             "Showing the first {} lines of {} bytes",
@@ -1473,7 +1480,7 @@ fn text_view(ui: &mut Ui, pane: PaneId, tokens: &Tokens, d: &TextDoc, wrap: bool
             d.total_bytes
         )));
     }
-    let gutter = d.line_count().to_string().len();
+    let gutter = d.last_file_line().to_string().len();
     let row_h = line_height(tokens);
     // A chosen code scheme brings its own background (the same as the editor's); the app
     // scheme keeps the pane's.
@@ -1667,7 +1674,7 @@ fn gutter_label(ui: &mut Ui, tokens: &Tokens, d: &TextDoc, row: usize, width: us
     let text = if continued {
         format!("{:>width$}", "·")
     } else {
-        format!("{:>width$}", d.line_of(row) + 1)
+        format!("{:>width$}", d.file_line_of(row) + 1)
     };
     let response = ui.add(
         egui::Label::new(

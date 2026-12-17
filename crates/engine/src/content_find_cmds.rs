@@ -11,6 +11,7 @@ use fm_layout::PaneId;
 use fm_vfs::FmError;
 use regex::RegexBuilder;
 
+use crate::content_find_far::{FarHit, MAX_FAR};
 use crate::{CommandSpec, Params, Session, content_cmds::Body};
 
 pub const MAX_QUERY: usize = 1024;
@@ -49,6 +50,25 @@ pub struct Matches {
     pub total: usize,
     /// Matches per strip position over the document's rows (text documents; empty otherwise).
     pub buckets: Vec<u32>,
+    /// Of a part of a large file: matches before the part, and in it (the rest are after).
+    pub before: usize,
+    pub inside: usize,
+    /// Matches outside the part (before ones, then after ones), up to [`MAX_FAR`].
+    pub far: Vec<FarHit>,
+}
+
+/// The file behind a part of a large file, searched where the preview does not hold it.
+#[derive(Clone)]
+pub(crate) struct FarSource {
+    pub vfs: Arc<dyn fm_vfs::Vfs>,
+    pub uri: fm_vfs::VfsUri,
+    pub cancel: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl std::fmt::Debug for FarSource {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FarSource").finish_non_exhaustive()
+    }
 }
 
 /// Gathers the matches of one window while counting all of them.
@@ -85,6 +105,9 @@ impl Collector {
         }
         if n >= self.skip {
             if self.m.hits.len() < MAX_MATCHES {
+                if self.m.hits.is_empty() {
+                    self.m.first = n;
+                }
                 self.m.hits.push(Hit { segment, bytes });
             } else {
                 self.m.capped = true;
@@ -94,9 +117,82 @@ impl Collector {
         }
     }
 
-    fn done(self) -> Matches {
+    /// A match outside the held part: counted, and remembered up to [`MAX_FAR`].
+    fn push_far(&mut self, hit: FarHit) {
+        self.m.total += 1;
+        self.m.capped = true;
+        if self.m.far.len() < MAX_FAR {
+            self.m.far.push(hit);
+        }
+    }
+
+    fn done(mut self) -> Matches {
+        // A whole document: every match is in it.
+        if self.m.far.is_empty() && self.m.before == 0 && self.m.inside == 0 {
+            self.m.inside = self.m.total;
+        }
         self.m
     }
+}
+
+/// Matches in a part of a large file and, from the file itself, before and after it.
+fn part_matches(
+    doc: &TextDoc,
+    re: &regex::Regex,
+    pattern: &str,
+    options: &Options,
+    source: &FarSource,
+    out: &mut Collector,
+) -> Result<(), String> {
+    use crate::content_find_far::scan;
+    let bytes_re = regex::bytes::RegexBuilder::new(pattern)
+        .case_insensitive(!options.case_sensitive)
+        .size_limit(1 << 20)
+        .dfa_size_limit(1 << 20)
+        .build()
+        .map_err(|e| format!("Invalid search pattern: {e}"))?;
+    let stopped = || "The search stopped before the end of the file.".to_string();
+    let mut far = |h: FarHit| out.push_far(h);
+    if !scan(
+        &*source.vfs,
+        &source.uri,
+        (0, doc.start_byte, 0, 0),
+        &bytes_re,
+        &source.cancel,
+        &mut far,
+    ) {
+        return Err(stopped());
+    }
+    out.m.before = out.m.total;
+    text_matches(doc, re, out);
+    out.m.inside = out.m.total - out.m.before;
+    // After the part: from where it ends, inside its last line unless it ended on one.
+    let end = doc.start_byte + doc.held_bytes();
+    let (line, line_start) = if doc.text().ends_with('\n') || doc.is_empty() {
+        (doc.last_file_line(), end)
+    } else {
+        let last = doc.len() - 1;
+        let mut row = last;
+        while doc.is_continued(row) && row > 0 {
+            row -= 1;
+        }
+        (
+            doc.file_line_of(last),
+            doc.start_byte + doc.row_start(row).unwrap_or(0) as u64,
+        )
+    };
+    let mut far = |h: FarHit| out.push_far(h);
+    if !scan(
+        &*source.vfs,
+        &source.uri,
+        (end, doc.total_bytes, line, line_start),
+        &bytes_re,
+        &source.cancel,
+        &mut far,
+    ) {
+        return Err(stopped());
+    }
+    Ok(())
 }
 
 /// Matches in a text document, searched line by line (a long line's rows together, so a match
@@ -139,6 +235,15 @@ struct Pending {
     /// First match index of the window asked for.
     skip: usize,
     rx: Receiver<Result<Matches, String>>,
+    /// Set when the search is no longer wanted: a scan of the file stops.
+    cancel: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl Drop for Pending {
+    fn drop(&mut self) {
+        self.cancel
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+    }
 }
 
 #[derive(Debug, Default)]
@@ -160,6 +265,9 @@ pub struct Find {
     pending: Option<Pending>,
     /// A window of matches to fetch: `(first index, match to make current)`.
     window: Option<(usize, usize)>,
+    /// A match outside the held part of a large file, being loaded: made current once the
+    /// part around it is shown and searched.
+    goto: Option<usize>,
 }
 
 impl Find {
@@ -311,7 +419,7 @@ fn segments(p: &Content, pretty: bool, diagrams: &[usize], visit: &mut impl FnMu
 
 #[cfg(test)]
 fn search(p: &Content, pretty: bool, options: &Options) -> Result<Matches, String> {
-    search_skipping(p, pretty, &[], options, 0)
+    search_skipping(p, pretty, &[], options, 0, None)
 }
 
 /// The text document `p` shows, if it is one.
@@ -332,6 +440,7 @@ fn search_skipping(
     diagrams: &[usize],
     options: &Options,
     skip: usize,
+    far: Option<&FarSource>,
 ) -> Result<Matches, String> {
     let pattern = if options.regex {
         options.query.clone()
@@ -351,7 +460,10 @@ fn search_skipping(
         .map_err(|e| format!("Invalid search pattern: {e}"))?;
     if let Some(doc) = text_doc(p, pretty) {
         let mut out = Collector::new(skip, doc.len());
-        text_matches(doc, &re, &mut out);
+        match far.filter(|_| doc.is_part()) {
+            Some(source) => part_matches(doc, &re, &pattern, options, source, &mut out)?,
+            None => text_matches(doc, &re, &mut out),
+        }
         return Ok(out.done());
     }
     let mut out = Collector::new(skip, 0);
@@ -413,6 +525,7 @@ fn pdf_text_ready(s: &Session, pane: PaneId) -> bool {
 }
 
 fn prepare_ready(s: &mut Session, pane: PaneId) {
+    let far = far_source(s, pane);
     let diagrams = match s.contents.slots.get(&pane) {
         Some(slot) => match &slot.body {
             Body::Static(p) => {
@@ -446,7 +559,8 @@ fn prepare_ready(s: &mut Session, pane: PaneId) {
         find.matches = None;
         find.error = None;
         find.current = 0;
-        find.window = None;
+        // A part loaded to go to a match: fetch the matches from that one on.
+        find.window = find.goto.take().map(|t| (t, t));
         find.reveal = find.reveal.wrapping_add(1);
     }
     if let Some(pending) = &find.pending {
@@ -494,6 +608,12 @@ fn prepare_ready(s: &mut Session, pane: PaneId) {
         let options = find.options.clone();
         let pretty = slot.pretty || slot.source;
         let skip = find.window.map_or(0, |(skip, _)| skip);
+        let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let worker_far = far.map(|(vfs, uri)| FarSource {
+            vfs,
+            uri,
+            cancel: cancel.clone(),
+        });
         let (tx, rx) = crossbeam_channel::bounded(1);
         let worker_doc = document.clone();
         let worker_options = options.clone();
@@ -507,6 +627,7 @@ fn prepare_ready(s: &mut Session, pane: PaneId) {
                     &worker_diagrams,
                     &worker_options,
                     skip,
+                    worker_far.as_ref(),
                 ));
             }) {
             Ok(_) => {
@@ -517,12 +638,28 @@ fn prepare_ready(s: &mut Session, pane: PaneId) {
                     diagrams,
                     skip,
                     rx,
+                    cancel,
                 })
             }
             Err(error) => find.error = Some(format!("Cannot start content search: {error}")),
         }
     }
-    find.busy = find.pending.is_some();
+    find.busy = find.pending.is_some() || find.goto.is_some();
+}
+
+/// The file behind the pane's text, when it shows a part of a large file.
+fn far_source(s: &Session, pane: PaneId) -> Option<(Arc<dyn fm_vfs::Vfs>, fm_vfs::VfsUri)> {
+    let slot = s.contents.slots.get(&pane)?;
+    let Body::Static(p) = &slot.body else {
+        return None;
+    };
+    let doc = text_doc(p, slot.pretty || slot.source)?;
+    if !doc.is_part() {
+        return None;
+    }
+    let entry = slot.single_subject()?;
+    let vfs = s.backends.require(&entry.uri).ok()?;
+    Some((vfs, entry.uri.clone()))
 }
 
 fn change(s: &mut Session, params: &Params, mode: &str) -> Result<(), FmError> {
@@ -574,6 +711,7 @@ fn change(s: &mut Session, params: &Params, mode: &str) -> Result<(), FmError> {
             "use the log record search and filters",
         ));
     }
+    let mut load_part = None;
     let find = &mut slot.find;
     match mode {
         "open" => {
@@ -619,19 +757,41 @@ fn change(s: &mut Session, params: &Params, mode: &str) -> Result<(), FmError> {
             } else {
                 (at + total - 1) % total
             };
+            let (before, inside, far) = find.matches.as_ref().map_or((0, total, None), |m| {
+                let far_ix = if target < m.before {
+                    Some(target)
+                } else {
+                    target
+                        .checked_sub(m.before + m.inside)
+                        .map(|after| m.before + after)
+                };
+                (m.before, m.inside, far_ix.map(|i| m.far.get(i).copied()))
+            });
             if (first..first + count).contains(&target) {
                 find.current = target - first;
                 find.reveal = find.reveal.wrapping_add(1);
+            } else if let Some(far) = far.filter(|_| !(before..before + inside).contains(&target)) {
+                // Outside the part of the file held: load the part around it.
+                let Some(hit) = far else {
+                    return Err(FmError::Unsupported(
+                        "too many matches outside the loaded part of the file to go to this one; narrow the search",
+                    ));
+                };
+                find.goto = Some(target);
+                load_part = Some(hit);
             } else {
                 // Past the listed window: fetch the window holding the target.
                 let skip = if mode == "next" {
                     target
                 } else {
-                    target.saturating_sub(MAX_MATCHES - 1)
+                    target.saturating_sub(MAX_MATCHES - 1).max(before)
                 };
                 find.window = Some((skip, target));
             }
         }
+    }
+    if let Some(hit) = load_part {
+        s.load_text_part(pane, hit)?;
     }
     Ok(())
 }
@@ -788,7 +948,7 @@ mod tests {
             ..Options::default()
         };
         let segments_of = |diagrams: &[usize]| -> Vec<usize> {
-            search_skipping(&p, false, diagrams, &options, 0)
+            search_skipping(&p, false, diagrams, &options, 0, None)
                 .expect("search")
                 .hits
                 .iter()

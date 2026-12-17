@@ -387,6 +387,9 @@ pub struct ContentHub {
     pub slots: HashMap<PaneId, ContentSlot>,
     pub(crate) inbox: Arc<Mutex<Vec<Msg>>>,
     next_token: u64,
+    /// Most bytes of a text file a preview holds, if not the default 1 GiB (tests shrink it
+    /// to exercise parts of a large file).
+    pub text_part_bytes: Option<usize>,
 }
 
 impl ContentHub {
@@ -396,6 +399,15 @@ impl ContentHub {
 
     pub fn is_busy(&self) -> bool {
         self.slots.values().any(ContentSlot::busy)
+    }
+
+    /// Limits of a single-file preview.
+    pub(crate) fn limits(&self) -> Limits {
+        let mut limits = Limits::default();
+        if let Some(bytes) = self.text_part_bytes {
+            limits.text_view_bytes = bytes;
+        }
+        limits
     }
 
     pub(crate) fn token(&mut self) -> u64 {
@@ -766,6 +778,10 @@ impl Session {
             }
         };
         let inbox = self.contents.inbox.clone();
+        let mut limits = Limits::default();
+        if let Some(bytes) = self.contents.text_part_bytes {
+            limits.text_view_bytes = bytes;
+        }
         let budget = self.prefs.content_budget();
         if entries.len() > 1 {
             let window = slot.multi_window;
@@ -855,7 +871,7 @@ impl Session {
             let job = RenderJob {
                 vfs,
                 entry,
-                limits: Limits::default(),
+                limits,
                 recursive,
                 show_hidden,
                 logs: log_limits,

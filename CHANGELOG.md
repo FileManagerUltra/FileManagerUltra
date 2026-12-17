@@ -31,6 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Typing in a terminal while a long command runs (such as a build) no longer fails with "input queue full": what you type waits until the command or shell reads it.
 - Greyed-out toolbar buttons (such as Wrap where there is nothing to wrap) show their tooltip again, explaining why they are off.
 - Git pane: a folder's checkbox in the Ignored group shows whether the files in it are checked.
+- Files larger than 1 GiB show the part around where you are, with the file's own line numbers. Find searches the whole file, and going to a match elsewhere loads the part around it.
 - A large text or data file shows its beginning right away while the rest loads.
 - Text and data previews show files up to 1 GiB whole instead of the first megabyte, and stay smooth when wrapped. A file with a line too long for one row wraps by itself. Pretty view now works for files up to 16 MiB.
 - Text and data previews no longer cut lines longer than 4,000 characters: such a line is shown whole, over several rows, with its line number on the first row and a dot on the others.
