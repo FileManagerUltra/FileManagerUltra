@@ -7261,8 +7261,19 @@ fn git_pane_filter_narrows_rows_and_keeps_checks() {
             .as_deref(),
         Some("not")
     );
-    harness.get_by_label("Filter");
-    harness.get_by_label_contains("1 shown");
+    use egui_kittest::kittest::NodeT as _;
+    // What a screen reader gets: a text field named Filter, and a count it says as it changes.
+    assert_eq!(
+        harness.get_by_label("Filter").accesskit_node().role(),
+        egui::accesskit::Role::TextInput
+    );
+    assert_eq!(
+        harness
+            .get_by_label_contains("1 shown")
+            .accesskit_node()
+            .live(),
+        egui::accesskit::Live::Polite
+    );
     assert!(harness.query_by_label("Select notes.txt").is_some());
     assert!(
         harness.query_by_label("Select src/main.rs").is_none(),

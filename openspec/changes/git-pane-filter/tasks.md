@@ -25,6 +25,6 @@
 ## 4. Wrap-up
 
 - [x] 4.1 `CHANGELOG.md` `[Unreleased]` → Added: filter the Git pane like the Files pane
-- [ ] 4.2 `cargo test -p fm-layout -p fm-engine -p fm-ui --lib --tests` (one crate per run), snapshots; clippy `-D warnings` for those and `fm-app`; layers; brand-check; fmt
+- [x] 4.2 `cargo test -p fm-layout -p fm-engine -p fm-ui --lib --tests` (one crate per run), snapshots; clippy `-D warnings` for those and `fm-app`; layers; brand-check; fmt
 - [ ] 4.3 Orca check: the filter field, the shown count and the hidden-checked note are read
 - [ ] 4.4 `log/devlog.md` entry; archive (syncs `git-commit` and `file-listing` deltas)
