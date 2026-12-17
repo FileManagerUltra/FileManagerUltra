@@ -735,3 +735,32 @@ fn find_matches_show_on_an_overview_strip() {
     harness.run_steps(2);
     assert!(harness.query_by_label_contains("Find overview").is_none());
 }
+
+/// A 20 MB paste reaches the buffer whole, one long line or many.
+#[test]
+fn a_twenty_megabyte_paste_arrives_whole() {
+    let items: Vec<String> = (0..400_000)
+        .map(|i| format!("{{\"id\":{i},\"name\":\"item {i}\",\"tags\":[\"a\",\"b\"]}}"))
+        .collect();
+    for text in [
+        format!("[{}]", items.join(",")),
+        format!("[\n{}\n]\n", items.join(",\n")),
+    ] {
+        let (s, pane) = editing("big.json", "");
+        let tokens = Tokens::dark();
+        let session = std::rc::Rc::new(std::cell::RefCell::new(s));
+        let shared = session.clone();
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(800.0, 600.0))
+            .build_ui(move |ui| {
+                fm_ui::editor::show(ui, &mut shared.borrow_mut(), pane, &tokens);
+            });
+        harness.run_steps(2);
+        harness.event(egui::Event::Paste(text.clone()));
+        harness.run_steps(3);
+        let s = session.borrow();
+        let doc = s.editor(pane).expect("doc");
+        assert_eq!(doc.buffer.len_bytes(), text.len());
+        assert!(s.notice.is_none(), "{:?}", s.notice);
+    }
+}

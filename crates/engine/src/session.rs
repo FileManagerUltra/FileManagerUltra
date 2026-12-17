@@ -129,6 +129,8 @@ pub struct Session {
     pub clipboard_image: Option<crate::image_clip_cmds::ClipImage>,
     /// Background decodes for `image.copy`.
     pub image_clip: crate::image_clip_cmds::ImageClip,
+    /// Background reads for copying a text preview's whole file.
+    pub text_copies: crate::content_text_copy::TextCopies,
     /// A pane-type switch waiting for the user to confirm ending a running terminal job.
     pub pending_kind: Option<(PaneId, fm_layout::PaneKind)>,
     /// `app.about` raises this flag; the UI shows the dialog and clears it.
@@ -270,6 +272,7 @@ impl Default for Session {
             clipboard_out: None,
             clipboard_image: None,
             image_clip: Default::default(),
+            text_copies: Default::default(),
             pending_kind: None,
             about_open: false,
             licenses_open: false,
@@ -536,6 +539,7 @@ impl Session {
         changed |= self.pump_git_panel();
         changed |= self.pump_diffs();
         changed |= self.pump_table_copies();
+        changed |= self.pump_text_copies();
         self.sync_servers();
         self.normalize_sftp_panes();
         self.remote_tick();

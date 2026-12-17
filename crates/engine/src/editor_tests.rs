@@ -624,3 +624,29 @@ fn a_double_click_remembers_whether_the_editor_pane_was_made_for_it() {
     let pane = open(&mut s, &uri("/w/a.txt"));
     assert_eq!(s.editor(pane).and_then(|d| d.made_for), None);
 }
+
+/// A 20 MB paste (one long line, or many) reaches the buffer whole and is saved whole.
+#[test]
+fn a_twenty_megabyte_paste_arrives_and_saves_whole() {
+    let items: Vec<String> = (0..400_000)
+        .map(|i| format!("{{\"id\":{i},\"name\":\"item {i}\",\"tags\":[\"a\",\"b\"]}}"))
+        .collect();
+    for text in [
+        format!("[{}]", items.join(",")),
+        format!("[\n{}\n]\n", items.join(",\n")),
+    ] {
+        assert!(text.len() > 20_000_000, "{}", text.len());
+        let mem = Arc::new(MemFs::new());
+        let file = uri("/w/big.json");
+        mem.put_file(&file, b"").expect("put");
+        let (mut s, files, _) = session(mem.clone(), &uri("/w"));
+        let pane = open(&mut s, &file);
+        s.editor_input_text(pane, &text).expect("paste");
+        let doc = s.editor(pane).expect("doc");
+        assert_eq!(doc.buffer.len_bytes(), text.len(), "in the editor");
+        s.layout.focus_pane(files).expect("focus files");
+        settle(&mut s, "save", |s| saved(s, pane));
+        let on_disk = mem.get_file(&file).expect("get");
+        assert_eq!(on_disk.len(), text.len(), "on disk");
+    }
+}

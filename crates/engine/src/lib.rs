@@ -41,6 +41,7 @@ pub mod content_scale_cmds;
 pub mod content_table;
 pub mod content_table_cmds;
 pub mod content_text_cmds;
+pub mod content_text_copy;
 pub mod content_types;
 pub mod devices;
 mod devices_cmds;
