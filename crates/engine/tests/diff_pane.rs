@@ -91,6 +91,23 @@ fn a_modified_file_shows_its_diff_by_default_and_navigates() {
     assert_eq!(current(&s), 1);
     s.dispatch("content.diff.prev", &json!({})).unwrap();
     assert_eq!(current(&s), 0);
+    // Following a hand scroll: the current change moves, the view is not asked to jump.
+    let jumps = s.pane_diff(pane).unwrap().state.jumps;
+    s.dispatch("content.diff.current", &json!({"index": 1}))
+        .unwrap();
+    assert_eq!(current(&s), 1);
+    assert_eq!(s.pane_diff(pane).unwrap().state.jumps, jumps);
+    for bad in [
+        json!({"index": 2}),
+        json!({"index": -1}),
+        json!({}),
+        json!({"index": "1"}),
+    ] {
+        assert!(s.dispatch("content.diff.current", &bad).is_err(), "{bad}");
+    }
+    assert_eq!(current(&s), 1);
+    s.dispatch("content.diff.prev", &json!({})).unwrap();
+    assert_eq!(current(&s), 0);
     s.dispatch("content.diff.mode", &json!({"mode": "unified"}))
         .unwrap();
     s.dispatch("content.diff.eol", &Params::Null).unwrap();

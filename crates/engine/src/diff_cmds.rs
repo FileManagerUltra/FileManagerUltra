@@ -8,7 +8,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
-pub use fm_git::diff::{Content, DiffModel, Outcome, Row, Tag};
+pub use fm_git::diff::{Content, DiffModel, Line, Outcome, Row, Tag};
 use fm_git::{MAX_BLOB, Mark, Rev};
 use fm_layout::{DiffMode, DiffSide, DiffState, PaneId, PaneKind};
 use fm_vfs::{EntryKind, FmError, Scheme, Vfs, VfsUri};
@@ -255,6 +255,24 @@ impl Session {
 
     pub fn pane_diff(&self, pane: PaneId) -> Option<&PaneDiff> {
         self.diffs.panes.get(&pane)
+    }
+
+    /// Whether a Content pane's diff shows text rows right now: loaded, textual and not shown
+    /// as pictures. The rows are what the Wrap button wraps.
+    pub fn diff_shows_text(&self, pane: PaneId) -> bool {
+        let Some(diff) = self.diffs.panes.get(&pane).filter(|d| d.active) else {
+            return false;
+        };
+        let Some(view) = self.diffs.views.get(&pane) else {
+            return false;
+        };
+        let text =
+            matches!(&view.status, DiffStatus::Ready(o) if matches!(o.as_ref(), Outcome::Text(_)));
+        let pictures = view
+            .images
+            .as_ref()
+            .is_some_and(|p| !(p.svg && diff.state.source));
+        text && !pictures
     }
 
     /// The load state of a Content pane's diff, starting the load when its inputs changed.
@@ -802,6 +820,42 @@ fn prev() -> CommandSpec {
     }
 }
 
+/// `content.diff.current` — make change `index` the current one without scrolling: the view
+/// was scrolled by hand, so the outline, the counter and Next/Previous follow it.
+fn current() -> CommandSpec {
+    CommandSpec {
+        id: "content.diff.current",
+        label: "Current Change",
+        menu: &["View", "Diff", "Current Change"],
+        shortcut: None,
+        params: "{index: number, pane?: number} (0-based change index; the view does not move)",
+        enabled: showing,
+        run: |s, p: &Params| {
+            let index = p
+                .get("index")
+                .and_then(serde_json::Value::as_u64)
+                .and_then(|i| usize::try_from(i).ok())
+                .ok_or_else(|| FmError::InvalidParams("index: change number from 0".into()))?;
+            let (pane, _) = s.pane_diff_mut(p)?;
+            let n = match s.diff_view(pane).map(|v| &v.status) {
+                Some(DiffStatus::Ready(o)) => match o.as_ref() {
+                    Outcome::Text(m) => m.changes.len(),
+                    Outcome::Binary { .. } => 0,
+                },
+                _ => 0,
+            };
+            if index >= n {
+                return Err(FmError::InvalidParams(format!(
+                    "index {index}: the diff has {n} changes"
+                )));
+            }
+            let (_, d) = s.pane_diff_mut(p)?;
+            d.state.current = index;
+            Ok(())
+        },
+    }
+}
+
 fn mode() -> CommandSpec {
     CommandSpec {
         id: "content.diff.mode",
@@ -933,6 +987,7 @@ pub fn specs() -> Vec<CommandSpec> {
         picker(),
         next(),
         prev(),
+        current(),
         mode(),
         swap(),
         patch::spec(),

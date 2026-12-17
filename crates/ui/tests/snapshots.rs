@@ -5579,6 +5579,132 @@ fn content_diff_split_and_unified_dark_light() {
     }
 }
 
+/// Long lines in a diff wrap with the Content pane's Wrap button: split and unified, both
+/// palettes. The shorter side of a row is padded; continuation lines carry a wrap mark.
+#[test]
+fn content_diff_wrapped_dark_light() {
+    use egui_kittest::kittest::{NodeT, Queryable};
+    use fm_engine::diff_cmds::DiffStatus;
+    let _gpu = lock_gpu();
+    let mut results = SnapshotResults::new();
+    let dir = tempfile::tempdir().expect("tmp");
+    let d = dir.path();
+    let git = |args: &[&str]| {
+        let ok = std::process::Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .args(args)
+            .current_dir(d)
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        assert!(ok, "git {args:?}");
+    };
+    git(&["init", "-q", "-b", "main"]);
+    let file = d.join("notes.md");
+    std::fs::write(
+        &file,
+        "# Notes\n\nThe database copy is made on production and restored on acceptance.\n\nSteps:\n1. Dump\n",
+    )
+    .expect("old");
+    git(&["add", "."]);
+    git(&["commit", "-q", "-m", "i"]);
+    std::fs::write(
+        &file,
+        "# Notes\n\nThe database copy is made on production, sanitized so that it holds no personal \
+         data and no production credentials, and then restored on the acceptance environment.\n\n\
+         Steps:\n1. Dump\n",
+    )
+    .expect("new");
+    let dir_uri = VfsUri::parse(&d.to_string_lossy()).expect("uri");
+    let file_uri = VfsUri::parse(&file.to_string_lossy()).expect("uri");
+    for (tokens, theme) in [(Tokens::dark(), "dark"), (Tokens::light(), "light")] {
+        for mode in ["split", "unified"] {
+            let Some(renderer) = renderer_or_skip() else {
+                return;
+            };
+            let mut session = with_fixed_places(Session::new().expect("session"));
+            let files = session.layout.focused();
+            session
+                .layout
+                .state_mut(files)
+                .expect("pane")
+                .navigate(dir_uri.clone());
+            session.ensure_read(dir_uri.clone()).expect("read");
+            wait_ready(&mut session, &dir_uri);
+            session
+                .dispatch(
+                    "content.open",
+                    &serde_json::json!({"uri": file_uri.to_string()}),
+                )
+                .expect("open");
+            let pane = session
+                .layout
+                .panes()
+                .into_iter()
+                .find(|p| session.pane_kind(*p) == Some(fm_layout::PaneKind::Content))
+                .expect("content");
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while Instant::now() < deadline {
+                session.poll();
+                if session.pane_diff(pane).is_some_and(|d| d.active)
+                    && matches!(
+                        session.diff_view(pane).map(|v| &v.status),
+                        Some(DiffStatus::Ready(_))
+                    )
+                {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            session
+                .dispatch("content.diff.mode", &serde_json::json!({"mode": mode}))
+                .expect("mode");
+            session
+                .contents
+                .slots
+                .get_mut(&pane)
+                .expect("slot")
+                .subject
+                .as_mut()
+                .expect("subject")
+                .uri = VfsUri::parse("/home/alice/project/notes.md").expect("uri");
+            let mut harness = Harness::builder()
+                .renderer(renderer)
+                .with_accessibility_check(false)
+                .build_ui_state(
+                    move |ui, session: &mut Session| {
+                        theme::apply_to(ui.ctx(), &tokens);
+                        egui::Frame::NONE.fill(tokens.panel).show(ui, |ui| {
+                            fm_ui::content::show(ui, session, pane, &tokens);
+                        });
+                    },
+                    session,
+                );
+            harness.set_size(egui::vec2(900.0, 300.0));
+            harness.run();
+            let wrap = harness.get_by_label("Wrap");
+            assert!(
+                !wrap.accesskit_node().is_disabled(),
+                "Wrap applies to a text diff"
+            );
+            assert_ne!(
+                wrap.accesskit_node().toggled(),
+                Some(egui::accesskit::Toggled::True)
+            );
+            wrap.click();
+            harness.run();
+            harness.run();
+            assert_eq!(
+                harness.get_by_label("Wrap").accesskit_node().toggled(),
+                Some(egui::accesskit::Toggled::True),
+                "Wrap reports that it is on"
+            );
+            harness.snapshot(format!("content_diff_wrapped_{mode}_{theme}"));
+            results.extend_harness(&mut harness);
+        }
+    }
+}
+
 #[test]
 fn git_markers_in_listing_dark_light() {
     use fm_engine::git::Mark;

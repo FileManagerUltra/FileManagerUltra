@@ -1001,7 +1001,7 @@ fn settings(ui: &mut egui::Ui, s: &mut Session, tokens: &Tokens, topic: Topic) {
             section_heading(ui, tokens, "Text");
             let mut wrap = s.prefs.content_wrap;
             let response = ui.checkbox(&mut wrap, "Wrap long lines").on_hover_text(
-                "Wrap long lines in text previews instead of scrolling sideways. \
+                "Wrap long lines in text previews and diffs instead of scrolling sideways. \
                  The Wrap button in a preview's toolbar overrides this for that pane.",
             );
             if response.changed() {

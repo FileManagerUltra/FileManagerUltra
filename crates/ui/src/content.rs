@@ -788,12 +788,15 @@ fn toolbar(ui: &mut Ui, s: &Session, pane: PaneId, tokens: &Tokens, actions: &mu
     let editable = editable_body(slot);
     let searchable = static_content.is_some_and(fm_engine::content_find_cmds::searchable);
     let find_enabled = diff_active || log || table || searchable;
-    let wraps = !diff_active
-        && match static_content {
+    let wraps = if diff_active {
+        s.diff_shows_text(pane)
+    } else {
+        match static_content {
             Some(Content::Text(_) | Content::Structured(_) | Content::Markdown(_)) => true,
             Some(Content::Svg(_)) => slot.source,
             _ => table && slot.source,
-        };
+        }
+    };
     let common = Common {
         editing: false,
         mode_enabled: editable,
@@ -815,7 +818,9 @@ fn toolbar(ui: &mut Ui, s: &Session, pane: PaneId, tokens: &Tokens, actions: &mu
         },
         wrap_enabled: wraps,
         wrap_active: slot.wraps(s.prefs.content_wrap),
-        wrap_tip: if wraps {
+        wrap_tip: if wraps && diff_active {
+            "Wrap long lines in this diff instead of scrolling sideways"
+        } else if wraps {
             "Wrap long lines"
         } else {
             "Nothing to wrap in this view"

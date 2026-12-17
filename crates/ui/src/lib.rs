@@ -22,6 +22,8 @@ pub mod dialog_style;
 pub mod dialogs;
 pub mod diff;
 pub mod diff_image;
+mod diff_overview;
+mod diff_wrap;
 pub mod dnd;
 pub mod editor;
 pub mod ffmpeg_prompt;

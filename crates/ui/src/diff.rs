@@ -8,6 +8,7 @@ use fm_engine::diff_cmds::{DiffStatus, Outcome, Row, Tag};
 use fm_layout::{DiffMode, PaneId};
 use serde_json::json;
 
+use crate::diff_wrap::{self, Measure, WrapLayout};
 use crate::kit::{self, Glyph};
 use crate::theme::Tokens;
 
@@ -181,19 +182,65 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) {
                         .count();
                     start..start + len
                 });
-                if column_headers(ui, &diff, unified, tokens) {
+                // The change overview takes a narrow strip at the right of the headers and
+                // rows; a diff without changes has nothing to show there.
+                let full = ui.available_rect_before_wrap();
+                let strip = if model.identical() {
+                    0.0
+                } else {
+                    crate::diff_overview::WIDTH + crate::diff_overview::GAP
+                };
+                let body = egui::Rect::from_min_max(
+                    full.min,
+                    egui::pos2((full.right() - strip).max(full.left()), full.bottom()),
+                );
+                let find = s.diffs_find(pane).filter(|f| f.open && !f.hits.is_empty());
+                let wrap = s
+                    .contents
+                    .slots
+                    .get(&pane)
+                    .is_some_and(|slot| slot.wraps(s.prefs.content_wrap));
+                let (swap, overview) = ui
+                    .scope_builder(egui::UiBuilder::new().max_rect(body), |ui| {
+                        let swap = column_headers(ui, &diff, unified, tokens);
+                        let overview = rows(
+                            ui,
+                            pane,
+                            outcome.clone(),
+                            (unified, wrap),
+                            (target, block),
+                            (state.jumps, find),
+                            tokens,
+                        );
+                        (swap, overview)
+                    })
+                    .inner;
+                let (mut current, jumps) = (state.current, state.jumps);
+                if let Some(o) = &overview
+                    && let Some(next) =
+                        crate::diff_overview::followed(ui, pane, &outcome, o, current)
+                {
+                    // Scrolled by hand past the current change: the one in view becomes
+                    // current. The diff must not jump to it: it is already where it should be.
+                    s.dispatch_or_notice(
+                        "content.diff.current",
+                        &json!({"pane": pane, "index": next}),
+                    );
+                    current = next;
+                    ui.ctx().data_mut(|d| d.insert_temp(o.seen, (next, jumps)));
+                    ui.ctx().request_repaint();
+                }
+                if let Some(o) = overview.filter(|_| strip > 0.0) {
+                    let x = full.right() - crate::diff_overview::WIDTH;
+                    let finds = s
+                        .diffs_find(pane)
+                        .filter(|f| f.open && !f.hits.is_empty())
+                        .map(|f| (f.hits.as_slice(), f.current));
+                    crate::diff_overview::show(ui, pane, &outcome, &o, (x, current), finds, tokens);
+                }
+                if swap {
                     s.dispatch_or_notice("content.diff.swap", &json!({"pane": pane}));
                 }
-                let find = s.diffs_find(pane).filter(|f| f.open && !f.hits.is_empty());
-                rows(
-                    ui,
-                    pane,
-                    outcome.clone(),
-                    unified,
-                    (target, block),
-                    (state.jumps, find),
-                    tokens,
-                );
             }
         },
     }
@@ -678,21 +725,122 @@ struct HorizontalExtent {
     width: f32,
 }
 
+/// The wrap layout of a diff, kept between frames: recomputed only when the diff, the layout,
+/// the font or the column width changes.
+#[derive(Clone)]
+struct WrapCache {
+    document: std::sync::Arc<Outcome>,
+    unified: bool,
+    font: FontId,
+    /// Column width wrapped at, or `None` with wrapping off.
+    width: Option<u32>,
+    layout: std::sync::Arc<WrapLayout>,
+}
+
+/// The shown line at the top of the view and how far into it the view starts, so toggling
+/// wrapping or resizing keeps the reading position.
+#[derive(Clone)]
+struct Anchor {
+    document: std::sync::Arc<Outcome>,
+    unified: bool,
+    width: Option<u32>,
+    line: usize,
+    fraction: f32,
+    /// Restored this frame: restore again on the next, when the scroll area knows the new
+    /// content height (an offset past the old height would spring back).
+    pending: bool,
+    /// Content height when stored: the scroll area's limit on the next frame.
+    height: f32,
+}
+
+/// Room kept free right of wrapped text, so the last character never touches the edge.
+const WRAP_PAD: f32 = 6.0;
+
+fn wrap_layout(
+    ui: &Ui,
+    pane: PaneId,
+    document: &std::sync::Arc<Outcome>,
+    unified: bool,
+    font: &FontId,
+    measure: Option<(&Measure, f32)>,
+) -> std::sync::Arc<WrapLayout> {
+    let Outcome::Text(model) = document.as_ref() else {
+        return std::sync::Arc::new(WrapLayout::identity(0));
+    };
+    let rows = &model.rows;
+    let width = measure.map(|(_, w)| w.round().max(1.0) as u32);
+    let id = ui.make_persistent_id(egui::IdSalt::new(("diff-wrap", pane)));
+    let cached: Option<WrapCache> = ui.ctx().data(|d| d.get_temp(id));
+    if let Some(c) = cached.filter(|c| {
+        std::sync::Arc::ptr_eq(&c.document, document)
+            && c.unified == unified
+            && c.font == *font
+            && c.width == width
+    }) {
+        return c.layout;
+    }
+    let layout = std::sync::Arc::new(match measure {
+        Some((m, _)) => m.layout(ui, rows, unified),
+        None if unified => WrapLayout::identity(unified_index(rows, rows.len())),
+        None => WrapLayout::identity(rows.len()),
+    });
+    ui.ctx().data_mut(|d| {
+        d.insert_temp(
+            id,
+            WrapCache {
+                document: document.clone(),
+                unified,
+                font: font.clone(),
+                width,
+                layout: layout.clone(),
+            },
+        );
+    });
+    layout
+}
+
+#[allow(clippy::too_many_arguments)]
 fn rows(
     ui: &mut Ui,
     pane: PaneId,
     document: std::sync::Arc<Outcome>,
-    unified: bool,
+    (unified, wrap): (bool, bool),
     (target, block): (Option<(usize, usize)>, Option<std::ops::Range<usize>>),
     (jumps, find): (u64, Option<&fm_engine::diff_find_cmds::DiffFind>),
     tokens: &Tokens,
-) {
+) -> Option<crate::diff_overview::Overview> {
     let Outcome::Text(model) = document.as_ref() else {
-        return;
+        return None;
     };
     let rows = &model.rows;
     let font = FontId::monospace(tokens.font_size);
     let row_h = ui.fonts_mut(|f| f.row_height(&font)) + 2.0;
+    // The scroll bars float over the text, so the view is as wide as the room here.
+    let room = ui.available_width();
+    let gutter = if unified { NUM_W + 16.0 } else { NUM_W };
+    let column = if unified {
+        room
+    } else {
+        ((room - 4.0) / 2.0).max(0.0)
+    };
+    let wrap_width = (column - gutter - WRAP_PAD).max(1.0);
+    let measure = wrap.then(|| Measure::new(ui, &font, wrap_width));
+    let layout = wrap_layout(
+        ui,
+        pane,
+        &document,
+        unified,
+        &font,
+        measure.as_ref().map(|m| (m, wrap_width)),
+    );
+    let width_key = wrap.then(|| wrap_width.round().max(1.0) as u32);
+    let y_of = |line: usize| layout.start(line) as f32 * row_h;
+    let height_of = |line: usize| layout.count(line) as f32 * row_h;
+    let breaks_of = |ui: &Ui, text: &str| {
+        measure
+            .as_ref()
+            .map_or_else(Vec::new, |m| m.breaks(ui, text))
+    };
     let extent_id = ui.make_persistent_id(egui::IdSalt::new(("diff-width", pane, unified)));
     let mut extent: HorizontalExtent = ui
         .ctx()
@@ -707,9 +855,14 @@ fn rows(
         });
     let seen = ui.make_persistent_id(egui::IdSalt::new(("diff-current", pane)));
     let last: Option<(usize, u64)> = ui.ctx().data(|d| d.get_temp(seen));
-    let mut area = ScrollArea::both()
-        .id_salt(("diff-scroll", pane))
-        .auto_shrink(false);
+    let mut area = if wrap {
+        // Wrapped lines fit the view: nothing to scroll sideways.
+        ScrollArea::vertical().horizontal_scroll_offset(0.0)
+    } else {
+        ScrollArea::both()
+    }
+    .id_salt(("diff-scroll", pane))
+    .auto_shrink(false);
     let visual_of = |row: usize| {
         if unified {
             unified_index(rows, row)
@@ -717,6 +870,7 @@ fn rows(
             row
         }
     };
+    let mut jumped = false;
     if let Some((index, row)) = target
         && last != Some((index, jumps))
     {
@@ -727,34 +881,50 @@ fn rows(
             .as_ref()
             .map_or(start + 1, |b| visual_of(b.end).max(start + 1));
         let view = ui.available_height().max(row_h);
-        let height = (end - start) as f32 * row_h;
-        let top = start as f32 * row_h;
+        let top = y_of(start);
+        let height = y_of(end) - top;
         let offset = if height <= view {
             top + height / 2.0 - view / 2.0
         } else {
             top - CHANGE_CONTEXT_ROWS * row_h
         };
         area = area.vertical_scroll_offset(offset.max(0.0));
+        jumped = true;
     }
     let find_seen = ui.make_persistent_id(egui::IdSalt::new(("diff-find-seen", pane)));
     if let Some(f) = find {
         let last: Option<u64> = ui.ctx().data(|d| d.get_temp(find_seen));
         if last != Some(f.reveal) {
             if let Some(hit) = f.hits.get(f.current) {
+                let row = rows.get(hit.row);
                 let visual = if unified {
                     unified_index(rows, hit.row)
-                        + usize::from(
-                            hit.right && rows.get(hit.row).is_some_and(|r| r.tag == Tag::Replace),
-                        )
+                        + usize::from(hit.right && row.is_some_and(|r| r.tag == Tag::Replace))
                 } else {
                     hit.row
                 };
+                // The visual line of a wrapped line that holds the match.
+                let text = row
+                    .and_then(|r| if hit.right { &r.right } else { &r.left }.as_ref())
+                    .map(|l| l.text.as_str());
+                let k = text.map_or(0, |text| {
+                    let col = text.get(..hit.bytes.start).map_or(0, |s| s.chars().count());
+                    diff_wrap::segment_of(&breaks_of(ui, text), col)
+                });
                 // The match's line is centred in the view when the content allows it.
                 let centre = (ui.available_height() - row_h) / 2.0;
-                area = area.vertical_scroll_offset((visual as f32 * row_h - centre).max(0.0));
+                let y = y_of(visual) + k as f32 * row_h;
+                area = area.vertical_scroll_offset((y - centre).max(0.0));
+                jumped = true;
             }
             ui.ctx().data_mut(|d| d.insert_temp(find_seen, f.reveal));
         }
+    }
+    // A click or drag on the change overview: the user moves the view, like the wheel.
+    let auto_jump = jumped;
+    if let Some(offset) = crate::diff_overview::take_jump(ui, pane) {
+        area = area.vertical_scroll_offset(offset.max(0.0));
+        jumped = true;
     }
     ui.ctx().data_mut(|d| match target {
         Some((i, _)) => {
@@ -762,24 +932,42 @@ fn rows(
         }
         None => d.remove::<(usize, u64)>(seen),
     });
+    // Wrapping toggled or the width changed: keep the line that was at the top in place.
+    let anchor_id = ui.make_persistent_id(egui::IdSalt::new(("diff-anchor", pane)));
+    let anchor: Option<Anchor> = ui.ctx().data(|d| d.get_temp(anchor_id));
+    let restore = anchor.filter(|a| {
+        !jumped
+            && std::sync::Arc::ptr_eq(&a.document, &document)
+            && a.unified == unified
+            && (a.width != width_key || a.pending)
+    });
+    let content_height = layout.total() as f32 * row_h;
+    if let Some(a) = &restore {
+        let line = a.line.min(layout.lines().saturating_sub(1));
+        let mut offset = y_of(line) + a.fraction * height_of(line);
+        if !a.pending {
+            // The scroll area still has the old height this frame: stay inside both, so it
+            // does not spring back; the exact offset follows on the next frame.
+            let view = ui.available_height();
+            offset = offset.min(a.height.min(content_height) - view);
+        }
+        area = area.vertical_scroll_offset(offset.max(0.0));
+    }
 
-    let total = if unified {
-        unified_index(rows, rows.len())
-    } else {
-        rows.len()
-    };
+    let total = layout.lines();
     let out = area.show_viewport(ui, |ui, viewport| {
         let origin = ui.min_rect().min;
         let width = viewport.width();
         let half = ((width - 4.0) / 2.0).max(0.0);
-        let gutter = if unified { NUM_W + 16.0 } else { NUM_W };
         let text_width = (if unified { width } else { half } - gutter).max(0.0);
-        let first = ((viewport.top() / row_h).floor().max(0.0) as usize).min(total);
-        let end = ((viewport.bottom() / row_h).ceil().max(0.0) as usize + 1).min(total);
+        let first_sub = (viewport.top() / row_h).floor().max(0.0) as usize;
+        let last_sub = (viewport.bottom() / row_h).ceil().max(0.0) as usize;
+        let first = layout.line_at(first_sub).0.min(total);
+        let end = (layout.line_at(last_sub).0 + 1).min(total);
         let line_rect = |index: usize| {
             egui::Rect::from_min_size(
-                origin + vec2(viewport.left(), index as f32 * row_h),
-                vec2(width, row_h),
+                origin + vec2(viewport.left(), y_of(index)),
+                vec2(width, height_of(index)),
             )
         };
         let mut measured = extent.width;
@@ -789,6 +977,13 @@ fn rows(
             change_rect = Some(change_rect.map_or(rect, |r| r.union(rect)));
         };
         let hit = find.and_then(|f| f.hits.get(f.current));
+        let look = Look {
+            font: &font,
+            tokens,
+            row_h,
+            x: viewport.left(),
+            measure: measure.as_ref(),
+        };
         if unified {
             let mut at = 0;
             for (index, row) in rows.iter().enumerate() {
@@ -798,9 +993,8 @@ fn rows(
                     measured = measured.max(unified_row(
                         ui,
                         row,
-                        line_rect(at),
-                        viewport.left(),
-                        (&font, tokens),
+                        [line_rect(at), line_rect(at + 1)],
+                        &look,
                         (find, index),
                     ));
                     if current {
@@ -819,19 +1013,14 @@ fn rows(
         } else {
             for (offset, row) in rows.get(first..end).unwrap_or_default().iter().enumerate() {
                 let line = line_rect(first + offset);
-                let left = egui::Rect::from_min_size(line.min, vec2(half, row_h));
-                let right =
-                    egui::Rect::from_min_size(line.min + vec2(half + 4.0, 0.0), vec2(half, row_h));
+                let left = egui::Rect::from_min_size(line.min, vec2(half, line.height()));
+                let right = egui::Rect::from_min_size(
+                    line.min + vec2(half + 4.0, 0.0),
+                    vec2(half, line.height()),
+                );
                 for (right, rect) in [(false, left), (true, right)] {
-                    measured = measured.max(side(
-                        ui,
-                        row,
-                        right,
-                        rect,
-                        viewport.left(),
-                        (&font, tokens),
-                        (find, first + offset),
-                    ));
+                    measured =
+                        measured.max(side(ui, row, right, rect, &look, (find, first + offset)));
                 }
                 if block
                     .as_ref()
@@ -849,10 +1038,33 @@ fn rows(
             change_marker(ui, rect, tokens);
         }
         extent.width = measured;
-        ui.set_min_size(vec2(
-            width + (measured - text_width).max(0.0),
-            total as f32 * row_h,
-        ));
+        let content_width = if wrap {
+            width
+        } else {
+            width + (measured - text_width).max(0.0)
+        };
+        ui.set_min_size(vec2(content_width, content_height));
+        let anchor = match &restore {
+            Some(a) if a.width != width_key => Anchor {
+                width: width_key,
+                pending: true,
+                height: content_height,
+                ..a.clone()
+            },
+            _ => {
+                let (top, _) = layout.line_at(first_sub);
+                Anchor {
+                    document: document.clone(),
+                    unified,
+                    width: width_key,
+                    line: top,
+                    fraction: ((viewport.top() - y_of(top)) / height_of(top)).clamp(0.0, 1.0),
+                    pending: false,
+                    height: content_height,
+                }
+            }
+        };
+        ui.ctx().data_mut(|d| d.insert_temp(anchor_id, anchor));
         let grid = Grid {
             origin,
             viewport,
@@ -863,6 +1075,8 @@ fn rows(
             first,
             end,
             font: font.clone(),
+            layout: &layout,
+            measure: measure.as_ref(),
         };
         select_text(ui, pane, &document, &grid, tokens);
     });
@@ -878,7 +1092,25 @@ fn rows(
             (out.state.unclamped_offset(), out.inner_rect),
         );
     });
-    let _ = &out;
+    // Did the user move the view (not Next/Previous, Find or a wrap toggle)?
+    let offset = out.state.clamped_offset().y;
+    let moved_id = ui.make_persistent_id(egui::IdSalt::new(("diff-moved", pane, unified)));
+    let before: Option<(usize, f32)> = ui.ctx().data(|d| d.get_temp(moved_id));
+    let key = std::sync::Arc::as_ptr(&document) as usize;
+    let scrolled = !auto_jump
+        && restore.is_none()
+        && before.is_some_and(|(doc, y)| doc == key && (y - offset).abs() > 0.5);
+    ui.ctx()
+        .data_mut(|d| d.insert_temp(moved_id, (key, offset)));
+    Some(crate::diff_overview::Overview {
+        layout,
+        unified,
+        row_h,
+        view: out.inner_rect,
+        offset,
+        scrolled,
+        seen,
+    })
 }
 
 /// Lines of context kept above a change that is taller than the view.
@@ -911,7 +1143,7 @@ fn match_marker(ui: &Ui, rect: egui::Rect, tokens: &Tokens) {
 }
 
 /// Where the rows sit on screen, for turning the pointer into a line and back.
-struct Grid {
+struct Grid<'a> {
     origin: egui::Pos2,
     viewport: egui::Rect,
     row_h: f32,
@@ -921,6 +1153,26 @@ struct Grid {
     first: usize,
     end: usize,
     font: FontId,
+    layout: &'a WrapLayout,
+    /// Present while lines wrap.
+    measure: Option<&'a Measure>,
+}
+
+impl Grid<'_> {
+    /// Visual-line breaks of `text` (none while lines do not wrap).
+    fn breaks(&self, ui: &Ui, text: &str) -> Vec<usize> {
+        self.measure.map_or_else(Vec::new, |m| m.breaks(ui, text))
+    }
+}
+
+/// How rows are painted: font, colours, line height, the horizontal scroll and the wrapping.
+struct Look<'a> {
+    font: &'a FontId,
+    tokens: &'a Tokens,
+    row_h: f32,
+    /// Horizontal scroll offset (always 0 while wrapping).
+    x: f32,
+    measure: Option<&'a Measure>,
 }
 
 /// A position in the text: a shown line (the row in a split view, the list line in the unified
@@ -1051,7 +1303,7 @@ fn select_text(
     ui: &mut Ui,
     pane: PaneId,
     document: &std::sync::Arc<Outcome>,
-    g: &Grid,
+    g: &Grid<'_>,
     tokens: &Tokens,
 ) {
     let Outcome::Text(model) = document.as_ref() else {
@@ -1100,26 +1352,31 @@ fn select_text(
     };
     // The line, character, whether the pointer is over the line numbers, and the side.
     let locate = |ui: &Ui, pos: egui::Pos2, side: Option<bool>| {
-        let line = ((pos.y - g.origin.y) / g.row_h).floor().max(0.0) as usize;
+        let sub = ((pos.y - g.origin.y) / g.row_h).floor().max(0.0) as usize;
+        let (line, k) = g.layout.line_at(sub);
         let line = line.min(g.total.saturating_sub(1));
         let chosen = side.unwrap_or(pos.x - side_left(false) >= g.half + 2.0);
         let query = (!g.unified).then_some(chosen);
         match line_text(line, query) {
             None => (Caret { line, col: 0 }, false, chosen),
             Some((text, right)) => {
-                let galley = plain(ui, text);
-                let col = galley
-                    .cursor_from_pos(vec2(pos.x - text_left(right), 0.0))
-                    .index;
+                // The visual line under the pointer; below the end of a shorter side's
+                // wrapped text is the end of that text.
+                let breaks = g.breaks(ui, text);
+                let chars: Vec<char> = text.chars().collect();
+                let col = if k > breaks.len() {
+                    chars.len()
+                } else {
+                    let seg = diff_wrap::segment(&breaks, chars.len(), k);
+                    let piece: String = chars.get(seg.clone()).unwrap_or_default().iter().collect();
+                    let index: usize = plain(ui, &piece)
+                        .cursor_from_pos(vec2(pos.x - text_left(right), 0.0))
+                        .index
+                        .into();
+                    seg.start + index
+                };
                 let over_numbers = pos.x < side_left(right) + gutter;
-                (
-                    Caret {
-                        line,
-                        col: col.into(),
-                    },
-                    over_numbers,
-                    right,
-                )
+                (Caret { line, col }, over_numbers, right)
             }
         }
     };
@@ -1195,9 +1452,32 @@ fn select_text(
             } else {
                 (pos.y - visible.bottom()).max(0.0)
             };
-            if over > 0.0 {
+            let dy = if over > 0.0 {
                 let sign = if above { 1.0 } else { -1.0 };
-                ui.scroll_with_delta(vec2(0.0, sign * (over * 0.3).clamp(4.0, 40.0)));
+                sign * (over * 0.3).clamp(4.0, 40.0)
+            } else {
+                0.0
+            };
+            // Sideways past the selected side's text (unwrapped lines scroll sideways too).
+            let dx = if g.measure.is_none() {
+                let right = s.side.unwrap_or(false);
+                let start = side_left(right) + gutter;
+                let end = side_left(right) + side_width;
+                let before = (start - pos.x).max(0.0);
+                let after = (pos.x - end).max(0.0);
+                let step = |over: f32| (over * 0.3).clamp(4.0, 40.0);
+                if after > 0.0 {
+                    -step(after)
+                } else if before > 0.0 && g.viewport.left() > 0.0 {
+                    step(before)
+                } else {
+                    0.0
+                }
+            } else {
+                0.0
+            };
+            if dx != 0.0 || dy != 0.0 {
+                ui.scroll_with_delta(vec2(dx, dy));
                 ui.ctx().request_repaint();
             }
         }
@@ -1268,22 +1548,41 @@ fn select_text(
                     } else {
                         count
                     };
-                    let galley = plain(ui, text);
-                    let x0 = text_left(right) + galley.pos_from_cursor(CCursor::new(from)).min.x;
-                    let x1 = if line < hi.line || hi.col >= count {
-                        side_left(right) + side_width
-                    } else {
-                        text_left(right) + galley.pos_from_cursor(CCursor::new(to)).min.x
-                    };
                     let area = egui::Rect::from_min_max(
                         egui::pos2(side_left(right) + gutter, visible.top()),
                         egui::pos2(side_left(right) + side_width, visible.bottom()),
                     );
-                    let y = g.origin.y + line as f32 * g.row_h;
-                    let rect =
-                        egui::Rect::from_min_max(egui::pos2(x0, y), egui::pos2(x1, y + g.row_h));
-                    if rect.width() > 0.0 {
-                        ui.painter_at(area).rect_filled(rect, 0.0, tint);
+                    // One band per visual line the selection covers.
+                    let breaks = g.breaks(ui, text);
+                    let chars: Vec<char> = text.chars().collect();
+                    let last = breaks.len();
+                    let (k0, k1) = (
+                        diff_wrap::segment_of(&breaks, from).min(last),
+                        diff_wrap::segment_of(&breaks, to).min(last),
+                    );
+                    for k in k0..=k1 {
+                        let seg = diff_wrap::segment(&breaks, count, k);
+                        let piece: String =
+                            chars.get(seg.clone()).unwrap_or_default().iter().collect();
+                        let galley = plain(ui, &piece);
+                        let at = |col: usize| {
+                            let col = col.clamp(seg.start, seg.end) - seg.start;
+                            text_left(right) + galley.pos_from_cursor(CCursor::new(col)).min.x
+                        };
+                        let x0 = at(from);
+                        let x1 = if k == last && (line < hi.line || hi.col >= count) {
+                            side_left(right) + side_width
+                        } else {
+                            at(to)
+                        };
+                        let y = g.origin.y + (g.layout.start(line) + k) as f32 * g.row_h;
+                        let rect = egui::Rect::from_min_max(
+                            egui::pos2(x0, y),
+                            egui::pos2(x1, y + g.row_h),
+                        );
+                        if rect.width() > 0.0 {
+                            ui.painter_at(area).rect_filled(rect, 0.0, tint);
+                        }
                     }
                 },
             );
@@ -1314,7 +1613,7 @@ fn select_text(
     });
 }
 
-fn unified_len(row: &Row) -> usize {
+pub(crate) fn unified_len(row: &Row) -> usize {
     match row.tag {
         Tag::Equal | Tag::Delete | Tag::Insert => 1,
         Tag::Replace => 2,
@@ -1360,6 +1659,7 @@ fn finds_for(
 
 fn line_job(
     text: &str,
+    range: std::ops::Range<usize>,
     marks: &[(u32, u32)],
     finds: &[Found],
     word_bg: Color32,
@@ -1368,14 +1668,15 @@ fn line_job(
 ) -> LayoutJob {
     let mut job = LayoutJob::default();
     let len = text.len();
-    let mut cuts = vec![0, len];
+    let (from, to) = (range.start.min(len), range.end.min(len));
+    let mut cuts = vec![from, to];
     for &(a, b) in marks {
         cuts.extend([a as usize, b as usize]);
     }
     for &(a, b, _) in finds {
         cuts.extend([a, b]);
     }
-    cuts.retain(|c| *c <= len && text.is_char_boundary(*c));
+    cuts.retain(|c| (from..=to).contains(c) && text.is_char_boundary(*c));
     cuts.sort_unstable();
     cuts.dedup();
     for w in cuts.windows(2) {
@@ -1409,39 +1710,134 @@ fn line_job(
     job
 }
 
+/// Byte offset of every character of `text`, and the length at the end.
+fn char_bytes(text: &str) -> Vec<usize> {
+    text.char_indices()
+        .map(|(b, _)| b)
+        .chain(std::iter::once(text.len()))
+        .collect()
+}
+
+/// Paints one line's text from `left_top` (its first visual line), wrapped when `look` wraps,
+/// and only the visual lines inside `painter`'s clip. Returns the unwrapped width (0 while
+/// wrapping: nothing scrolls sideways). Continuation lines get a wrap mark in the gutter, at
+/// `mark_x` through `mark_painter` (the text painter clips the gutter away).
+#[allow(clippy::too_many_arguments)]
+fn paint_text(
+    ui: &Ui,
+    painter: &egui::Painter,
+    left_top: egui::Pos2,
+    (mark_painter, mark_x): (&egui::Painter, f32),
+    l: &fm_engine::diff_cmds::Line,
+    finds: &[Found],
+    word: Color32,
+    look: &Look<'_>,
+) -> f32 {
+    let Some(measure) = look.measure else {
+        let galley = ui.fonts_mut(|f| {
+            f.layout_job(line_job(
+                &l.text,
+                0..l.text.len(),
+                &l.marks,
+                finds,
+                word,
+                look.font,
+                look.tokens,
+            ))
+        });
+        let width = galley.size().x;
+        painter.galley(left_top, galley, look.tokens.text);
+        return width;
+    };
+    let breaks = measure.breaks(ui, &l.text);
+    let bytes = char_bytes(&l.text);
+    let chars = bytes.len() - 1;
+    let clip = painter.clip_rect();
+    let first = ((clip.top() - left_top.y) / look.row_h).floor().max(0.0) as usize;
+    let last = ((clip.bottom() - left_top.y) / look.row_h).ceil().max(0.0) as usize;
+    for k in first..=last.min(breaks.len()) {
+        let seg = diff_wrap::segment(&breaks, chars, k);
+        let range = bytes.get(seg.start).copied().unwrap_or(l.text.len())
+            ..bytes.get(seg.end).copied().unwrap_or(l.text.len());
+        let job = line_job(
+            &l.text,
+            range,
+            &l.marks,
+            finds,
+            word,
+            look.font,
+            look.tokens,
+        );
+        let galley = ui.fonts_mut(|f| f.layout_job(job));
+        let top = left_top.y + k as f32 * look.row_h;
+        painter.galley(egui::pos2(left_top.x, top), galley, look.tokens.text);
+        if k > 0 {
+            wrap_mark(
+                mark_painter,
+                egui::pos2(mark_x, top - 1.0),
+                look.row_h,
+                look.tokens,
+            );
+        }
+    }
+    0.0
+}
+
+/// A small hooked arrow in the gutter: this visual line continues the line above.
+fn wrap_mark(painter: &egui::Painter, left_top: egui::Pos2, row_h: f32, tokens: &Tokens) {
+    let stroke = egui::Stroke::new(1.0, tokens.text_muted);
+    let mid = left_top.y + row_h / 2.0;
+    let (x0, x1) = (left_top.x, left_top.x + 7.0);
+    painter.line_segment([egui::pos2(x0, mid - 4.0), egui::pos2(x0, mid)], stroke);
+    painter.line_segment([egui::pos2(x0, mid), egui::pos2(x1, mid)], stroke);
+    painter.line_segment(
+        [egui::pos2(x1 - 3.0, mid - 3.0), egui::pos2(x1, mid)],
+        stroke,
+    );
+    painter.line_segment(
+        [egui::pos2(x1 - 3.0, mid + 3.0), egui::pos2(x1, mid)],
+        stroke,
+    );
+}
+
 fn side(
     ui: &Ui,
     row: &Row,
     right: bool,
     rect: egui::Rect,
-    x: f32,
-    (font, tokens): (&FontId, &Tokens),
+    look: &Look<'_>,
     (find, index): (Option<&fm_engine::diff_find_cmds::DiffFind>, usize),
 ) -> f32 {
+    let tokens = look.tokens;
     let finds = &finds_for(find, index, row, right);
     let line = if right { &row.right } else { &row.left };
     let (bg, word) = backgrounds(row.tag, right, tokens);
     let painter = ui.painter_at(rect);
     match line {
         Some(l) => {
+            // A wrapped line fills its whole row; the shorter side keeps its background.
             painter.rect_filled(rect, 0.0, bg);
+            let band = egui::Rect::from_min_size(rect.min, vec2(rect.width(), look.row_h));
             painter.text(
-                rect.left_center(),
+                band.left_center(),
                 egui::Align2::LEFT_CENTER,
                 l.no.to_string(),
                 FontId::monospace(tokens.font_size * 0.85),
                 tokens.text_muted,
             );
-            let galley = ui.fonts_mut(|f| {
-                f.layout_job(line_job(&l.text, &l.marks, finds, word, font, tokens))
-            });
-            let width = galley.size().x;
             let text_rect =
                 egui::Rect::from_min_max(rect.min + vec2(NUM_W.min(rect.width()), 0.0), rect.max);
-            painter
-                .with_clip_rect(painter.clip_rect().intersect(text_rect))
-                .galley(rect.left_top() + vec2(NUM_W - x, 1.0), galley, tokens.text);
-            width
+            let clipped = painter.with_clip_rect(painter.clip_rect().intersect(text_rect));
+            paint_text(
+                ui,
+                &clipped,
+                rect.left_top() + vec2(NUM_W - look.x, 1.0),
+                (&painter, rect.left() + NUM_W - 12.0),
+                l,
+                finds,
+                word,
+                look,
+            )
         }
         None => {
             painter.rect_filled(rect, 0.0, tokens.hover_bg.gamma_multiply(0.5));
@@ -1450,14 +1846,15 @@ fn side(
     }
 }
 
+/// One unified row: one list line, or two (old then new) for a replaced line, in `rects`.
 fn unified_row(
     ui: &Ui,
     row: &Row,
-    rect: egui::Rect,
-    x: f32,
-    (font, tokens): (&FontId, &Tokens),
+    rects: [egui::Rect; 2],
+    look: &Look<'_>,
     (find, index): (Option<&fm_engine::diff_find_cmds::DiffFind>, usize),
 ) -> f32 {
+    let tokens = look.tokens;
     let one = |right: bool, rect: egui::Rect| {
         let finds = &finds_for(find, index, row, right);
         let line = if right { &row.right } else { &row.left };
@@ -1470,33 +1867,35 @@ fn unified_row(
             (_, false) => '-',
             (_, true) => '+',
         };
+        let band = egui::Rect::from_min_size(rect.min, vec2(rect.width(), look.row_h));
         painter.text(
-            rect.left_center(),
+            band.left_center(),
             egui::Align2::LEFT_CENTER,
             format!("{:>5} {sign}", l.no),
             FontId::monospace(tokens.font_size * 0.85),
             tokens.text_muted,
         );
-        let galley =
-            ui.fonts_mut(|f| f.layout_job(line_job(&l.text, &l.marks, finds, word, font, tokens)));
-        let width = galley.size().x;
         let text_rect = egui::Rect::from_min_max(
             rect.min + vec2((NUM_W + 16.0).min(rect.width()), 0.0),
             rect.max,
         );
-        painter
-            .with_clip_rect(painter.clip_rect().intersect(text_rect))
-            .galley(
-                rect.left_top() + vec2(NUM_W + 16.0 - x, 1.0),
-                galley,
-                tokens.text,
-            );
-        width
+        let clipped = painter.with_clip_rect(painter.clip_rect().intersect(text_rect));
+        paint_text(
+            ui,
+            &clipped,
+            rect.left_top() + vec2(NUM_W + 16.0 - look.x, 1.0),
+            (&painter, rect.left() + NUM_W + 4.0),
+            l,
+            finds,
+            word,
+            look,
+        )
     };
+    let [first, second] = rects;
     match row.tag {
-        Tag::Equal | Tag::Insert => one(row.tag == Tag::Insert, rect),
-        Tag::Delete => one(false, rect),
-        Tag::Replace => one(false, rect).max(one(true, rect.translate(vec2(0.0, rect.height())))),
+        Tag::Equal | Tag::Insert => one(row.tag == Tag::Insert, first),
+        Tag::Delete => one(false, first),
+        Tag::Replace => one(false, first).max(one(true, second)),
     }
 }
 
@@ -1836,6 +2235,215 @@ mod tests {
         out
     }
 
+    /// A diff whose line 4 (row 3) is replaced by a line far wider than the view.
+    fn rig_long() -> (tempfile::TempDir, Session, PaneId, String) {
+        let old: Vec<String> = (1..=40).map(|i| format!("line {i}")).collect();
+        let mut new = old.clone();
+        let long = format!("CHANGED {}", "word ".repeat(80));
+        new[3] = long.clone();
+        let (dir, s, pane) = rig_file(
+            "a.txt",
+            old.join("\n").as_bytes(),
+            new.join("\n").as_bytes(),
+        );
+        (dir, s, pane, long)
+    }
+
+    fn wrap_on(h: &mut Harness<Session>, pane: PaneId) {
+        h.state_mut()
+            .dispatch("content.toggle_wrap", &serde_json::json!({"pane": pane}))
+            .expect("wrap");
+        h.run();
+        h.run();
+    }
+
+    /// The y of line number `no` on each side, left first.
+    fn number_ys(h: &Harness<Session>, no: usize) -> Vec<f32> {
+        let mut at = positions(h, &no.to_string());
+        at.sort_by(|a, b| a.x.total_cmp(&b.x));
+        at.into_iter().map(|p| p.y).collect()
+    }
+
+    #[test]
+    fn wrapping_grows_long_rows_and_keeps_both_sides_level() {
+        let (_dir, s, pane, _) = rig_long();
+        assert!(s.diff_shows_text(pane));
+        let mut h = harness(s, pane);
+        h.run();
+        let row = number_ys(&h, 3)[0] - number_ys(&h, 2)[0];
+        assert!(row > 0.0);
+        let unwrapped = number_ys(&h, 5)[0] - number_ys(&h, 4)[0];
+        assert!((unwrapped - row).abs() < 0.5, "one line per row unwrapped");
+        wrap_on(&mut h, pane);
+        let four = number_ys(&h, 4);
+        let five = number_ys(&h, 5);
+        assert_eq!(five.len(), 2, "line 5 on both sides");
+        assert!((five[0] - five[1]).abs() < 0.5, "rows stay level: {five:?}");
+        assert!((four[0] - four[1]).abs() < 0.5, "rows stay level: {four:?}");
+        // Some 400 characters in a ~350 px column: several visual lines.
+        assert!(
+            five[0] - four[0] > 3.0 * row,
+            "row did not grow: {four:?} {five:?}"
+        );
+        // Nothing scrolls sideways while wrapping.
+        assert_eq!(horizontal(&h).0.x, 0.0);
+    }
+
+    #[test]
+    fn unified_wrapping_grows_each_list_line() {
+        let (_dir, s, pane, long) = rig_long();
+        let mut h = harness(s, pane);
+        h.run();
+        h.state_mut()
+            .dispatch("content.diff.mode", &serde_json::json!({"pane": pane}))
+            .expect("unified");
+        h.run();
+        wrap_on(&mut h, pane);
+        // Unified numbers read "    4 -": find the old and new line 4 and line 5.
+        let ys = |label: &str| positions(&h, label).first().map(|p| p.y).expect(label);
+        let row = ys("    3  ") - ys("    2  ");
+        let old = ys("    4 -");
+        let new = ys("    4 +");
+        let next = ys("    5  ");
+        assert!(
+            (new - old - row).abs() < 0.5,
+            "the short old line stays one line"
+        );
+        assert!(next - new > 3.0 * row, "the long new line wraps");
+        assert!(!long.is_empty());
+        assert_eq!(horizontal(&h).0.x, 0.0);
+    }
+
+    /// A Find match deep inside a wrapped line: the visual line holding it is centred.
+    #[test]
+    fn find_centres_a_match_on_a_continuation_line() {
+        let mut base: Vec<_> = (0..300).map(|i| format!("line {i}")).collect();
+        base[200] = format!("line 200 {}NEEDLE end", "pad ".repeat(120));
+        let (_dir, mut s, pane) = rig_with_base(&[10], base);
+        s.dispatch("content.toggle_wrap", &serde_json::json!({"pane": pane}))
+            .expect("wrap");
+        let mut h = harness(s, pane);
+        h.run();
+        h.state_mut()
+            .dispatch("content.find.open", &serde_json::json!({"pane": pane}))
+            .expect("open find");
+        h.state_mut()
+            .dispatch(
+                "content.find.set",
+                &serde_json::json!({"pane": pane, "query": "NEEDLE"}),
+            )
+            .expect("query");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let y = loop {
+            h.state_mut().poll();
+            h.run();
+            let mut found = None;
+            for clipped in &h.output().shapes {
+                if let egui::Shape::Text(t) = &clipped.shape
+                    && t.galley.text().contains("NEEDLE")
+                {
+                    found = Some(t.pos.y);
+                }
+            }
+            if let Some(y) = found {
+                break y;
+            }
+            assert!(Instant::now() < deadline, "the match never came into view");
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        let (_, view) = horizontal(&h);
+        assert!(
+            (y + 9.0 - view.center().y).abs() < 30.0,
+            "match line at {y}, view centre {}",
+            view.center().y
+        );
+    }
+
+    #[test]
+    fn copying_across_a_wrap_gives_the_original_text() {
+        let (_dir, s, pane, long) = rig_long();
+        let mut h = harness(s, pane);
+        h.run();
+        wrap_on(&mut h, pane);
+        let row = number_ys(&h, 3)[0] - number_ys(&h, 2)[0];
+        let area = horizontal(&h).1;
+        let half = ((area.width() - 4.0) / 2.0).max(0.0);
+        let x = area.left() + half + 4.0 + NUM_W;
+        let y = number_ys(&h, 4)[1];
+        let copied = copied_after_drag(
+            &mut h,
+            egui::pos2(x + 20.0, y + 2.0),
+            egui::pos2(x + 60.0, y + row + 2.0),
+        );
+        assert!(!copied.contains('\n'), "{copied:?}");
+        assert!(copied.len() > 20, "{copied:?}");
+        assert!(long.contains(&copied), "{copied:?}");
+    }
+
+    #[test]
+    fn next_change_is_centred_with_wrapped_rows_above_it() {
+        // Long lines everywhere except the two changed ones, which stay one line tall.
+        let mut base: Vec<_> = (0..200)
+            .map(|i| format!("line {i} {}", "wide text ".repeat(40)))
+            .collect();
+        base[20] = "line 20".into();
+        base[150] = "line 150".into();
+        let (_dir, s, pane) = rig_with_base(&[20, 150], base);
+        let mut h = harness(s, pane);
+        h.run();
+        wrap_on(&mut h, pane);
+        step(&mut h, "content.diff.next");
+        let (_, view) = horizontal(&h);
+        let at = positions(&h, "CHANGED 150");
+        let y = at.first().expect("change on screen").y;
+        assert!(
+            (y - view.center().y).abs() < 30.0,
+            "change at {y}, view centre {}",
+            view.center().y
+        );
+    }
+
+    #[test]
+    fn toggling_wrap_keeps_the_top_line_in_place() {
+        let base: Vec<_> = (0..200)
+            .map(|i| format!("line {i} {}", "wide text ".repeat(40)))
+            .collect();
+        let (_dir, s, pane) = rig_with_base(&[20, 150], base);
+        let mut h = harness(s, pane);
+        h.run();
+        step(&mut h, "content.diff.next");
+        let (_, view) = horizontal(&h);
+        let top = |h: &Harness<Session>| {
+            (1..=200)
+                .filter_map(|no| number_ys(h, no).first().map(|y| (no, *y)))
+                .filter(|(_, y)| *y >= view.top() - 1.0)
+                .min_by(|a, b| a.1.total_cmp(&b.1))
+                .expect("a line in view")
+        };
+        let (before, _) = top(&h);
+        h.state_mut()
+            .dispatch("content.toggle_wrap", &serde_json::json!({"pane": pane}))
+            .expect("wrap");
+        h.run_steps(30);
+        // The line at the top was partly scrolled out; it stays there, so the first line
+        // fully in view is the same one or the line after it was.
+        let (after, _) = top(&h);
+        assert!(
+            (before.saturating_sub(2)..=before).contains(&after),
+            "top line {before} before, {after} after"
+        );
+        // And back: unwrapping keeps the reading position too.
+        h.state_mut()
+            .dispatch("content.toggle_wrap", &serde_json::json!({"pane": pane}))
+            .expect("unwrap");
+        h.run_steps(30);
+        let (back, _) = top(&h);
+        assert!(
+            (after.saturating_sub(2)..=after + 1).contains(&back),
+            "top line {after} wrapped, {back} unwrapped"
+        );
+    }
+
     fn horizontal(h: &Harness<Session>) -> (egui::Vec2, egui::Rect) {
         h.ctx
             .data(|d| d.get_temp(egui::Id::NULL.with("diff-scroll-test")))
@@ -1896,6 +2504,193 @@ mod tests {
         assert_eq!(positions(&h, &text).len(), 1);
         step(&mut h, "content.diff.next");
         assert!(offset(&h) >= 0.0);
+    }
+
+    /// Dragging a selection past the right edge of its side scrolls sideways, and the
+    /// selection follows; dragging back over the line numbers scrolls back.
+    #[test]
+    fn dragging_past_the_side_scrolls_sideways() {
+        let base: Vec<_> = (0..40)
+            .map(|i| format!("line {i} {}", "wide text ".repeat(60)))
+            .collect();
+        let (_dir, s, pane) = rig_with_base(&[10], base);
+        let mut h = harness(s, pane);
+        h.run();
+        let (start, viewport) = horizontal(&h);
+        assert!(start.x.abs() < 0.5);
+        let half = (viewport.width() - 4.0) / 2.0;
+        let y = viewport.top() + 9.0;
+        for right in [false, true] {
+            let left = viewport.left() + if right { half + 4.0 } else { 0.0 };
+            let before = horizontal(&h).0.x;
+            h.drag_at(egui::pos2(left + NUM_W + 20.0, y));
+            h.run();
+            // Past the side's right edge: the left side's edge is the middle of the view.
+            let past = egui::pos2(left + half + 30.0, y);
+            for _ in 0..10 {
+                h.hover_at(past);
+                h.step();
+            }
+            let scrolled = horizontal(&h).0.x;
+            assert!(
+                scrolled > before + 40.0,
+                "right={right}: {before} -> {scrolled}"
+            );
+            // Back over the line numbers: it scrolls back towards the start.
+            let back = egui::pos2(left + 5.0, y);
+            for _ in 0..10 {
+                h.hover_at(back);
+                h.step();
+            }
+            h.drop_at(back);
+            h.run();
+            let returned = horizontal(&h).0.x;
+            assert!(returned < scrolled - 40.0, "right={right}: {returned}");
+        }
+    }
+
+    /// The change overview stands for the whole file: a click near its bottom shows the
+    /// end, near its top the start; identical files show none.
+    #[test]
+    fn clicking_the_change_overview_scrolls_there() {
+        let base: Vec<_> = (0..300).map(|i| format!("line {i}")).collect();
+        let (_dir, s, pane) = rig_with_base(&[5, 290], base);
+        let mut h = harness(s, pane);
+        h.run();
+        assert!(offset(&h) < 1.0);
+        let strip = h.get_by_label_contains("Change overview: 2 changes").rect();
+        let (_, view) = horizontal(&h);
+        assert!(strip.left() >= view.right(), "beside the rows");
+        assert!(
+            (strip.height() - view.height()).abs() < 1.0,
+            "as tall as the rows"
+        );
+        let at = egui::pos2(strip.center().x, strip.bottom() - 2.0);
+        h.drag_at(at);
+        h.run();
+        h.drop_at(at);
+        h.run();
+        h.run();
+        let bottom = offset(&h);
+        assert!(bottom > 300.0 * 10.0, "scrolled near the end: {bottom}");
+        let at = egui::pos2(strip.center().x, strip.top() + 1.0);
+        h.drag_at(at);
+        h.run();
+        h.drop_at(at);
+        h.run();
+        h.run();
+        assert!(offset(&h) < 1.0, "back at the start: {}", offset(&h));
+
+        let same: Vec<_> = (0..50).map(|i| format!("line {i}")).collect();
+        let (_dir, s, pane) = rig_file(
+            "b.txt",
+            same.join("\n").as_bytes(),
+            same.join("\n").as_bytes(),
+        );
+        let mut h = harness(s, pane);
+        h.run();
+        assert!(h.query_by_label_contains("Change overview").is_none());
+    }
+
+    /// With Find open the strip also carries a tick for each match and names their count.
+    #[test]
+    fn find_matches_show_on_the_change_overview() {
+        let mut base: Vec<_> = (0..300).map(|i| format!("line {i}")).collect();
+        for i in [40, 120, 260] {
+            base[i] = format!("NEEDLE {i}");
+        }
+        let (_dir, s, pane) = rig_with_base(&[10], base);
+        let mut h = harness(s, pane);
+        h.run();
+        assert!(h.query_by_label_contains("Find match").is_none());
+        h.state_mut()
+            .dispatch("content.find.open", &serde_json::json!({"pane": pane}))
+            .expect("open find");
+        h.state_mut()
+            .dispatch(
+                "content.find.set",
+                &serde_json::json!({"pane": pane, "query": "NEEDLE"}),
+            )
+            .expect("query");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while h.query_by_label_contains("change and").is_none() {
+            assert!(Instant::now() < deadline, "matches never reached the strip");
+            h.state_mut().poll();
+            h.run();
+        }
+        // An unchanged line is one match, though both sides show it.
+        let strip = h.get_by_label_contains("Change overview: 1 change and 3 Find matches");
+        let rect = strip.rect();
+        // The ticks are drawn in the text colour inside the strip, the current one in the
+        // accent colour.
+        let tokens = Tokens::dark();
+        let ticks: Vec<f32> = h
+            .output()
+            .shapes
+            .iter()
+            .filter_map(|c| match &c.shape {
+                egui::Shape::Rect(r)
+                    if r.fill == tokens.text
+                        && rect.contains(r.rect.center())
+                        && r.rect.height() <= 1.5 =>
+                {
+                    Some(r.rect.center().y)
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(ticks.len(), 3, "one tick per line: {ticks:?}");
+        let fraction = |y: f32| (y - rect.top()) / rect.height();
+        for (y, line) in ticks.iter().zip([40.0, 120.0, 260.0]) {
+            assert!(
+                (fraction(*y) - line / 300.0).abs() < 0.03,
+                "tick for line {line} at {}",
+                fraction(*y)
+            );
+        }
+    }
+
+    /// Scrolling by hand past the current change makes the change in view current without
+    /// moving the view; Next goes on from there.
+    #[test]
+    fn the_current_change_follows_a_hand_scroll() {
+        let base: Vec<_> = (0..300).map(|i| format!("line {i}")).collect();
+        let (_dir, s, pane) = rig_with_base(&[5, 150, 290], base);
+        let mut h = harness(s, pane);
+        h.run();
+        let current = |h: &Harness<Session>| h.state().pane_diff(pane).map(|d| d.state.current);
+        assert_eq!(current(&h), Some(0));
+        let (_, view) = horizontal(&h);
+        h.hover_at(view.center());
+        // Wheel down until change 2 (line 150) is in view.
+        for _ in 0..200 {
+            h.event(egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: vec2(0.0, -40.0),
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Wheel,
+                modifiers: egui::Modifiers::NONE,
+            });
+            h.run();
+            if current(&h) != Some(0) {
+                break;
+            }
+        }
+        assert_eq!(current(&h), Some(1), "the change scrolled into view");
+        let at = offset(&h);
+        h.run();
+        h.run();
+        assert!(
+            (offset(&h) - at).abs() < 0.5,
+            "no jump: {at} -> {}",
+            offset(&h)
+        );
+        assert!(h.query_by_label_contains("Change 2 of 3").is_some());
+        step(&mut h, "content.diff.next");
+        assert_eq!(current(&h), Some(2));
+        // Next and Previous themselves never count as a hand scroll.
+        step(&mut h, "content.diff.prev");
+        assert_eq!(current(&h), Some(1));
     }
 
     fn svg(fill: &str) -> Vec<u8> {
