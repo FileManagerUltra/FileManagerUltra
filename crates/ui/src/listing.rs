@@ -1077,18 +1077,7 @@ fn ready_rows(
 /// open, unfocused filter) and moves the cursor into it. A leading space does not start a
 /// filter, so Space keeps its listing meaning.
 pub(crate) fn type_to_filter(ui: &Ui, s: &mut Session, pane: PaneId) {
-    let typed: String = ui.input(|i| {
-        i.events
-            .iter()
-            .filter_map(|event| match event {
-                egui::Event::Text(text) => Some(text.as_str()),
-                _ => None,
-            })
-            .collect::<String>()
-            .chars()
-            .filter(|c| !c.is_control())
-            .collect()
-    });
+    let typed = crate::quick_filter::typed(ui);
     let Some(existing) = s
         .layout
         .state(pane)
@@ -1116,51 +1105,23 @@ fn filter_bar(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) {
     };
     let focus = state.listing.filter_focus;
     let shown = s.pane_view(pane).map(|(_, ix)| ix.order.len());
-    let (mut clear, mut back, mut changed) = (false, false, false);
-    ui.horizontal(|ui| {
-        let caption = ui.label(tokens.muted("Filter"));
-        let edit = egui::TextEdit::singleline(&mut text)
-            .id(egui::Id::NULL.with(("fm-listing-filter", pane)))
-            .hint_text("part of a name, or * ? [a-z]")
-            .desired_width((ui.available_width() - 120.0).max(80.0));
-        let response = ui.add(edit).labelled_by(caption.id).on_hover_text(
-            "Show only matching names. Wildcards: * any text, ? one character, [a-z] a range; \
-             separate alternatives with ;",
-        );
-        if focus {
-            response.request_focus();
-            // Typing into the listing opened the filter: keep typing after that text.
-            let id = response.id;
-            let mut state = egui::text_edit::TextEditState::load(ui.ctx(), id).unwrap_or_default();
-            let end = egui::text::CCursor::new(text.chars().count());
-            state
-                .cursor
-                .set_char_range(Some(egui::text::CCursorRange::one(end)));
-            state.store(ui.ctx(), id);
-        }
-        changed = response.changed();
-        let (esc, enter, down) = ui.input(|i| {
-            (
-                i.key_pressed(Key::Escape),
-                i.key_pressed(Key::Enter),
-                i.key_pressed(Key::ArrowDown),
-            )
-        });
-        if (response.has_focus() || response.lost_focus()) && esc {
-            clear = true;
-        } else if (response.lost_focus() && enter) || (response.has_focus() && down) {
-            back = true;
-            response.surrender_focus();
-        }
-        if let Some(n) = shown {
-            ui.label(tokens.muted(format!("{n} shown")));
-        }
-        if crate::kit::icon_only(ui, true, crate::kit::Glyph::Cross, "Clear the filter (Esc)")
-            .clicked()
-        {
-            clear = true;
-        }
-    });
+    let crate::quick_filter::Outcome {
+        changed,
+        clear,
+        back,
+    } = crate::quick_filter::bar(
+        ui,
+        tokens,
+        egui::Id::NULL.with(("fm-listing-filter", pane)),
+        &mut text,
+        focus,
+        shown,
+        &crate::quick_filter::Labels {
+            hint: "part of a name, or * ? [a-z]",
+            tip: "Show only matching names. Wildcards: * any text, ? one character, [a-z] a range; \
+                  separate alternatives with ;",
+        },
+    );
     if let Some(state) = s.layout.state_mut(pane) {
         state.listing.filter_focus = false;
         if back {

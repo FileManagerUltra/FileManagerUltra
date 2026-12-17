@@ -909,6 +909,16 @@ pub struct GitPaneState {
     pub collapsed: [bool; 3],
     /// The Ignored group is unfolded (it starts folded).
     pub ignored_open: bool,
+    /// Quick filter typed into the pane (`Some` while its filter bar is shown). Transient:
+    /// never persisted, and cleared when the pane moves to another repository.
+    #[serde(skip)]
+    pub filter: Option<String>,
+    /// Ask the UI to put the keyboard in the filter field on the next frame.
+    #[serde(skip)]
+    pub filter_focus: bool,
+    /// The repository root the filter was typed for (set by the engine on first use).
+    #[serde(skip)]
+    pub filter_repo: Option<std::path::PathBuf>,
 }
 
 /// View state for a Media pane; queue contents are owned by the session, not the layout.
@@ -1613,6 +1623,15 @@ mod tests {
         legacy.as_object_mut().expect("pane object").remove("git");
         let restored: PaneState = serde_json::from_value(legacy).expect("legacy pane");
         assert_eq!(restored.git, GitPaneState::default());
+        // The quick filter is transient: never written, never restored.
+        let mut filtered = pane.clone();
+        filtered.git.filter = Some("*.rs".into());
+        filtered.git.filter_focus = true;
+        filtered.git.filter_repo = Some("/repo".into());
+        let value = serde_json::to_value(&filtered).expect("serialize");
+        assert!(!value.to_string().contains("*.rs"));
+        let restored: PaneState = serde_json::from_value(value).expect("restore");
+        assert_eq!(restored.git, pane.git);
     }
 
     #[test]

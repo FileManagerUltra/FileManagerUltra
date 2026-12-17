@@ -1,5 +1,6 @@
 //! Selection and quick-filter commands for the focused Files pane: Select All / None /
-//! Invert, Select by Pattern and the listing's type-to-filter bar.
+//! Invert, Select by Pattern and the listing's type-to-filter bar. The quick filter also
+//! narrows a focused Git pane's change tree (its state is the pane's `GitPaneState`).
 //!
 //! They work on the *visible* rows ([`Session::pane_view`]: hidden files and the quick
 //! filter respected), so a selection never contains something the user cannot see.
@@ -49,6 +50,12 @@ fn with_listing(
 
 fn files_focused(s: &Session) -> bool {
     s.focused_is_files()
+}
+
+fn git_focused(s: &Session) -> bool {
+    s.layout
+        .state(s.layout.focused())
+        .is_some_and(|p| p.kind == fm_layout::PaneKind::Git)
 }
 
 pub fn select_all() -> CommandSpec {
@@ -133,7 +140,8 @@ pub fn select_pattern() -> CommandSpec {
 }
 
 /// `view.filter` — show only names containing `text` (or matching it, with wildcards).
-/// Without `text` it opens the filter bar and focuses it.
+/// Without `text` it opens the filter bar and focuses it. In a Git pane it matches each
+/// change's whole repository path; checks for the commit are left alone.
 pub fn filter() -> CommandSpec {
     CommandSpec {
         id: "view.filter",
@@ -141,8 +149,8 @@ pub fn filter() -> CommandSpec {
         menu: &["View", "Filter Listing"],
         // Typing in a Files listing opens it (see fm-ui listing); Ctrl+F is Find Files.
         shortcut: None,
-        params: "text?: string (a substring or a pattern with * ? [..]), focus?: bool (put the cursor in the filter field)",
-        enabled: files_focused,
+        params: "text?: string (a substring or a pattern with * ? [..]; in a Git pane matched against the whole repository path), focus?: bool (put the cursor in the filter field)",
+        enabled: |s| files_focused(s) || git_focused(s),
         run: |s, params| {
             let map = object(params)?;
             let text = match map.and_then(|m| m.get("text")) {
@@ -164,6 +172,22 @@ pub fn filter() -> CommandSpec {
                     .ok_or_else(|| FmError::InvalidParams("focus must be a boolean".into()))?,
             };
             let pane = s.layout.focused();
+            if git_focused(s) {
+                if let Some(state) = s.layout.state_mut(pane) {
+                    let git = &mut state.git;
+                    match text {
+                        Some(t) => {
+                            git.filter = Some(t);
+                            git.filter_focus |= focus;
+                        }
+                        None => {
+                            git.filter.get_or_insert_with(String::new);
+                            git.filter_focus = true;
+                        }
+                    }
+                }
+                return Ok(());
+            }
             if !s.focused_is_files() {
                 return Err(FmError::InvalidParams(
                     "the focused pane does not list files".to_string(),
@@ -201,16 +225,24 @@ pub fn filter_clear() -> CommandSpec {
         shortcut: None,
         params: "none",
         enabled: |s| {
-            s.layout
-                .state(s.layout.focused())
-                .is_some_and(|p| p.kind.is_files() && p.listing.filter.is_some())
+            s.layout.state(s.layout.focused()).is_some_and(|p| {
+                (p.kind.is_files() && p.listing.filter.is_some())
+                    || (p.kind == fm_layout::PaneKind::Git && p.git.filter.is_some())
+            })
         },
         run: |s, params| {
             object(params)?;
             let pane = s.layout.focused();
+            let git = git_focused(s);
             if let Some(state) = s.layout.state_mut(pane) {
-                state.listing.filter = None;
-                state.listing.filter_focus = false;
+                if git {
+                    state.git.filter = None;
+                    state.git.filter_focus = false;
+                    state.git.filter_repo = None;
+                } else {
+                    state.listing.filter = None;
+                    state.listing.filter_focus = false;
+                }
             }
             Ok(())
         },

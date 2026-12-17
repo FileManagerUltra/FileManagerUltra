@@ -58,6 +58,7 @@ pub mod progress_meter;
 pub mod properties;
 pub mod properties_access;
 pub mod properties_panel;
+mod quick_filter;
 pub mod ref_picker;
 pub mod remote;
 mod scrollkit;

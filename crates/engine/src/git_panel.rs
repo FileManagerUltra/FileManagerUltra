@@ -208,6 +208,8 @@ pub struct RepoPanel {
     pub refs_error: Option<String>,
     /// Indices into each group's [`Group::entries`]; rebuilt when the status changes.
     groups: [Vec<u32>; 5],
+    /// The rows a quick filter leaves, for the last (status, filter text) asked for.
+    filtered: Option<(Arc<RepoStatus>, String, Visible)>,
     seen: Option<Arc<RepoStatus>>,
     used: Option<Instant>,
 }
@@ -228,6 +230,24 @@ impl RepoPanel {
         self.checked.contains(&(group.is_staged(), path.into()))
     }
 
+    /// How many checked rows a quick filter hides (`visible` from
+    /// [`Session::git_panel_visible`]): they stay checked and are committed all the same.
+    pub fn checked_hidden(&self, status: &RepoStatus, visible: &[Vec<u32>; 5]) -> usize {
+        let mut shown: BTreeSet<&RowKey> = BTreeSet::new();
+        for group in Group::ALL {
+            let entries = group.entries(status);
+            for i in visible.get(group.index()).map_or(&[][..], Vec::as_slice) {
+                if let Some(change) = entries.get(*i as usize) {
+                    let key = (group.is_staged(), change.path.clone());
+                    if let Some(found) = self.checked.get(&key) {
+                        shown.insert(found);
+                    }
+                }
+            }
+        }
+        self.checked.len().saturating_sub(shown.len())
+    }
+
     /// Checked rows of one side, as paths.
     pub fn checked_paths(&self, staged: bool) -> Vec<String> {
         self.checked
@@ -236,6 +256,16 @@ impl RepoPanel {
             .map(|(_, path)| path.to_string())
             .collect()
     }
+}
+
+/// The rows a Git pane's quick filter leaves in each group: indices into
+/// [`Group::entries`], in [`Group::index`] order.
+pub type Visible = Arc<[Vec<u32>; 5]>;
+
+/// Whether a change matches a quick filter: its whole repository path or, for a move or
+/// rename, the path it came from.
+fn change_matches(test: &crate::glob::NameTest, change: &Change) -> bool {
+    test.matches(&change.path) || change.from.as_deref().is_some_and(|f| test.matches(f))
 }
 
 /// What a pane's repository lookup found.
@@ -536,11 +566,83 @@ impl Session {
         let Some(path) = dir.local_path() else {
             return Target::Remote;
         };
-        match self.git.lookup(&path) {
+        let target = match self.git.lookup(&path) {
             Lookup::Pending => Target::Pending,
             Lookup::NotRepo => Target::NotRepo,
             Lookup::Repo(root) => Target::Repo(root),
+        };
+        self.git_filter_follow(pane, &target);
+        target
+    }
+
+    /// A Git pane's quick filter belongs to one repository: the first one it is used in, and
+    /// it is cleared when the pane shows another one (or no repository).
+    fn git_filter_follow(&mut self, pane: PaneId, target: &Target) {
+        let Some(state) = self.layout.state_mut(pane) else {
+            return;
+        };
+        let git = &mut state.git;
+        if git.filter.is_none() {
+            git.filter_repo = None;
+            return;
         }
+        match (target, &git.filter_repo) {
+            (Target::Repo(root), None) => git.filter_repo = Some(root.clone()),
+            (Target::Repo(root), Some(was)) if root == was => {}
+            (Target::Pending, _) => {}
+            _ => {
+                git.filter = None;
+                git.filter_focus = false;
+                git.filter_repo = None;
+            }
+        }
+    }
+
+    /// A Git pane's quick filter text, when its bar is shown and the text is not blank.
+    pub fn git_pane_filter(&self, pane: PaneId) -> Option<&str> {
+        self.layout
+            .state(pane)?
+            .git
+            .filter
+            .as_deref()
+            .filter(|f| !f.trim().is_empty())
+    }
+
+    /// The rows `filter` leaves in each group of `root`'s panel; `None` without a filter
+    /// (every row shows). Built once per status and filter text, not every frame. A filter
+    /// that cannot be used (too long) leaves no rows.
+    pub fn git_panel_visible(&mut self, root: &Path, filter: Option<&str>) -> Option<Visible> {
+        let filter = filter.filter(|f| !f.trim().is_empty())?;
+        let panel = self.git_panel.panels.get_mut(root)?;
+        let status = panel.seen.clone()?;
+        if let Some((seen, text, visible)) = &panel.filtered
+            && Arc::ptr_eq(seen, &status)
+            && text == filter
+        {
+            return Some(visible.clone());
+        }
+        let test = crate::glob::NameTest::parse(filter).ok();
+        let mut visible: [Vec<u32>; 5] = Default::default();
+        for group in Group::ALL {
+            let entries = group.entries(&status);
+            if let Some(slot) = visible.get_mut(group.index()) {
+                *slot = panel
+                    .group(group)
+                    .iter()
+                    .copied()
+                    .filter(|i| {
+                        test.as_ref().is_some_and(|t| {
+                            entries
+                                .get(*i as usize)
+                                .is_some_and(|c| change_matches(t, c))
+                        })
+                    })
+                    .collect();
+            }
+        }
+        let visible: Visible = Arc::new(visible);
+        panel.filtered = Some((status, filter.to_string(), visible.clone()));
+        Some(visible)
     }
 
     /// The row selected in the focused Git pane as an item the copy commands act on, or
@@ -2475,5 +2577,205 @@ pub(crate) mod tests {
             Some("Cannot commit: merge in progress")
         );
         assert!(s.dispatch("git.commit", &repo_arg(&root)).is_err());
+    }
+
+    /// Tracked files in folders, all edited, one renamed, one new: the filter's test bed.
+    fn filter_repo() -> tempfile::TempDir {
+        let t = repo();
+        let d = t.path();
+        for (path, text) in [
+            ("crates/ui/src/kit.rs", "fn a() {}\n"),
+            ("src/Lib.RS", "fn b() {}\n"),
+            ("docs/manual.md", "# Manual\n"),
+            ("README.md", "# Readme\n"),
+            ("old_name.txt", "Permission is granted.\n"),
+        ] {
+            let file = d.join(path);
+            if let Some(dir) = file.parent() {
+                std::fs::create_dir_all(dir).expect("mkdir");
+            }
+            std::fs::write(&file, text.repeat(20)).expect("write");
+        }
+        git(d, &["add", "."]);
+        git(d, &["commit", "-q", "-m", "tree"]);
+        for path in [
+            "crates/ui/src/kit.rs",
+            "src/Lib.RS",
+            "docs/manual.md",
+            "README.md",
+        ] {
+            std::fs::write(d.join(path), "changed\n").expect("edit");
+        }
+        std::fs::create_dir_all(d.join("moved")).expect("mkdir");
+        std::fs::rename(d.join("old_name.txt"), d.join("moved/new.txt")).expect("move");
+        std::fs::write(d.join("notes.txt"), "new\n").expect("write");
+        t
+    }
+
+    fn filter_ready(st: &RepoStatus) -> bool {
+        st.changes.len() >= 6 && st.changes.iter().any(|c| &*c.path == "moved/new.txt")
+    }
+
+    /// The paths a filter leaves in a group.
+    fn shown(s: &mut Session, root: &Path, filter: &str, group: Group) -> Vec<String> {
+        let visible = s.git_panel_visible(root, Some(filter)).expect("filtered");
+        let status = s.git_panel_status(root).expect("status");
+        let entries = group.entries(&status);
+        visible
+            .get(group.index())
+            .map_or(&[][..], Vec::as_slice)
+            .iter()
+            .filter_map(|i| entries.get(*i as usize).map(|c| c.path.to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn the_quick_filter_matches_whole_paths_and_old_names() {
+        let t = filter_repo();
+        let (mut s, root) = session_in(t.path());
+        settle(&mut s, &root, filter_ready);
+        let changes = |s: &mut Session, f: &str| shown(s, &root, f, Group::Changes);
+        // A folder name in the middle of the path matches; plain text ignores case.
+        assert_eq!(changes(&mut s, "ui"), ["crates/ui/src/kit.rs"]);
+        assert_eq!(changes(&mut s, "LIB.rs"), ["src/Lib.RS"]);
+        // `*` crosses folders: every Rust file, anywhere.
+        assert_eq!(
+            changes(&mut s, "*.rs"),
+            ["crates/ui/src/kit.rs", "src/Lib.RS"]
+        );
+        assert_eq!(changes(&mut s, "docs/*"), ["docs/manual.md"]);
+        assert_eq!(changes(&mut s, "readme.m?"), ["README.md"]);
+        assert_eq!(changes(&mut s, "src/[l]ib.rs"), ["src/Lib.RS"]);
+        assert_eq!(
+            changes(&mut s, "*.md; *kit*"),
+            ["README.md", "crates/ui/src/kit.rs", "docs/manual.md"]
+        );
+        // A move matches on the path it came from too.
+        assert_eq!(changes(&mut s, "old_name"), ["moved/new.txt"]);
+        assert_eq!(
+            shown(&mut s, &root, "notes", Group::Unversioned),
+            ["notes.txt"]
+        );
+        assert!(shown(&mut s, &root, "notes", Group::Changes).is_empty());
+        // No filter: every row shows (no filtered view at all).
+        assert!(s.git_panel_visible(&root, None).is_none());
+        assert!(s.git_panel_visible(&root, Some("  ")).is_none());
+        // An unusable filter shows nothing rather than everything.
+        let long = "x".repeat(crate::glob::MAX_PATTERN_LEN + 1);
+        let visible = s.git_panel_visible(&root, Some(&long)).expect("filtered");
+        assert!(visible.iter().all(Vec::is_empty));
+        // Hostile patterns stay literal and bounded.
+        for hostile in [
+            "[",
+            "]]][[[",
+            "*?*?*?*?*?*?*?*?*?*?*?*?*?*?*?*?a",
+            "\u{202e}",
+            ";;;",
+        ] {
+            let _ = s.git_panel_visible(&root, Some(hostile));
+        }
+    }
+
+    fn focused_git_pane(s: &mut Session) -> PaneId {
+        s.dispatch("git.panel.show", &Params::Null).expect("show");
+        let git = s
+            .layout
+            .panes()
+            .into_iter()
+            .find(|id| {
+                s.layout
+                    .state(*id)
+                    .is_some_and(|st| st.kind == PaneKind::Git)
+            })
+            .expect("a Git pane");
+        s.layout.focus_pane(git).expect("focus");
+        wait_for(s, |s| {
+            matches!(s.git_panel_target(git), Target::Repo(_)).then_some(())
+        });
+        git
+    }
+
+    #[test]
+    fn filtering_a_git_pane_keeps_checks_and_leaves_files_panes_alone() {
+        let t = filter_repo();
+        let (mut s, root) = session_in(t.path());
+        settle(&mut s, &root, filter_ready);
+        let files = s.layout.focused();
+        let git = focused_git_pane(&mut s);
+        s.dispatch(
+            "git.check",
+            &with(
+                &root,
+                json!({"group": "changes", "paths": ["README.md", "src/Lib.RS"], "on": true}),
+            ),
+        )
+        .expect("check");
+        s.dispatch("view.filter", &json!({"text": "*.rs"}))
+            .expect("filter");
+        assert_eq!(s.git_pane_filter(git), Some("*.rs"));
+        let listing = s.layout.state(files).expect("files").listing.clone();
+        assert!(listing.filter.is_none(), "the Files pane is not filtered");
+        let visible = s
+            .git_panel_visible(&root, s.git_pane_filter(git).map(str::to_owned).as_deref())
+            .expect("filtered");
+        let status = s.git_panel_status(&root).expect("status");
+        let panel = s.git_panel.get(&root).expect("panel");
+        assert_eq!(panel.checked.len(), 2, "filtering never unchecks");
+        assert_eq!(
+            panel.checked_hidden(&status, &visible),
+            1,
+            "README.md is hidden"
+        );
+        // Opening the bar without text keeps the text and asks for focus.
+        s.dispatch("view.filter", &json!({})).expect("open");
+        let state = s.layout.state(git).expect("git").git.clone();
+        assert_eq!(state.filter.as_deref(), Some("*.rs"));
+        assert!(state.filter_focus);
+        assert!(s.command_enabled("view.filter.clear"));
+        s.dispatch("view.filter.clear", &json!({})).expect("clear");
+        assert_eq!(s.git_pane_filter(git), None);
+        assert!(!s.command_enabled("view.filter.clear"));
+        assert_eq!(s.git_panel.get(&root).expect("panel").checked.len(), 2);
+        // Malformed params fail without changing anything, in a Git pane too.
+        let long = "x".repeat(crate::glob::MAX_PATTERN_LEN + 1);
+        for bad in [
+            json!({"text": 5}),
+            json!({"focus": "yes"}),
+            json!({"text": long}),
+            json!([1]),
+            json!("*.rs"),
+        ] {
+            assert!(s.dispatch("view.filter", &bad).is_err(), "{bad}");
+            assert_eq!(s.git_pane_filter(git), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_git_pane_filter_clears_in_another_repository() {
+        let first = filter_repo();
+        let second = repo();
+        let (mut s, root) = session_in(first.path());
+        settle(&mut s, &root, filter_ready);
+        let files = s.layout.focused();
+        let git = focused_git_pane(&mut s);
+        s.dispatch("view.filter", &json!({"text": "ui"}))
+            .expect("filter");
+        // Status refreshes keep it.
+        s.git.mark_dirty(&root);
+        s.poll();
+        let _ = s.git_panel_target(git);
+        assert_eq!(s.git_pane_filter(git), Some("ui"));
+        // The Files pane it follows moves to another repository: the filter goes.
+        let uri = VfsUri::parse(&second.path().to_string_lossy()).expect("uri");
+        if let Some(state) = s.layout.state_mut(files) {
+            state.navigate(uri);
+        }
+        s.layout.focus_pane(files).expect("focus files");
+        wait_for(&mut s, |s| match s.git_panel_target(git) {
+            Target::Repo(r) if r != root => Some(()),
+            _ => None,
+        });
+        assert_eq!(s.git_pane_filter(git), None);
+        assert!(s.layout.state(git).expect("git").git.filter_repo.is_none());
     }
 }

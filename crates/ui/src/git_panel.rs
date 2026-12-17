@@ -13,7 +13,7 @@ use egui::{
 use fm_engine::Session;
 use fm_engine::git::{Change, Mark, RepoStatus};
 use fm_engine::git_panel::{
-    Confirm, Group, IgnoredPath, Outcome, RepoPanel, Target, rule_source, rule_text,
+    Confirm, Group, IgnoredPath, Outcome, RepoPanel, Target, Visible, rule_source, rule_text,
 };
 use fm_layout::PaneId;
 use serde_json::{Value, json};
@@ -28,7 +28,10 @@ type Cmds = Vec<(&'static str, Value)>;
 enum Row<'a> {
     Header {
         group: Group,
+        /// Rows shown (all of them without a filter).
         count: usize,
+        /// Rows in the group, filtered or not.
+        total: usize,
         checked: usize,
         collapsed: bool,
     },
@@ -73,16 +76,38 @@ fn last_name(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
 }
 
+/// The rows each group shows, per [`Group::index`]: the quick filter's, or all of them.
+type Shown<'a> = [&'a [u32]; 5];
+
+fn shown<'a>(panel: Option<&'a RepoPanel>, visible: Option<&'a Visible>) -> Shown<'a> {
+    let mut ids: Shown<'a> = [&[]; 5];
+    for group in Group::ALL {
+        if let Some(slot) = ids.get_mut(group.index()) {
+            *slot = match visible {
+                Some(v) => v.get(group.index()).map_or(&[][..], Vec::as_slice),
+                None => panel.map_or(&[][..], |p| p.group(group)),
+            };
+        }
+    }
+    ids
+}
+
+fn ids_of<'a>(shown: &Shown<'a>, group: Group) -> &'a [u32] {
+    shown.get(group.index()).copied().unwrap_or_default()
+}
+
 /// Flatten the groups into rows, folded groups and folders contributing only their header.
+/// Only the rows in `shown` appear (a quick filter's); a group without any is left out.
 fn build_rows<'a>(
     status: &'a RepoStatus,
     panel: Option<&RepoPanel>,
+    shown: &Shown<'_>,
     folded_groups: [bool; 5],
     folded_dirs: &HashSet<(usize, String)>,
 ) -> Vec<Row<'a>> {
     let mut rows = Vec::new();
     for group in Group::ALL {
-        let ids = panel.map_or(&[][..], |p| p.group(group));
+        let ids = ids_of(shown, group);
         if ids.is_empty() {
             continue;
         }
@@ -98,6 +123,7 @@ fn build_rows<'a>(
         rows.push(Row::Header {
             group,
             count: ids.len(),
+            total: panel.map_or(0, |p| p.group(group).len()),
             checked,
             collapsed,
         });
@@ -198,6 +224,9 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) {
         .data_mut(|d| d.get_temp(folded_id(pane)))
         .unwrap_or_default();
 
+    let filter = s.layout.state(pane).and_then(|st| st.git.filter.clone());
+    let filter_focus = s.layout.state(pane).is_some_and(|st| st.git.filter_focus);
+    let visible = s.git_panel_visible(&root, filter.as_deref());
     let block = s.git_commit_block(&root);
     let write_block = s.git_write_block(&root);
     let git_missing = s.git_panel.available() == Some(false);
@@ -208,6 +237,11 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) {
     let mut cmds: Cmds = Vec::new();
     let mut toggled_dirs: Vec<(usize, String)> = Vec::new();
     let repo = root.to_string_lossy().to_string();
+    let shown_ids = shown(panel, visible.as_ref());
+    let hidden_checked = match (panel, &visible) {
+        (Some(p), Some(v)) => p.checked_hidden(&status, v),
+        _ => 0,
+    };
 
     let staged_checked = panel.map_or(0, |p| p.checked_paths(true).len());
     let loose_checked = panel.map_or(0, |p| p.checked_paths(false).len());
@@ -253,6 +287,25 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) {
     }
     switch_question(ui, tokens, panel, &repo, &mut cmds);
     stage_ignored_question(ui, tokens, panel, &root, &repo, &mut cmds);
+    let mut filter_text = filter.clone();
+    let filter_out = filter_text.as_mut().map(|text| {
+        let shown_rows: usize = shown_ids.iter().map(|ids| ids.len()).sum();
+        crate::quick_filter::bar(
+            ui,
+            tokens,
+            egui::Id::NULL.with(("fm-git-filter", pane)),
+            text,
+            filter_focus,
+            visible.is_some().then_some(shown_rows),
+            &crate::quick_filter::Labels {
+                hint: "part of a path, or * ? [a-z]",
+                tip: "Show only changes whose path matches. Plain text matches anywhere in the \
+                      path, folders included; wildcards: * any text (across folders), ? one \
+                      character, [a-z] a range; separate alternatives with ;. Checked files \
+                      stay checked while hidden.",
+            },
+        )
+    });
     ui.separator();
     let conflicts = panel.map_or(0, |p| p.group(Group::Conflicts).len());
     if conflicts > 0 {
@@ -272,19 +325,24 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) {
             tokens,
             panel,
             &mut message,
-            block.as_deref(),
+            (block.as_deref(), hidden_checked),
             &repo,
             &mut cmds,
         );
         busy_strip(ui, tokens, panel, console_open, &repo, &mut cmds);
         ui.separator();
         ui.with_layout(Layout::top_down(Align::Min), |ui| {
-            let rows = build_rows(&status, panel, folded_groups, &folded_dirs);
+            let rows = build_rows(&status, panel, &shown_ids, folded_groups, &folded_dirs);
             let changes = rows.iter().any(|row| match row {
                 Row::Header { group, .. } => *group != Group::Ignored,
                 _ => false,
             });
-            if !changes {
+            if visible.is_some() && rows.is_empty() {
+                ui.add_space(tokens.padding);
+                ui.label(tokens.muted("No changes match the filter."));
+                return;
+            }
+            if !changes && visible.is_none() {
                 ui.add_space(tokens.padding);
                 ui.label(tokens.muted("No changes."));
                 if rows.is_empty() {
@@ -302,6 +360,7 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) {
                             tokens,
                             &status,
                             panel,
+                            (&shown_ids, visible.is_some()),
                             row,
                             pane,
                             &repo,
@@ -322,9 +381,55 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) {
     if message != message_before {
         *s.git_panel.message_mut(&root) = message;
     }
+    filter_commands(ui, s, pane, filter, filter_text, filter_out);
     for (id, params) in cmds {
         s.dispatch_or_notice(id, &params);
     }
+}
+
+/// Dispatch what the filter bar reported, or open the filter when the user types into the
+/// focused pane (not into its commit message or a dialog); Esc in the pane clears it.
+fn filter_commands(
+    ui: &Ui,
+    s: &mut Session,
+    pane: PaneId,
+    before: Option<String>,
+    text: Option<String>,
+    out: Option<crate::quick_filter::Outcome>,
+) {
+    if let Some(state) = s.layout.state_mut(pane) {
+        state.git.filter_focus = false;
+    }
+    if let Some(out) = out {
+        if out.clear || out.changed || out.back {
+            let _ = s.layout.focus_pane(pane);
+        }
+        if out.clear {
+            s.dispatch_or_notice("view.filter.clear", &Value::Null);
+            return;
+        }
+        if out.changed {
+            s.dispatch_or_notice("view.filter", &json!({ "text": text.unwrap_or_default() }));
+            return;
+        }
+    }
+    let keyboard_free = s.layout.focused() == pane
+        && !ui.ctx().text_edit_focused()
+        && !crate::dialogs::keyboard_taken(ui.ctx(), s);
+    if !keyboard_free {
+        return;
+    }
+    if before.is_some() && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+        s.dispatch_or_notice("view.filter.clear", &Value::Null);
+        return;
+    }
+    let typed = crate::quick_filter::typed(ui);
+    if typed.is_empty() || (before.is_none() && typed.trim().is_empty()) {
+        return;
+    }
+    let mut text = before.unwrap_or_default();
+    text.push_str(&typed);
+    s.dispatch_or_notice("view.filter", &json!({"text": text, "focus": true}));
 }
 
 /// The question when local changes are in the way of a switch, under the toolbar (a
@@ -835,17 +940,27 @@ fn busy_strip(
 }
 
 #[allow(clippy::too_many_arguments)]
+/// The commit area's note while a quick filter hides checked files.
+fn hidden_note(n: usize) -> String {
+    if n == 1 {
+        "1 checked file is hidden by the filter".to_string()
+    } else {
+        format!("{n} checked files are hidden by the filter")
+    }
+}
+
 fn commit_box(
     ui: &mut Ui,
     tokens: &Tokens,
     panel: Option<&RepoPanel>,
     message: &mut String,
-    block: Option<&str>,
+    // Why Commit is off, if it is; checked files the quick filter hides.
+    (block, hidden_checked): (Option<&str>, usize),
     repo: &str,
     cmds: &mut Cmds,
 ) {
     let busy = panel.and_then(|p| p.busy);
-    // Bottom-up: the last widget added sits at the very bottom.
+    // Bottom-up: the first widget added sits at the very bottom.
     ui.horizontal(|ui| {
         let tip = |what: &str| block.map_or(what.to_string(), str::to_string);
         let ready = block.is_none();
@@ -872,6 +987,10 @@ fn commit_box(
             cmds.push(("git.commit_push", json!({"repo": repo})));
         }
     });
+    if hidden_checked > 0 {
+        // Above the buttons: what a commit includes that the filter does not show.
+        ui.label(tokens.muted(hidden_note(hidden_checked)));
+    }
     let edit = egui::TextEdit::multiline(message)
         .hint_text("Commit message")
         .desired_rows(4)
@@ -1042,6 +1161,7 @@ fn paint_row(
     tokens: &Tokens,
     status: &RepoStatus,
     panel: Option<&RepoPanel>,
+    (shown_ids, filtering): (&Shown<'_>, bool),
     row: &Row<'_>,
     pane: PaneId,
     repo: &str,
@@ -1117,15 +1237,17 @@ fn paint_row(
         r.interact_pointer_pos()
             .is_some_and(|p| arrow_rect.contains(p))
     };
+    // The rows on screen: a checkbox counts and toggles only these (the quick filter's).
+    let ids = ids_of(shown_ids, group);
+    let entries = group.entries(status);
     let checked_in = |lo: usize, hi: usize| {
-        let ids = panel.map_or(&[][..], |p| p.group(group));
         let mut paths = Vec::new();
         let mut checked = 0;
         for change in ids
             .get(lo..hi)
             .unwrap_or_default()
             .iter()
-            .filter_map(|c| status.changes.get(*c as usize))
+            .filter_map(|c| entries.get(*c as usize))
         {
             paths.push(change.path.to_string());
             if panel.is_some_and(|p| p.is_checked(group, &change.path)) {
@@ -1138,21 +1260,32 @@ fn paint_row(
     match row {
         Row::Header {
             count,
+            total,
             checked,
             collapsed,
             ..
         } => {
-            resp.widget_info(|| WidgetInfo::labeled(Role::TreeItem, true, group.label()));
+            // While filtering, the header (and its accessible name) says how many match.
+            let counted = if filtering {
+                format!("{count} of {total}")
+            } else {
+                format!("{count}")
+            };
+            let name = if filtering {
+                format!("{}, {counted}", group.label())
+            } else {
+                group.label().to_string()
+            };
+            resp.widget_info(|| WidgetInfo::labeled(Role::TreeItem, true, &name));
             fold_arrow(ui, *collapsed);
             let state = Tri::of(*checked, *count);
             let bx = tri_box(ui, tokens, box_rect, box_id, state, group.label());
             let end = text_at(ui, label_x, group.label(), fg).right();
-            text_at(ui, end + 8.0, &format!("{count}"), tokens.text_muted);
+            text_at(ui, end + 8.0, &counted, tokens.text_muted);
             if bx.clicked() {
-                let ids = panel.map_or(&[][..], |p| p.group(group));
                 let paths: Vec<String> = ids
                     .iter()
-                    .filter_map(|c| status.changes.get(*c as usize))
+                    .filter_map(|c| entries.get(*c as usize))
                     .map(|c| c.path.to_string())
                     .collect();
                 cmds.push((

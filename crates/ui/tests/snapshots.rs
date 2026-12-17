@@ -7195,6 +7195,148 @@ fn git_pane_ticks_and_stages_through_commands() {
     harness.get_by_label_contains("Staged 1 file");
 }
 
+/// Typing in the focused Git pane opens its filter: only matching paths stay, a group's
+/// checkbox ticks only what it shows, checked files the filter hides stay checked and are
+/// counted above the commit buttons, and Esc brings every row back.
+#[test]
+fn git_pane_filter_narrows_rows_and_keeps_checks() {
+    use egui_kittest::kittest::Queryable;
+    use fm_engine::git_panel::Group;
+    let (dir, mut session, pane) = git_fixture();
+    let repo = std::fs::canonicalize(dir.path()).expect("canonical");
+    let repo_arg = repo.to_string_lossy().to_string();
+    session
+        .dispatch(
+            "git.check",
+            &serde_json::json!({"repo": repo_arg, "group": "changes", "paths": ["src/main.rs"]}),
+        )
+        .expect("check");
+    let tokens = Tokens::dark();
+    let mut harness = Harness::builder().build_ui_state(
+        move |ui, session: &mut Session| {
+            theme::apply_to(ui.ctx(), &tokens);
+            session.poll();
+            fm_ui::git_panel::show(ui, session, pane, &tokens);
+        },
+        session,
+    );
+    harness.set_size(egui::vec2(420.0, 480.0));
+    harness.run();
+    assert!(
+        harness.query_by_label("Filter").is_none(),
+        "no bar until typed"
+    );
+    // A leading space does not open the filter.
+    harness.event(egui::Event::Text(" ".into()));
+    harness.run();
+    assert!(harness.query_by_label("Filter").is_none());
+    harness.event(egui::Event::Text("not".into()));
+    harness.run_steps(3);
+    assert_eq!(
+        harness
+            .state()
+            .layout
+            .state(pane)
+            .expect("pane")
+            .git
+            .filter
+            .as_deref(),
+        Some("not")
+    );
+    harness.get_by_label("Filter");
+    harness.get_by_label_contains("1 shown");
+    assert!(harness.query_by_label("Select notes.txt").is_some());
+    assert!(
+        harness.query_by_label("Select src/main.rs").is_none(),
+        "src/main.rs is hidden"
+    );
+    harness.get_by_label("Unversioned Files, 1 of 2");
+    harness.get_by_label_contains("1 checked file is hidden by the filter");
+    // The group's checkbox ticks only the row it shows.
+    harness.get_by_label("Select Unversioned Files").click();
+    harness.run();
+    {
+        let panel = harness.state().git_panel.get(&repo).expect("panel");
+        assert!(panel.is_checked(Group::Unversioned, "notes.txt"));
+        assert!(!panel.is_checked(Group::Unversioned, "src/ui/"));
+        assert!(
+            panel.is_checked(Group::Changes, "src/main.rs"),
+            "hidden check kept"
+        );
+    }
+    // Nothing matches: says so.
+    harness
+        .state_mut()
+        .dispatch("view.filter", &serde_json::json!({"text": "zzz"}))
+        .expect("filter");
+    harness.run();
+    harness.get_by_label("No changes match the filter.");
+    // Esc in the field closes the bar; every row is back, the checks unchanged.
+    harness
+        .state_mut()
+        .dispatch(
+            "view.filter",
+            &serde_json::json!({"text": "not", "focus": true}),
+        )
+        .expect("filter");
+    harness.run_steps(2);
+    harness.key_press(egui::Key::Escape);
+    harness.run_steps(2);
+    assert!(
+        harness
+            .state()
+            .layout
+            .state(pane)
+            .expect("pane")
+            .git
+            .filter
+            .is_none()
+    );
+    assert!(harness.query_by_label("Filter").is_none());
+    harness.get_by_label("Select src/main.rs");
+    harness.get_by_label("Unversioned Files");
+    let panel = harness.state().git_panel.get(&repo).expect("panel");
+    assert!(panel.is_checked(Group::Changes, "src/main.rs"));
+    assert!(panel.is_checked(Group::Unversioned, "notes.txt"));
+    drop(dir);
+}
+
+/// The Git pane filtered by `src`: the filter bar, "N of M" headers and the note about a
+/// checked file the filter hides.
+#[test]
+fn git_pane_filter_dark_light() {
+    let _gpu = lock_gpu();
+    let mut results = SnapshotResults::new();
+    for (tokens, theme) in [(Tokens::dark(), "dark"), (Tokens::light(), "light")] {
+        let Some(renderer) = renderer_or_skip() else {
+            return;
+        };
+        let (dir, mut session, pane) = git_fixture();
+        let repo = std::fs::canonicalize(dir.path()).expect("canonical");
+        let repo = repo.to_string_lossy().to_string();
+        for (group, path) in [("staged", "README.md"), ("changes", "src/main.rs")] {
+            session
+                .dispatch(
+                    "git.check",
+                    &serde_json::json!({"repo": repo, "group": group, "paths": [path]}),
+                )
+                .expect("check");
+        }
+        session
+            .dispatch("view.filter", &serde_json::json!({"text": "src"}))
+            .expect("filter");
+        git_pane_snapshot(
+            session,
+            pane,
+            tokens,
+            renderer,
+            format!("pane_git_filter_{theme}"),
+            &mut results,
+        );
+        drop(dir);
+    }
+}
+
 /// Right-clicking a Git row selects it and offers Show in Files and the copy commands; the
 /// folder button at the end of the row jumps to the file in the Files pane.
 #[test]

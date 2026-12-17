@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Diffs can wrap long lines: the Wrap button in the Content pane's toolbar now works for diffs too, side by side and in one column. A wrapped line continues below with a small arrow in the line-number column, both sides of a row stay level, and copying gives back the original line. Preferences › Content › Wrap long lines sets the default for diffs as well.
 - Diffs show where the changes are: a narrow strip beside the scroll bar stands for the whole file, with a mark for every change (green added, red removed, yellow changed), the current change outlined, the visible part shaded and, while Find is open, a tick at every match. Click or drag on it to go there. When you scroll past the current change, the change you scrolled to becomes current, so Next Change goes on from where you are.
 - Find in a text, code or Markdown preview and in the editor shows where all matches are: a narrow strip beside the scroll bar has a tick for every match, the current one highlighted. Click or drag on it to look there (in the editor the cursor stays where it is).
+- The Git pane can be filtered like the Files pane: start typing in it (or use View › Filter Listing) to show only the changes whose path matches, for example `ui`, `*.rs` or `docs/*`. Esc clears it. Checking a whole group or folder only checks what is shown; files you checked earlier stay checked while hidden, and the pane says how many, so a commit never leaves them out by surprise.
 - Quitting, closing a terminal pane or closing a workspace tab asks first while a program is still running in a terminal (a build, a server, an editor), just like quitting does for running copies and live syncs; on Linux the program is named. Choose Keep running to stay, or Quit anyway / Close anyway. (Not on Windows yet.)
 
 ### Changed
@@ -27,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Typing in a terminal while a long command runs (such as a build) no longer fails with "input queue full": what you type waits until the command or shell reads it.
 - Greyed-out toolbar buttons (such as Wrap where there is nothing to wrap) show their tooltip again, explaining why they are off.
+- Git pane: a folder's checkbox in the Ignored group shows whether the files in it are checked.
 - Dragging a selection in a diff past the right edge of a side scrolls sideways to follow it, and dragging back over the line numbers scrolls back.
 
 ## [0.5.0] - 2026-12-11
