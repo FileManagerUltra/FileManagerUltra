@@ -710,7 +710,8 @@ fn with_find_strip<R>(ui: &mut Ui, tokens: &Tokens, body: impl FnOnce(&mut Ui) -
     let out = body(ui);
     let geometry = ui.data(|d| d.get_temp::<(Id, overview_strip::View)>(geometry_id()));
     if let Some((id, view)) = geometry
-        && let Some((ticks, current, count)) = find::placed(ui, view.rect.top() - view.offset)
+        && let Some((ticks, current, count)) =
+            find::placed(ui, view.rect.top() - view.offset, view.content)
     {
         let marks = Marks {
             ticks,

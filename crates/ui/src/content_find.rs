@@ -121,24 +121,15 @@ pub(super) fn bar(
             response.request_focus();
             ui.data_mut(|d| d.insert_temp(focus_id, find.focus));
         }
-        let count = find.matches.as_ref().map_or(0, |m| m.hits.len());
-        let status = if find.busy {
+        let count = find.total();
+        let status = if find.busy && count == 0 {
             "Searching...".into()
         } else if options.query.is_empty() {
             "Loaded content only".into()
         } else if count == 0 {
             "No matches".into()
         } else {
-            format!(
-                "{} / {}{}",
-                find.current + 1,
-                count,
-                if find.matches.as_ref().is_some_and(|m| m.capped) {
-                    "+"
-                } else {
-                    ""
-                }
-            )
+            format!("{} / {}", find.current_index() + 1, count)
         };
         ui.label(tokens.muted(status));
         for (label, id, glyph, tip) in [
@@ -340,10 +331,13 @@ pub(super) fn fixed_rows(ui: &Ui, pitch: f32) {
 
 /// After the body was drawn: every match's place in its scroll content (drawn ones exactly,
 /// the others from the fixed row pitch, if any), in match order, the current match's, and
-/// how many matches there are. `origin` is the screen y of the content's top.
-pub(super) fn placed(ui: &Ui, origin: f32) -> Option<(Vec<f32>, Option<f32>, usize)> {
+/// how many matches there are. `origin` is the screen y of the content's top, `content` its
+/// height. When not every match is listed, the ticks come from the search's histogram of all
+/// matches, so matches past the listed window still show.
+pub(super) fn placed(ui: &Ui, origin: f32, content: f32) -> Option<(Vec<f32>, Option<f32>, usize)> {
     let frame = ui.data(|d| d.get_temp::<Frame>(frame_id()))?;
     let hits = &frame.matches.hits;
+    let total = frame.matches.total.max(hits.len());
     let mut at: Vec<Option<f32>> = vec![None; hits.len()];
     for &(index, y) in &frame.seen {
         if let Some(slot) = at.get_mut(index) {
@@ -358,7 +352,18 @@ pub(super) fn placed(ui: &Ui, origin: f32) -> Option<(Vec<f32>, Option<f32>, usi
         }
     }
     let current = at.get(frame.current).copied().flatten();
-    Some((at.into_iter().flatten().collect(), current, hits.len()))
+    let buckets = &frame.matches.buckets;
+    if frame.matches.capped && !buckets.is_empty() {
+        let step = content / buckets.len() as f32;
+        let ticks = buckets
+            .iter()
+            .enumerate()
+            .filter(|(_, n)| **n > 0)
+            .map(|(b, _)| b as f32 * step)
+            .collect();
+        return Some((ticks, current, total));
+    }
+    Some((at.into_iter().flatten().collect(), current, total))
 }
 
 pub(super) fn label(ui: &mut Ui, tokens: &Tokens, job: LayoutJob, wrap: bool) -> egui::Response {
@@ -411,7 +416,8 @@ mod tests {
                                     segment: 0,
                                     bytes: 3..9,
                                 }],
-                                capped: false,
+                                total: 1,
+                                ..Matches::default()
                             }),
                             current: 0,
                             segment: 0,

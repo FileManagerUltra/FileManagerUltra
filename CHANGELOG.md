@@ -31,6 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Greyed-out toolbar buttons (such as Wrap where there is nothing to wrap) show their tooltip again, explaining why they are off.
 - Git pane: a folder's checkbox in the Ignored group shows whether the files in it are checked.
 - Text and data previews no longer cut lines longer than 4,000 characters: such a line is shown whole, over several rows, with its line number on the first row and a dot on the others.
+- Find in a preview reaches every match: past the first 10,000, Next and Previous go on through the rest, the count shows the exact total, and the overview strip marks all of them. A match is also found where a very long line is split over rows.
 - Copying all text from a preview (Select All, then Copy) copies the whole file. It used to copy only what the preview holds: the first 1 MiB, with lines longer than 4,000 characters cut off. A file over 64 MiB is refused with a message instead of being copied in part.
 - In a short Git pane the list of changes no longer runs over Amend and the commit message: the message box gives up lines so two rows of changes stay visible, and the list scrolls in the room it has.
 - Dragging a selection in a diff past the right edge of a side scrolls sideways to follow it, and dragging back over the line numbers scrolls back.

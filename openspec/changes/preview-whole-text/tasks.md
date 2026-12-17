@@ -12,10 +12,10 @@
 
 ## 3. Find over the whole file (stage 2)
 
-- [ ] 3.1 Find searches the raw text per line (matches across row splits found), off the UI thread; hits mapped to rows
-- [ ] 3.2 Next/Previous search onward from the current match past the match cap (every match reachable)
-- [ ] 3.3 Overview strip: whole-file coordinate (wrapped visual row / row), per-bucket match histogram filled by every search past the cap
-- [ ] 3.4 Tests: match across a row split; more matches than the cap all reachable; strip histogram
+- [x] 3.1 Find searches the raw text per line (matches across row splits found), off the UI thread; hits mapped to rows
+- [x] 3.2 Next/Previous search onward from the current match past the match cap (every match reachable)
+- [x] 3.3 Overview strip: per-bucket match histogram of every match (used when not all are listed); wrapped-row coordinate follows in 3b.1
+- [x] 3.4 Tests: match across a row split; more matches than the cap all reachable; strip histogram
 
 ## 3b. Virtualized wrap and whole files (stage 3)
 

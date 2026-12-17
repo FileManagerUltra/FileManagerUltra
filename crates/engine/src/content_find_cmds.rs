@@ -14,7 +14,11 @@ use regex::RegexBuilder;
 use crate::{CommandSpec, Params, Session, content_cmds::Body};
 
 pub const MAX_QUERY: usize = 1024;
+/// Matches listed at a time; past them Find keeps counting, and Next/Previous fetch the next
+/// or previous window, so every match is reachable.
 pub const MAX_MATCHES: usize = 10_000;
+/// Positions of the overview strip's match histogram.
+pub const BUCKETS: usize = 1024;
 /// PDF pages Find searches at most (text is extracted page by page first).
 pub const MAX_PDF_FIND_PAGES: usize = 2_000;
 
@@ -33,10 +37,97 @@ pub struct Hit {
     pub bytes: Range<usize>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct Matches {
+    /// The listed window of matches, in order.
     pub hits: Vec<Hit>,
+    /// More matches exist than are listed.
     pub capped: bool,
+    /// Index of `hits[0]` among all matches.
+    pub first: usize,
+    /// All matches in the document.
+    pub total: usize,
+    /// Matches per strip position over the document's rows (text documents; empty otherwise).
+    pub buckets: Vec<u32>,
+}
+
+/// Gathers the matches of one window while counting all of them.
+struct Collector {
+    skip: usize,
+    rows: usize,
+    m: Matches,
+}
+
+impl Collector {
+    fn new(skip: usize, rows: usize) -> Self {
+        Self {
+            skip,
+            rows,
+            m: Matches {
+                first: skip,
+                buckets: if rows > 0 {
+                    vec![0; BUCKETS]
+                } else {
+                    Vec::new()
+                },
+                ..Matches::default()
+            },
+        }
+    }
+
+    fn push(&mut self, segment: usize, bytes: Range<usize>) {
+        let n = self.m.total;
+        self.m.total += 1;
+        if self.rows > 0
+            && let Some(b) = self.m.buckets.get_mut(segment * BUCKETS / self.rows.max(1))
+        {
+            *b = b.saturating_add(1);
+        }
+        if n >= self.skip {
+            if self.m.hits.len() < MAX_MATCHES {
+                self.m.hits.push(Hit { segment, bytes });
+            } else {
+                self.m.capped = true;
+            }
+        } else {
+            self.m.capped = true;
+        }
+    }
+
+    fn done(self) -> Matches {
+        self.m
+    }
+}
+
+/// Matches in a text document, searched line by line (a long line's rows together, so a match
+/// across a row split is found), each placed at the row it starts in.
+fn text_matches(doc: &TextDoc, re: &regex::Regex, out: &mut Collector) {
+    let rows = doc.len();
+    let mut row = 0;
+    while row < rows {
+        let mut last = row;
+        while doc.is_continued(last + 1) {
+            last += 1;
+        }
+        let (Some(start), Some(last_start)) = (doc.row_start(row), doc.row_start(last)) else {
+            break;
+        };
+        let end = last_start + doc.row(last).map_or(0, str::len);
+        let line = doc.text().get(start..end).unwrap_or("");
+        let mut at = row;
+        for hit in re.find_iter(line).filter(|hit| !hit.is_empty()) {
+            let abs = start + hit.start();
+            while at < last && doc.row_start(at + 1).is_some_and(|next| next <= abs) {
+                at += 1;
+            }
+            let row_start = doc.row_start(at).unwrap_or(start);
+            let row_len = doc.row(at).map_or(0, str::len);
+            let from = abs - row_start;
+            let to = (start + hit.end() - row_start).min(row_len).max(from);
+            out.push(at, from..to);
+        }
+        row = last + 1;
+    }
 }
 
 #[derive(Debug)]
@@ -45,6 +136,8 @@ struct Pending {
     pretty: bool,
     options: Options,
     diagrams: Vec<usize>,
+    /// First match index of the window asked for.
+    skip: usize,
     rx: Receiver<Result<Matches, String>>,
 }
 
@@ -65,6 +158,22 @@ pub struct Find {
     diagrams: Vec<usize>,
     searched: Options,
     pending: Option<Pending>,
+    /// A window of matches to fetch: `(first index, match to make current)`.
+    window: Option<(usize, usize)>,
+}
+
+impl Find {
+    /// The current match's index among all matches.
+    pub fn current_index(&self) -> usize {
+        self.matches.as_ref().map_or(0, |m| m.first) + self.current
+    }
+
+    /// All matches found (not only the listed window).
+    pub fn total(&self) -> usize {
+        self.matches
+            .as_ref()
+            .map_or(0, |m| m.total.max(m.hits.len()))
+    }
 }
 
 pub fn searchable(p: &Content) -> bool {
@@ -202,14 +311,27 @@ fn segments(p: &Content, pretty: bool, diagrams: &[usize], visit: &mut impl FnMu
 
 #[cfg(test)]
 fn search(p: &Content, pretty: bool, options: &Options) -> Result<Matches, String> {
-    search_skipping(p, pretty, &[], options)
+    search_skipping(p, pretty, &[], options, 0)
 }
 
+/// The text document `p` shows, if it is one.
+fn text_doc(p: &Content, pretty: bool) -> Option<&TextDoc> {
+    match p {
+        Content::Text(doc) => Some(doc),
+        Content::Structured(doc) if pretty => Some(doc.pretty.as_ref().unwrap_or(&doc.raw)),
+        Content::Structured(doc) => Some(&doc.raw),
+        Content::Markdown(doc) if pretty => Some(&doc.source),
+        _ => None,
+    }
+}
+
+/// Matches `skip..skip + MAX_MATCHES` of the search, with the total and histogram of all.
 fn search_skipping(
     p: &Content,
     pretty: bool,
     diagrams: &[usize],
     options: &Options,
+    skip: usize,
 ) -> Result<Matches, String> {
     let pattern = if options.regex {
         options.query.clone()
@@ -227,25 +349,18 @@ fn search_skipping(
         .dfa_size_limit(1 << 20)
         .build()
         .map_err(|e| format!("Invalid search pattern: {e}"))?;
-    let mut result = Matches {
-        hits: Vec::new(),
-        capped: false,
-    };
+    if let Some(doc) = text_doc(p, pretty) {
+        let mut out = Collector::new(skip, doc.len());
+        text_matches(doc, &re, &mut out);
+        return Ok(out.done());
+    }
+    let mut out = Collector::new(skip, 0);
     let mut segment = 0;
     let mut any_text = false;
     segments(p, pretty, diagrams, &mut |text| {
         any_text |= !text.trim().is_empty();
-        if !result.capped {
-            for hit in re.find_iter(&text).filter(|hit| !hit.is_empty()) {
-                if result.hits.len() == MAX_MATCHES {
-                    result.capped = true;
-                    break;
-                }
-                result.hits.push(Hit {
-                    segment,
-                    bytes: hit.range(),
-                });
-            }
+        for hit in re.find_iter(&text).filter(|hit| !hit.is_empty()) {
+            out.push(segment, hit.range());
         }
         segment += 1;
     });
@@ -254,7 +369,7 @@ fn search_skipping(
     {
         return Err("This PDF has no searchable text. It may be a scanned image of pages.".into());
     }
-    Ok(result)
+    Ok(out.done())
 }
 
 /// Poll/start at most one bounded search worker per pane; stale results are discarded.
@@ -331,6 +446,7 @@ fn prepare_ready(s: &mut Session, pane: PaneId) {
         find.matches = None;
         find.error = None;
         find.current = 0;
+        find.window = None;
         find.reveal = find.reveal.wrapping_add(1);
     }
     if let Some(pending) = &find.pending {
@@ -342,7 +458,17 @@ fn prepare_ready(s: &mut Session, pane: PaneId) {
                     && pending.diagrams == diagrams
                 {
                     match result {
-                        Ok(matches) => find.matches = Some(Arc::new(matches)),
+                        Ok(matches) => {
+                            if let Some((skip, target)) = find.window
+                                && skip == pending.skip
+                            {
+                                find.current = target
+                                    .saturating_sub(matches.first)
+                                    .min(matches.hits.len().saturating_sub(1));
+                                find.window = None;
+                            }
+                            find.matches = Some(Arc::new(matches));
+                        }
                         Err(error) => find.error = Some(error),
                     }
                     find.reveal = find.reveal.wrapping_add(1);
@@ -359,7 +485,7 @@ fn prepare_ready(s: &mut Session, pane: PaneId) {
     }
     if find.open
         && !find.options.query.is_empty()
-        && find.matches.is_none()
+        && (find.matches.is_none() || find.window.is_some())
         && find.error.is_none()
         && find.pending.is_none()
         && let Some(document) = doc
@@ -367,6 +493,7 @@ fn prepare_ready(s: &mut Session, pane: PaneId) {
         let document = document.clone();
         let options = find.options.clone();
         let pretty = slot.pretty || slot.source;
+        let skip = find.window.map_or(0, |(skip, _)| skip);
         let (tx, rx) = crossbeam_channel::bounded(1);
         let worker_doc = document.clone();
         let worker_options = options.clone();
@@ -379,6 +506,7 @@ fn prepare_ready(s: &mut Session, pane: PaneId) {
                     pretty,
                     &worker_diagrams,
                     &worker_options,
+                    skip,
                 ));
             }) {
             Ok(_) => {
@@ -387,6 +515,7 @@ fn prepare_ready(s: &mut Session, pane: PaneId) {
                     options,
                     pretty,
                     diagrams,
+                    skip,
                     rx,
                 })
             }
@@ -476,16 +605,32 @@ fn change(s: &mut Session, params: &Params, mode: &str) -> Result<(), FmError> {
             }
         }
         _ => {
-            let count = find.matches.as_ref().map_or(0, |m| m.hits.len());
+            let (first, count) = find
+                .matches
+                .as_ref()
+                .map_or((0, 0), |m| (m.first, m.hits.len()));
             if count == 0 || !find.open {
                 return Err(FmError::Unsupported("no content search matches"));
             }
-            find.current = if mode == "next" {
-                (find.current + 1) % count
+            let total = find.total();
+            let at = find.current_index();
+            let target = if mode == "next" {
+                (at + 1) % total
             } else {
-                (find.current + count - 1) % count
+                (at + total - 1) % total
             };
-            find.reveal = find.reveal.wrapping_add(1);
+            if (first..first + count).contains(&target) {
+                find.current = target - first;
+                find.reveal = find.reveal.wrapping_add(1);
+            } else {
+                // Past the listed window: fetch the window holding the target.
+                let skip = if mode == "next" {
+                    target
+                } else {
+                    target.saturating_sub(MAX_MATCHES - 1)
+                };
+                find.window = Some((skip, target));
+            }
         }
     }
     Ok(())
@@ -643,7 +788,7 @@ mod tests {
             ..Options::default()
         };
         let segments_of = |diagrams: &[usize]| -> Vec<usize> {
-            search_skipping(&p, false, diagrams, &options)
+            search_skipping(&p, false, diagrams, &options, 0)
                 .expect("search")
                 .hits
                 .iter()
@@ -770,6 +915,70 @@ mod tests {
         s.dispatch("content.find.close", &json!({"pane": pane}))
             .expect("close");
         assert!(!s.content_slot(pane).expect("first").find.open);
+    }
+
+    #[test]
+    fn a_match_across_a_long_line_split_is_found() {
+        let line = format!("{}needle{}", "a".repeat(3998), "b".repeat(100));
+        let doc = Content::Text(TextDoc::build(line, &[], "txt", usize::MAX, false, 0));
+        let options = Options {
+            query: "needle".into(),
+            ..Default::default()
+        };
+        let m = search(&doc, false, &options).expect("search");
+        assert_eq!(m.total, 1, "the match straddles rows 0 and 1");
+        assert_eq!(
+            m.hits.first().map(|h| (h.segment, h.bytes.clone())),
+            Some((0, 3998..4000))
+        );
+    }
+
+    #[test]
+    fn every_match_is_reachable_past_the_listed_window() {
+        let n = MAX_MATCHES * 2 + 5;
+        let lines: Vec<String> = (0..n).map(|i| format!("x{i}")).collect();
+        let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
+        let (mut s, pane) = session(text(&refs));
+        s.dispatch("content.find.open", &Params::Null)
+            .expect("open");
+        s.dispatch("content.find.set", &json!({"query": "x"}))
+            .expect("query");
+        wait(&mut s, pane);
+        let find = |s: &Session| {
+            let f = &s.content_slot(pane).expect("slot").find;
+            (f.current_index(), f.total())
+        };
+        assert_eq!(find(&s), (0, n));
+        let buckets: u32 = s
+            .content_slot(pane)
+            .and_then(|slot| slot.find.matches.as_ref())
+            .map_or(0, |m| m.buckets.iter().sum());
+        assert_eq!(buckets as usize, n, "the strip counts every match");
+        // Previous from the first match wraps to the last, outside the first window.
+        s.dispatch("content.find.previous", &Params::Null)
+            .expect("previous");
+        wait(&mut s, pane);
+        assert_eq!(find(&s), (n - 1, n));
+        let hit = |s: &Session| {
+            let f = &s.content_slot(pane).expect("slot").find;
+            f.matches
+                .as_ref()
+                .and_then(|m| m.hits.get(f.current))
+                .map(|h| h.segment)
+        };
+        assert_eq!(hit(&s), Some(n - 1));
+        // Next wraps to the first again, then steps across a window boundary.
+        s.dispatch("content.find.next", &Params::Null)
+            .expect("next");
+        wait(&mut s, pane);
+        assert_eq!(find(&s).0, 0);
+        for _ in 0..MAX_MATCHES {
+            s.dispatch("content.find.next", &Params::Null)
+                .expect("next");
+            wait(&mut s, pane);
+        }
+        assert_eq!(find(&s).0, MAX_MATCHES);
+        assert_eq!(hit(&s), Some(MAX_MATCHES));
     }
 
     #[test]
