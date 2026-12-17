@@ -16,6 +16,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - A slow or timed-out Devices scan (often a disk spinning up) is no longer reported in Activity; it is written to the console instead. Other Devices errors still show in Activity.
 
+### Fixed
+
+- Typing in a terminal while a long command runs (such as a build) no longer fails with "input queue full": what you type waits until the command or shell reads it.
+
 ## [0.5.0] - 2026-12-11
 
 ### Added
@@ -61,7 +65,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Typing in a terminal while a long command runs (such as a build) no longer fails with "input queue full": what you type waits until the command or shell reads it.
 - An archive that was still being opened when you left it now always stops being read, also when you had entered it while a file job was running or the address bar was open.
 - Leaving a compressed tar archive (.tar.gz, .tar.xz…) while it is still being opened stops reading it at once, instead of after the next few hundred files or a large file inside it.
 - Content pane: choosing a numbered pane in the source list ("Pane 1", "Pane 2") works again; before, the choice was ignored and the pane kept following focus.
