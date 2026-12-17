@@ -110,7 +110,7 @@ pub(crate) fn sized_button(
         }
         draw_scaled(painter, icon, rect.center(), color, tokens.zoom);
     }
-    response.on_hover_text(label)
+    crate::kit::always_tip(response, label)
 }
 
 /// Collects an icon's shapes so they can be scaled around the icon's centre before painting

@@ -34,6 +34,7 @@ pub enum Glyph {
     Reset,
     Download,
     Lock,
+    Unlock,
     Search,
     Warning,
     External,
@@ -204,8 +205,17 @@ fn styled(
         }
     }
     let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
-    // A disabled button is `Sense::hover` in an enabled Ui, so the plain tooltip applies.
-    response.on_hover_text(tip)
+    always_tip(response, tip)
+}
+
+/// Attaches `tip` so it shows whether or not the button can be used.
+///
+/// A hand-drawn button that is off senses hover only, in a Ui that is still enabled: there
+/// egui shows `on_hover_text` and never `on_disabled_hover_text`. Inside a disabled Ui
+/// (`add_enabled_ui(false, ..)`) it is the other way round. Every hand-drawn button ends with
+/// this so a greyed-out button still says what it does or why it is off.
+pub(crate) fn always_tip(response: Response, tip: &str) -> Response {
+    response.on_hover_text(tip).on_disabled_hover_text(tip)
 }
 
 fn arc(c: Pos2, r: f32, from: f32, to: f32) -> Vec<Pos2> {
@@ -378,6 +388,13 @@ pub fn paint(p: &Painter, glyph: Glyph, c: Pos2, size: f32, color: Color32) {
             p.add(Shape::line(arc(at(0.0, -2.0), 3.5 * k, PI, TAU), st));
             p.circle_filled(at(0.0, 3.0), 1.1 * k, color);
         }
+        Glyph::Unlock => {
+            // The same body; the shackle lifted, its right leg free of the body.
+            rect(-5.5, -1.0, 5.5, 6.5);
+            p.add(Shape::line(arc(at(0.0, -4.5), 3.5 * k, PI, TAU), st));
+            line(&[(-3.5, -4.5), (-3.5, -1.0)]);
+            p.circle_filled(at(0.0, 3.0), 1.1 * k, color);
+        }
         Glyph::Search => {
             p.circle_stroke(at(-1.5, -1.5), 4.8 * k, st);
             p.line_segment([at(2.0, 2.0), at(6.5, 6.5)], Stroke::new(2.0 * k, color));
@@ -503,7 +520,7 @@ mod tests {
     use super::*;
     use egui_kittest::kittest::Queryable;
 
-    const ALL: [Glyph; 38] = [
+    const ALL: [Glyph; 39] = [
         Glyph::Check,
         Glyph::Cross,
         Glyph::Save,
@@ -525,6 +542,7 @@ mod tests {
         Glyph::Reset,
         Glyph::Download,
         Glyph::Lock,
+        Glyph::Unlock,
         Glyph::Search,
         Glyph::Warning,
         Glyph::External,
@@ -569,6 +587,63 @@ mod tests {
             }
             h.run();
             assert_eq!(clicked.get(), 1);
+        }
+    }
+
+    /// A greyed-out button still shows its tooltip: drawn off in an enabled Ui, and drawn
+    /// inside a disabled Ui, for both the kit buttons and the pane-bar tool buttons.
+    #[test]
+    fn disabled_buttons_show_their_tooltip() {
+        let tokens = crate::theme::Tokens::dark();
+        for (case, tip) in [
+            (0, "Kit button that is off"),
+            (1, "Kit button in a disabled Ui"),
+            (2, "Tool button that is off"),
+            (3, "Tool button in a disabled Ui"),
+        ] {
+            let mut h = egui_kittest::Harness::new_ui(|ui| {
+                crate::theme::apply_to(ui.ctx(), &tokens);
+                ui.style_mut().interaction.tooltip_delay = 0.0;
+                ui.style_mut().interaction.show_tooltips_only_when_still = false;
+                match case {
+                    0 => {
+                        icon_only(ui, false, Glyph::Lock, tip);
+                    }
+                    1 => {
+                        ui.add_enabled_ui(false, |ui| icon_only(ui, true, Glyph::Lock, tip));
+                    }
+                    2 => {
+                        crate::tool_icons::tool_button(
+                            ui,
+                            &tokens,
+                            crate::tool_icons::Icon::Wrap,
+                            "Wrap",
+                            tip,
+                            false,
+                            false,
+                        );
+                    }
+                    _ => {
+                        ui.add_enabled_ui(false, |ui| {
+                            crate::tool_icons::tool_button(
+                                ui,
+                                &tokens,
+                                crate::tool_icons::Icon::Wrap,
+                                "Wrap",
+                                tip,
+                                true,
+                                false,
+                            )
+                        });
+                    }
+                }
+            });
+            h.run();
+            let name = if case < 2 { tip } else { "Wrap" };
+            h.get_by_label(name).hover();
+            h.run_steps(5);
+            let shown = h.get_all_by_label(tip).count();
+            assert!(shown >= (if case < 2 { 2 } else { 1 }), "{tip}: no tooltip");
         }
     }
 }

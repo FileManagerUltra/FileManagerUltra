@@ -104,11 +104,7 @@ pub(crate) fn tool_button(
         };
         paint(painter, icon, rect.center(), 16.0 * tokens.zoom, color);
     }
-    if enabled {
-        response.on_hover_text(tip)
-    } else {
-        response.on_disabled_hover_text(tip)
-    }
+    crate::kit::always_tip(response, tip)
 }
 
 /// A thin vertical divider between groups of icon buttons.

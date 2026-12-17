@@ -15,10 +15,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - A slow or timed-out Devices scan (often a disk spinning up) is no longer reported in Activity; it is written to the console instead. Other Devices errors still show in Activity.
+- Git pane: the button that keeps the pane on one repository shows an open lock while it follows the Files panes and a closed lock while it stays on this repository, and its tooltip says which.
 
 ### Fixed
 
 - Typing in a terminal while a long command runs (such as a build) no longer fails with "input queue full": what you type waits until the command or shell reads it.
+- Greyed-out toolbar buttons (such as Wrap where there is nothing to wrap) show their tooltip again, explaining why they are off.
 
 ## [0.5.0] - 2026-12-11
 

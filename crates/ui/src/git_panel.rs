@@ -654,12 +654,19 @@ fn toolbar(
             if kit::icon_only(ui, true, Glyph::Refresh, "Refresh the changes").clicked() {
                 cmds.push(("git.refresh", json!({})));
             }
-            let tip = if pinned {
-                "Following this repository only; click to follow the Files panes again"
+            // Closed lock: locked to this repository; open lock: follows the Files panes.
+            let (glyph, tip) = if pinned {
+                (
+                    Glyph::Lock,
+                    "Locked to this repository. Click to unlock and follow the Files panes again",
+                )
             } else {
-                "Stay on this repository instead of following the Files panes"
+                (
+                    Glyph::Unlock,
+                    "Follows the folder in the Files panes. Click to lock onto this repository",
+                )
             };
-            if kit::icon_toggle(ui, pinned, Glyph::Lock, tip).clicked() {
+            if kit::icon_toggle(ui, pinned, glyph, tip).clicked() {
                 cmds.push(("git.pin", json!({"pane": pane})));
             }
         });

@@ -586,7 +586,7 @@ fn history_button(
         };
         crate::sync_icons::paint(painter, icon, rect.center(), 16.0, color);
     }
-    response.on_hover_text(hint)
+    crate::kit::always_tip(response, hint)
 }
 
 /// `×` in the header; dispatches `pane.close` for this pane. Hidden on the last pane.
