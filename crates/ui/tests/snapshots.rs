@@ -1433,6 +1433,15 @@ fn text_and_markdown_select_all_copy_includes_offscreen_rows() {
             );
             out.textures_delta.clear();
         };
+        // A file's text is copied from the file, read in the background.
+        let copied = |s: &mut Session| {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while s.clipboard_out.is_none() && Instant::now() < deadline {
+                s.poll();
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            s.clipboard_out.take().expect("copied text")
+        };
         frame(&mut s, vec![]);
         frame(
             &mut s,
@@ -1447,10 +1456,14 @@ fn text_and_markdown_select_all_copy_includes_offscreen_rows() {
         assert!(fm_engine::content_text_cmds::selected(&s, pane));
         s.preferences_open = true;
         frame(&mut s, vec![egui::Event::Copy]);
+        for _ in 0..20 {
+            s.poll();
+            std::thread::sleep(Duration::from_millis(5));
+        }
         assert!(s.clipboard_out.is_none(), "Preferences owns copy");
         s.preferences_open = false;
         frame(&mut s, vec![egui::Event::Copy]);
-        assert_eq!(s.clipboard_out.take().expect("copied text"), expected);
+        assert_eq!(copied(&mut s), expected);
         frame(
             &mut s,
             vec![egui::Event::Key {
@@ -1461,7 +1474,7 @@ fn text_and_markdown_select_all_copy_includes_offscreen_rows() {
                 modifiers: egui::Modifiers::COMMAND,
             }],
         );
-        assert_eq!(s.clipboard_out.take().expect("copied text"), expected);
+        assert_eq!(copied(&mut s), expected);
     }
 }
 
