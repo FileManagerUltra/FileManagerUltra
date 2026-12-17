@@ -15,7 +15,6 @@ use fm_vfs::{EntryKind, FmError, Scheme, Vfs, VfsUri};
 
 mod patch;
 
-use crate::content_cmds::Body;
 use crate::file_cmds::object;
 use crate::jobs::JobLane;
 use crate::registry::{CommandSpec, Params};
@@ -216,20 +215,6 @@ fn stamp(path: &str) -> Stamp {
     Some((meta.modified().ok()?, meta.len()))
 }
 
-/// Text-like content that a diff can replace without hiding anything useful.
-fn diffable_by_default(body: &Body) -> bool {
-    match body {
-        Body::Static(p) => matches!(
-            &**p,
-            fm_content::Content::Text(_)
-                | fm_content::Content::Structured(_)
-                | fm_content::Content::Markdown(_)
-        ),
-        Body::Log(_) => true,
-        _ => false,
-    }
-}
-
 impl Session {
     /// The diff state of a Content pane whose selection can be compared (one file in a repo).
     pub fn diffs_find(&self, pane: PaneId) -> Option<&crate::diff_find_cmds::DiffFind> {
@@ -422,7 +407,9 @@ impl Session {
                 self.diffs.sticky.insert(
                     pane,
                     Sticky {
-                        shown: d.shown.or(d.active.then_some(true)),
+                        // Only the user's own choice: a Git pane's default diff must not
+                        // turn the next Files selection into a diff.
+                        shown: d.shown,
                         repo: repo.clone(),
                         rev: rev.clone(),
                         mode: d.state.mode,
@@ -536,12 +523,9 @@ impl Session {
                         Mark::Modified | Mark::Renamed | Mark::Added | Mark::Conflicted
                     )
                 });
-            let by_default = git_row.is_some_and(|staged| staged || modified)
-                || modified
-                    && self
-                        .contents
-                        .slot(pane)
-                        .is_some_and(|slot| diffable_by_default(&slot.body));
+            // Only a Git pane row opens as a diff; a file from a Files pane opens in the
+            // preview, and Diff is one click away.
+            let by_default = git_row.is_some_and(|staged| staged || modified);
             if let Some(d) = self.diffs.panes.get_mut(&pane) {
                 let active = d.shown.unwrap_or(by_default);
                 let stamp = if active { stamp(&path) } else { None };

@@ -5532,6 +5532,15 @@ fn content_diff_split_and_unified_dark_light() {
             let deadline = Instant::now() + Duration::from_secs(10);
             while Instant::now() < deadline {
                 session.poll();
+                // From a Files pane the preview comes first: choose Diff, as the user would.
+                if session.pane_diff(pane).is_some_and(|d| d.shown.is_none()) {
+                    session
+                        .dispatch(
+                            "content.diff.toggle",
+                            &serde_json::json!({"pane": pane, "show": true}),
+                        )
+                        .expect("diff");
+                }
                 if session.pane_diff(pane).is_some_and(|d| d.active)
                     && matches!(
                         session.diff_view(pane).map(|v| &v.status),
@@ -5646,6 +5655,15 @@ fn content_diff_wrapped_dark_light() {
             let deadline = Instant::now() + Duration::from_secs(10);
             while Instant::now() < deadline {
                 session.poll();
+                // From a Files pane the preview comes first: choose Diff, as the user would.
+                if session.pane_diff(pane).is_some_and(|d| d.shown.is_none()) {
+                    session
+                        .dispatch(
+                            "content.diff.toggle",
+                            &serde_json::json!({"pane": pane, "show": true}),
+                        )
+                        .expect("diff");
+                }
                 if session.pane_diff(pane).is_some_and(|d| d.active)
                     && matches!(
                         session.diff_view(pane).map(|v| &v.status),

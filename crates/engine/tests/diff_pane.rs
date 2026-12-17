@@ -1,5 +1,5 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
-//! The Content pane's diff: default view, navigation commands, hostile params.
+//! The Content pane's diff: preview first, navigation commands, hostile params.
 
 use std::path::Path;
 use std::process::Command;
@@ -66,13 +66,19 @@ fn repo(committed: &str, working: &str) -> tempfile::TempDir {
 }
 
 #[test]
-fn a_modified_file_shows_its_diff_by_default_and_navigates() {
+fn a_modified_file_opens_in_the_preview_and_its_diff_navigates() {
     let tmp = repo("1\n2\n3\n4\n5\n6\n7\n8\n", "1\nX\n3\n4\n5\n6\n7\nY\n");
     let mut s = Session::new().unwrap();
     let pane = open_in_content(&mut s, &tmp.path().join("a.txt"));
-    pump(&mut s, "diff by default", |s| {
-        s.pane_diff(pane).is_some_and(|d| d.active)
-    });
+    pump(&mut s, "diff available", |s| s.pane_diff(pane).is_some());
+    for _ in 0..10 {
+        s.poll();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // Only the Git pane opens a diff by itself; from Files the preview comes first.
+    assert!(!s.pane_diff(pane).unwrap().active);
+    s.dispatch("content.diff.toggle", &json!({"show": true}))
+        .unwrap();
     let mut model = None;
     pump(&mut s, "diff ready", |s| {
         if let Some(DiffStatus::Ready(o)) = s.diff_view(pane).map(|v| v.status.clone())
@@ -211,6 +217,8 @@ fn a_bad_revision_fails_with_a_message() {
     let mut s = Session::new().unwrap();
     let pane = open_in_content(&mut s, &tmp.path().join("a.txt"));
     pump(&mut s, "diff available", |s| s.pane_diff(pane).is_some());
+    s.dispatch("content.diff.toggle", &json!({"show": true}))
+        .unwrap();
     s.dispatch("content.diff.rev", &json!({"rev": "no-such-branch"}))
         .unwrap();
     pump(&mut s, "failure", |s| {
@@ -231,9 +239,9 @@ fn the_diff_choice_and_revision_follow_the_pane_between_files() {
     git(d, &["branch", "topic"]);
     let mut s = Session::new().unwrap();
     let pane = open_in_content(&mut s, &d.join("a.txt"));
-    pump(&mut s, "diff by default", |s| {
-        s.pane_diff(pane).is_some_and(|x| x.active)
-    });
+    pump(&mut s, "diff available", |s| s.pane_diff(pane).is_some());
+    s.dispatch("content.diff.toggle", &json!({"show": true}))
+        .unwrap();
     s.dispatch("content.diff.rev", &json!({ "pane": pane, "rev": "topic" }))
         .unwrap();
     s.poll();

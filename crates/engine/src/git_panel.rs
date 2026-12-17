@@ -1771,6 +1771,8 @@ pub(crate) mod tests {
                 assert!(matches!(right, DiffSide::File(_)), "{right:?}");
             }
             assert!(diff.is_pair(), "no revision picker for a Git-driven diff");
+            // A Git pane row opens as a diff without the user choosing Diff.
+            assert!(diff.active && diff.shown.is_none(), "{group}");
         }
 
         s.layout.focus_pane(files).expect("focus");
@@ -1781,6 +1783,17 @@ pub(crate) mod tests {
                     .map(|_| ())
             })
         });
+        // The same modified file from the Files pane opens in the preview: the Git pane's
+        // diff is not a choice that carries over.
+        let uri = VfsUri::parse(&d.join("a.txt").to_string_lossy()).expect("uri");
+        s.dispatch("content.open", &json!({ "uri": uri.to_string() }))
+            .expect("open");
+        let diff = wait_for(&mut s, |s| {
+            s.pane_diff(content)
+                .filter(|d| d.git_staged.is_none() && d.path.ends_with("a.txt"))
+                .cloned()
+        });
+        assert!(!diff.active, "a Files selection opens in the preview");
     }
 
     #[test]

@@ -44,7 +44,7 @@ Open any file in a Content pane next to the listing, from the context menu or th
   <img src="docs/screenshots/diff-light.webp" alt="Side-by-side Git diff in the Content pane">
 </picture>
 
-- **Git status and diff.** Tinted names, status letters, folder dots and the branch in the status bar. Modified files open as a side-by-side diff against HEAD or any branch or tag, with word highlights and F7 / Shift+F7 to jump between changes. Read-only, pure-Rust `gix`; nothing runs from repository config.
+- **Git status and diff.** Tinted names, status letters, folder dots and the branch in the status bar. Changes picked in the Git pane open as a side-by-side diff, and any file can be compared with HEAD or any branch or tag, with word highlights and F7 / Shift+F7 to jump between changes. Read-only, pure-Rust `gix`; nothing runs from repository config.
 - **Markdown** with nested lists, tasks, aligned tables and syntax-highlighted code with copy buttons. Links are clickable, and a toggle shows the source. Zoom from 50% to 400%.
 - **Images and thumbnails.** Preview one image, or switch to a thumbnail grid of the folder. Include subfolders, group files under a heading per folder, and sort by name, modified date or type.
 - **Logs** with live tail, search, severity filters and UTC time ranges from 5 minutes to 7 days.
