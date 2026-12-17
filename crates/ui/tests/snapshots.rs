@@ -3445,6 +3445,40 @@ fn content_long_text_fills_the_pane() {
     harness.snapshot("content_text_long_dark");
 }
 
+/// A line longer than 4 000 characters is shown whole as several rows: the gutter numbers
+/// its first row and marks the others as continued.
+#[test]
+fn content_long_line_rows_dark_light() {
+    use egui_kittest::kittest::Queryable;
+    let _gpu = lock_gpu();
+    let mut results = SnapshotResults::new();
+    for (tokens, theme) in [(Tokens::dark(), "dark"), (Tokens::light(), "light")] {
+        let Some(renderer) = renderer_or_skip() else {
+            return;
+        };
+        let long: String = "0123456789".repeat(900);
+        let body = format!("first\n{long}\nlast\n");
+        let (mut session, pane) = content_fixture("long-line.txt", body.as_bytes(), false);
+        session.contents.slots.get_mut(&pane).expect("slot").wrap = Some(false);
+        let mut harness = Harness::builder()
+            .renderer(renderer)
+            .with_accessibility_check(false)
+            .build_ui(move |ui| {
+                theme::apply_to(ui.ctx(), &tokens);
+                fm_ui::content::show(ui, &mut session, pane, &tokens);
+            });
+        harness.set_size(egui::vec2(420.0, 220.0));
+        harness.run();
+        assert_eq!(
+            harness.query_all_by_label("continued").count(),
+            2,
+            "9 000 characters: one numbered row and two continuations"
+        );
+        harness.snapshot(format!("content_long_line_rows_{theme}"));
+        results.extend_harness(&mut harness);
+    }
+}
+
 #[test]
 fn content_page_keys_scroll_only_the_focused_body() {
     use egui_kittest::{Harness, kittest::Queryable};

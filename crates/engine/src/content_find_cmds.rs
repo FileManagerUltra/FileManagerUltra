@@ -129,8 +129,8 @@ fn diagram_blocks(s: &Session, p: &Content, pretty: bool, as_source: &[usize]) -
 
 fn segments(p: &Content, pretty: bool, diagrams: &[usize], visit: &mut impl FnMut(String)) {
     fn text(doc: &TextDoc, visit: &mut impl FnMut(String)) {
-        for line in &doc.lines {
-            visit(line.iter().map(|span| span.text.as_str()).collect());
+        for row in 0..doc.len() {
+            visit(doc.row(row).unwrap_or_default().to_string());
         }
     }
     fn inlines(parts: &[Inline]) -> String {
@@ -549,8 +549,8 @@ mod tests {
     use serde_json::json;
 
     fn text(lines: &[&str]) -> Content {
-        Content::Text(TextDoc {
-            lines: lines
+        Content::Text(TextDoc::from_lines(
+            lines
                 .iter()
                 .map(|text| {
                     vec![Span {
@@ -559,10 +559,10 @@ mod tests {
                     }]
                 })
                 .collect(),
-            lang: "text".into(),
-            truncated: false,
-            total_bytes: 0,
-        })
+            "text",
+            false,
+            0,
+        ))
     }
 
     fn session(p: Content) -> (Session, PaneId) {

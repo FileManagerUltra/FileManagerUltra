@@ -478,16 +478,13 @@ mod tests {
         vfs.put_str("/a.svg", SVG).expect("file");
         let doc = render(&vfs, &stat("/a.svg"), &Limits::default()).expect("render");
         assert!(doc.image.is_ok());
-        assert!(!doc.source.raw.lines.is_empty());
+        assert!(!doc.source.raw.is_empty());
         assert!(doc.source.pretty.is_ok());
 
         vfs.put_str("/b.svg", b"<svg><g>").expect("file");
         let doc = render(&vfs, &stat("/b.svg"), &Limits::default()).expect("render");
         assert!(doc.image.is_err());
-        assert!(
-            !doc.source.raw.lines.is_empty(),
-            "the source is still shown"
-        );
+        assert!(!doc.source.raw.is_empty(), "the source is still shown");
 
         let small = Limits {
             image_bytes: 16,

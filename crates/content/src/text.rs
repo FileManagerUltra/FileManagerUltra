@@ -56,15 +56,24 @@ pub fn read_capped(vfs: &dyn Vfs, entry: &Entry, cap: usize) -> Result<(Vec<u8>,
     Ok((buf, more))
 }
 
+/// The preview of `text`: every line kept whole (long ones split into rows), coloured over
+/// the first `limits.text_lines` lines, at most `limits.text_lines` rows for now.
 pub fn make_doc(text: &str, lang: &str, limits: &Limits, truncated: bool, total: u64) -> TextDoc {
-    let lines = highlight::highlight(text, lang, limits.text_lines);
-    let more_lines = text.lines().nth(limits.text_lines).is_some();
-    TextDoc {
-        lines,
-        lang: lang.to_string(),
-        truncated: truncated || more_lines,
-        total_bytes: total,
-    }
+    // Colour only the head: the highlighter never sees more than it colours.
+    let head_end = text
+        .match_indices('\n')
+        .nth(limits.text_lines)
+        .map_or(text.len(), |(ix, _)| ix + 1);
+    let head = text.get(..head_end).unwrap_or(text);
+    let spans = highlight::highlight(head, lang, limits.text_lines);
+    TextDoc::build(
+        text.to_string(),
+        &spans,
+        lang,
+        limits.text_lines,
+        truncated,
+        total,
+    )
 }
 
 pub fn render_text(
@@ -91,8 +100,8 @@ mod tests {
         }
         assert_eq!(decode(&b), "a\r\nb");
         let doc = make_doc(&decode(&b), "txt", &Limits::default(), false, 8);
-        assert_eq!(doc.lines.len(), 2);
-        assert_eq!(doc.lines[0][0].text, "a");
+        assert_eq!(doc.len(), 2);
+        assert_eq!(doc.row(0), Some("a"));
     }
 
     #[test]

@@ -178,13 +178,7 @@ fn pictures_become_embedded_images_with_their_data_range() {
     );
     assert!(!text.contains("Excel"), "{text}");
 
-    let source: String = doc
-        .source
-        .lines
-        .iter()
-        .flatten()
-        .map(|s| s.text.as_str())
-        .collect();
+    let source = doc.source.plain_text();
     assert!(source.contains("[picture: 1 KiB]"), "{source}");
     assert!(
         !source.contains("0000000000000000"),

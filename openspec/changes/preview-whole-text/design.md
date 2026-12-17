@@ -10,16 +10,17 @@ background Find with cancel and a 1 000 000-match cap.
 
 ## Decisions
 
-### D1. The preview is a read-only editor view (the vim model)
-Text, source and structured previews load into an `fm_editor::Buffer` held by the pane's
-content slot (read-only: no caret edits, no undo, no save). The UI draws it with the editor's
-view code, factored so the preview passes "read-only, preview chrome" (preview toolbar, no
-caret, the preview's text selection and copy). One view, one set of behaviours: wrap,
-long-line windowing, gutters, scrolling, Find highlights.
+### D1. The preview holds raw text and a row index (the vim model)
+`fm_content::TextDoc` keeps the decoded text once (`Arc<str>`), the byte offset of every row
+(`Arc<[u32]>`), the sorted indices of continuation rows, and compact colour runs
+(`(u16 offset, Class)`) for the first coloured lines only. Spans are made only for rows that
+are drawn (`TextDoc::spans`). A line longer than 4 000 characters becomes several rows;
+`line_of`/`row_of` map rows to file lines (Edit mode, Go to line, gutter numbers).
 
-Rejected: splitting long lines and virtualizing the span model. It keeps a per-line span
-vector for the whole file (~3× the file in memory) and colours everything up front: the
-opposite of what makes vim fast.
+Chosen over factoring the editor's view for read-only use: the editor's drawing is tied to
+its caret, folds and edit state, and the preview has its own chrome, Find and selection. The
+preview keeps its views and gets the same principles: raw text, visible-only layout, colour
+for what is shown, background Find.
 
 ### D2. Loading
 Read on the file's backend lane in chunks; the first chunk shows at once, the rest appends

@@ -1462,11 +1462,11 @@ fn text_view(ui: &mut Ui, pane: PaneId, tokens: &Tokens, d: &TextDoc, wrap: bool
     if d.truncated {
         ui.label(tokens.muted(format!(
             "Showing the first {} lines of {} bytes",
-            d.lines.len(),
+            d.line_count(),
             d.total_bytes
         )));
     }
-    let gutter = d.lines.len().to_string().len();
+    let gutter = d.line_count().to_string().len();
     let row_h = line_height(tokens);
     // A chosen code scheme brings its own background (the same as the editor's); the app
     // scheme keeps the pane's.
@@ -1493,7 +1493,7 @@ fn text_view(ui: &mut Ui, pane: PaneId, tokens: &Tokens, d: &TextDoc, wrap: bool
     // Edit mode closed at this line: open the preview there, as its top line.
     let reveal = ui
         .data_mut(|d| d.remove_temp::<(usize, usize)>(reveal_id(pane)))
-        .map(|(line, _)| line.min(d.lines.len().saturating_sub(1)));
+        .map(|(line, _)| d.row_of(line));
     let area = if !wrap && let Some(line) = reveal {
         area.vertical_scroll_offset(line as f32 * stride)
     } else if !wrap && let Some(line) = find::target_line(ui) {
@@ -1511,22 +1511,15 @@ fn text_view(ui: &mut Ui, pane: PaneId, tokens: &Tokens, d: &TextDoc, wrap: bool
             select_edge_scroll(ui, egui::Vec2b::new(false, true));
             let mid_y = ui.clip_rect().center().y;
             let top_y = ui.clip_rect().top();
-            for (i, line) in d.lines.iter().enumerate() {
+            for i in 0..d.len() {
+                let line = d.spans(i);
                 find::set_segment(ui, i);
                 let row = ui.horizontal_top(|ui| {
-                    ui.add(
-                        egui::Label::new(
-                            RichText::new(format!("{:>gutter$}", i + 1))
-                                .font(mono(tokens))
-                                .line_height(Some(row_h))
-                                .color(tokens.code.gutter),
-                        )
-                        .selectable(false),
-                    );
+                    gutter_label(ui, tokens, d, i, gutter, row_h);
                     find::label(
                         ui,
                         tokens,
-                        selection_job(ui, tokens, spans_job(tokens, line, true, 0.0)),
+                        selection_job(ui, tokens, spans_job(tokens, &line, true, 0.0)),
                         true,
                     );
                 });
@@ -1555,34 +1548,29 @@ fn text_view(ui: &mut Ui, pane: PaneId, tokens: &Tokens, d: &TextDoc, wrap: bool
     } else {
         // Only the rows in sight are drawn: Find places the others by the row pitch.
         find::fixed_rows(ui, stride);
-        area.show_rows(ui, row_h, d.lines.len(), |ui, range| {
+        area.show_rows(ui, row_h, d.len(), |ui, range| {
             tight_rows(ui);
             select_edge_scroll(ui, egui::Vec2b::TRUE);
             let range_end = range.end;
             let stride = row_h + ui.spacing().item_spacing.y;
-            keep::rows(ui, range, d.lines.len(), stride, |ui, i| {
-                let Some(line) = d.lines.get(i) else { return };
+            keep::rows(ui, range, d.len(), stride, |ui, i| {
+                if i >= d.len() {
+                    return;
+                }
+                let line = d.spans(i);
                 find::set_segment(ui, i);
                 ui.horizontal(|ui| {
-                    ui.add(
-                        egui::Label::new(
-                            RichText::new(format!("{:>gutter$}", i + 1))
-                                .font(mono(tokens))
-                                .line_height(Some(row_h))
-                                .color(tokens.code.gutter),
-                        )
-                        .selectable(false),
-                    );
+                    gutter_label(ui, tokens, d, i, gutter, row_h);
                     find::label(
                         ui,
                         tokens,
-                        selection_job(ui, tokens, spans_job(tokens, line, false, 0.0)),
+                        selection_job(ui, tokens, spans_job(tokens, &line, false, 0.0)),
                         false,
                     );
                 });
             });
             // The floating horizontal bar must not cover the last line.
-            if range_end >= d.lines.len() {
+            if range_end >= d.len() {
                 ui.add_space(crate::theme::SCROLL_BAR_WIDE + 4.0);
             }
         })
@@ -1593,15 +1581,38 @@ fn text_view(ui: &mut Ui, pane: PaneId, tokens: &Tokens, d: &TextDoc, wrap: bool
         mid = Some((centre / stride.max(1.0)) as usize);
         top = Some(((offset + 1.0) / stride.max(1.0)) as usize);
     }
-    if let Some(line) = top {
-        let line = line.min(d.lines.len().saturating_sub(1));
+    if let Some(row) = top {
+        // Edit mode opens at the file's line, not the preview's row.
+        let line = d.line_of(row.min(d.len().saturating_sub(1)));
         ui.data_mut(|data| data.insert_temp(top_id(pane), PreviewTop::Line(line)));
     }
     if let Some(line) = mid {
-        let line = line.min(d.lines.len().saturating_sub(1));
+        let line = line.min(d.len().saturating_sub(1));
         ui.data_mut(|data| data.insert_temp(mid_id, (line, wrap)));
     }
     remember_scroll(ui, &output);
+}
+
+/// The line number of `row`, or a continuation mark when the row continues a long line.
+fn gutter_label(ui: &mut Ui, tokens: &Tokens, d: &TextDoc, row: usize, width: usize, row_h: f32) {
+    let continued = d.is_continued(row);
+    let text = if continued {
+        format!("{:>width$}", "·")
+    } else {
+        format!("{:>width$}", d.line_of(row) + 1)
+    };
+    let response = ui.add(
+        egui::Label::new(
+            RichText::new(text)
+                .font(mono(tokens))
+                .line_height(Some(row_h))
+                .color(tokens.code.gutter),
+        )
+        .selectable(false),
+    );
+    if continued {
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, "continued"));
+    }
 }
 
 /// The offset that puts `line` (fixed rows of `stride`) in the middle of a view `view_h` high.
@@ -1618,7 +1629,7 @@ fn structured(ui: &mut Ui, pane: PaneId, tokens: &Tokens, d: &StructDoc, pretty:
         _ => (&d.raw, false),
     };
     // Pretty lines are not the file's lines: carry the position over as a fraction.
-    let len = doc.lines.len().max(1);
+    let len = doc.line_count().max(1);
     if reformatted {
         ui.data_mut(|data| {
             if let Some((line, lines)) = data.get_temp::<(usize, usize)>(reveal_id(pane)) {
@@ -3693,8 +3704,8 @@ mod tests {
     /// reports its top line so Edit mode opens there, with and without wrapping.
     #[test]
     fn the_text_preview_opens_at_a_revealed_line_and_reports_its_top_line() {
-        let doc = TextDoc {
-            lines: (0..300)
+        let doc = TextDoc::from_lines(
+            (0..300)
                 .map(|n| {
                     vec![Span {
                         text: format!("line {n}"),
@@ -3702,10 +3713,10 @@ mod tests {
                     }]
                 })
                 .collect(),
-            lang: "text".into(),
-            truncated: false,
-            total_bytes: 0,
-        };
+            "text",
+            false,
+            0,
+        );
         let tokens = Tokens::dark();
         for wrap in [false, true] {
             let mut harness = egui_kittest::Harness::builder()
@@ -3734,8 +3745,8 @@ mod tests {
     #[test]
     fn toggling_wrap_keeps_the_middle_line_in_the_middle() {
         let long = format!("start {}", "word ".repeat(60));
-        let doc = TextDoc {
-            lines: (0..300)
+        let doc = TextDoc::from_lines(
+            (0..300)
                 .map(|_| {
                     vec![Span {
                         text: long.clone(),
@@ -3743,10 +3754,10 @@ mod tests {
                     }]
                 })
                 .collect(),
-            lang: "text".into(),
-            truncated: false,
-            total_bytes: 0,
-        };
+            "text",
+            false,
+            0,
+        );
         let tokens = Tokens::dark();
         let wrap = std::cell::Cell::new(false);
         let mut harness = egui_kittest::Harness::builder()
@@ -3784,8 +3795,8 @@ mod tests {
     #[test]
     fn selecting_past_the_right_edge_keeps_scrolling_while_the_mouse_is_still() {
         let long = format!("start {} THE-END", "word ".repeat(150));
-        let doc = TextDoc {
-            lines: (0..5)
+        let doc = TextDoc::from_lines(
+            (0..5)
                 .map(|_| {
                     vec![Span {
                         text: long.clone(),
@@ -3793,10 +3804,10 @@ mod tests {
                     }]
                 })
                 .collect(),
-            lang: "text".into(),
-            truncated: false,
-            total_bytes: 0,
-        };
+            "text",
+            false,
+            0,
+        );
         let tokens = Tokens::dark();
         let scroll_id = std::cell::Cell::new(Id::NULL);
         let mut harness = egui_kittest::Harness::builder()

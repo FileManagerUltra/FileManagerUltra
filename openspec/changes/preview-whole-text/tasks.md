@@ -3,24 +3,31 @@
 - [x] 1.1 `content.text.copy` copies the previewed file's text (raw, or re-indented when Pretty is shown) read on the file's lane, up to 64 MiB; bigger files are refused with a notice; rendered Markdown keeps copying the model
 - [x] 1.2 Tests: 6 MB one-line JSON raw and Pretty copy whole; >64 MiB refused; existing copy tests unchanged
 
-## 2. Read-only buffer in the content slot (engine)
+## 2. Raw-text model (stage 1)
 
-- [ ] 2.1 Text/source/structured previews load into an `fm_editor::Buffer` on the backend lane in chunks (first screen at once), cap 1 GiB, notice past it; decoding as today
-- [ ] 2.2 Pretty: re-indent up to 16 MiB into a second buffer; Raw/Pretty swaps
-- [ ] 2.3 Colour: tree-sitter within the editor's syntax-size preference; syntect per visible block (cached); plain past limits
-- [ ] 2.4 Find over the buffer in the background (editor `Finder`, cancel, match cap); preview Find commands and overview strip use it
-- [ ] 2.4a Next/Previous search onward from the current match past the match cap (every match reachable)
-- [ ] 2.4c Overview strip: whole-file coordinate (wrapped visual row / line / byte offset outside the window), per-bucket match histogram filled by every search (past the cap and from the disk scan); click outside the window moves it
-- [ ] 2.4b Files over 1 GiB: the buffer is a window; Find scans the rest from disk on the lane (streaming, cancellable, offsets + line numbers); going to such a match (and Go to line) moves the window; tests with a MemFs file larger than a shrunk window
-- [ ] 2.5 Auto-Wrap per file when a line exceeds 4 000 characters
-- [ ] 2.6 Tests: 12 MiB one-line JSON loads whole; >1 GiB notice (sparse/MemFs); Find inside a 6 MB line; Pretty swap; auto-wrap; fuzz of changed commands
+- [x] 2.1 `TextDoc`: raw text + row offsets + continuation rows + compact colour runs for the first coloured lines; spans made per drawn row
+- [x] 2.2 Long lines split into rows of at most 4 000 characters, never cut; gutter numbers the first row, "·" (accessible name "continued") on the others; Edit mode/Go to line map rows to lines
+- [x] 2.3 All users moved (text, structured, Markdown source, SVG source, RTF source, Find, copy, multi-file); tests: model unit tests, long-line rows snapshot dark/light
+- [ ] 2.4 Caps stay at 1 MiB / 20 000 rows until the wrapped view is virtualized (stage 3)
 
-## 3. UI
+## 3. Find over the whole file (stage 2)
 
-- [ ] 3.1 Factor `editor.rs` view drawing so a read-only preview uses it (no caret, preview selection/copy, preview toolbar)
-- [ ] 3.2 Text and structured previews draw through it; Find highlights and overview strip; zoom, code schemes
-- [ ] 3.3 Accessibility unchanged or better (text rows readable, gutter not read as text)
-- [ ] 3.4 Snapshots dark/light: long-line JSON wrapped and unwrapped with Find ticks spread over the strip; review all changed preview snapshots; frame-time test for a 100 MB file scrolled with Wrap on
+- [ ] 3.1 Find searches the raw text per line (matches across row splits found), off the UI thread; hits mapped to rows
+- [ ] 3.2 Next/Previous search onward from the current match past the match cap (every match reachable)
+- [ ] 3.3 Overview strip: whole-file coordinate (wrapped visual row / row), per-bucket match histogram filled by every search past the cap
+- [ ] 3.4 Tests: match across a row split; more matches than the cap all reachable; strip histogram
+
+## 3b. Virtualized wrap and whole files (stage 3)
+
+- [ ] 3b.1 Wrapped text/structured views virtualized by character count (prefix sums per document and columns); toggling Wrap keeps the middle line
+- [ ] 3b.2 Auto-Wrap per file when a line exceeds 4 000 characters
+- [ ] 3b.3 Caps: read up to 1 GiB in the background, first screen first; colour the head only; Pretty up to 16 MiB; notice past 1 GiB
+- [ ] 3b.4 Tests: frame time of a large file scrolled with Wrap on; auto-wrap; notice
+
+## 3c. Past 1 GiB (stage 4)
+
+- [ ] 3c.1 The held text is a 1 GiB window; Find scans the rest from disk on the lane (streaming, cancellable, offsets and line numbers); going to such a match (and Go to line) moves the window; strip ticks for the whole file
+- [ ] 3c.2 Tests with a shrunk window on MemFs
 
 ## 4. Wrap-up
 

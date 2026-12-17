@@ -29,6 +29,7 @@ pub mod subtitles;
 pub mod svg;
 pub mod table;
 pub mod text;
+pub mod textdoc;
 pub mod thumbs;
 pub mod video;
 
@@ -39,6 +40,7 @@ use fm_vfs::{Entry, FmError, Vfs};
 pub use highlight::{Class, Span};
 pub use sniff::Kind;
 pub use structured::Format;
+pub use textdoc::TextDoc;
 
 /// Hard limits for one preview. Tests shrink them.
 #[derive(Clone, Copy, Debug)]
@@ -112,15 +114,6 @@ impl Default for Limits {
 #[derive(Clone, Debug)]
 pub struct Subject {
     pub entry: Entry,
-}
-
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct TextDoc {
-    pub lines: Vec<Vec<Span>>,
-    pub lang: String,
-    /// The file is longer than what was read or kept.
-    pub truncated: bool,
-    pub total_bytes: u64,
 }
 
 #[derive(Clone, Debug, PartialEq)]

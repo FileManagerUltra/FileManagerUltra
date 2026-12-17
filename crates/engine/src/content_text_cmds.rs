@@ -43,15 +43,7 @@ pub fn selected(s: &Session, pane: PaneId) -> bool {
 }
 
 fn plain_text(d: &TextDoc) -> String {
-    d.lines
-        .iter()
-        .map(|line| {
-            line.iter()
-                .map(|span| span.text.as_str())
-                .collect::<String>()
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
+    d.plain_text()
 }
 
 fn contents(p: &Content, pretty: bool) -> Result<String, FmError> {
@@ -145,8 +137,8 @@ mod tests {
     use fm_content::{Class, Span};
 
     fn text(lines: &[&str]) -> Content {
-        Content::Text(TextDoc {
-            lines: lines
+        Content::Text(TextDoc::from_lines(
+            lines
                 .iter()
                 .map(|text| {
                     vec![Span {
@@ -155,10 +147,10 @@ mod tests {
                     }]
                 })
                 .collect(),
-            lang: "text".into(),
-            truncated: false,
-            total_bytes: 0,
-        })
+            "text",
+            false,
+            0,
+        ))
     }
 
     #[test]
@@ -217,13 +209,15 @@ mod tests {
         let Content::Markdown(mut doc) = md else {
             panic!("markdown")
         };
-        doc.source = TextDoc {
-            lines: vec![vec![Span {
+        doc.source = TextDoc::from_lines(
+            vec![vec![Span {
                 text: "# Title".into(),
                 class: Class::Plain,
             }]],
-            ..Default::default()
-        };
+            "md",
+            false,
+            0,
+        );
         assert_eq!(
             contents(&Content::Markdown(doc), true).expect("source"),
             "# Title"

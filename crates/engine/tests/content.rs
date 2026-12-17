@@ -704,7 +704,7 @@ fn text_selection_renders_and_follows_the_cursor() {
     let Content::Text(t) = &*r.wait_static() else {
         panic!("text")
     };
-    assert_eq!(t.lines.len(), 2);
+    assert_eq!(t.len(), 2);
     r.cursor("b.rs");
     assert!(pump(&mut r.s, |s| matches!(
         s.content_slot(r.content)
@@ -769,7 +769,7 @@ fn pretty_is_opt_in_and_resets_on_file_change() {
     let Content::Structured(d) = &*r.wait_static() else {
         panic!("structured")
     };
-    assert_eq!(d.raw.lines.len(), 1, "raw by default");
+    assert_eq!(d.raw.len(), 1, "raw by default");
     assert!(!r.s.content_slot(r.content).expect("slot").pretty);
     r.s.dispatch("content.toggle_pretty", &json!({}))
         .expect("pretty");
@@ -816,7 +816,7 @@ fn svg_renders_and_toggles_to_its_source() {
     };
     let image = d.image.as_ref().expect("drawn");
     assert_eq!(image.original, (40, 20));
-    assert!(!d.source.raw.lines.is_empty());
+    assert!(!d.source.raw.is_empty());
     // Pretty belongs to the source view.
     assert!(r.s.dispatch("content.toggle_pretty", &json!({})).is_err());
     r.s.dispatch("content.toggle_source", &json!({}))
@@ -840,7 +840,7 @@ fn svg_renders_and_toggles_to_its_source() {
         panic!("svg")
     };
     assert!(d.image.is_err(), "the reason is kept for the view");
-    assert!(!d.source.raw.lines.is_empty(), "and the source is shown");
+    assert!(!d.source.raw.is_empty(), "and the source is shown");
 }
 
 #[test]
@@ -853,7 +853,7 @@ fn markdown_source_view_toggles_and_resets() {
     let Content::Markdown(d) = &*r.wait_static() else {
         panic!("markdown")
     };
-    assert_eq!(d.source.lines.len(), 3);
+    assert_eq!(d.source.len(), 3);
     assert!(!r.s.content_slot(r.content).expect("slot").source);
     r.s.dispatch("content.toggle_source", &json!({}))
         .expect("source");

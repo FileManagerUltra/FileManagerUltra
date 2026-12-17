@@ -44,10 +44,10 @@ pub(crate) fn render(
 fn text_records(doc: TextDoc) -> (Vec<LogRecord>, Option<String>) {
     let note = doc.truncated.then(|| "text preview truncated".into());
     let records = doc
-        .lines
-        .into_iter()
+        .plain_text()
+        .split('\n')
         .map(|line| LogRecord {
-            text: line.into_iter().map(|span| span.text).collect(),
+            text: line.to_string(),
             ts: None,
             level: None,
             status: None,

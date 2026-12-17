@@ -585,12 +585,14 @@ fn parse_document(src: &str, max_lines: usize, total_bytes: u64) -> MdDoc {
     let truncated = budget.truncated || line_end < src.len();
     MdDoc {
         blocks,
-        source: TextDoc {
-            lines: highlight::highlight(body, "md", max_lines),
-            lang: "md".into(),
+        source: TextDoc::build(
+            body.to_string(),
+            &highlight::highlight(body, "md", max_lines),
+            "md",
+            max_lines,
             truncated,
             total_bytes,
-        },
+        ),
         truncated,
         total_bytes,
     }
