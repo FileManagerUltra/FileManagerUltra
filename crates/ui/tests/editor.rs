@@ -469,6 +469,85 @@ fn triple_click_selects_the_line_and_a_drag_extends_by_lines() {
     assert_eq!(Some(end.col), doc.buffer.line_len(end.line), "to its end");
 }
 
+/// A file that is one 13 MB line, wrapped: the wheel scrolls through it, a frame stays
+/// cheap (only the rows in sight are laid out), and the caret at the end brings the end
+/// into view.
+#[test]
+fn a_wrapped_single_line_file_scrolls_through_its_line() {
+    let mut text = "{\"sku\": \"1358633\", \"name\": \"Gallagher S200\"}, ".repeat(260_000);
+    text.push_str("THE-END");
+    let len = text.chars().count();
+    let (mut s, pane) = editing("put.json", &text);
+    if !s.editor(pane).expect("doc").wrap {
+        s.dispatch("editor.toggle_wrap", &json!({ "pane": pane }))
+            .expect("wrap");
+    }
+    let tokens = Tokens::dark();
+    let session = std::rc::Rc::new(std::cell::RefCell::new(s));
+    let shared = session.clone();
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(700.0, 420.0))
+        .build_ui(move |ui| {
+            fm_ui::editor::show(ui, &mut shared.borrow_mut(), pane, &tokens);
+        });
+    harness.run_steps(2);
+    // The text drawn: the piece of the line laid out this frame.
+    let drawn = |h: &Harness<'_>| -> String {
+        h.output()
+            .shapes
+            .iter()
+            .filter_map(|c| match &c.shape {
+                egui::Shape::Text(t) if t.galley.job.text.len() > 200 => {
+                    Some(t.galley.job.text.clone())
+                }
+                _ => None,
+            })
+            .next()
+            .unwrap_or_default()
+    };
+    let first = drawn(&harness);
+    assert!(
+        first.starts_with("{\"sku\""),
+        "the top of the line: {}",
+        first.chars().take(40).collect::<String>()
+    );
+    let started = Instant::now();
+    for _ in 0..10 {
+        harness.hover_at(egui::pos2(300.0, 200.0));
+        harness.event(egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, -3_000.0),
+            modifiers: egui::Modifiers::NONE,
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
+        });
+        harness.run_steps(1);
+    }
+    let per_frame = started.elapsed() / 10;
+    assert!(
+        per_frame < Duration::from_millis(500),
+        "a frame took {per_frame:?}"
+    );
+    let scrolled = drawn(&harness);
+    assert!(
+        !scrolled.is_empty() && scrolled != first,
+        "the wheel moved through the line"
+    );
+    assert!(first.len() < 100_000, "only the rows in sight are laid out");
+    {
+        let mut s = session.borrow_mut();
+        let doc = s.editor_mut(pane).expect("doc");
+        doc.caret = len;
+        doc.anchor = len;
+        doc.reveal = true;
+    }
+    harness.run_steps(3);
+    assert!(
+        drawn(&harness).ends_with("THE-END"),
+        "the end of the line is in view"
+    );
+}
+
 #[test]
 fn toggling_wrap_keeps_the_middle_line_in_view() {
     let text: String = (0..300)

@@ -25,18 +25,7 @@ pub(crate) fn edge_speed(start: f32, end: f32) -> f32 {
 }
 
 /// Where the vertical thumb starts: at the track's top for position 0, flush with its bottom
-/// at `last`, the highest position.
-pub(crate) fn thumb_top(
-    track_top: f32,
-    track_h: f32,
-    thumb_h: f32,
-    top: usize,
-    last: usize,
-) -> f32 {
-    track_top + (track_h - thumb_h) * (top as f32 / last.max(1) as f32).clamp(0.0, 1.0)
-}
-
-/// [`thumb_top`] for a fractional position.
+/// at `last`, the highest position (positions may be fractional).
 pub(crate) fn thumb_top_f(track_top: f32, track_h: f32, thumb_h: f32, top: f32, last: f32) -> f32 {
     track_top + (track_h - thumb_h) * (top / last.max(1.0)).clamp(0.0, 1.0)
 }
@@ -103,12 +92,5 @@ mod tests {
         // Past the start edge scrolls the other way, symmetrically.
         assert_eq!(edge_speed(0.0, -100.0), -240.0);
         assert_eq!(edge_speed(500.0, -100.0), -2400.0);
-    }
-
-    #[test]
-    fn thumb_spans_the_track() {
-        assert_eq!(thumb_top(10.0, 500.0, 100.0, 0, 139), 10.0);
-        assert_eq!(thumb_top(10.0, 500.0, 100.0, 139, 139), 410.0);
-        assert_eq!(thumb_top(10.0, 500.0, 100.0, 0, 0), 10.0);
     }
 }

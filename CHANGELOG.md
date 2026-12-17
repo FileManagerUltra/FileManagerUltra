@@ -27,6 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The editor scrolls through a file that is one very long line when wrapped, smoothly, however large the line; the scroll bar and the cursor follow inside the line.
 - Typing in a terminal while a long command runs (such as a build) no longer fails with "input queue full": what you type waits until the command or shell reads it.
 - Greyed-out toolbar buttons (such as Wrap where there is nothing to wrap) show their tooltip again, explaining why they are off.
 - Git pane: a folder's checkbox in the Ignored group shows whether the files in it are checked.

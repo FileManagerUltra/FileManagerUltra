@@ -16,7 +16,7 @@ use fm_layout::PaneId;
 use serde_json::{Value, json};
 
 use crate::kit::{self, Glyph};
-use crate::scrollkit::{edge_speed, scroll_thumb, thumb_top};
+use crate::scrollkit::{edge_speed, scroll_thumb};
 use crate::theme::Tokens;
 
 /// Lines longer than this (in characters) are laid out as a window around the view.
@@ -999,6 +999,8 @@ fn text_area(
     let rows_fit = ((rect.height() - SCROLLBAR - BOTTOM_MARGIN) / row_h)
         .floor()
         .max(1.0) as usize;
+    // Wrapped, lines break at this many characters (rows of a long line are laid out alone).
+    let cols_fit = ((text_w / char_w).floor() as usize).max(1);
     // Keyboard first, so this frame shows its result.
     if has_focus {
         keyboard(ui, s, pane, rows_fit);
@@ -1010,7 +1012,7 @@ fn text_area(
         let delta = ui.input(|i| i.smooth_scroll_delta) * boost;
         if delta != Vec2::ZERO {
             ui.input_mut(|i| i.smooth_scroll_delta = Vec2::ZERO);
-            scroll_by(s, pane, view, -delta.y, row_h, total);
+            scroll_by(s, pane, view, -delta.y, (row_h, cols_fit), total);
             view.x_off = (view.x_off - delta.x).max(0.0);
         }
     }
@@ -1052,17 +1054,25 @@ fn text_area(
             }
         }
     }
-    let cols_fit = ((text_w / char_w).floor() as usize).max(1);
     let rows_of = |l: usize| {
         if !wrap {
             return 1;
         }
-        let len = doc
-            .buffer
-            .line_text(l)
-            .map_or(0, |t| t.trim_end_matches(['\n', '\r']).chars().count());
-        len.div_ceil(cols_fit).max(1)
+        wrapped_rows(doc.buffer.line_len(l).unwrap_or(0), cols_fit)
     };
+    // Wrapped, a line taller than the view keeps the caret's row in sight within it.
+    if doc.reveal && wrap && rows_of(caret_pos.line) > rows_fit {
+        let caret_y = (caret_pos.col / cols_fit) as f32 * row_h;
+        let view_h = rows_fit as f32 * row_h;
+        if top != caret_pos.line {
+            top = caret_pos.line;
+            view.sub = (caret_y - view_h / 2.0).max(0.0);
+        } else if caret_y < view.sub {
+            view.sub = caret_y;
+        } else if caret_y + row_h > view.sub + view_h {
+            view.sub = caret_y + row_h - view_h;
+        }
+    }
     if view.was_wrap.replace(wrap).is_some_and(|was| was != wrap)
         && let Some(mid) = view.mid
     {
@@ -1083,9 +1093,16 @@ fn text_area(
         |l| folds.prev_visible(l),
         rows_of,
     );
-    if top >= last {
-        top = last;
-        view.sub = 0.0;
+    // A last line taller than the view: scrolled down, its last row sits at the bottom.
+    let last_line = folds.visible_at(total - 1);
+    let (max_top, max_sub) = if wrap && rows_of(last_line) > rows_fit {
+        (last_line, (rows_of(last_line) - rows_fit) as f32 * row_h)
+    } else {
+        (last, 0.0)
+    };
+    if top > max_top || (top == max_top && view.sub > max_sub) {
+        top = max_top;
+        view.sub = max_sub;
     }
     let code = &tokens.code;
     let painter = ui.painter_at(rect);
@@ -1124,45 +1141,67 @@ fn text_area(
     let mut widest = 0.0f32;
     let mut line = top;
     while line < total && y < rect.bottom() - SCROLLBAR {
-        let raw = doc.buffer.line_text(line).unwrap_or_default();
-        let text = raw.trim_end_matches(['\n', '\r']);
-        let len = text.chars().count();
+        let len = doc.buffer.line_len(line).unwrap_or(0);
         let start = doc.buffer.line_start(line).unwrap_or(0);
-        let (shown, skip) = if !wrap && len > LONG_LINE {
-            let from = first_col.saturating_sub(LONG_MARGIN);
+        // A long line is read only where it shows: sideways without wrap, the rows in
+        // sight with it (each `cols_fit` characters, so its height is known).
+        let piece = |from: usize, to: usize| {
+            doc.buffer
+                .slice(start + from..start + to.max(from))
+                .unwrap_or_default()
+        };
+        let windowed = wrap && len > LONG_LINE;
+        let (shown, skip, first_row) = if windowed {
+            let first_row = ((rect.top() - y) / row_h).max(0.0).floor() as usize;
+            let rows = ((rect.bottom() - y.max(rect.top())) / row_h).ceil() as usize + 1;
+            let from = (first_row * cols_fit).min(len);
+            let to = ((first_row + rows) * cols_fit).min(len);
+            (piece(from, to), from, first_row)
+        } else if !wrap && len > LONG_LINE {
+            let from = first_col.saturating_sub(LONG_MARGIN).min(len);
             let to = (first_col + cols + LONG_MARGIN).min(len);
-            let piece: String = text
-                .chars()
-                .skip(from)
-                .take(to.saturating_sub(from))
-                .collect();
-            (piece, from)
+            (piece(from, to), from, 0)
         } else {
-            (text.to_string(), 0)
+            (doc.buffer.line_text(line).unwrap_or_default(), 0, 0)
         };
         let line_spans = if skip == 0 {
             spans.get(&line).map(Vec::as_slice).unwrap_or(&[])
         } else {
             &[]
         };
-        let job = line_job(
+        let mut job = line_job(
             &shown,
             line_spans,
             &font,
             tokens,
-            if wrap { text_w } else { f32::INFINITY },
+            if windowed {
+                cols_fit as f32 * char_w + char_w / 2.0
+            } else if wrap {
+                text_w
+            } else {
+                f32::INFINITY
+            },
             row_h,
         );
+        job.wrap.break_anywhere = windowed;
         let galley = ui.fonts_mut(|f| f.layout_job(job));
-        let h = galley.size().y.max(row_h);
-        widest = widest.max(galley.size().x + skip as f32 * char_w);
-        let x0 = text_left - view.x_off + skip as f32 * char_w;
+        let h = if windowed {
+            rows_of(line) as f32 * row_h
+        } else {
+            galley.size().y.max(row_h)
+        };
+        let (x0, top_y) = if windowed {
+            (text_left, y + first_row as f32 * row_h)
+        } else {
+            widest = widest.max(galley.size().x + skip as f32 * char_w);
+            (text_left - view.x_off + skip as f32 * char_w, y)
+        };
         laid.push(Laid {
             line,
             start: start + skip,
             skip,
             galley,
-            top: y,
+            top: top_y,
             x0,
         });
         y += h;
@@ -1323,7 +1362,7 @@ fn text_area(
     }
     // Gutter numbers.
     if doc.line_numbers {
-        for l in &laid {
+        for l in laid.iter().filter(|l| !wrap || l.skip == 0) {
             let color = if l.line == caret_pos.line {
                 code.text
             } else {
@@ -1343,8 +1382,12 @@ fn text_area(
     }
     // Caret.
     let mut caret_rect = None;
-    if let Some(l) = laid.iter().find(|l| l.line == caret_pos.line) {
-        let col = caret_pos.col.saturating_sub(l.skip);
+    if let Some(l) = laid.iter().find(|l| {
+        l.line == caret_pos.line
+            && (caret_pos.col >= l.skip)
+            && caret_pos.col - l.skip <= l.galley.job.text.chars().count()
+    }) {
+        let col = caret_pos.col - l.skip;
         let r = l
             .galley
             .pos_from_cursor(CCursor::new(col))
@@ -1375,17 +1418,26 @@ fn text_area(
         pos2(rect.right() - SCROLLBAR, rect.top()),
         pos2(rect.right(), rect.bottom() - SCROLLBAR),
     );
-    let thumb_h = (v_track.height() * (rows_fit as f32 / total as f32).min(1.0))
+    // The position in lines, a fraction into a wrapped line, so a long line scrolls too.
+    let line_h = |l: usize| rows_of(l) as f32 * row_h;
+    let at = top as f32 + (view.sub / line_h(top)).min(1.0);
+    let end = max_top as f32 + max_sub / line_h(max_top);
+    let rows_total = if wrap && total <= 1_000 {
+        (0..total).map(rows_of).sum::<usize>()
+    } else {
+        total
+    };
+    let thumb_h = (v_track.height() * (rows_fit as f32 / rows_total as f32).min(1.0))
         .max(24.0)
         .min(v_track.height());
-    let thumb_y = thumb_top(v_track.top(), v_track.height(), thumb_h, top, last);
+    let thumb_y = crate::scrollkit::thumb_top_f(v_track.top(), v_track.height(), thumb_h, at, end);
     let v_thumb = Rect::from_min_size(
         pos2(v_track.left() + 2.0, thumb_y),
         vec2(SCROLLBAR - 4.0, thumb_h),
     );
     let v_resp = ui.interact(v_track, id.with("vbar"), Sense::click_and_drag());
     let mut new_top = None;
-    if total > rows_fit {
+    if end > 0.0 {
         scroll_thumb(
             &painter,
             v_thumb,
@@ -1405,7 +1457,14 @@ fn text_area(
             if let Some(grab) = view.drag_v {
                 let span = (v_track.height() - thumb_h).max(1.0);
                 let t = ((p.y - grab - v_track.top()) / span).clamp(0.0, 1.0);
-                new_top = Some((t * last as f32).round() as usize);
+                let pos = t * end;
+                let line = (pos.floor() as usize).min(total.saturating_sub(1));
+                let sub = if wrap {
+                    (pos - line as f32) * line_h(line)
+                } else {
+                    0.0
+                };
+                new_top = Some((line, sub));
             }
         }
         if !v_resp.dragged() && !v_resp.clicked() {
@@ -1553,9 +1612,9 @@ fn text_area(
         );
     }
     if let Some(doc) = s.editor_mut(pane) {
-        if let Some(t) = new_top {
-            doc.scroll_line = t.min(total.saturating_sub(1));
-            view.sub = 0.0;
+        if let Some((line, sub)) = new_top {
+            doc.scroll_line = line;
+            view.sub = sub;
         } else {
             doc.scroll_line = top;
         }
@@ -1563,7 +1622,7 @@ fn text_area(
     }
     // After the scroll position is stored, or it would overwrite this.
     if edge_scroll != 0.0 {
-        scroll_by(s, pane, view, edge_scroll, row_h, total);
+        scroll_by(s, pane, view, edge_scroll, (row_h, cols_fit), total);
         ui.ctx().request_repaint();
     }
     if edge_scroll_x != 0.0 {
@@ -1809,16 +1868,37 @@ fn digits(n: usize) -> usize {
     n.max(1).ilog10() as usize + 1
 }
 
-/// Moves the view by `px` pixels (positive: down), in whole lines without wrap.
-fn scroll_by(s: &mut Session, pane: PaneId, view: &mut ViewUi, px: f32, row_h: f32, total: usize) {
+/// Rows a line of `len` chars takes wrapped at `cols` (at least one).
+fn wrapped_rows(len: usize, cols: usize) -> usize {
+    len.div_ceil(cols.max(1)).max(1)
+}
+
+/// Moves the view by `px` pixels (positive: down). Wrapped (at `cols` characters), a line is
+/// as tall as its rows, so the view moves through a long line too; else line by line.
+fn scroll_by(
+    s: &mut Session,
+    pane: PaneId,
+    view: &mut ViewUi,
+    px: f32,
+    (row_h, cols): (f32, usize),
+    total: usize,
+) {
     let Some(doc) = s.editor_mut(pane) else {
         return;
+    };
+    let wrap = doc.wrap;
+    let height = |buffer: &fm_editor::Buffer, l: usize| {
+        if wrap {
+            wrapped_rows(buffer.line_len(l).unwrap_or(0), cols) as f32 * row_h
+        } else {
+            row_h
+        }
     };
     let mut sub = view.sub + px;
     let max_top = total.saturating_sub(1);
     let mut top = doc.folds.visible_at(doc.scroll_line.min(max_top));
-    while sub >= row_h {
-        sub -= row_h;
+    while sub >= height(&doc.buffer, top) {
+        sub -= height(&doc.buffer, top);
         let next = doc.folds.next_visible(top);
         if next > max_top {
             sub = 0.0;
@@ -1831,8 +1911,8 @@ fn scroll_by(s: &mut Session, pane: PaneId, view: &mut ViewUi, px: f32, row_h: f
             sub = 0.0;
             break;
         }
-        sub += row_h;
         top = doc.folds.prev_visible(top);
+        sub += height(&doc.buffer, top);
     }
     doc.scroll_line = top;
     // Keep the part of a line scrolled so far: scrolling is smooth, not line by line.
@@ -2288,9 +2368,15 @@ mod tests {
 
     #[test]
     fn the_thumb_reaches_the_bottom_when_scrolled_to_the_last_top_line() {
-        assert_eq!(thumb_top(10.0, 500.0, 100.0, 0, 139), 10.0);
-        assert_eq!(thumb_top(10.0, 500.0, 100.0, 139, 139), 410.0);
-        assert_eq!(thumb_top(10.0, 500.0, 100.0, 0, 0), 10.0);
+        use crate::scrollkit::thumb_top_f;
+        assert_eq!(thumb_top_f(10.0, 500.0, 100.0, 0.0, 139.0), 10.0);
+        assert_eq!(thumb_top_f(10.0, 500.0, 100.0, 139.0, 139.0), 410.0);
+        assert_eq!(thumb_top_f(10.0, 500.0, 100.0, 0.0, 0.0), 10.0);
+        assert_eq!(
+            thumb_top_f(10.0, 500.0, 100.0, 0.5, 1.0),
+            210.0,
+            "half way into one line"
+        );
     }
 
     #[test]
