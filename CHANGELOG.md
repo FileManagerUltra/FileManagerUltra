@@ -30,6 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Typing in a terminal while a long command runs (such as a build) no longer fails with "input queue full": what you type waits until the command or shell reads it.
 - Greyed-out toolbar buttons (such as Wrap where there is nothing to wrap) show their tooltip again, explaining why they are off.
 - Git pane: a folder's checkbox in the Ignored group shows whether the files in it are checked.
+- In a short Git pane the list of changes no longer runs over Amend and the commit message: the message box gives up lines so two rows of changes stay visible, and the list scrolls in the room it has.
 - Dragging a selection in a diff past the right edge of a side scrolls sideways to follow it, and dragging back over the line numbers scrolls back.
 
 ## [0.5.0] - 2026-12-11

@@ -7355,6 +7355,29 @@ fn git_pane_filter_dark_light() {
     }
 }
 
+/// In a short pane the tree gets only the room above the commit box and scrolls there: no
+/// row is drawn over Amend or the message.
+#[test]
+fn git_pane_short_dark_light() {
+    let _gpu = lock_gpu();
+    let mut results = SnapshotResults::new();
+    for (tokens, theme) in [(Tokens::dark(), "dark"), (Tokens::light(), "light")] {
+        let Some(renderer) = renderer_or_skip() else {
+            return;
+        };
+        let (dir, session, pane) = git_fixture();
+        git_pane_snapshot_sized(
+            (session, pane),
+            tokens,
+            renderer,
+            egui::vec2(460.0, 240.0),
+            format!("pane_git_short_{theme}"),
+            &mut results,
+        );
+        drop(dir);
+    }
+}
+
 /// Right-clicking a Git row selects it and offers Show in Files and the copy commands; the
 /// folder button at the end of the row jumps to the file in the Files pane.
 #[test]
@@ -7615,6 +7638,25 @@ fn git_pane_snapshot(
     name: String,
     results: &mut SnapshotResults,
 ) {
+    git_pane_snapshot_sized(
+        (session, pane),
+        tokens,
+        renderer,
+        egui::vec2(460.0, 520.0),
+        name,
+        results,
+    );
+}
+
+/// [`git_pane_snapshot`] at another size.
+fn git_pane_snapshot_sized(
+    (session, pane): (Session, u64),
+    tokens: Tokens,
+    renderer: WgpuTestRenderer,
+    size: egui::Vec2,
+    name: String,
+    results: &mut SnapshotResults,
+) {
     let mut harness = Harness::builder()
         .renderer(renderer)
         .with_accessibility_check(false)
@@ -7631,7 +7673,7 @@ fn git_pane_snapshot(
             },
             session,
         );
-    harness.set_size(egui::vec2(460.0, 520.0));
+    harness.set_size(size);
     harness.run();
     harness.snapshot(name);
     results.extend_harness(&mut harness);

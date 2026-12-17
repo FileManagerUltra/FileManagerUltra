@@ -320,16 +320,36 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) {
     }
 
     ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
+        // In a short pane the message gives up lines (down to one) so the tree keeps two rows.
+        // What the box needs besides its lines is measured each frame.
+        let line = ui.fonts_mut(|f| f.row_height(&tokens.font()));
+        let rest_id = egui::Id::NULL.with(("git-commit-rest", pane));
+        let rest = ui
+            .data(|d| d.get_temp::<f32>(rest_id))
+            .unwrap_or(4.0 * line);
+        // Two rows, plus the separator and padding around the tree.
+        let tree = 2.0 * tokens.row_height + tokens.padding + 2.0 * ui.spacing().item_spacing.y;
+        let room = ui.available_height() - rest - tree;
+        let lines = (1..=MESSAGE_LINES)
+            .rev()
+            .find(|n| f32::from(*n) * line <= room)
+            .unwrap_or(1);
+        let before = ui.available_height();
         commit_box(
             ui,
             tokens,
             panel,
             &mut message,
-            (block.as_deref(), hidden_checked),
+            (block.as_deref(), hidden_checked, lines),
             &repo,
             &mut cmds,
         );
         busy_strip(ui, tokens, panel, console_open, &repo, &mut cmds);
+        let measured = before - ui.available_height() - f32::from(lines) * line;
+        if (measured - rest).abs() > 0.5 {
+            ui.data_mut(|d| d.insert_temp(rest_id, measured));
+            ui.ctx().request_repaint();
+        }
         ui.separator();
         ui.with_layout(Layout::top_down(Align::Min), |ui| {
             let rows = build_rows(&status, panel, &shown_ids, folded_groups, &folded_dirs);
@@ -350,9 +370,14 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) {
                 }
             }
             let row_h = tokens.row_height;
+            // Only the room left above the commit box: egui's default minimum (64 px) would
+            // run the rows over Amend and the message in a short pane.
+            let room = ui.available_height().max(0.0);
             egui::ScrollArea::vertical()
                 .id_salt(("git-rows", pane))
                 .auto_shrink([false, false])
+                .min_scrolled_height(0.0)
+                .max_height(room)
                 .show_rows(ui, row_h, rows.len(), |ui, range| {
                     for row in rows.get(range).unwrap_or_default() {
                         paint_row(
@@ -949,13 +974,16 @@ fn hidden_note(n: usize) -> String {
     }
 }
 
+/// Lines of the commit message when the pane has room.
+const MESSAGE_LINES: u8 = 4;
+
 fn commit_box(
     ui: &mut Ui,
     tokens: &Tokens,
     panel: Option<&RepoPanel>,
     message: &mut String,
-    // Why Commit is off, if it is; checked files the quick filter hides.
-    (block, hidden_checked): (Option<&str>, usize),
+    // Why Commit is off, if it is; checked files the quick filter hides; message lines.
+    (block, hidden_checked, lines): (Option<&str>, usize, u8),
     repo: &str,
     cmds: &mut Cmds,
 ) {
@@ -993,7 +1021,7 @@ fn commit_box(
     }
     let edit = egui::TextEdit::multiline(message)
         .hint_text("Commit message")
-        .desired_rows(4)
+        .desired_rows(usize::from(lines))
         .desired_width(f32::INFINITY)
         .font(tokens.font());
     let response = ui.add_enabled(busy.is_none(), edit);
