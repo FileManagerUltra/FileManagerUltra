@@ -23,7 +23,7 @@
 ## 4. Snapshots and checks
 
 - [x] 4.1 `egui_kittest` snapshots, dark and light: prompt + output at 130 %, selection across rows at 130 %, box/double/heavy/block test pattern at 200 % (no gaps); update existing terminal snapshots for the new default
-- [ ] 4.2 Manual check: mc, dialog, htop/btop, a Powerline prompt at 100/130/200 % and with terminal zoom; note results in `docs/development.md`
+- [x] 4.2 Manual check: mc, dialog, htop/btop, a Powerline prompt at 100/130/200 % and with terminal zoom; note results in `docs/development.md`
 
 ## 5. Windows
 
@@ -35,5 +35,5 @@
 ## 6. Wrap-up
 
 - [x] 6.1 `CHANGELOG.md` `[Unreleased]`: Added: Line spacing setting for terminals (default 130 %); Changed: terminal rows are slightly roomier; box and block characters join at any spacing
-- [ ] 6.2 `cargo test -p fm-engine -p fm-ui --lib --tests`, snapshots; clippy `-D warnings`; `cargo xtask layers`; `cargo xtask brand-check`; `cargo fmt --all -- --check`
+- [x] 6.2 `cargo test -p fm-engine -p fm-ui --lib --tests`, snapshots; clippy `-D warnings`; `cargo xtask layers`; `cargo xtask brand-check`; `cargo fmt --all -- --check`
 - [ ] 6.3 Append to `log/devlog.md`; archive (syncs the `terminal-pane` delta)

@@ -60,6 +60,6 @@
 
 - [x] 9.1 Update `docs/architecture.md` if the shared scroll helpers or `Snapshot` change is worth a line
 - [x] 9.2 `CHANGELOG.md` under `[Unreleased]` → Added: terminal scroll bar, smooth scrolling, scroll speed and wheel acceleration settings; Changed: selecting past the edge scrolls faster the further you drag
-- [ ] 9.3 `cargo test -p fm-term -p fm-engine -p fm-ui --lib --tests`, snapshots, `cargo clippy` for those crates with `-D warnings`, `cargo xtask layers`, `cargo xtask brand-check`, `cargo fmt --all -- --check`
-- [ ] 9.4 Try it in the app: long `seq 1 100000` output, select across thousands of lines, trackpad and mouse wheel, vim/less (no bar), mc with Shift
+- [x] 9.3 `cargo test -p fm-term -p fm-engine -p fm-ui --lib --tests`, snapshots, `cargo clippy` for those crates with `-D warnings`, `cargo xtask layers`, `cargo xtask brand-check`, `cargo fmt --all -- --check`
+- [x] 9.4 Try it in the app: long `seq 1 100000` output, select across thousands of lines, trackpad and mouse wheel, vim/less (no bar), mc with Shift
 - [ ] 9.5 Append to `log/devlog.md`; archive with the archive workflow (syncs the delta into `openspec/specs/terminal-pane/spec.md`)
