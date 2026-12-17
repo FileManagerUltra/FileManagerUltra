@@ -1653,6 +1653,111 @@ fn content_find_logs_focuses_existing_filters_and_preserves_them_on_escape() {
     );
 }
 
+/// Find draws an overview strip beside the preview with a tick per match at its place,
+/// for rows drawn only in sight (plain text), wrapped text and Markdown; a click scrolls.
+#[test]
+fn content_find_shows_matches_on_an_overview_strip() {
+    let mut text = String::new();
+    for i in 0..300 {
+        if [40, 120, 260].contains(&i) {
+            text.push_str(&format!("NEEDLE {i}\n"));
+        } else {
+            text.push_str(&format!("line {i}\n"));
+        }
+    }
+    let markdown: String = (0..300)
+        .map(|i| {
+            if [40, 120, 260].contains(&i) {
+                format!("NEEDLE paragraph {i}\n\n")
+            } else {
+                format!("Paragraph {i}\n\n")
+            }
+        })
+        .collect();
+    for (name, bytes, wrap) in [
+        ("long.txt", text.as_bytes(), false),
+        ("long.txt", text.as_bytes(), true),
+        ("long.md", markdown.as_bytes(), false),
+    ] {
+        let (mut s, pane) = content_fixture(name, bytes, false);
+        s.layout.focus_pane(pane).expect("focus preview");
+        if wrap {
+            s.dispatch("content.toggle_wrap", &serde_json::json!({"pane": pane}))
+                .expect("wrap");
+        }
+        let tokens = Tokens::dark();
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(700.0, 500.0))
+            .build_ui_state(
+                move |ui, s: &mut Session| {
+                    theme::apply_to(ui.ctx(), &tokens);
+                    fm_ui::content::show(ui, s, pane, &tokens);
+                },
+                s,
+            );
+        harness.run_steps(3);
+        assert!(
+            harness.query_by_label_contains("Find overview").is_none(),
+            "{name}: no strip while Find is closed"
+        );
+        harness
+            .state_mut()
+            .dispatch("content.find.open", &serde_json::Value::Null)
+            .expect("open");
+        harness
+            .state_mut()
+            .dispatch("content.find.set", &serde_json::json!({"query": "NEEDLE"}))
+            .expect("query");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while harness.query_by_label_contains("Find overview").is_none() {
+            assert!(Instant::now() < deadline, "{name}: no strip");
+            fm_engine::content_find_cmds::prepare(harness.state_mut(), pane);
+            harness.run_steps(2);
+        }
+        let strip = harness
+            .get_by_label_contains("Find overview: 3 matches")
+            .rect();
+        let ticks: Vec<f32> = harness
+            .output()
+            .shapes
+            .iter()
+            .filter_map(|c| match &c.shape {
+                egui::Shape::Rect(r)
+                    if r.fill == tokens.text
+                        && strip.contains(r.rect.center())
+                        && r.rect.height() <= 1.5 =>
+                {
+                    Some((r.rect.center().y - strip.top()) / strip.height())
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(ticks.len(), 3, "{name} wrap {wrap}: {ticks:?}");
+        for (at, line) in ticks.iter().zip([40.0, 120.0, 260.0]) {
+            assert!(
+                (at - line / 300.0).abs() < 0.04,
+                "{name} wrap {wrap}: line {line} at {at}"
+            );
+        }
+        // A click near the bottom of the strip scrolls to the end.
+        let before = harness.output().shapes.len();
+        let at = egui::pos2(strip.center().x, strip.bottom() - 2.0);
+        harness.drag_at(at);
+        harness.run_steps(2);
+        harness.drop_at(at);
+        harness.run_steps(3);
+        let end = if name.ends_with(".md") {
+            "Paragraph 299"
+        } else {
+            "line 299"
+        };
+        assert!(
+            harness.query_by_label_contains(end).is_some(),
+            "{name} wrap {wrap}: scrolled to the end ({before} shapes before)"
+        );
+    }
+}
+
 #[test]
 fn content_find_markdown_dark_light() {
     let _gpu = lock_gpu();

@@ -56,6 +56,65 @@ struct ViewUi {
     /// toggling wrap keeps that line in the middle.
     mid: Option<usize>,
     was_wrap: Option<bool>,
+    /// This frame's top line, how many lines fit and the line count (the Find strip).
+    shown: (usize, usize, usize),
+}
+
+fn strip_id(pane: PaneId) -> Id {
+    Id::NULL.with(("fm-editor-strip", pane))
+}
+
+const FIND_STRIP_TIP: &str =
+    "Where the Find matches are in the whole file. Click or drag to look there; the caret stays";
+
+/// The lines of the editor's Find matches (and the current one, the selected match), while
+/// Find is open and up to date; `None` hides the strip. Cached per buffer version.
+fn find_strip_marks(
+    ui: &Ui,
+    s: &Session,
+    pane: PaneId,
+) -> Option<(crate::overview_strip::Marks, usize)> {
+    let doc = s.editor(pane)?;
+    let find = &doc.find;
+    if !find.open || find.matches.is_empty() || find.version != doc.buffer.version() {
+        return None;
+    }
+    // Same text, same matches: the first and last match tell a new query from the old one.
+    let ends = |m: Option<&fm_editor::Match>| m.map_or((0, 0), |m| (m.start, m.end));
+    let key = (
+        doc.buffer.version(),
+        find.matches.len(),
+        ends(find.matches.first()),
+        ends(find.matches.last()),
+    );
+    let id = strip_id(pane).with("lines");
+    type Key = (u64, usize, (usize, usize), (usize, usize));
+    let cached: Option<(Key, Arc<Vec<f32>>)> = ui.data(|d| d.get_temp(id));
+    let lines = match cached.filter(|c| c.0 == key) {
+        Some(c) => c.1,
+        None => {
+            let lines: Arc<Vec<f32>> = Arc::new(
+                find.matches
+                    .iter()
+                    .map(|m| doc.buffer.char_to_pos(m.start).map_or(0, |p| p.line) as f32)
+                    .collect(),
+            );
+            ui.data_mut(|d| d.insert_temp(id, (key, lines.clone())));
+            lines
+        }
+    };
+    let (a, b) = doc.selection();
+    let current = find
+        .matches
+        .iter()
+        .position(|m| m.start == a && m.end == b)
+        .and_then(|i| lines.get(i).copied());
+    let marks = crate::overview_strip::Marks {
+        ticks: lines.to_vec(),
+        current,
+        ..Default::default()
+    };
+    Some((marks, find.matches.len()))
 }
 
 fn view_id(pane: PaneId) -> Id {
@@ -134,7 +193,21 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> bool
     let mut avail = ui.available_rect_before_wrap();
     avail.min.x = avail.min.x.max(pane_rect.min.x);
     avail.max.x = avail.max.x.min(pane_rect.max.x);
-    let text_rect = Rect::from_min_max(avail.min, pos2(avail.max.x, avail.max.y - status_h));
+    let mut text_rect = Rect::from_min_max(avail.min, pos2(avail.max.x, avail.max.y - status_h));
+    // While Find has matches an overview strip stands beside the text.
+    let strip = find_strip_marks(ui, s, pane);
+    if strip.is_some() {
+        text_rect.max.x -= crate::overview_strip::WIDTH + crate::overview_strip::GAP;
+        // A click on the strip last frame: look there, the caret stays.
+        if let Some(line) = crate::overview_strip::take_jump(ui, strip_id(pane))
+            && let Some(doc) = s.editor_mut(pane)
+        {
+            doc.scroll_line =
+                (line.round().max(0.0) as usize).min(doc.buffer.len_lines().saturating_sub(1));
+            doc.reveal = false;
+            view.sub = 0.0;
+        }
+    }
     // The pane's zoom (header button, Ctrl+= / Ctrl+-) scales the text, like the rendered
     // preview's content; the bars above keep their size.
     let scale = s.content_slot(pane).map_or(1.0, |slot| slot.scale);
@@ -143,6 +216,29 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> bool
         text_tokens.font_size = (tokens.font_size * scale).max(4.0);
     }
     text_area(ui, s, pane, &text_tokens, text_rect, &mut view);
+    if let Some((marks, count)) = strip {
+        let (top, rows_fit, total) = view.shown;
+        let view_rect = Rect::from_min_max(text_rect.min, pos2(text_rect.max.x, text_rect.max.y));
+        let geometry = crate::overview_strip::View {
+            rect: view_rect,
+            offset: top as f32,
+            height: rows_fit as f32,
+            content: total.max(1) as f32,
+        };
+        let name = format!(
+            "Find overview: {}. Find Next and Find Previous step through them",
+            crate::overview_strip::matches(count)
+        );
+        crate::overview_strip::show(
+            ui,
+            strip_id(pane),
+            text_rect.max.x + crate::overview_strip::GAP,
+            geometry,
+            &marks,
+            (&name, FIND_STRIP_TIP),
+            tokens,
+        );
+    }
     let status_rect = Rect::from_min_max(pos2(avail.min.x, text_rect.max.y), avail.max);
     status_line(ui, s, pane, tokens, status_rect, &mut actions);
     ui.allocate_rect(avail, Sense::hover());
@@ -1073,6 +1169,7 @@ fn text_area(
         line = folds.next_visible(line);
     }
     view.widest = view.widest.max(widest);
+    view.shown = (top, rows_fit, total);
     let mid_y = rect.top() + (rect.height() - SCROLLBAR) / 2.0;
     view.mid = laid
         .iter()

@@ -403,9 +403,22 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
                         diagrams,
                         diagram_sources: slot.diagram_sources().to_vec(),
                     };
-                    if let Some(block) =
+                    // While Find has matches, an overview strip beside the body shows where.
+                    let strip = slot.find.open
+                        && slot
+                            .find
+                            .matches
+                            .as_ref()
+                            .is_some_and(|m| !m.hits.is_empty())
+                        && fm_engine::content_find_cmds::searchable(&p);
+                    let block = if strip {
+                        with_find_strip(ui, tokens, |ui| {
+                            static_body(ui, pane, tokens, &p, view, &mut link, inputs, &mut want)
+                        })
+                    } else {
                         static_body(ui, pane, tokens, &p, view, &mut link, inputs, &mut want)
-                    {
+                    };
+                    if let Some(block) = block {
                         actions.push(("content.code.copy", json!({ "block": block })));
                     }
                     if !want.images.is_empty() {
@@ -556,6 +569,8 @@ pub(super) fn paged_scroll(
 ) -> ScrollArea {
     // ScrollArea prehashes its salt before passing it to make_persistent_id.
     let id = ui.make_persistent_id(egui::IdSalt::new(&salt));
+    // A click on the Find overview strip beside this area.
+    let jump = crate::overview_strip::take_jump(ui, id);
     let enabled = ui.data_mut(|d| {
         let enabled = d
             .get_temp::<bool>(Id::NULL.with("pv-can-page"))
@@ -585,6 +600,10 @@ pub(super) fn paged_scroll(
         (0, 0, 0, false, false)
     };
     let area = area.id_salt(salt);
+    let area = match jump {
+        Some(y) => area.stick_to_bottom(false).vertical_scroll_offset(y),
+        None => area,
+    };
     if pages == 0 && lines == 0 && horizontal == 0 && !home && !end {
         return area;
     }
@@ -658,8 +677,65 @@ pub(super) fn select_edge_scroll(ui: &Ui, axes: egui::Vec2b) {
 
 pub(super) fn remember_scroll<R>(ui: &Ui, output: &egui::scroll_area::ScrollAreaOutput<R>) {
     let bottom = (output.content_size.y - output.inner_rect.height()).max(0.0);
-    ui.data_mut(|d| d.insert_temp(output.id.with("pv-bottom"), bottom));
+    ui.data_mut(|d| {
+        d.insert_temp(output.id.with("pv-bottom"), bottom);
+        // The Find overview strip stands for the scroll area drawn last.
+        d.insert_temp(
+            geometry_id(),
+            (
+                output.id,
+                crate::overview_strip::View::pixels(
+                    output.inner_rect,
+                    output.state.clamped_offset().y,
+                    output.content_size.y,
+                ),
+            ),
+        );
+    });
 }
+
+fn geometry_id() -> Id {
+    Id::NULL.with("pv-scroll-geometry")
+}
+
+/// Draw `body` narrowed by the Find overview strip, then the strip beside its scroll area
+/// with a tick at every match.
+fn with_find_strip<R>(ui: &mut Ui, tokens: &Tokens, body: impl FnOnce(&mut Ui) -> R) -> R {
+    use crate::overview_strip::{self, GAP, Marks, WIDTH};
+    let full = ui.available_rect_before_wrap();
+    ui.data_mut(|d| d.remove::<(Id, overview_strip::View)>(geometry_id()));
+    // Narrowed in place, not in a child Ui: ids (and so scroll positions) stay as they are
+    // whether Find is open or not.
+    ui.set_max_width((full.width() - WIDTH - GAP).max(0.0));
+    let out = body(ui);
+    let geometry = ui.data(|d| d.get_temp::<(Id, overview_strip::View)>(geometry_id()));
+    if let Some((id, view)) = geometry
+        && let Some((ticks, current, count)) = find::placed(ui, view.rect.top() - view.offset)
+    {
+        let marks = Marks {
+            ticks,
+            current,
+            ..Marks::default()
+        };
+        let name = format!(
+            "Find overview: {}. Next and Previous step through them",
+            overview_strip::matches(count)
+        );
+        overview_strip::show(
+            ui,
+            id,
+            full.right() - WIDTH,
+            view,
+            &marks,
+            (&name, FIND_STRIP_TIP),
+            tokens,
+        );
+    }
+    out
+}
+
+const FIND_STRIP_TIP: &str =
+    "Where the Find matches are in the whole document. Click or drag to go there";
 
 /// The preview shows one text-like file that Edit mode can open (the toolbar's Edit button).
 fn editable_body(slot: &fm_engine::content_cmds::ContentSlot) -> bool {
@@ -1472,6 +1548,8 @@ fn text_view(ui: &mut Ui, pane: PaneId, tokens: &Tokens, d: &TextDoc, wrap: bool
             }
         })
     } else {
+        // Only the rows in sight are drawn: Find places the others by the row pitch.
+        find::fixed_rows(ui, stride);
         area.show_rows(ui, row_h, d.lines.len(), |ui, range| {
             tight_rows(ui);
             select_edge_scroll(ui, egui::Vec2b::TRUE);

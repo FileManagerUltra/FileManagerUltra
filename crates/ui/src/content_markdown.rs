@@ -891,7 +891,7 @@ fn grid_table(
         col: usize,
         span: fm_content::markdown::GridCell,
         galley: Arc<egui::Galley>,
-        active: Option<std::ops::Range<usize>>,
+        active: find::Found,
         need: f32,
     }
     let no_images: &[Vec<MdImage>] = &[];

@@ -21,6 +21,19 @@ struct Frame {
     segment: usize,
     reveal: bool,
     revealed: bool,
+    /// Where drawn matches sit on screen this frame: `(match index, y)`.
+    seen: Vec<(usize, f32)>,
+    /// Views that draw only the rows in sight give their fixed row pitch, so matches out of
+    /// sight still have a place (row `n` starts at `n × pitch` in the content).
+    rows: Option<f32>,
+}
+
+/// One segment's matches as formatted, handed from [`format`] to [`reveal`] with its galley:
+/// the current match's bytes when it must be scrolled to, and every match's index and start.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct Found {
+    active: Option<Range<usize>>,
+    hits: Vec<(usize, usize)>,
 }
 
 fn frame_id() -> Id {
@@ -43,6 +56,8 @@ pub(super) fn begin(ui: &Ui, s: &Session, pane: PaneId) {
                     segment: 0,
                     reveal: last != Some(find.reveal),
                     revealed: false,
+                    seen: Vec::new(),
+                    rows: None,
                 },
             );
         }
@@ -199,13 +214,9 @@ pub(super) fn target_line(ui: &Ui) -> Option<usize> {
 }
 
 /// Split syntax sections only at hit boundaries, preserving all other formatting.
-pub(super) fn format(
-    ui: &Ui,
-    tokens: &Tokens,
-    mut job: LayoutJob,
-) -> (LayoutJob, Option<Range<usize>>) {
+pub(super) fn format(ui: &Ui, tokens: &Tokens, mut job: LayoutJob) -> (LayoutJob, Found) {
     let Some(mut frame) = ui.data(|d| d.get_temp::<Frame>(frame_id())) else {
-        return (job, None);
+        return (job, Found::default());
     };
     let start = frame
         .matches
@@ -226,6 +237,14 @@ pub(super) fn format(
         None
     };
     let hits = frame.matches.hits.get(start..end).unwrap_or_default();
+    let found = Found {
+        active: reveal,
+        hits: hits
+            .iter()
+            .enumerate()
+            .map(|(i, hit)| (start + i, hit.bytes.start))
+            .collect(),
+    };
     if !hits.is_empty() {
         let mut sections = Vec::new();
         for section in &job.sections {
@@ -272,30 +291,74 @@ pub(super) fn format(
     }
     frame.segment += 1;
     ui.data_mut(|d| d.insert_temp(frame_id(), frame));
-    (job, reveal)
+    (job, found)
 }
 
-pub(super) fn reveal(
-    ui: &Ui,
-    rect: egui::Rect,
-    galley: &egui::Galley,
-    active: Option<Range<usize>>,
-) {
-    let Some(active) = active else { return };
-    let index = galley
-        .job
-        .text
-        .get(..active.start)
-        .map_or(0, |text| text.chars().count());
-    let cursor = egui::text::CCursor::new(index);
-    let target = galley.pos_from_cursor(cursor).translate(rect.min.to_vec2());
-    ui.scroll_to_rect(target, Some(egui::Align::Center));
+/// Note where the segment's matches landed (for the overview strip) and scroll to the
+/// current one when Find asked for it.
+pub(super) fn reveal(ui: &Ui, rect: egui::Rect, galley: &egui::Galley, found: Found) {
+    if found.hits.is_empty() {
+        return;
+    }
+    let at = |byte: usize| {
+        let index = galley
+            .job
+            .text
+            .get(..byte)
+            .map_or(0, |text| text.chars().count());
+        galley
+            .pos_from_cursor(egui::text::CCursor::new(index))
+            .translate(rect.min.to_vec2())
+    };
+    let seen: Vec<(usize, f32)> = found
+        .hits
+        .iter()
+        .map(|&(index, byte)| (index, at(byte).top()))
+        .collect();
+    if let Some(active) = &found.active {
+        ui.scroll_to_rect(at(active.start), Some(egui::Align::Center));
+    }
     ui.data_mut(|d| {
         if let Some(mut frame) = d.get_temp::<Frame>(frame_id()) {
-            frame.revealed = true;
+            frame.revealed |= found.active.is_some();
+            frame.seen.extend(seen);
             d.insert_temp(frame_id(), frame);
         }
     });
+}
+
+/// A view that draws only the rows in sight, `pitch` apart from the top of its content: so
+/// matches out of sight are still placed on the overview strip.
+pub(super) fn fixed_rows(ui: &Ui, pitch: f32) {
+    ui.data_mut(|d| {
+        if let Some(mut frame) = d.get_temp::<Frame>(frame_id()) {
+            frame.rows = Some(pitch);
+            d.insert_temp(frame_id(), frame);
+        }
+    });
+}
+
+/// After the body was drawn: every match's place in its scroll content (drawn ones exactly,
+/// the others from the fixed row pitch, if any), in match order, the current match's, and
+/// how many matches there are. `origin` is the screen y of the content's top.
+pub(super) fn placed(ui: &Ui, origin: f32) -> Option<(Vec<f32>, Option<f32>, usize)> {
+    let frame = ui.data(|d| d.get_temp::<Frame>(frame_id()))?;
+    let hits = &frame.matches.hits;
+    let mut at: Vec<Option<f32>> = vec![None; hits.len()];
+    for &(index, y) in &frame.seen {
+        if let Some(slot) = at.get_mut(index) {
+            *slot = Some(y - origin);
+        }
+    }
+    if let Some(pitch) = frame.rows {
+        for (slot, hit) in at.iter_mut().zip(hits.iter()) {
+            if slot.is_none() {
+                *slot = Some(hit.segment as f32 * pitch);
+            }
+        }
+    }
+    let current = at.get(frame.current).copied().flatten();
+    Some((at.into_iter().flatten().collect(), current, hits.len()))
 }
 
 pub(super) fn label(ui: &mut Ui, tokens: &Tokens, job: LayoutJob, wrap: bool) -> egui::Response {
@@ -308,7 +371,7 @@ pub(super) fn label_with_galley(
     job: LayoutJob,
     wrap: bool,
 ) -> (egui::Response, Arc<egui::Galley>) {
-    let (mut job, active) = format(ui, tokens, job);
+    let (mut job, found) = format(ui, tokens, job);
     job.wrap.max_width = if wrap {
         ui.available_width()
     } else {
@@ -317,7 +380,7 @@ pub(super) fn label_with_galley(
     let galley = ui.fonts_mut(|f| f.layout_job(job));
     let label = egui::Label::new(galley.clone());
     let response = super::keep::label(ui, if wrap { label.wrap() } else { label.extend() });
-    reveal(ui, response.rect, &galley, active);
+    reveal(ui, response.rect, &galley, found);
     (response, galley)
 }
 
@@ -354,13 +417,16 @@ mod tests {
                             segment: 0,
                             reveal: true,
                             revealed: false,
+                            seen: Vec::new(),
+                            rows: None,
                         },
                     )
                 });
                 let original = job.text.clone();
                 let (job, active) = format(ui, &tokens, job);
                 assert_eq!(job.text, original);
-                assert_eq!(active, Some(3..9));
+                assert_eq!(active.active, Some(3..9));
+                assert_eq!(active.hits, [(0, 3)]);
                 let highlighted: String = job
                     .sections
                     .iter()

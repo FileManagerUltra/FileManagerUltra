@@ -639,3 +639,99 @@ fn edit_mode_opens_where_the_preview_was_scrolled() {
         "preview came back at {back:?}, the editor showed {shown}"
     );
 }
+
+/// Capability `text-editor`: while Find has matches an overview strip beside the text shows
+/// a tick per match; ticks follow edits, and a click scrolls there without moving the caret.
+#[test]
+fn find_matches_show_on_an_overview_strip() {
+    let text: String = (0..300)
+        .map(|n| {
+            if [40, 120, 260].contains(&n) {
+                format!("NEEDLE {n}\n")
+            } else {
+                format!("line {n}\n")
+            }
+        })
+        .collect();
+    let (mut s, pane) = editing("long.txt", &text);
+    let tokens = Tokens::dark();
+    let ticks = |h: &Harness<'_>, strip: egui::Rect| -> Vec<f32> {
+        h.output()
+            .shapes
+            .iter()
+            .filter_map(|c| match &c.shape {
+                egui::Shape::Rect(r)
+                    if r.fill == tokens.text
+                        && strip.contains(r.rect.center())
+                        && r.rect.height() <= 1.5 =>
+                {
+                    Some((r.rect.center().y - strip.top()) / strip.height())
+                }
+                _ => None,
+            })
+            .collect()
+    };
+    s.dispatch("editor.find", &json!({"query": "NEEDLE"}))
+        .expect("find");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while s.editor(pane).expect("doc").find.matches.len() != 3 {
+        assert!(Instant::now() < deadline, "matches never counted");
+        s.poll();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let session = std::rc::Rc::new(std::cell::RefCell::new(s));
+    let shared = session.clone();
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(640.0, 420.0))
+        .build_ui(move |ui| {
+            theme::apply_to(ui.ctx(), &tokens);
+            fm_ui::editor::show(ui, &mut shared.borrow_mut(), pane, &tokens);
+        });
+    harness.run_steps(2);
+    let strip = harness
+        .get_by_label_contains("Find overview: 3 matches")
+        .rect();
+    let at = ticks(&harness, strip);
+    assert_eq!(at.len(), 3, "{at:?}");
+    for (y, line) in at.iter().zip([40.0, 120.0, 260.0]) {
+        assert!((y - line / 301.0).abs() < 0.03, "line {line} at {y}");
+    }
+    // A click near the bottom looks there; the caret stays on line 0.
+    let caret = session.borrow().editor(pane).expect("doc").caret;
+    let bottom = egui::pos2(strip.center().x, strip.bottom() - 2.0);
+    harness.drag_at(bottom);
+    harness.run();
+    harness.drop_at(bottom);
+    harness.run_steps(3);
+    let top = session.borrow().editor(pane).expect("doc").scroll_line;
+    assert!(top > 200, "scrolled to the end: {top}");
+    assert_eq!(session.borrow().editor(pane).expect("doc").caret, caret);
+    // Fifty lines typed at the top push every tick down.
+    for _ in 0..50 {
+        session
+            .borrow_mut()
+            .dispatch("editor.input", &json!({"op": "newline", "pane": pane}))
+            .expect("newline");
+    }
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        session.borrow_mut().poll();
+        harness.run_steps(2);
+        let moved = harness
+            .query_by_label_contains("Find overview: 3 matches")
+            .map(|n| ticks(&harness, n.rect()))
+            .is_some_and(|t| t.first().is_some_and(|y| (y - 90.0 / 351.0).abs() < 0.03));
+        if moved {
+            break;
+        }
+        assert!(Instant::now() < deadline, "ticks never followed the edit");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    // Closed, the strip goes.
+    session
+        .borrow_mut()
+        .dispatch("editor.find_close", &json!({"pane": pane}))
+        .expect("close");
+    harness.run_steps(2);
+    assert!(harness.query_by_label_contains("Find overview").is_none());
+}

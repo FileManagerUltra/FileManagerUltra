@@ -44,6 +44,7 @@ mod media_icons;
 pub mod media_keys;
 pub mod notice_banner;
 pub mod open_with;
+mod overview_strip;
 pub mod pane;
 mod pane_bar;
 pub mod pane_switcher;
