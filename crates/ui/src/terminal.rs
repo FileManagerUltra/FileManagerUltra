@@ -10,7 +10,7 @@ use fm_layout::PaneId;
 use fm_term::{MouseAction, MouseButton, MouseEvent, Snapshot};
 
 use crate::theme::Tokens;
-use crate::{terminal_glyphs, terminal_scroll};
+use crate::{terminal_a11y, terminal_glyphs, terminal_scroll};
 
 const PAD: f32 = 4.0;
 pub const MENU_PASTE_REQUESTED: &str = "fm-terminal-menu-paste-requested";
@@ -237,21 +237,6 @@ fn scrolled_view(
     )
 }
 
-/// The terminal's node for assistive technology.
-fn terminal_node(ctx: &egui::Context, s: &Session, pane: PaneId, id: Id) {
-    if ctx.accesskit_node_builder(id, |_| ()).is_none() {
-        return;
-    }
-    let label = match s.pane_dir(pane) {
-        Some(dir) => format!("Terminal, {dir}"),
-        None => "Terminal".to_string(),
-    };
-    ctx.accesskit_node_builder(id, |node| {
-        node.set_role(egui::accesskit::Role::Terminal);
-        node.set_label(label);
-    });
-}
-
 /// Render the pane's terminal and forward input. Call only for `PaneKind::Terminal`.
 pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens, focused: bool) {
     let size = ui.available_size();
@@ -372,7 +357,21 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens, focused
     if interactive {
         link_under_pointer(ui, s, pane, tokens, &response, rect, &vm, &view);
     }
-    terminal_node(ui.ctx(), s, pane, id);
+    terminal_a11y::expose(
+        ui,
+        s,
+        pane,
+        id,
+        &terminal_a11y::Geometry {
+            rect,
+            left: rect.left() + PAD,
+            top: rect.top() + m.top,
+            cw: m.cw,
+            ch: m.ch,
+        },
+        &snap,
+        focused,
+    );
 
     if let Some(code) = exited {
         banner(ui, s, pane, &ui_tokens, rect, code);

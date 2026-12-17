@@ -549,6 +549,33 @@ fn terminal_scroll_controls_are_labelled_and_keyboard_operable() {
 }
 
 #[test]
+fn terminal_announce_output_checkbox_is_labelled_and_keyboard_operable() {
+    for tokens in [Tokens::dark(), Tokens::light()] {
+        let mut s = Session::new().expect("session");
+        s.preferences_open = true;
+        let mut h = harness(tokens, s, fm_ui::preferences::show);
+        h.get_by_label("Terminal").click();
+        h.run();
+        let checkbox = h.get_by_label("Announce new output");
+        assert_eq!(
+            checkbox.accesskit_node().toggled(),
+            Some(egui::accesskit::Toggled::True)
+        );
+        checkbox.focus();
+        h.run();
+        h.key_press(egui::Key::Space);
+        h.run();
+        assert!(!h.state().prefs.terminal_announce_output);
+        assert_eq!(
+            h.get_by_label("Announce new output")
+                .accesskit_node()
+                .toggled(),
+            Some(egui::accesskit::Toggled::False)
+        );
+    }
+}
+
+#[test]
 fn preferences_connections_alerts_and_search_close_from_title_bar() {
     for tokens in [Tokens::dark(), Tokens::light()] {
         let mut s = Session::new().expect("session");

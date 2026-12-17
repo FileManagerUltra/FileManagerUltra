@@ -595,6 +595,21 @@ hit-testing, selection and links see it as an ordinary first row. The wheel, the
 bar and the edge-scroll while selecting all feed `scroll_by_px`; the thumb and edge-speed
 helpers are shared with the editor and previews (`scrollkit.rs`).
 
+Screen readers: `eframe` runs with its `accesskit` feature, so egui builds an AccessKit
+tree only while an assistive technology is connected (no cost otherwise). The terminal
+(`fm-ui/src/terminal_a11y.rs`) exposes a `Role::Terminal` node whose children are one
+`TextRun` per visible row (wrapped rows are joined into one line, wide characters count as
+one character of width two, runs are chunked at 255 characters), the caret at the cursor
+and the visible selection as the text selection. Cell text is sanitised, so control
+characters never reach the tree. New output is announced through a `Role::Status` live
+region. The engine's `Announcer` (`term_a11y_cmds.rs`, one per terminal) decides what to
+say: it waits for a quiet period, reads the rows between `announced_through` and the cursor
+row via `fm-term`'s absolute row numbers (`a11y.rs`), skips the lines the user typed,
+rows it already announced (ConPTY repaints) and anything on the alternate screen, and caps
+the text. `Session::poll` pumps it; the UI takes the text with `take_announcement` and
+publishes it for one frame. `term.read_output` repeats the last announcement on demand and
+`prefs.terminal_announce_output` turns announcing off. The shell's exit is always announced.
+
 Accent text uses a separate `Tokens::accent_text` colour: custom accents are blended
 toward the theme foreground only as needed for WCAG 4.5:1 contrast against normal,
 panel and hover surfaces. Sidebar headings instead retain the original accent and

@@ -615,6 +615,20 @@ Run on Linux, macOS and Windows (manual smoke; the OS watchers differ per platfo
 6. Tests: `cargo test -p fm-git -p fm-engine --test git_status --test diff_pane`; snapshots `content_diff_*` and `listing_git_markers_*` in `crates/ui/tests/snapshots.rs` (`UPDATE_SNAPSHOTS=1` to refresh). The fixtures call the real `git` binary; the product never does.
 7. Windows/CRLF is untested on real hardware: check that a `core.autocrlf=true` checkout shows no markers.
 
+## Terminal screen-reader checks
+
+Manual, with a screen reader running (Orca on Linux, NVDA and Narrator on Windows 11, VoiceOver on macOS); CI covers the accessibility tree and announcer rules, not the speech:
+
+1. Open a terminal pane: the screen reader says "Terminal, <folder>". Review the prompt by character, word and line; wide characters (CJK) read as one character.
+2. Select text with Shift+arrows or the mouse: the selection is reported. Selecting and copying keeps working.
+3. Run `ls` or `echo hello`: the output is spoken once, without the command you typed and without the prompt being edited.
+4. Run `seq 1 100000`: one short announcement (capped, with a "more lines" note), not a flood.
+5. Run `htop` or `vim`: nothing is announced while the full-screen program redraws; on leaving, only new output is read.
+6. Run `term.read_output` (Terminal › Read Last Output): the last announcement is spoken again.
+7. Preferences › Terminal › Screen reader › Announce new output off: nothing is spoken for new output; Read Last Output still works.
+8. Type `exit`: "Process exited (code 0)" is spoken, and Tab reaches the Restart button, which is named.
+9. Windows: in PowerShell (PSReadLine), cmd and WSL, resize the window and run `cls`: no earlier output is repeated.
+
 ## Windows drag-out checks
 
 Manual, on Windows (the OLE drag cannot run in CI; `cargo check --target x86_64-pc-windows-msvc` covers compilation):

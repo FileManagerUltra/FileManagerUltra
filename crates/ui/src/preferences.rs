@@ -1190,6 +1190,21 @@ fn settings(ui: &mut egui::Ui, s: &mut Session, tokens: &Tokens, topic: Topic) {
                 tokens,
                 "One wheel notch scrolls 3 lines at 100 %. Windows' own lines-per-notch setting is not used; adjust the speed here.",
             );
+            ui.add_space(18.0);
+            section_heading(ui, tokens, "Screen reader");
+            let mut announce = s.prefs.terminal_announce_output;
+            if ui
+                .checkbox(&mut announce, "Announce new output")
+                .on_hover_text("Read finished output aloud while this terminal has focus")
+                .changed()
+            {
+                set(s, "terminal_announce_output", json!(announce));
+            }
+            hint(
+                ui,
+                tokens,
+                "Only matters with a screen reader running. Read Last Output (Terminal menu) repeats the latest output on demand.",
+            );
         }
         Topic::Connections => {
             section(ui, tokens, "SMB", None, |ui| {
