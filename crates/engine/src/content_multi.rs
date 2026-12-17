@@ -69,6 +69,8 @@ fn render_inner(
     let limits = Limits {
         text_bytes: (8 << 20) / count,
         text_lines: 100_000 / count,
+        text_view_bytes: (8 << 20) / count,
+        text_rows: 100_000 / count,
         pretty_bytes: 0,
         image_edge: 512,
         gif_frames: 1,

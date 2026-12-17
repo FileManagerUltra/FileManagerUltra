@@ -215,9 +215,25 @@ impl ContentSlot {
         }
     }
 
-    /// Whether long lines wrap: this pane's own choice, else the preference `default`.
+    /// Whether long lines wrap: this pane's own choice, else on for text with a line longer
+    /// than 4 000 characters (shown whole only when wrapped), else the preference `default`.
     pub fn wraps(&self, default: bool) -> bool {
-        self.wrap.unwrap_or(default)
+        self.wrap
+            .unwrap_or_else(|| default || self.has_long_lines())
+    }
+
+    /// The shown text has a line split over several rows.
+    fn has_long_lines(&self) -> bool {
+        let Body::Static(content) = &self.body else {
+            return false;
+        };
+        match content.as_ref() {
+            Content::Text(doc) => doc.has_long_lines(),
+            Content::Structured(doc) => {
+                doc.raw.has_long_lines() || doc.pretty.as_ref().is_ok_and(|p| p.has_long_lines())
+            }
+            _ => false,
+        }
     }
 
     pub(crate) fn playback_ready(&self) -> bool {
@@ -1923,6 +1939,30 @@ mod tests {
         );
         toggle(&mut s).ok();
         assert_eq!(wraps(&s), Some(true));
+    }
+
+    #[test]
+    fn a_line_longer_than_a_row_wraps_unless_the_pane_chose_otherwise() {
+        let mut slot = ContentSlot::new();
+        let doc = |line: usize| {
+            Content::Text(fm_content::TextDoc::build(
+                "x".repeat(line),
+                &[],
+                "txt",
+                usize::MAX,
+                false,
+                0,
+            ))
+        };
+        slot.body = Body::Static(Arc::new(doc(4_000)));
+        assert!(
+            !slot.wraps(false),
+            "a line that fits one row keeps the preference"
+        );
+        slot.body = Body::Static(Arc::new(doc(4_001)));
+        assert!(slot.wraps(false), "a longer line is shown whole, wrapped");
+        slot.wrap = Some(false);
+        assert!(!slot.wraps(false), "the pane's own choice wins");
     }
 
     #[test]

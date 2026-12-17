@@ -47,8 +47,13 @@ pub use textdoc::TextDoc;
 pub struct Limits {
     /// Bytes read for text previews.
     pub text_bytes: usize,
-    /// Highlighted lines kept.
+    /// Highlighted lines kept (Markdown, tables and logs: lines kept).
     pub text_lines: usize,
+    /// Bytes read for the plain text and data previews, shown whole: the vim-like view
+    /// holds the text once and lays out only the rows in sight.
+    pub text_view_bytes: usize,
+    /// Rows kept by the plain text and data previews.
+    pub text_rows: usize,
     /// Largest file the Pretty toggle will parse.
     pub pretty_bytes: u64,
     /// Encoded image size.
@@ -94,7 +99,9 @@ impl Default for Limits {
         Self {
             text_bytes: 1 << 20,
             text_lines: 20_000,
-            pretty_bytes: 1 << 20,
+            text_view_bytes: 1 << 30,
+            text_rows: usize::MAX,
+            pretty_bytes: 16 << 20,
             image_bytes: 64 << 20,
             image_pixels: 100_000_000,
             image_edge: 2048,

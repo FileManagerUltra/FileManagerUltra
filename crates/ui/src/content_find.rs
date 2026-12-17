@@ -26,6 +26,9 @@ struct Frame {
     /// Views that draw only the rows in sight give their fixed row pitch, so matches out of
     /// sight still have a place (row `n` starts at `n × pitch` in the content).
     rows: Option<f32>,
+    /// Wrapped views give where each row starts, in visual lines (`starts[i]` lines above row
+    /// `i`, one more entry than rows), and the line height.
+    wrapped: Option<(Arc<[u32]>, f32)>,
 }
 
 /// One segment's matches as formatted, handed from [`format`] to [`reveal`] with its galley:
@@ -58,6 +61,7 @@ pub(super) fn begin(ui: &Ui, s: &Session, pane: PaneId) {
                     revealed: false,
                     seen: Vec::new(),
                     rows: None,
+                    wrapped: None,
                 },
             );
         }
@@ -329,6 +333,16 @@ pub(super) fn fixed_rows(ui: &Ui, pitch: f32) {
     });
 }
 
+/// A wrapped view drawing only the rows in sight: Find places the others from `starts`.
+pub(super) fn wrapped_rows(ui: &Ui, starts: Arc<[u32]>, line: f32) {
+    ui.data_mut(|d| {
+        if let Some(mut frame) = d.get_temp::<Frame>(frame_id()) {
+            frame.wrapped = Some((starts, line));
+            d.insert_temp(frame_id(), frame);
+        }
+    });
+}
+
 /// After the body was drawn: every match's place in its scroll content (drawn ones exactly,
 /// the others from the fixed row pitch, if any), in match order, the current match's, and
 /// how many matches there are. `origin` is the screen y of the content's top, `content` its
@@ -344,22 +358,34 @@ pub(super) fn placed(ui: &Ui, origin: f32, content: f32) -> Option<(Vec<f32>, Op
             *slot = Some(y - origin);
         }
     }
-    if let Some(pitch) = frame.rows {
-        for (slot, hit) in at.iter_mut().zip(hits.iter()) {
-            if slot.is_none() {
-                *slot = Some(hit.segment as f32 * pitch);
-            }
+    let row_y = |row: usize| -> Option<f32> {
+        if let Some((starts, line)) = &frame.wrapped {
+            starts.get(row).map(|s| *s as f32 * line)
+        } else {
+            frame.rows.map(|pitch| row as f32 * pitch)
+        }
+    };
+    for (slot, hit) in at.iter_mut().zip(hits.iter()) {
+        if slot.is_none() {
+            *slot = row_y(hit.segment);
         }
     }
     let current = at.get(frame.current).copied().flatten();
     let buckets = &frame.matches.buckets;
     if frame.matches.capped && !buckets.is_empty() {
         let step = content / buckets.len() as f32;
+        let rows = frame
+            .wrapped
+            .as_ref()
+            .map(|(starts, _)| starts.len().saturating_sub(1));
         let ticks = buckets
             .iter()
             .enumerate()
             .filter(|(_, n)| **n > 0)
-            .map(|(b, _)| b as f32 * step)
+            .map(|(b, _)| match rows {
+                Some(rows) => row_y(b * rows / buckets.len()).unwrap_or(b as f32 * step),
+                None => b as f32 * step,
+            })
             .collect();
         return Some((ticks, current, total));
     }
@@ -376,12 +402,28 @@ pub(super) fn label_with_galley(
     job: LayoutJob,
     wrap: bool,
 ) -> (egui::Response, Arc<egui::Galley>) {
-    let (mut job, found) = format(ui, tokens, job);
-    job.wrap.max_width = if wrap {
+    let width = if wrap {
         ui.available_width()
     } else {
         f32::INFINITY
     };
+    label_in(ui, tokens, job, width, wrap)
+}
+
+/// A label wrapped at exactly `width` (the job's own break rules).
+pub(super) fn label_at(ui: &mut Ui, tokens: &Tokens, job: LayoutJob, width: f32) -> egui::Response {
+    label_in(ui, tokens, job, width, true).0
+}
+
+fn label_in(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    job: LayoutJob,
+    width: f32,
+    wrap: bool,
+) -> (egui::Response, Arc<egui::Galley>) {
+    let (mut job, found) = format(ui, tokens, job);
+    job.wrap.max_width = width;
     let galley = ui.fonts_mut(|f| f.layout_job(job));
     let label = egui::Label::new(galley.clone());
     let response = super::keep::label(ui, if wrap { label.wrap() } else { label.extend() });
@@ -425,6 +467,7 @@ mod tests {
                             revealed: false,
                             seen: Vec::new(),
                             rows: None,
+                            wrapped: None,
                         },
                     )
                 });

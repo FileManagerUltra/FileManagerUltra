@@ -126,7 +126,7 @@ pub fn render(
     limits: &Limits,
     format: Format,
 ) -> Result<Content, FmError> {
-    let (bytes, more) = text::read_capped(vfs, entry, limits.text_bytes)?;
+    let (bytes, more) = text::read_capped(vfs, entry, limits.text_view_bytes)?;
     let total = entry.size.unwrap_or(bytes.len() as u64);
     Ok(Content::Structured(doc(
         &bytes, more, total, limits, format,
@@ -136,22 +136,36 @@ pub fn render(
 /// Raw and pretty views of `bytes`, the first part of a `total`-byte file (`more` when cut).
 pub fn doc(bytes: &[u8], more: bool, total: u64, limits: &Limits, format: Format) -> StructDoc {
     let src = text::decode(bytes);
-    let raw = text::make_doc(&src, format.lang(), limits, more, total);
     let too_big = more || total > limits.pretty_bytes;
-    let pretty = if too_big {
-        Err(format!(
-            "file is larger than {} KiB",
-            limits.pretty_bytes / 1024
-        ))
-    } else {
-        pretty(format, &src)
-            .map(|p| text::make_doc(&p, format.lang(), limits, false, p.len() as u64))
-    };
+    if too_big {
+        // Only the raw text is shown: it takes the decoded text without a copy.
+        return StructDoc {
+            format,
+            raw: text::make_doc_owned(src, format.lang(), limits, more, total),
+            pretty: Err(format!(
+                "file is larger than {}",
+                size_text(limits.pretty_bytes)
+            )),
+            pretty_note: format.note().map(str::to_string),
+        };
+    }
+    let raw = text::make_doc(&src, format.lang(), limits, more, total);
+    let pretty = pretty(format, &src)
+        .map(|p| text::make_doc(&p, format.lang(), limits, false, p.len() as u64));
     StructDoc {
         format,
         raw,
         pretty,
         pretty_note: format.note().map(str::to_string),
+    }
+}
+
+/// "16 MiB", "512 KiB".
+fn size_text(bytes: u64) -> String {
+    if bytes >= 1 << 20 {
+        format!("{} MiB", bytes >> 20)
+    } else {
+        format!("{} KiB", bytes >> 10)
     }
 }
 

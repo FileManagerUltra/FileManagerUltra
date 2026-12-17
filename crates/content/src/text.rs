@@ -9,6 +9,21 @@ use crate::{Content, Limits, TextDoc, highlight};
 /// Decode bytes as text: UTF-8 (BOM stripped), UTF-16 by BOM, otherwise Windows-1252
 /// (legacy 8-bit text: old HTML pages, PHP scripts, spreadsheet exports). A UTF-8 file
 /// cut short in the middle of a character stays UTF-8.
+/// [`decode`] taking the bytes: valid UTF-8 (the usual case) becomes the text without a copy,
+/// so a large file is not held twice.
+pub fn decode_owned(mut bytes: Vec<u8>) -> String {
+    if bytes.starts_with(&[0xFF, 0xFE]) || bytes.starts_with(&[0xFE, 0xFF]) {
+        return decode(&bytes);
+    }
+    if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
+        bytes.drain(..3);
+    }
+    match String::from_utf8(bytes) {
+        Ok(text) => text,
+        Err(e) => decode(e.as_bytes()),
+    }
+}
+
 pub fn decode(bytes: &[u8]) -> String {
     if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE]) {
         return utf16(rest, u16::from_le_bytes);
@@ -57,23 +72,39 @@ pub fn read_capped(vfs: &dyn Vfs, entry: &Entry, cap: usize) -> Result<(Vec<u8>,
 }
 
 /// The preview of `text`: every line kept whole (long ones split into rows), coloured over
-/// the first `limits.text_lines` lines, at most `limits.text_lines` rows for now.
+/// the first `limits.text_lines` lines, at most `limits.text_rows` rows.
 pub fn make_doc(text: &str, lang: &str, limits: &Limits, truncated: bool, total: u64) -> TextDoc {
-    // Colour only the head: the highlighter never sees more than it colours.
+    make_doc_owned(text.to_string(), lang, limits, truncated, total)
+}
+
+/// Most text the highlighter colours, from the top.
+const COLOUR_BYTES: usize = 1 << 20;
+
+/// [`make_doc`] taking the text, so it is not copied.
+pub fn make_doc_owned(
+    text: String,
+    lang: &str,
+    limits: &Limits,
+    truncated: bool,
+    total: u64,
+) -> TextDoc {
+    // Colour only the head: the highlighter never sees more than it colours, and stops at
+    // the last whole line within `COLOUR_BYTES`.
     let head_end = text
         .match_indices('\n')
         .nth(limits.text_lines)
         .map_or(text.len(), |(ix, _)| ix + 1);
-    let head = text.get(..head_end).unwrap_or(text);
+    let head_end = if head_end <= COLOUR_BYTES {
+        head_end
+    } else {
+        text.as_bytes()
+            .get(..COLOUR_BYTES)
+            .and_then(|b| b.iter().rposition(|c| *c == b'\n'))
+            .map_or(0, |ix| ix + 1)
+    };
+    let head = text.get(..head_end).unwrap_or(&text);
     let spans = highlight::highlight(head, lang, limits.text_lines);
-    TextDoc::build(
-        text.to_string(),
-        &spans,
-        lang,
-        limits.text_lines,
-        truncated,
-        total,
-    )
+    TextDoc::build(text, &spans, lang, limits.text_rows, truncated, total)
 }
 
 pub fn render_text(
@@ -82,15 +113,30 @@ pub fn render_text(
     limits: &Limits,
     lang: &str,
 ) -> Result<Content, FmError> {
-    let (bytes, more) = read_capped(vfs, entry, limits.text_bytes)?;
+    let (bytes, more) = read_capped(vfs, entry, limits.text_view_bytes)?;
     let total = entry.size.unwrap_or(bytes.len() as u64);
-    let text = decode(&bytes);
-    Ok(Content::Text(make_doc(&text, lang, limits, more, total)))
+    let text = decode_owned(bytes);
+    Ok(Content::Text(make_doc_owned(
+        text, lang, limits, more, total,
+    )))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_twelve_megabyte_line_is_kept_whole_without_colouring_it() {
+        let line = "{\"k\":1},".repeat(1_500_000);
+        let text = format!("first\n{line}\nlast\n");
+        let doc = make_doc_owned(text.clone(), "json", &Limits::default(), false, 0);
+        assert_eq!(doc.line_count(), 3);
+        assert_eq!(doc.len(), 2 + line.len().div_ceil(4_000));
+        assert_eq!(doc.plain_text(), text.trim_end_matches('\n'));
+        assert_eq!(decode_owned(text.clone().into_bytes()), text);
+        assert_eq!(decode_owned(b"\xEF\xBB\xBFhi".to_vec()), "hi");
+        assert_eq!(decode_owned(b"caf\xe9 ok".to_vec()), "café ok");
+    }
 
     #[test]
     fn utf16_with_crlf() {

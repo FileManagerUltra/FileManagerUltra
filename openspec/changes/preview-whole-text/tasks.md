@@ -8,7 +8,7 @@
 - [x] 2.1 `TextDoc`: raw text + row offsets + continuation rows + compact colour runs for the first coloured lines; spans made per drawn row
 - [x] 2.2 Long lines split into rows of at most 4 000 characters, never cut; gutter numbers the first row, "·" (accessible name "continued") on the others; Edit mode/Go to line map rows to lines
 - [x] 2.3 All users moved (text, structured, Markdown source, SVG source, RTF source, Find, copy, multi-file); tests: model unit tests, long-line rows snapshot dark/light
-- [ ] 2.4 Caps stay at 1 MiB / 20 000 rows until the wrapped view is virtualized (stage 3)
+- [x] 2.4 Caps stay at 1 MiB / 20 000 rows until the wrapped view is virtualized (stage 3; raised there)
 
 ## 3. Find over the whole file (stage 2)
 
@@ -19,10 +19,11 @@
 
 ## 3b. Virtualized wrap and whole files (stage 3)
 
-- [ ] 3b.1 Wrapped text/structured views virtualized by character count (prefix sums per document and columns); toggling Wrap keeps the middle line
-- [ ] 3b.2 Auto-Wrap per file when a line exceeds 4 000 characters
-- [ ] 3b.3 Caps: read up to 1 GiB in the background, first screen first; colour the head only; Pretty up to 16 MiB; notice past 1 GiB
-- [ ] 3b.4 Tests: frame time of a large file scrolled with Wrap on; auto-wrap; notice
+- [x] 3b.1 Wrapped text/structured views virtualized by character count (prefix sums per document and columns); toggling Wrap keeps the middle line
+- [x] 3b.2 Auto-Wrap per file when a line exceeds 4 000 characters
+- [x] 3b.3 Caps: read up to 1 GiB on the file's lane (new `text_view_bytes`/`text_rows` limits, the others unchanged), no second copy while loading; colour the first 20 000 lines within 1 MiB; Pretty up to 16 MiB; the existing notice past 1 GiB
+- [ ] 3b.3a First screen first: show the head while the rest of a large file is still read
+- [x] 3b.4 Tests: only the rows in sight laid out (50 000 lines wrapped); auto-wrap; 12 MB one-line file kept whole
 
 ## 3c. Past 1 GiB (stage 4)
 

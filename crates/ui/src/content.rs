@@ -1485,6 +1485,21 @@ fn text_view(ui: &mut Ui, pane: PaneId, tokens: &Tokens, d: &TextDoc, wrap: bool
         .and_then(|(line, was)| (was != wrap).then_some(line));
     let stride = row_h + ui.spacing().item_spacing.y;
     let view_h = ui.available_height();
+    // Wrapped, rows break at a fixed number of characters, so every row's height is known
+    // without laying it out and only the rows in sight are drawn.
+    let char_w = ui.fonts_mut(|f| f.glyph_width(&mono(tokens), '0')).max(1.0);
+    let gutter_w = gutter as f32 * char_w + ui.spacing().item_spacing.x;
+    let text_w =
+        (ui.available_width() - gutter_w - ui.spacing().scroll.allocated_width()).max(char_w);
+    let cols = ((text_w / char_w).floor() as usize).max(1);
+    let starts = wrap.then(|| wrap_starts(ui, pane, d, cols));
+    let line_y = |row: usize| {
+        starts
+            .as_ref()
+            .and_then(|s| s.get(row))
+            .map_or(0.0, |s| *s as f32 * row_h)
+    };
+    let total_h = line_y(d.len());
     let area = if wrap {
         ScrollArea::vertical()
     } else {
@@ -1495,7 +1510,14 @@ fn text_view(ui: &mut Ui, pane: PaneId, tokens: &Tokens, d: &TextDoc, wrap: bool
     let reveal = ui
         .data_mut(|d| d.remove_temp::<(usize, usize)>(reveal_id(pane)))
         .map(|(line, _)| d.row_of(line));
-    let area = if !wrap && let Some(line) = reveal {
+    // Wrapped, the row that was in the middle unwrapped is scrolled to inside the view, so it
+    // is measured against this frame's content height (the last frame's was the unwrapped one).
+    let jump = rewrap.filter(|_| wrap);
+    let area = if wrap && let Some(row) = reveal {
+        area.vertical_scroll_offset(line_y(row))
+    } else if wrap && let Some(row) = find::target_line(ui) {
+        area.vertical_scroll_offset(crate::overview_strip::centred(line_y(row), view_h, total_h))
+    } else if !wrap && let Some(line) = reveal {
         area.vertical_scroll_offset(line as f32 * stride)
     } else if !wrap && let Some(line) = find::target_line(ui) {
         area.vertical_scroll_offset(line as f32 * row_h)
@@ -1506,45 +1528,56 @@ fn text_view(ui: &mut Ui, pane: PaneId, tokens: &Tokens, d: &TextDoc, wrap: bool
     };
     let mut mid = None;
     let mut top = None;
-    let output = if wrap {
-        area.show(ui, |ui| {
+    let output = if let Some(starts) = starts.clone() {
+        find::wrapped_rows(ui, starts.clone(), row_h);
+        let rows = d.len();
+        // The row holding visual line `line`.
+        let row_at = move |line: u32| starts.partition_point(|s| *s <= line).saturating_sub(1);
+        area.show_viewport(ui, |ui, viewport| {
             tight_rows(ui);
             select_edge_scroll(ui, egui::Vec2b::new(false, true));
-            let mid_y = ui.clip_rect().center().y;
-            let top_y = ui.clip_rect().top();
-            for i in 0..d.len() {
-                let line = d.spans(i);
-                find::set_segment(ui, i);
-                let row = ui.horizontal_top(|ui| {
-                    gutter_label(ui, tokens, d, i, gutter, row_h);
-                    find::label(
-                        ui,
-                        tokens,
-                        selection_job(ui, tokens, spans_job(tokens, &line, true, 0.0)),
-                        true,
-                    );
-                });
-                if rewrap == Some(i) {
-                    ui.scroll_to_rect_animation(
-                        row.response.rect,
-                        Some(egui::Align::Center),
-                        egui::style::ScrollAnimation::none(),
-                    );
-                }
-                if reveal == Some(i) {
-                    ui.scroll_to_rect_animation(
-                        row.response.rect,
-                        Some(egui::Align::TOP),
-                        egui::style::ScrollAnimation::none(),
-                    );
-                }
-                if top.is_none() && row.response.rect.bottom() > top_y + 1.0 {
-                    top = Some(i);
-                }
-                if row.response.rect.top() <= mid_y {
-                    mid = Some(i);
-                }
+            ui.set_height(total_h);
+            let width = ui.available_width();
+            ui.set_width(width);
+            let first = row_at((viewport.min.y / row_h).max(0.0) as u32);
+            let end = (row_at((viewport.max.y / row_h).max(0.0) as u32) + 1).min(rows);
+            let origin = ui.max_rect().top();
+            keep::rows_placed(
+                ui,
+                first..end,
+                rows,
+                (origin, width),
+                |i| (line_y(i), line_y(i + 1) - line_y(i)),
+                |y| row_at((y / row_h).max(0.0) as u32).min(rows.saturating_sub(1)),
+                |ui, i| {
+                    find::set_segment(ui, i);
+                    ui.horizontal_top(|ui| {
+                        gutter_label(ui, tokens, d, i, gutter, row_h);
+                        let mut job = spans_job(tokens, &d.spans(i), true, 0.0);
+                        job.wrap.break_anywhere = true;
+                        find::label_at(
+                            ui,
+                            tokens,
+                            selection_job(ui, tokens, job),
+                            cols as f32 * char_w + char_w / 2.0,
+                        );
+                    });
+                },
+            );
+            if let Some(row) = jump {
+                let rect = egui::Rect::from_min_size(
+                    egui::pos2(ui.max_rect().left(), origin + line_y(row)),
+                    vec2(1.0, row_h),
+                );
+                ui.scroll_to_rect_animation(
+                    rect,
+                    Some(egui::Align::Center),
+                    egui::style::ScrollAnimation::none(),
+                );
             }
+            let offset = viewport.min.y.max(0.0);
+            top = Some(row_at((offset / row_h) as u32));
+            mid = Some(row_at(((offset + view_h / 2.0) / row_h) as u32));
         })
     } else {
         // Only the rows in sight are drawn: Find places the others by the row pitch.
@@ -1592,6 +1625,46 @@ fn text_view(ui: &mut Ui, pane: PaneId, tokens: &Tokens, d: &TextDoc, wrap: bool
         ui.data_mut(|data| data.insert_temp(mid_id, (line, wrap)));
     }
     remember_scroll(ui, &output);
+}
+
+/// Where each row of `d` starts, in visual lines, when wrapped at `cols` characters: one more
+/// entry than rows, the last being the total. Kept per pane while the text and width stay.
+fn wrap_starts(ui: &Ui, pane: PaneId, d: &TextDoc, cols: usize) -> Arc<[u32]> {
+    type Key = (usize, usize, usize);
+    let id = Id::NULL.with(("pv-wrap-starts", pane));
+    let key: Key = (d.text().as_ptr() as usize, d.len(), cols);
+    if let Some((k, starts)) = ui.data(|m| m.get_temp::<(Key, Arc<[u32]>)>(id))
+        && k == key
+    {
+        return starts;
+    }
+    let mut starts = Vec::with_capacity(d.len() + 1);
+    let mut at: u32 = 0;
+    starts.push(at);
+    for i in 0..d.len() {
+        at = at.saturating_add(wrapped_lines(d.row(i).unwrap_or(""), cols));
+        starts.push(at);
+    }
+    let starts: Arc<[u32]> = starts.into();
+    ui.data_mut(|m| m.insert_temp(id, (key, starts.clone())));
+    starts
+}
+
+/// Lines a row takes wrapped at `cols` monospace cells: a tab is four, wide (CJK) characters
+/// two, at least one line.
+fn wrapped_lines(row: &str, cols: usize) -> u32 {
+    let cells: usize = if row.is_ascii() {
+        row.len() + 3 * row.bytes().filter(|b| *b == b'\t').count()
+    } else {
+        row.chars()
+            .map(|c| match c {
+                '\t' => 4,
+                c if c >= '\u{1100}' => 2,
+                _ => 1,
+            })
+            .sum()
+    };
+    u32::try_from(cells.div_ceil(cols.max(1)).max(1)).unwrap_or(u32::MAX)
 }
 
 /// The line number of `row`, or a continuation mark when the row continues a long line.
@@ -3791,6 +3864,50 @@ mod tests {
                 "wrap {on}: middle {now}, was {before}"
             );
         }
+    }
+
+    /// Wrapped, only the rows in sight are laid out: a 50 000-line file costs a screenful,
+    /// and its scroll height still counts every wrapped line.
+    #[test]
+    fn wrapped_text_lays_out_only_the_rows_in_sight() {
+        let lines: Vec<Vec<Span>> = (0..50_000)
+            .map(|i| {
+                vec![Span {
+                    text: format!(
+                        "row {i} {}",
+                        "word ".repeat(if i % 2 == 0 { 30 } else { 1 })
+                    ),
+                    class: fm_content::highlight::Class::Plain,
+                }]
+            })
+            .collect();
+        let doc = TextDoc::from_lines(lines, "text", false, 0);
+        let tokens = Tokens::dark();
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(vec2(500.0, 300.0))
+            .build_ui(|ui| text_view(ui, 1, &tokens, &doc, true));
+        harness.run_steps(2);
+        let shown = harness
+            .output()
+            .shapes
+            .iter()
+            .filter(|c| matches!(&c.shape, egui::Shape::Text(t) if t.galley.job.text.starts_with("row ")))
+            .count();
+        assert!(shown > 3 && shown < 40, "rows laid out: {shown}");
+        let starts = harness
+            .ctx
+            .data(|d| {
+                d.get_temp::<((usize, usize, usize), Arc<[u32]>)>(
+                    Id::NULL.with(("pv-wrap-starts", 1u64)),
+                )
+            })
+            .map(|(_, s)| s)
+            .expect("wrap index");
+        let total = starts.last().copied().unwrap_or_default() as usize;
+        assert!(
+            total > 50_000 + 20_000,
+            "long rows take more than one line: {total}"
+        );
     }
 
     #[test]

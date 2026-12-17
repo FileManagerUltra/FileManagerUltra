@@ -247,6 +247,59 @@ pub(super) fn rows(
     }
 }
 
+/// Like [`rows`], for rows of different heights placed by the caller: row `i` sits at
+/// `place(i)` = (top, height) below `origin` (the screen y of the content's top), and
+/// `at(y)` is the row at content height `y`. Rows are `width` wide.
+pub(super) fn rows_placed(
+    ui: &mut Ui,
+    range: Range<usize>,
+    total: usize,
+    (origin, width): (f32, f32),
+    place: impl Fn(usize) -> (f32, f32),
+    at: impl Fn(f32) -> usize,
+    mut row: impl FnMut(&mut Ui, usize),
+) {
+    let base = ui.scope_id().with("keep-rows");
+    let anchor_key = base.with("anchor");
+    let left = ui.max_rect().left();
+    let press = ui.input(|i| {
+        i.pointer
+            .any_pressed()
+            .then(|| i.pointer.press_origin())
+            .flatten()
+    });
+    if let Some(p) = press {
+        let anchor = ui
+            .clip_rect()
+            .contains(p)
+            .then(|| at(p.y - origin))
+            .filter(|r| *r < total);
+        ui.data_mut(|d| match anchor {
+            Some(r) => {
+                d.insert_temp(anchor_key, r);
+            }
+            None => d.remove::<usize>(anchor_key),
+        });
+    }
+    let anchor = ui
+        .data(|d| d.get_temp::<usize>(anchor_key))
+        .filter(|_| selecting(ui));
+    let (before, after) = kept_ranges(anchor, &range, total);
+    // In order, top to bottom: egui works out what is selected from the order labels come in.
+    for i in before.chain(range).chain(after) {
+        let (top, height) = place(i);
+        let rect =
+            Rect::from_min_size(pos2(left, origin + top), egui::vec2(width, height.max(1.0)));
+        let mut child = ui.new_child(
+            UiBuilder::new()
+                .scope_id(row_id(base, i))
+                .max_rect(rect)
+                .layout(*ui.layout()),
+        );
+        row(&mut child, i);
+    }
+}
+
 /// The id of row `i`, the same wherever it is laid out.
 fn row_id(base: Id, i: usize) -> Id {
     base.with(i)
