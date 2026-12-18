@@ -843,3 +843,27 @@ fn a_twenty_megabyte_paste_arrives_whole() {
         assert!(s.notice.is_none(), "{:?}", s.notice);
     }
 }
+
+/// The lit Find button closes the find bar again.
+#[test]
+fn the_find_button_opens_and_closes_find() {
+    let (s, pane) = editing("notes.txt", "Shopping\n");
+    let tokens = Tokens::dark();
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(800.0, 500.0))
+        .build_ui_state(
+            move |ui, s: &mut Session| {
+                theme::apply_to(ui.ctx(), &tokens);
+                fm_ui::editor::show(ui, s, pane, &tokens);
+            },
+            s,
+        );
+    h.run();
+    for open in [true, false] {
+        h.get_by_role_and_label(egui::accesskit::Role::Button, "Find")
+            .click();
+        h.run();
+        let doc = h.state().editor(pane).expect("doc");
+        assert_eq!(doc.find.open, open);
+    }
+}

@@ -812,6 +812,8 @@ fn toolbar(ui: &mut Ui, s: &Session, pane: PaneId, tokens: &Tokens, actions: &mu
             "Show or hide log search and filters (Ctrl+F). Applied filters stay active when hidden."
         } else if table {
             "Filter the rows (Ctrl+F)"
+        } else if slot.find.open {
+            "Close Find (Esc)"
         } else if find_enabled {
             "Find in loaded text (Ctrl+F)"
         } else {
@@ -954,6 +956,9 @@ fn toolbar(ui: &mut Ui, s: &Session, pane: PaneId, tokens: &Tokens, actions: &mu
             if log_ui.filters_open {
                 ui.data_mut(|d| d.insert_temp(Id::NULL.with(("pv-log-request-focus", pane)), true));
             }
+        } else if slot.find.open {
+            // The lit Find button closes Find again, like Esc.
+            actions.push(("content.find.close", json!({})));
         } else {
             actions.push(("content.find.open", json!({})));
         }

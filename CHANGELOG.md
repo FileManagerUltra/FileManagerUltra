@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Clicking the Find button in a preview or in the editor while Find is open closes it again.
 - A slow or timed-out Devices scan (often a disk spinning up) is no longer reported in Activity; it is written to the console instead. Other Devices errors still show in Activity.
 - Preferences › Terminal › Line spacing now goes down to 75 %, for rows tighter than the font's own line height. Letters that reach into the next line stay whole.
 - A modified file selected in a Files pane now opens in the preview instead of the diff. Click Diff to compare it, and the following files stay in Diff. A change selected in the Git pane still opens as a diff.
@@ -33,7 +34,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Git pane: a folder's checkbox in the Ignored group shows whether the files in it are checked.
 - Files larger than 1 GiB show the part around where you are, with the file's own line numbers. Find searches the whole file, and going to a match elsewhere loads the part around it.
 - A large text or data file shows its beginning right away while the rest loads.
-- Text and data previews show files up to 1 GiB whole instead of the first megabyte, and stay smooth when wrapped. A file with a line too long for one row wraps by itself. Pretty view now works for files up to 16 MiB.
+- Text and data previews show files up to 1 GiB whole instead of the first megabyte, and stay smooth when wrapped. A file with a line too long for one row wraps by itself; once Pretty has laid it out in short lines, it wraps only when Wrap is on. Pretty view now works for files up to 16 MiB.
 - Text and data previews no longer cut lines longer than 4,000 characters: such a line is shown whole, over several rows, with its line number on the first row and a dot on the others.
 - Find in a preview reaches every match: past the first 10,000, Next and Previous go on through the rest, the count shows the exact total, and the overview strip marks all of them. A match is also found where a very long line is split over rows.
 - Copying all text from a preview (Select All, then Copy) copies the whole file. It used to copy only what the preview holds: the first 1 MiB, with lines longer than 4,000 characters cut off. A file over 64 MiB is refused with a message instead of being copied in part.

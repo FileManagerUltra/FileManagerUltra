@@ -241,9 +241,11 @@ impl ContentSlot {
         };
         match content.as_ref() {
             Content::Text(doc) => doc.has_long_lines(),
-            Content::Structured(doc) => {
-                doc.raw.has_long_lines() || doc.pretty.as_ref().is_ok_and(|p| p.has_long_lines())
-            }
+            // Pretty re-indents a one-line file into short lines: those decide, not the file's.
+            Content::Structured(doc) => match (&doc.pretty, self.pretty) {
+                (Ok(pretty), true) => pretty.has_long_lines(),
+                _ => doc.raw.has_long_lines(),
+            },
             _ => false,
         }
     }
@@ -2085,6 +2087,29 @@ mod tests {
         assert!(slot.wraps(false), "a longer line is shown whole, wrapped");
         slot.wrap = Some(false);
         assert!(!slot.wraps(false), "the pane's own choice wins");
+    }
+
+    #[test]
+    fn pretty_lines_decide_auto_wrap_while_pretty_is_shown() {
+        let items: Vec<String> = (0..400).map(|i| format!("{{\"id\":{i}}}")).collect();
+        let json = format!("[{}]", items.join(","));
+        let doc = fm_content::structured::doc(
+            json.as_bytes(),
+            false,
+            json.len() as u64,
+            &Limits::default(),
+            fm_content::Format::Json,
+        );
+        assert!(doc.pretty.is_ok(), "{:?}", doc.pretty.as_ref().err());
+        let mut slot = ContentSlot::new();
+        slot.body = Body::Static(Arc::new(Content::Structured(doc)));
+        assert!(slot.wraps(false), "the one long raw line wraps by itself");
+        slot.pretty = true;
+        assert!(
+            !slot.wraps(false),
+            "re-indented into short lines, Pretty follows the preference"
+        );
+        assert!(slot.wraps(true), "and wraps when the preference says so");
     }
 
     #[test]

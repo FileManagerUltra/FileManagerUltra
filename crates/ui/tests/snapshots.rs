@@ -8960,3 +8960,28 @@ fn terminal_half_line_offset_is_seamless_at_125_percent_scaling() {
 fn terminal_half_line_offset_is_seamless_at_150_percent_scaling() {
     terminal_history_scene("terminal_scrolled_half_line_150", 40.5, false, Some(1.5));
 }
+
+/// The lit Find button in a preview closes Find again, like Esc.
+#[test]
+fn content_find_button_opens_and_closes_find() {
+    let (s, pane) = content_fixture("notes.txt", b"one\ntwo\n", false);
+    let tokens = Tokens::dark();
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(700.0, 500.0))
+        .build_ui_state(
+            move |ui, s: &mut Session| {
+                theme::apply_to(ui.ctx(), &tokens);
+                fm_ui::content::show(ui, s, pane, &tokens);
+            },
+            s,
+        );
+    harness.run_steps(3);
+    for open in [true, false] {
+        harness
+            .get_by_role_and_label(egui::accesskit::Role::Button, "Find")
+            .click();
+        harness.run_steps(3);
+        let slot = harness.state().content_slot(pane).expect("slot");
+        assert_eq!(slot.find.open, open);
+    }
+}

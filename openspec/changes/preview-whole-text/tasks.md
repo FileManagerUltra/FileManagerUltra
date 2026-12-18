@@ -20,7 +20,7 @@
 ## 3b. Virtualized wrap and whole files (stage 3)
 
 - [x] 3b.1 Wrapped text/structured views virtualized by character count (prefix sums per document and columns); toggling Wrap keeps the middle line
-- [x] 3b.2 Auto-Wrap per file when a line exceeds 4 000 characters
+- [x] 3b.2 Auto-Wrap per file when a line of the shown text exceeds 4 000 characters (Pretty: its own lines, so a one-line file re-indented does not wrap by itself)
 - [x] 3b.3 Caps: read up to 1 GiB on the file's lane (new `text_view_bytes`/`text_rows` limits, the others unchanged), no second copy while loading; colour the first 20 000 lines within 1 MiB; Pretty up to 16 MiB; the existing notice past 1 GiB
 - [x] 3b.3a First screen first: a text or data file over 1 MiB shows its first 1 MiB (raw, marked loading, Pretty refused until done) while the rest is read; the pane counts as busy meanwhile; once the start is shown the whole is delivered even past the preview time budget; rows carry their cell widths so a wrapped view of the whole never scans the text on the UI thread
 - [x] 3b.4 Tests: only the rows in sight laid out (50 000 lines wrapped); auto-wrap; 12 MB one-line file kept whole
@@ -34,4 +34,5 @@
 
 - [x] 4.1 CHANGELOG, devlog, `docs/architecture.md` (preview text model)
 - [x] 4.2 Gate: fm-content, fm-engine, fm-ui tests; clippy content/engine/ui/app; fmt, layers, brand-check
+- [x] 4.4 Fixes from the manual check: Pretty of a one-line file no longer auto-wraps (auto-wrap follows the shown text); the lit Find button closes Find (preview and Edit mode)
 - [ ] 4.3 Manual check (user): put_small.json and a multi-hundred-MB log/JSON open fast, show whole, Find works, copy is whole

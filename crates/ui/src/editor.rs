@@ -278,7 +278,11 @@ fn toolbar(ui: &mut Ui, s: &Session, pane: PaneId, tokens: &Tokens, actions: &mu
         mode_tip: "Back to the rendered preview (F4); unsaved edits are saved first",
         find_enabled: !blocked,
         find_active: doc.find.open,
-        find_tip: "Find and replace (Ctrl+F)",
+        find_tip: if doc.find.open {
+            "Close Find"
+        } else {
+            "Find and replace (Ctrl+F)"
+        },
         wrap_enabled: !blocked,
         wrap_active: doc.wrap,
         wrap_tip: "Wrap long lines",
@@ -364,7 +368,13 @@ fn toolbar(ui: &mut Ui, s: &Session, pane: PaneId, tokens: &Tokens, actions: &mu
         actions.push(("editor.toggle", p.clone()));
     }
     if clicks.find {
-        actions.push(("editor.find", p.clone()));
+        // The lit Find button closes the find bar again.
+        let id = if doc.find.open {
+            "editor.find_close"
+        } else {
+            "editor.find"
+        };
+        actions.push((id, p.clone()));
     }
     if clicks.wrap {
         actions.push(("editor.toggle_wrap", p));
