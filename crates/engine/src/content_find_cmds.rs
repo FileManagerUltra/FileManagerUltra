@@ -160,14 +160,14 @@ fn part_matches(
         &*source.vfs,
         &source.uri,
         (0, doc.start_byte, 0, 0),
-        &bytes_re,
+        (&bytes_re, options.whole_word),
         &source.cancel,
         &mut far,
     ) {
         return Err(stopped());
     }
     out.m.before = out.m.total;
-    text_matches(doc, re, out);
+    text_matches(doc, re, options.whole_word, out);
     out.m.inside = out.m.total - out.m.before;
     // After the part: from where it ends, inside its last line unless it ended on one.
     let end = doc.start_byte + doc.held_bytes();
@@ -189,7 +189,7 @@ fn part_matches(
         &*source.vfs,
         &source.uri,
         (end, doc.total_bytes, line, line_start),
-        &bytes_re,
+        (&bytes_re, options.whole_word),
         &source.cancel,
         &mut far,
     ) {
@@ -200,7 +200,7 @@ fn part_matches(
 
 /// Matches in a text document, searched line by line (a long line's rows together, so a match
 /// across a row split is found), each placed at the row it starts in.
-fn text_matches(doc: &TextDoc, re: &regex::Regex, out: &mut Collector) {
+fn text_matches(doc: &TextDoc, re: &regex::Regex, whole_word: bool, out: &mut Collector) {
     let rows = doc.len();
     let mut row = 0;
     while row < rows {
@@ -214,7 +214,7 @@ fn text_matches(doc: &TextDoc, re: &regex::Regex, out: &mut Collector) {
         let end = last_start + doc.row(last).map_or(0, str::len);
         let line = doc.text().get(start..end).unwrap_or("");
         let mut at = row;
-        for hit in re.find_iter(line).filter(|hit| !hit.is_empty()) {
+        for hit in fm_editor::find_matches(re, line, whole_word) {
             let abs = start + hit.start();
             while at < last && doc.row_start(at + 1).is_some_and(|next| next <= abs) {
                 at += 1;
@@ -481,11 +481,6 @@ fn search_skipping(
     } else {
         regex::escape(&options.query)
     };
-    let pattern = if options.whole_word {
-        format!(r"\b(?:{pattern})\b")
-    } else {
-        pattern
-    };
     let re = RegexBuilder::new(&pattern)
         .case_insensitive(!options.case_sensitive)
         .size_limit(1 << 20)
@@ -496,7 +491,7 @@ fn search_skipping(
         let mut out = Collector::new(skip, doc.len());
         match far.filter(|_| doc.is_part()) {
             Some(source) => part_matches(doc, &re, &pattern, options, source, &mut out)?,
-            None => text_matches(doc, &re, &mut out),
+            None => text_matches(doc, &re, options.whole_word, &mut out),
         }
         return Ok(out.done());
     }
@@ -505,7 +500,7 @@ fn search_skipping(
     let mut any_text = false;
     segments(p, pretty, diagrams, &mut |text| {
         any_text |= !text.trim().is_empty();
-        for hit in re.find_iter(&text).filter(|hit| !hit.is_empty()) {
+        for hit in fm_editor::find_matches(&re, &text, options.whole_word) {
             out.push(segment, hit.range());
         }
         segment += 1;
@@ -950,6 +945,26 @@ mod tests {
         );
         options.query = "[".into();
         assert!(search(&p, false, &options).is_err());
+        options = Options {
+            query: "opts".into(),
+            whole_word: true,
+            ..Default::default()
+        };
+        let p2 = text(&["JAVA_OPTS=$OPTS OPTSX"]);
+        assert_eq!(
+            search(&p2, false, &options).expect("separators").hits,
+            vec![
+                Hit {
+                    segment: 0,
+                    bytes: 5..9
+                },
+                Hit {
+                    segment: 0,
+                    bytes: 11..15
+                }
+            ],
+            "underscores and punctuation separate whole words"
+        );
         options.query = "猫".into();
         options.regex = false;
         options.whole_word = true;

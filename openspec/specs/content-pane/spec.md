@@ -24,7 +24,7 @@ counter, Previous/Next buttons, and distinct current/other match highlighting in
 both themes. The Find bar SHALL look and work the same in the preview, the Diff view
 and Edit mode: query field, `Aa` / `W` / `.*` toggle buttons (named Match case, Whole
 words, Regular expression for screen readers; the Diff view offers Match case only),
-the count ("2 of 6"), up/down arrows, and a close button at the right. Searches SHALL use already-loaded content only, not read files or
+the count ("2 of 6"), up/down arrows, and a close button at the right. Whole words SHALL count only letters and digits as word characters: `_` and punctuation separate words, so `OPTS` is found in `JAVA_OPTS` and `$OPTS` but not in `OPTSX`. Searches SHALL use already-loaded content only, not read files or
 search hidden Markdown syntax. Text is searched per source line; Markdown is
 searched per rendered paragraph/heading, code block or table cell; a Mermaid
 code block drawn as a diagram is not searched (it has no text to highlight) and

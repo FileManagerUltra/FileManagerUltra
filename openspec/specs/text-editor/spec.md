@@ -91,7 +91,7 @@ The number of undo steps kept per open file SHALL be a preference, `prefs.editor
 - **THEN** the caret is on line 10
 
 ### Requirement: Find and replace
-Edit mode SHALL provide find and replace (Ctrl+F; replace is a toggle in the find bar, because Ctrl+H already shows hidden files everywhere) with next/previous, case-sensitive, whole-word and regular-expression options, a match count and replace / replace all as a single undo step. Searching SHALL run off the UI thread on files larger than 1 MiB, be cancellable, and a regular expression SHALL be compiled with a size limit and run with a time budget; an invalid or over-limit pattern SHALL report an error without changing the buffer.
+Edit mode SHALL provide find and replace (Ctrl+F; replace is a toggle in the find bar, because Ctrl+H already shows hidden files everywhere) with next/previous, case-sensitive, whole-word and regular-expression options, a match count and replace / replace all as a single undo step. Whole words SHALL count only letters and digits as word characters: `_` and punctuation separate words, so `OPTS` is found in `JAVA_OPTS` and `$OPTS` but not in `OPTSX`. Searching SHALL run off the UI thread on files larger than 1 MiB, be cancellable, and a regular expression SHALL be compiled with a size limit and run with a time budget; an invalid or over-limit pattern SHALL report an error without changing the buffer.
 
 #### Scenario: Replace all
 - **WHEN** the user replaces `foo` with `bar` for 300 matches and presses Ctrl+Z

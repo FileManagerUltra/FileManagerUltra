@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Whole words in Find now treats `_` and punctuation as word breaks, so `OPTS` is found in `JAVA_OPTS` and `$OPTS`. This applies in previews, large files and Edit mode.
 - The Find bar in previews and diffs now looks and works like the editor's: toggle buttons for Aa, W and .*, a "2 of 6" count, arrow buttons and a close button on the right. The editor also shows which match the cursor is on.
 - Clicking the Find button in a preview or in the editor while Find is open closes it again.
 - A slow or timed-out Devices scan (often a disk spinning up) is no longer reported in Activity; it is written to the console instead. Other Devices errors still show in Activity.

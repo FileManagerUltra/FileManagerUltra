@@ -88,6 +88,7 @@ pub struct Match {
 pub struct Finder {
     re: Regex,
     regex_mode: bool,
+    whole_word: bool,
 }
 
 impl Finder {
@@ -103,12 +104,7 @@ impl Finder {
         } else {
             regex::escape(query)
         };
-        let pattern = if opts.whole_word {
-            format!(r"\b(?:{body})\b")
-        } else {
-            body
-        };
-        let re = RegexBuilder::new(&pattern)
+        let re = RegexBuilder::new(&body)
             .case_insensitive(!opts.case_sensitive)
             .multi_line(true)
             .size_limit(REGEX_SIZE_LIMIT)
@@ -118,6 +114,7 @@ impl Finder {
         Ok(Self {
             re,
             regex_mode: opts.regex,
+            whole_word: opts.whole_word,
         })
     }
 
@@ -244,13 +241,13 @@ impl Finder {
             let line_start = buf.line_start(line)?;
             let mut chars_done = 0usize;
             let mut bytes_done = 0usize;
-            for caps in self.re.captures_iter(&text) {
+            for found in find_matches(&self.re, &text, self.whole_word) {
+                let Some(caps) = self.re.captures_at(&text, found.start()) else {
+                    continue;
+                };
                 let Some(m) = caps.get(0) else {
                     continue;
                 };
-                if m.start() == m.end() {
-                    continue;
-                }
                 if plan.len() >= MAX_MATCHES {
                     return Err(FindError::TooManyMatches);
                 }
@@ -285,10 +282,7 @@ impl Finder {
         let mut out = Vec::new();
         let mut chars_done = 0usize;
         let mut bytes_done = 0usize;
-        for m in self.re.find_iter(&text) {
-            if m.start() == m.end() {
-                continue;
-            }
+        for m in find_matches(&self.re, &text, self.whole_word) {
             chars_done += text
                 .get(bytes_done..m.start())
                 .map_or(0, |s| s.chars().count());
@@ -301,6 +295,98 @@ impl Finder {
         }
         Ok(out)
     }
+}
+
+/// Whether `c` belongs to a word for Whole words: letters and digits. `_` and punctuation
+/// separate words, so `OPTS` is a whole word in `JAVA_OPTS` and in `$OPTS`.
+pub fn is_word_char(c: char) -> bool {
+    c.is_alphanumeric()
+}
+
+/// Whether two neighbouring characters are both word characters, so a match may not
+/// end between them.
+fn glued(a: Option<char>, b: Option<char>) -> bool {
+    matches!((a, b), (Some(a), Some(b)) if is_word_char(a) && is_word_char(b))
+}
+
+/// Whether `range` of `hay` stands as a whole word: no letter or digit runs on from it
+/// on either side.
+pub fn is_whole_word(hay: &str, range: std::ops::Range<usize>) -> bool {
+    let found = hay.get(range.clone()).unwrap_or("");
+    let before = hay.get(..range.start).and_then(|s| s.chars().next_back());
+    let after = hay.get(range.end..).and_then(|s| s.chars().next());
+    !glued(before, found.chars().next()) && !glued(found.chars().next_back(), after)
+}
+
+/// [`is_whole_word`] for bytes that are mostly UTF-8 (a file read from disk).
+pub fn is_whole_word_bytes(hay: &[u8], range: std::ops::Range<usize>) -> bool {
+    let before = char_before(hay, range.start);
+    let after = char_after(hay, range.end);
+    let first = char_after(hay, range.start).filter(|_| range.start < range.end);
+    let last = char_before(hay, range.end).filter(|_| range.start < range.end);
+    !glued(before, first) && !glued(last, after)
+}
+
+fn char_after(hay: &[u8], at: usize) -> Option<char> {
+    (1..=4).find_map(|len| {
+        let bytes = hay.get(at..at.checked_add(len)?)?;
+        std::str::from_utf8(bytes).ok()?.chars().next()
+    })
+}
+
+fn char_before(hay: &[u8], at: usize) -> Option<char> {
+    (1..=4).find_map(|len| {
+        let bytes = hay.get(at.checked_sub(len)?..at)?;
+        std::str::from_utf8(bytes).ok()?.chars().next()
+    })
+}
+
+/// The non-empty matches of `re` in `hay`, in order. With `whole_word`, only those that
+/// stand as whole words; after a match that does not, the search goes on one character
+/// further, so a whole word right behind it is still found.
+pub fn find_matches<'h>(
+    re: &'h Regex,
+    hay: &'h str,
+    whole_word: bool,
+) -> impl Iterator<Item = regex::Match<'h>> + 'h {
+    let mut at = 0;
+    std::iter::from_fn(move || {
+        while at <= hay.len() {
+            let m = re.find_at(hay, at)?;
+            let step = hay
+                .get(m.start()..)
+                .and_then(|s| s.chars().next())
+                .map_or(1, char::len_utf8);
+            if m.is_empty() || (whole_word && !is_whole_word(hay, m.range())) {
+                at = m.start() + step;
+                continue;
+            }
+            at = m.end();
+            return Some(m);
+        }
+        None
+    })
+}
+
+/// [`find_matches`] over bytes.
+pub fn find_matches_bytes<'h>(
+    re: &'h regex::bytes::Regex,
+    hay: &'h [u8],
+    whole_word: bool,
+) -> impl Iterator<Item = regex::bytes::Match<'h>> + 'h {
+    let mut at = 0;
+    std::iter::from_fn(move || {
+        while at <= hay.len() {
+            let m = re.find_at(hay, at)?;
+            if m.is_empty() || (whole_word && !is_whole_word_bytes(hay, m.range())) {
+                at = m.start() + char_after(hay, m.start()).map_or(1, char::len_utf8);
+                continue;
+            }
+            at = m.end();
+            return Some(m);
+        }
+        None
+    })
 }
 
 fn first_line(s: &str) -> String {
@@ -373,6 +459,34 @@ mod tests {
             .expect("all")
             .0;
         assert_eq!(words.len(), 2);
+    }
+
+    #[test]
+    fn underscores_and_punctuation_separate_whole_words() {
+        let b = Buffer::from_text("JAVA_OPTS=$OPTS OPTSX XOPTS -D -Dx");
+        let words = finder("opts", false, true, false)
+            .find_all(&b, 100, &ctl())
+            .expect("all")
+            .0;
+        assert_eq!(
+            words,
+            vec![Match { start: 5, end: 9 }, Match { start: 11, end: 15 }]
+        );
+        // A query that starts with punctuation still needs a word break at its end.
+        let dashes = finder("-D", true, true, false)
+            .find_all(&b, 100, &ctl())
+            .expect("all")
+            .0;
+        assert_eq!(dashes, vec![Match { start: 28, end: 30 }]);
+        // A rejected match does not hide a whole word right behind it.
+        let b = Buffer::from_text("aaa aa");
+        let pairs = finder("aa", true, true, false)
+            .find_all(&b, 100, &ctl())
+            .expect("all")
+            .0;
+        assert_eq!(pairs, vec![Match { start: 4, end: 6 }]);
+        assert!(is_whole_word_bytes("é_x".as_bytes(), 3..4));
+        assert!(!is_whole_word_bytes("éx".as_bytes(), 2..3));
     }
 
     #[test]

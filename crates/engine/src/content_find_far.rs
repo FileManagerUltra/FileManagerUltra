@@ -35,7 +35,7 @@ pub fn scan(
     vfs: &dyn Vfs,
     uri: &VfsUri,
     (from, to, line, first_start): (u64, u64, u64, u64),
-    re: &Regex,
+    (re, whole_word): (&Regex, bool),
     cancel: &AtomicBool,
     hit: &mut dyn FnMut(FarHit),
 ) -> bool {
@@ -54,10 +54,7 @@ pub fn scan(
     // Bytes of the current line before `pending` (searched already, or before `from`).
     let mut dropped = from - line_start;
     let mut search = |bytes: &[u8], base: u64, line_no: u64, line_start: u64, upto: usize| {
-        for m in re
-            .find_iter(bytes)
-            .filter(|m| !m.is_empty() && m.start() < upto)
-        {
+        for m in fm_editor::find_matches_bytes(re, bytes, whole_word).filter(|m| m.start() < upto) {
             hit(FarHit {
                 byte: base + m.start() as u64,
                 line: line_no,
@@ -186,16 +183,41 @@ mod tests {
     use fm_testkit::MemFs;
 
     fn hits(text: &str, range: (u64, u64, u64, u64), pattern: &str) -> Vec<(u64, u64, u64)> {
+        hits_as(text, range, pattern, false)
+    }
+
+    fn hits_as(
+        text: &str,
+        range: (u64, u64, u64, u64),
+        pattern: &str,
+        whole_word: bool,
+    ) -> Vec<(u64, u64, u64)> {
         let vfs = MemFs::new();
         vfs.put_str("/f.txt", text.as_bytes()).expect("file");
         let uri = VfsUri::parse("/f.txt").expect("uri");
         let re = Regex::new(pattern).expect("re");
         let mut out = Vec::new();
-        let done = scan(&vfs, &uri, range, &re, &AtomicBool::new(false), &mut |h| {
-            out.push((h.byte, h.line, h.line_start));
-        });
+        let done = scan(
+            &vfs,
+            &uri,
+            range,
+            (&re, whole_word),
+            &AtomicBool::new(false),
+            &mut |h| {
+                out.push((h.byte, h.line, h.line_start));
+            },
+        );
         assert!(done);
         out
+    }
+
+    #[test]
+    fn whole_words_on_disk_are_split_by_underscores_too() {
+        let text = "JAVA_OPTS=$OPTS\nOPTSX é_OPTS\n";
+        assert_eq!(
+            hits_as(text, (0, text.len() as u64, 0, 0), "OPTS", true),
+            vec![(5, 0, 0), (11, 0, 0), (25, 1, 16)]
+        );
     }
 
     #[test]
@@ -251,7 +273,7 @@ mod tests {
             &vfs,
             &uri,
             (0, 2, 0, 0),
-            &re,
+            (&re, false),
             &AtomicBool::new(true),
             &mut |_| {}
         ));
