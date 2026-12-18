@@ -35,4 +35,4 @@
 - [x] 4.1 CHANGELOG, devlog, `docs/architecture.md` (preview text model)
 - [x] 4.2 Gate: fm-content, fm-engine, fm-ui tests; clippy content/engine/ui/app; fmt, layers, brand-check
 - [x] 4.4 Fixes from the manual check: Pretty of a one-line file no longer auto-wraps (auto-wrap follows the shown text); the lit Find button closes Find (preview and Edit mode)
-- [ ] 4.3 Manual check (user): put_small.json and a multi-hundred-MB log/JSON open fast, show whole, Find works, copy is whole
+- [x] 4.3 Manual check (user): put_small.json and a multi-hundred-MB log/JSON open fast, show whole, Find works, copy is whole

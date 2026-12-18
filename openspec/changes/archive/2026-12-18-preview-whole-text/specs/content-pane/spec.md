@@ -60,6 +60,15 @@ part not held). Clicking a spot outside the held part SHALL move the shown part 
 - **WHEN** a 3 GiB text file is previewed
 - **THEN** its first 1 GiB is shown with a notice saying so
 
+### Requirement: The Find button closes Find
+The Content pane's Find button SHALL show whether Find is open. Clicking it while Find is open
+SHALL close Find, as Esc does, in the preview and in Edit mode alike; its tooltip SHALL say so.
+In tables and logs the button keeps its own behaviour (row filter, log search and filters).
+
+#### Scenario: Second click closes
+- **WHEN** Find is open in a text preview or in Edit mode and the user clicks the Find button
+- **THEN** Find closes and the button is no longer shown as active
+
 ## MODIFIED Requirements
 
 ### Requirement: Select and copy loaded preview text
@@ -96,12 +105,3 @@ document identity or raw/pretty mode SHALL invalidate a previous whole-document 
 #### Scenario: Copy rendered Markdown
 - **WHEN** a Markdown preview containing a heading, formatted paragraph and code block is selected and copied
 - **THEN** their rendered text is copied in document order without heading or emphasis syntax
-
-### Requirement: The Find button closes Find
-The Content pane's Find button SHALL show whether Find is open. Clicking it while Find is open
-SHALL close Find, as Esc does, in the preview and in Edit mode alike; its tooltip SHALL say so.
-In tables and logs the button keeps its own behaviour (row filter, log search and filters).
-
-#### Scenario: Second click closes
-- **WHEN** Find is open in a text preview or in Edit mode and the user clicks the Find button
-- **THEN** Find closes and the button is no longer shown as active
