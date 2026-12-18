@@ -210,9 +210,9 @@ pub(crate) fn log_op(
         // Lines logged one by one can be dropped or cut off on a big job; the failures are
         // repeated at the end so they are always there to read.
         (Some(r), Some(_)) if !r.failed.is_empty() => {
-            detail.push_line(&format!("{} failed:", r.failed.len()));
+            detail.push_failure(&format!("{} failed:", r.failed.len()));
             for (uri, err) in &r.failed {
-                detail.push_line(&format!("failed {}: {err}", display_path(uri)));
+                detail.push_failure(&format!("failed {}: {err}", display_path(uri)));
             }
         }
         _ => {}
@@ -223,13 +223,13 @@ pub(crate) fn log_op(
     {
         return;
     }
-    log.push(source, level, &text, detail);
+    log.push_report(source, level, &text, detail);
 }
 
 fn report_lines(detail: &mut DetailBuilder, r: &OpReport) {
-    // Failures first: the detail is capped, and they must never be the part cut off.
+    // Failures first and all of them: the other lines are capped, failures never.
     for (uri, err) in &r.failed {
-        detail.push_line(&format!("failed {}: {err}", display_path(uri)));
+        detail.push_failure(&format!("failed {}: {err}", display_path(uri)));
     }
     for (uri, reason) in &r.left_out {
         detail.push_line(&format!("left out {}: {reason}", display_path(uri)));
@@ -281,7 +281,7 @@ pub(crate) fn log_sync_run(log: &mut ConsoleLog, name: &str, report: &fm_sync::R
     // matter least.
     let mut detail = DetailBuilder::default();
     for (rel, err) in &report.failed {
-        detail.push_line(&format!("failed {rel}: {err}"));
+        detail.push_failure(&format!("failed {rel}: {err}"));
     }
     for warning in &report.warnings {
         detail.push_line(&format!("warning: {warning}"));
@@ -292,7 +292,7 @@ pub(crate) fn log_sync_run(log: &mut ConsoleLog, name: &str, report: &fm_sync::R
     for line in &report.done {
         detail.push_line(line);
     }
-    log.push(Source::Sync, level, &text, detail.finish());
+    log.push_report(Source::Sync, level, &text, detail.finish());
 }
 
 #[cfg(test)]
@@ -592,6 +592,43 @@ mod tests {
         assert!(
             detail.contains("1 failed:\nfailed ") && detail.contains("bad"),
             "{detail}"
+        );
+    }
+
+    #[test]
+    fn every_failure_is_kept_however_many_there_are() {
+        let mut log = ConsoleLog::default();
+        let report = fm_sync::RunReport {
+            failed: (0..5_000)
+                .map(|n| {
+                    (
+                        format!("dir/{n:05}-with-a-longer-name.jpg"),
+                        "permission denied".into(),
+                    )
+                })
+                .collect(),
+            done: (0..300)
+                .map(|n| format!("copied to right: {n}.jpg"))
+                .collect(),
+            ..Default::default()
+        };
+        log_sync_run(&mut log, "Photos", &report);
+        let e = log.entries().next().expect("entry");
+        let detail = e.detail.as_deref().expect("detail");
+        assert!(
+            detail.len() > crate::console::MAX_DETAIL_BYTES,
+            "past the usual cap"
+        );
+        for n in [0, 2_500, 4_999] {
+            assert!(
+                detail.contains(&format!("failed dir/{n:05}-")),
+                "failure {n}"
+            );
+        }
+        assert!(!detail.contains("[truncated]"));
+        assert!(
+            detail.ends_with("\n… and 100 more"),
+            "the done list is capped instead"
         );
     }
 

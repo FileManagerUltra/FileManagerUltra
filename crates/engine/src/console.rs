@@ -21,6 +21,9 @@ pub const MAX_TEXT_CHARS: usize = 1_000;
 pub const MAX_DETAIL_BYTES: usize = 64 * 1024;
 /// Items listed in the detail of one run; the rest is summarised as a count.
 pub const MAX_DETAIL_ITEMS: usize = 200;
+/// The ceiling of a run's detail with its failures. Failures are never left out for the
+/// caps above; this only guards memory against a runaway list (some 300 000 failed paths).
+pub const MAX_REPORT_DETAIL_BYTES: usize = 32 * 1024 * 1024;
 /// A running job's entry keeps growing line by line (every file it handled) up to this.
 pub const MAX_LIVE_DETAIL_BYTES: usize = 512 * 1024;
 /// The longest filter text.
@@ -170,18 +173,33 @@ impl Filter {
     }
 }
 
-/// Builds the detail of one run: the first [`MAX_DETAIL_ITEMS`] lines, then a count.
+/// Builds the detail of one run: every failure, then the first [`MAX_DETAIL_ITEMS`] other
+/// lines, then a count of the rest.
 #[derive(Debug, Default)]
 pub struct DetailBuilder {
     buf: String,
     kept: usize,
     total: usize,
+    /// Bytes taken by failure lines, which the caps do not count.
+    failure_bytes: usize,
 }
 
 impl DetailBuilder {
+    /// A failure: always kept, whatever the caps (push failures before other lines).
+    pub fn push_failure(&mut self, line: &str) {
+        let before = self.buf.len();
+        if !self.buf.is_empty() {
+            self.buf.push('\n');
+        }
+        self.buf.push_str(line);
+        self.failure_bytes += self.buf.len() - before;
+    }
+
     pub fn push_line(&mut self, line: &str) {
         self.total += 1;
-        if self.kept < MAX_DETAIL_ITEMS && self.buf.len() < MAX_DETAIL_BYTES {
+        if self.kept < MAX_DETAIL_ITEMS
+            && self.buf.len().saturating_sub(self.failure_bytes) < MAX_DETAIL_BYTES
+        {
             if !self.buf.is_empty() {
                 self.buf.push('\n');
             }
@@ -196,7 +214,7 @@ impl DetailBuilder {
             self.buf
                 .push_str(&format!("\n… and {} more", self.total - self.kept));
         }
-        (self.total > 0).then_some(self.buf)
+        (!self.buf.is_empty() || self.total > 0).then_some(self.buf)
     }
 }
 
@@ -242,6 +260,25 @@ impl ConsoleLog {
     /// so no caller can forget to. Never blocks, never fails.
     pub fn push(&mut self, source: Source, level: Level, text: &str, detail: Option<String>) {
         self.push_at(jiff::Timestamp::now(), source, level, text, detail);
+    }
+
+    /// Like [`push`](Self::push) for a run's outcome built with [`DetailBuilder`]: its
+    /// failures are kept whole (up to [`MAX_REPORT_DETAIL_BYTES`]).
+    pub fn push_report(
+        &mut self,
+        source: Source,
+        level: Level,
+        text: &str,
+        detail: Option<String>,
+    ) {
+        self.push_capped(
+            jiff::Timestamp::now(),
+            source,
+            level,
+            text,
+            detail,
+            MAX_REPORT_DETAIL_BYTES,
+        );
     }
 
     /// Append an entry that will grow: returns its id for [`append_detail`] and
@@ -310,7 +347,8 @@ impl ConsoleLog {
                 .collect()
         });
         if let Some(extra) = extra.filter(|d| !d.trim().is_empty()) {
-            let extra = scrub_bytes(&extra, MAX_DETAIL_BYTES);
+            // A run's outcome: its failures are kept whole.
+            let extra = scrub_bytes(&extra, MAX_REPORT_DETAIL_BYTES);
             match entry.detail.as_mut() {
                 Some(detail) => {
                     detail.push('\n');
@@ -345,6 +383,18 @@ impl ConsoleLog {
         text: &str,
         detail: Option<String>,
     ) -> Option<u64> {
+        self.push_capped(at, source, level, text, detail, MAX_DETAIL_BYTES)
+    }
+
+    fn push_capped(
+        &mut self,
+        at: jiff::Timestamp,
+        source: Source,
+        level: Level,
+        text: &str,
+        detail: Option<String>,
+        max_detail: usize,
+    ) -> Option<u64> {
         let text = scrub(text, MAX_TEXT_CHARS, |s| {
             s.chars()
                 .map(|c| if c.is_control() { ' ' } else { c })
@@ -355,7 +405,7 @@ impl ConsoleLog {
         }
         let detail = detail
             .filter(|d| !d.trim().is_empty())
-            .map(|d| scrub_bytes(&d, MAX_DETAIL_BYTES));
+            .map(|d| scrub_bytes(&d, max_detail));
         if self.entries.len() >= MAX_ENTRIES {
             self.entries.pop_front();
         }

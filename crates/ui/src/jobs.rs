@@ -253,6 +253,8 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
         rate: String,
         status: String,
         failures: Vec<(String, String)>,
+        /// Failures beyond those listed here (the Console lists them all).
+        more_failed: usize,
         left_out: Vec<(String, String)>,
         retry: bool,
     }
@@ -266,6 +268,10 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
                 .as_ref()
                 .map(|sum| sum.left_out.clone())
                 .unwrap_or_default();
+            let more_failed = j
+                .summary
+                .as_ref()
+                .map_or(0, |sum| sum.failed_count.saturating_sub(sum.failed.len()));
             let (status, failures) = match (&j.state, &j.summary) {
                 (OpState::Failed(msg), _) => (format!("Failed: {msg}"), Vec::new()),
                 (OpState::Cancelled, _) => ("Cancelled".to_string(), Vec::new()),
@@ -295,6 +301,7 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
                 },
                 status,
                 failures,
+                more_failed,
                 left_out,
                 retry: j.can_retry(),
             }
@@ -608,6 +615,17 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
                         card::detail(ui, tokens, &row.status, None);
                         for (item, err) in &row.failures {
                             card::detail(ui, tokens, &format!("{item}: {err}"), Some(tokens.error));
+                        }
+                        if row.more_failed > 0 {
+                            card::detail(
+                                ui,
+                                tokens,
+                                &format!(
+                                    "… and {} more failed: the Console lists them all",
+                                    row.more_failed
+                                ),
+                                Some(tokens.error),
+                            );
                         }
                         for (item, why) in &row.left_out {
                             card::detail(
