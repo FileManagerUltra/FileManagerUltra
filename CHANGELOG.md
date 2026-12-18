@@ -34,6 +34,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The Console lists failed files first in a sync run or file job, so a long list of copied files no longer pushes them out of view. A large job whose items were listed one by one repeats its failures at the end.
 - The folder chooser (used by Synchronize and other dialogs) lists the drives under This PC on Windows and names them with their labels, such as "Backup (D:)", instead of only "D:".
 - Find works in the Source view of a CSV or other table file. It used to say Find is unavailable there.
 - Text in a preview, a table, a log, a hex view and the editor no longer runs under the scroll bar on the right, wrapped or not. With Find open, the scroll bar shows again beside the strip of matches instead of being covered by it. A hex view keeps 16 bytes per line in a narrow pane and scrolls sideways.

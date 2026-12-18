@@ -205,8 +205,17 @@ pub(crate) fn log_op(
         (_, None) => (Level::Info, format!("{label}: finished")),
     };
     let mut detail = DetailBuilder::default();
-    if let (Some(r), None) = (report, streamed) {
-        report_lines(&mut detail, r);
+    match (report, streamed) {
+        (Some(r), None) => report_lines(&mut detail, r),
+        // Lines logged one by one can be dropped or cut off on a big job; the failures are
+        // repeated at the end so they are always there to read.
+        (Some(r), Some(_)) if !r.failed.is_empty() => {
+            detail.push_line(&format!("{} failed:", r.failed.len()));
+            for (uri, err) in &r.failed {
+                detail.push_line(&format!("failed {}: {err}", display_path(uri)));
+            }
+        }
+        _ => {}
     }
     let detail = detail.finish();
     if let Some(id) = id
@@ -218,6 +227,13 @@ pub(crate) fn log_op(
 }
 
 fn report_lines(detail: &mut DetailBuilder, r: &OpReport) {
+    // Failures first: the detail is capped, and they must never be the part cut off.
+    for (uri, err) in &r.failed {
+        detail.push_line(&format!("failed {}: {err}", display_path(uri)));
+    }
+    for (uri, reason) in &r.left_out {
+        detail.push_line(&format!("left out {}: {reason}", display_path(uri)));
+    }
     for uri in &r.created {
         detail.push_line(&format!("created {}", display_path(uri)));
     }
@@ -238,12 +254,6 @@ fn report_lines(detail: &mut DetailBuilder, r: &OpReport) {
             Choice::KeepBoth => format!("kept both, wrote {path}"),
             _ => format!("skipped {path}: already exists"),
         });
-    }
-    for (uri, reason) in &r.left_out {
-        detail.push_line(&format!("left out {}: {reason}", display_path(uri)));
-    }
-    for (uri, err) in &r.failed {
-        detail.push_line(&format!("failed {}: {err}", display_path(uri)));
     }
 }
 
@@ -267,18 +277,20 @@ pub(crate) fn log_sync_run(log: &mut ConsoleLog, name: &str, report: &fm_sync::R
     if report.cancelled {
         text.push_str(" (stopped)");
     }
+    // What went wrong comes first: the detail is capped, and the copied files that follow
+    // matter least.
     let mut detail = DetailBuilder::default();
-    for line in &report.done {
-        detail.push_line(line);
-    }
     for (rel, err) in &report.failed {
         detail.push_line(&format!("failed {rel}: {err}"));
+    }
+    for warning in &report.warnings {
+        detail.push_line(&format!("warning: {warning}"));
     }
     for (rel, err) in &report.attr_warnings {
         detail.push_line(&format!("attributes not applied {rel}: {err}"));
     }
-    for warning in &report.warnings {
-        detail.push_line(&format!("warning: {warning}"));
+    for line in &report.done {
+        detail.push_line(line);
     }
     log.push(Source::Sync, level, &text, detail.finish());
 }
@@ -522,6 +534,65 @@ mod tests {
         assert!(e.text.contains("\"Photos\": 2 copied"));
         let detail = e.detail.as_deref().expect("detail");
         assert!(detail.contains("copied to right: b.txt") && detail.contains("failed c.txt"));
+    }
+
+    #[test]
+    fn failures_are_listed_before_the_capped_list_of_done_items() {
+        let mut log = ConsoleLog::default();
+        let report = fm_sync::RunReport {
+            copied: 1800,
+            failed: vec![("photos/2026-01-01.sql".into(), "permission denied".into())],
+            done: (0..1800)
+                .map(|n| format!("copied to right: {n}.jpg"))
+                .collect(),
+            ..Default::default()
+        };
+        log_sync_run(&mut log, "Photos", &report);
+        let e = log.entries().next().expect("entry");
+        let detail = e.detail.as_deref().expect("detail");
+        assert!(
+            detail.starts_with("failed photos/2026-01-01.sql: permission denied"),
+            "{detail}"
+        );
+        assert!(detail.ends_with("more"), "the done list is what gets cut");
+
+        let mut log = ConsoleLog::default();
+        let report = OpReport {
+            created: (0..500).map(|n| uri(&format!("/out/{n}"))).collect(),
+            failed: vec![(uri("/out/bad"), FmError::PermissionDenied("bad".into()))],
+            ..Default::default()
+        };
+        let state = OpState::Finished;
+        log_op(
+            &mut log,
+            None,
+            None,
+            Source::Job,
+            "Copy",
+            &state,
+            Some(&report),
+        );
+        let e = log.entries().next().expect("entry");
+        let detail = e.detail.as_deref().expect("detail");
+        assert!(detail.starts_with("failed "), "{detail}");
+        // A job whose items were logged one by one repeats its failures at the end.
+        let mut log = ConsoleLog::default();
+        let tally = Tally::default();
+        log_op(
+            &mut log,
+            None,
+            Some(&tally),
+            Source::Job,
+            "Copy",
+            &state,
+            Some(&report),
+        );
+        let e = log.entries().next().expect("entry");
+        let detail = e.detail.as_deref().expect("detail");
+        assert!(
+            detail.contains("1 failed:\nfailed ") && detail.contains("bad"),
+            "{detail}"
+        );
     }
 
     #[test]
