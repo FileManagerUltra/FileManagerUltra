@@ -3,7 +3,7 @@
 
 use egui::{Id, Key, Modifiers, RichText, Ui};
 use fm_engine::Session;
-use fm_engine::goto_cmds::SuggestionKind;
+use fm_engine::goto_cmds::{Suggestion, SuggestionKind};
 use fm_layout::PaneId;
 
 use crate::theme::Tokens;
@@ -256,21 +256,28 @@ pub fn show_editor(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) 
 /// Tab: take the highlighted suggestion, else extend the text to the common prefix of the
 /// directory suggestions (like a shell), else start highlighting.
 fn complete_with_tab(edit: &mut fm_engine::goto_cmds::PathEdit) {
-    if let Some(i) = edit.selected
-        && let Some(sug) = edit.suggestions.get(i).cloned()
-    {
-        edit.set_text(sug.text);
-        return;
+    match tab_completion(&edit.text, &edit.suggestions, edit.selected) {
+        Some(text) => edit.set_text(text),
+        None => edit.step(1),
     }
-    let dirs: Vec<&str> = edit
-        .suggestions
+}
+
+/// What Tab turns `text` into: the highlighted suggestion, or the longest start the
+/// folder suggestions share when that is longer than `text`. `None`: highlight the next one.
+pub(crate) fn tab_completion(
+    text: &str,
+    suggestions: &[Suggestion],
+    selected: Option<usize>,
+) -> Option<String> {
+    if let Some(sug) = selected.and_then(|i| suggestions.get(i)) {
+        return Some(sug.text.clone());
+    }
+    let dirs: Vec<&str> = suggestions
         .iter()
         .filter(|x| x.kind == SuggestionKind::Dir)
         .map(|x| x.text.as_str())
         .collect();
-    let Some(first) = dirs.first() else {
-        return;
-    };
+    let first = dirs.first()?;
     let mut common = first.to_string();
     for other in dirs.iter().skip(1) {
         let keep = common
@@ -280,11 +287,16 @@ fn complete_with_tab(edit: &mut fm_engine::goto_cmds::PathEdit) {
             .count();
         common = common.chars().take(keep).collect();
     }
-    if common.chars().count() > edit.text.chars().count() {
-        edit.set_text(common);
-    } else {
-        edit.step(1);
-    }
+    (common.chars().count() > text.chars().count()).then_some(common)
+}
+
+/// Moves a highlight over `len` suggestions by `delta`, through "nothing highlighted".
+pub(crate) fn step_highlight(selected: Option<usize>, len: usize, delta: isize) -> Option<usize> {
+    let n = len as isize;
+    let next = selected.map_or(-1, |i| i as isize) + delta;
+    (n > 0 && (0..n).contains(&next))
+        .then(|| usize::try_from(next).ok())
+        .flatten()
 }
 
 /// The suggestion list under the editor. Returns the row clicked this frame, if any.
@@ -300,24 +312,44 @@ fn show_popup(
         ctx.data_mut(|d| d.remove::<egui::Rect>(popup_rect_id(pane)));
         return None;
     }
+    let (clicked, rect) = suggestion_list(
+        ctx,
+        popup_rect_id(pane).with("area"),
+        tokens,
+        edit_rect,
+        &edit.suggestions,
+        edit.selected,
+        "Go to this location",
+    );
+    ctx.data_mut(|d| d.insert_temp(popup_rect_id(pane), rect));
+    clicked
+        .and_then(|i| edit.suggestions.get(i))
+        .map(|sug| (sug.text.clone(), sug.kind))
+}
+
+/// A list of path suggestions under `anchor` (a text field), at most [`MAX_ROWS`] rows, the
+/// highlighted one kept in view; recent locations are muted. Returns the row clicked this
+/// frame, if any, and where the list is.
+pub(crate) fn suggestion_list(
+    ctx: &egui::Context,
+    id: Id,
+    tokens: &Tokens,
+    anchor: egui::Rect,
+    suggestions: &[Suggestion],
+    selected: Option<usize>,
+    hover: &str,
+) -> (Option<usize>, egui::Rect) {
     let mut clicked = None;
-    let selected = edit.selected;
     // Keep the highlighted row inside the visible window of rows.
     let first = selected.map_or(0, |i| (i + 1).saturating_sub(MAX_ROWS));
-    let area = egui::Area::new(popup_rect_id(pane).with("area"))
+    let area = egui::Area::new(id)
         .order(egui::Order::Foreground)
-        .fixed_pos(edit_rect.left_bottom() + egui::vec2(0.0, 2.0))
+        .fixed_pos(anchor.left_bottom() + egui::vec2(0.0, 2.0))
         .show(ctx, |ui| {
             egui::Frame::popup(ui.style()).show(ui, |ui| {
-                ui.set_min_width(edit_rect.width().max(160.0));
-                ui.set_max_width(edit_rect.width().max(160.0));
-                for (i, sug) in edit
-                    .suggestions
-                    .iter()
-                    .enumerate()
-                    .skip(first)
-                    .take(MAX_ROWS)
-                {
+                ui.set_min_width(anchor.width().max(160.0));
+                ui.set_max_width(anchor.width().max(160.0));
+                for (i, sug) in suggestions.iter().enumerate().skip(first).take(MAX_ROWS) {
                     let label = match sug.kind {
                         SuggestionKind::Dir => RichText::new(&sug.text).font(tokens.font()),
                         SuggestionKind::History => RichText::new(&sug.text)
@@ -326,18 +358,17 @@ fn show_popup(
                     };
                     let row = ui
                         .selectable_label(selected == Some(i), label)
-                        .on_hover_text("Go to this location");
+                        .on_hover_text(hover);
                     if selected == Some(i) {
                         row.scroll_to_me(None);
                     }
                     if row.clicked() {
-                        clicked = Some((sug.text.clone(), sug.kind));
+                        clicked = Some(i);
                     }
                 }
             });
         });
-    ctx.data_mut(|d| d.insert_temp(popup_rect_id(pane), area.response.rect));
-    clicked
+    (clicked, area.response.rect)
 }
 
 #[cfg(test)]

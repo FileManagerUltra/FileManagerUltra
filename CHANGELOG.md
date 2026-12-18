@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Find Files: the Look in field suggests folders as you type, like the location bar. Use Tab or the arrow keys and Enter to pick one, and Esc to hide the list.
 - Find Files results now look and work like a file list: one line per result with Name, Folder, Size and Modified columns. Click a column header to sort, and click it again to reverse the order. A filter field narrows the results by name.
 - Saved servers has a + button, like Bookmarks: it opens Connect to Server for a new server, with a name such as "Connection 1" already filled in.
 - Phones: a phone plugged in over USB with File transfer on shows in Devices by name, with its storages as folders. Browse, copy both ways, create folders, rename, move and delete as on any other drive; photo thumbnails come from the phone itself, so the grid does not download whole photos. A locked phone asks you to unlock it. Photos saved as HEIC show their thumbnail too.

@@ -1324,6 +1324,84 @@ fn a_minimised_search_shows_in_the_jobs_panel_and_comes_back() {
 }
 
 #[test]
+fn look_in_suggests_sub_folders_like_the_location_bar() {
+    use egui_kittest::kittest::NodeT;
+    let tmp = tempfile::tempdir().expect("tmp");
+    for dir in ["alpha", "albums", "beta"] {
+        std::fs::create_dir(tmp.path().join(dir)).expect("dir");
+    }
+    let root = tmp.path().to_str().expect("utf8").to_string();
+    let mut s = Session::new().expect("session");
+    s.dispatch("search.open", &json!({"root": root}))
+        .expect("open");
+    let mut h = harness(Tokens::dark(), s, fm_ui::search::show);
+    h.run();
+    let sep = std::path::MAIN_SEPARATOR;
+    let field = |h: &Harness<'_, Session>| -> String {
+        h.get_by_label("Look in")
+            .accesskit_node()
+            .value()
+            .unwrap_or_default()
+    };
+    h.get_by_label("Look in").click();
+    h.run();
+    h.key_press(egui::Key::End);
+    h.get_by_label("Look in").type_text(&format!("{sep}al"));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while h
+        .query_by_label(&format!("{root}{sep}alpha{sep}"))
+        .is_none()
+    {
+        assert!(std::time::Instant::now() < deadline, "no suggestions");
+        h.state_mut().poll();
+        h.run_steps(2);
+    }
+    assert!(
+        h.query_by_label(&format!("{root}{sep}albums{sep}"))
+            .is_some()
+    );
+    assert!(
+        h.query_by_label(&format!("{root}{sep}beta{sep}")).is_none(),
+        "only names starting with al"
+    );
+    // Nothing longer in common: Tab highlights the first (albums), Down the next.
+    h.key_press(egui::Key::Tab);
+    h.run();
+    assert_eq!(
+        field(&h),
+        format!("{root}{sep}al"),
+        "nothing longer in common"
+    );
+    h.key_press(egui::Key::ArrowDown);
+    h.key_press(egui::Key::Enter);
+    h.run();
+    assert_eq!(field(&h), format!("{root}{sep}alpha{sep}"));
+    assert!(
+        h.state()
+            .search
+            .as_ref()
+            .is_some_and(|x| x.status().found == 0),
+        "Enter took the suggestion, it did not search"
+    );
+    // Esc closes the list, not the window.
+    for _ in 0.."alpha/".len() {
+        h.key_press(egui::Key::Backspace);
+    }
+    h.run();
+    assert!(
+        h.query_by_label(&format!("{root}{sep}beta{sep}")).is_some(),
+        "all sub-folders"
+    );
+    h.key_press(egui::Key::Escape);
+    h.run();
+    assert!(h.state().search.is_some(), "the window stays open");
+    assert!(
+        h.query_by_label(&format!("{root}{sep}alpha{sep}"))
+            .is_none()
+    );
+}
+
+#[test]
 fn found_files_sort_by_column_and_filter_by_name() {
     let tmp = tempfile::tempdir().expect("tmp");
     for (name, size) in [("b.pdf", 300), ("a10.pdf", 10), ("a9.pdf", 2000)] {

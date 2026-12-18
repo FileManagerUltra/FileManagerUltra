@@ -4,6 +4,7 @@
 
 use egui::{Context, Id, RichText};
 use fm_engine::Session;
+use fm_engine::goto_cmds::{Suggestion, SuggestionKind};
 use fm_engine::item_cmds::display_path;
 use fm_vfs::EntryKind;
 use serde_json::json;
@@ -23,6 +24,92 @@ struct Draft {
     /// The result last clicked, by address: it stays selected when the list is re-sorted.
     selected: Option<String>,
     focus: bool,
+    /// Folder suggestions under Look in, as in a Files pane's location bar: shown once the
+    /// user types there (or presses Down), hidden by Esc, Enter on a recent place, or
+    /// leaving the field.
+    hints: Vec<Suggestion>,
+    hints_for: Option<String>,
+    hints_complete: bool,
+    hints_active: bool,
+    hint_selected: Option<usize>,
+    /// Put the caret at the end of Look in (after a suggestion filled it) and keep focus there.
+    folder_caret_end: bool,
+    folder_focus: bool,
+}
+
+fn folder_id() -> Id {
+    Id::NULL.with("fm-search-folder")
+}
+
+impl Draft {
+    /// Take suggestion `i` into Look in. A folder keeps the list open on its sub-folders;
+    /// a recent place closes it.
+    fn accept_hint(&mut self, i: usize) {
+        let Some(hint) = self.hints.get(i).cloned() else {
+            return;
+        };
+        self.set_folder(hint.text);
+        self.hints_active = hint.kind == SuggestionKind::Dir;
+    }
+
+    fn set_folder(&mut self, text: String) {
+        self.root = text;
+        self.hint_selected = None;
+        self.folder_caret_end = true;
+        self.folder_focus = true;
+    }
+
+    /// Keys for the open suggestion list while Look in has the keyboard: arrows move the
+    /// highlight, Tab completes, Enter takes the highlighted one, Esc closes the list. Taken
+    /// before the field and the window see them.
+    fn hint_keys(&mut self, ctx: &Context) {
+        use egui::{Key, Modifiers};
+        if !ctx.memory(|m| m.has_focus(folder_id())) {
+            return;
+        }
+        if !self.hints_active {
+            if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::ArrowDown)) {
+                self.hints_active = true;
+            }
+            return;
+        }
+        if self.hints.is_empty() {
+            return;
+        }
+        let highlighted = self.hint_selected.is_some();
+        let (esc, enter, tab, up, down) = ctx.input_mut(|i| {
+            (
+                i.consume_key(Modifiers::NONE, Key::Escape),
+                highlighted && i.consume_key(Modifiers::NONE, Key::Enter),
+                i.consume_key(Modifiers::NONE, Key::Tab),
+                i.consume_key(Modifiers::NONE, Key::ArrowUp),
+                i.consume_key(Modifiers::NONE, Key::ArrowDown),
+            )
+        });
+        let len = self.hints.len();
+        if esc {
+            self.hints_active = false;
+            self.hint_selected = None;
+        }
+        if down {
+            self.hint_selected = crate::locationbar::step_highlight(self.hint_selected, len, 1);
+        }
+        if up {
+            self.hint_selected = crate::locationbar::step_highlight(self.hint_selected, len, -1);
+        }
+        if tab {
+            match crate::locationbar::tab_completion(&self.root, &self.hints, self.hint_selected) {
+                Some(text) => self.set_folder(text),
+                None => {
+                    self.hint_selected =
+                        crate::locationbar::step_highlight(self.hint_selected, len, 1);
+                }
+            }
+        }
+        if enter && let Some(i) = self.hint_selected {
+            self.accept_hint(i);
+        }
+    }
 }
 
 fn draft_id() -> Id {
@@ -67,6 +154,21 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
     let mut open = true;
     let mut command: Option<(&'static str, serde_json::Value)> = None;
     let mut start = false;
+    if draft.hints_active
+        && (draft.hints_for.as_deref() != Some(draft.root.as_str()) || !draft.hints_complete)
+    {
+        let (hints, complete) = s.folder_suggestions(&draft.root);
+        draft.hints = hints;
+        draft.hints_complete = complete;
+        draft.hints_for = Some(draft.root.clone());
+        if draft.hint_selected.is_some_and(|i| i >= draft.hints.len()) {
+            draft.hint_selected = None;
+        }
+        if !complete {
+            ctx.request_repaint_after(std::time::Duration::from_millis(50));
+        }
+    }
+    draft.hint_keys(ctx);
     let mut close_requested = false;
     let mut filter_change: Option<String> = None;
     if crate::dialog_style::close_on_escape(ctx, &mut open) {
@@ -156,14 +258,79 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
                     "Only files containing this text (case-insensitive; binary files are skipped)",
                 );
                 submit |= r.lost_focus() && left.input(|i| i.key_pressed(egui::Key::Enter));
-                let r = field(
-                    right,
-                    "Look in",
-                    &mut draft.root,
-                    "folder",
-                    "The folder to search below",
-                );
+                let r = right
+                    .vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 4.0;
+                        let caption = ui.label(
+                            RichText::new("Look in")
+                                .font(egui::FontId::proportional(tokens.font_size - 1.0))
+                                .color(tokens.text_muted),
+                        );
+                        ui.add(
+                            egui::TextEdit::singleline(&mut draft.root)
+                                .id(folder_id())
+                                .hint_text("folder")
+                                .margin(egui::vec2(8.0, 6.0))
+                                .desired_width(f32::INFINITY),
+                        )
+                        .labelled_by(caption.id)
+                        .on_hover_text(
+                            "The folder to search below. Type to see its sub-folders and recent places; Tab completes",
+                        )
+                    })
+                    .inner;
                 submit |= r.lost_focus() && right.input(|i| i.key_pressed(egui::Key::Enter));
+                if r.changed() {
+                    draft.hints_active = true;
+                    draft.hint_selected = None;
+                }
+                let listing = draft.hints_active && !draft.hints.is_empty();
+                if listing && r.has_focus() {
+                    right.memory_mut(|m| {
+                        m.set_focus_lock_filter(
+                            folder_id(),
+                            egui::EventFilter {
+                                tab: true,
+                                vertical_arrows: true,
+                                escape: true,
+                                ..Default::default()
+                            },
+                        );
+                    });
+                }
+                if std::mem::take(&mut draft.folder_focus) {
+                    r.request_focus();
+                }
+                if std::mem::take(&mut draft.folder_caret_end) {
+                    let mut state =
+                        egui::TextEdit::load_state(right.ctx(), folder_id()).unwrap_or_default();
+                    let end = egui::text::CCursor::new(draft.root.chars().count());
+                    state
+                        .cursor
+                        .set_char_range(Some(egui::text::CCursorRange::one(end)));
+                    state.store(right.ctx(), folder_id());
+                }
+                let mut over_list = false;
+                if listing {
+                    let (clicked, list) = crate::locationbar::suggestion_list(
+                        right.ctx(),
+                        folder_id().with("hints"),
+                        tokens,
+                        r.rect,
+                        &draft.hints,
+                        draft.hint_selected,
+                        "Search in this folder",
+                    );
+                    over_list = right
+                        .input(|i| i.pointer.interact_pos().is_some_and(|p| list.contains(p)));
+                    if let Some(i) = clicked {
+                        draft.accept_hint(i);
+                    }
+                }
+                if !r.has_focus() && !over_list && !draft.folder_focus {
+                    draft.hints_active = false;
+                    draft.hint_selected = None;
+                }
             });
             ui.horizontal(|ui| {
                 ui.checkbox(&mut draft.hidden, "Include hidden")

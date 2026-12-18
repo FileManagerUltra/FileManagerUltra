@@ -76,6 +76,12 @@ The results SHALL be listed one per line under a column header: Name, Folder, Si
 ### Requirement: The search folder is shown and typed in the system's form
 The Find Files folder field SHALL show the search folder in its display form (see `path-display`): Search everywhere shows `This PC` on Windows and `/` on Linux and macOS. `search.start {root}` SHALL accept the same absolute forms as the location bar (display forms, `This PC`, a bare drive such as `D:`, `~`, UNC paths, `smb://` and `sftp://` addresses) and reject relative text with an error.
 
+Typing in the folder field (or pressing Down there) SHALL open the same suggestion list as a Files pane's location bar: the sub-folders of the folder typed so far whose names start with the typed text, then recent locations, taken from folders already read and never blocking (an unread folder is read in the background and the list fills in). Up/Down SHALL move the highlight, Tab SHALL complete to the longest shared start or highlight the next suggestion, Enter or a click SHALL take the highlighted one (a folder keeps the list open on its sub-folders), and Esc SHALL close the list without closing the window; Enter with nothing highlighted starts the search as before.
+
+#### Scenario: Complete the folder
+- **WHEN** the user types `/home/alice/Do` in the folder field and presses Enter on the highlighted `/home/alice/Documents/`
+- **THEN** the field reads `/home/alice/Documents/`, the list shows its sub-folders, and no search has started
+
 #### Scenario: Search everywhere on Windows
 - **WHEN** the user presses Ctrl+Shift+F on Windows
 - **THEN** the folder field reads `This PC`, not `file:///`

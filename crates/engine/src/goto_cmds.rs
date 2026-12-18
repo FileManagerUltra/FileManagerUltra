@@ -307,6 +307,13 @@ impl Session {
         }
     }
 
+    /// Suggestions for a whole folder typed outside a location bar (the Find Files folder):
+    /// the sub-folders of the folder typed so far, then recent locations. Never blocks: a
+    /// folder not read yet is queued, and the second value is `false` until it is in.
+    pub fn folder_suggestions(&mut self, text: &str) -> (Vec<Suggestion>, bool) {
+        self.compute_suggestions(&VfsUri::root_file(), text)
+    }
+
     fn compute_suggestions(&mut self, base: &VfsUri, text: &str) -> (Vec<Suggestion>, bool) {
         let mut out: Vec<Suggestion> = Vec::new();
         let mut complete = true;
