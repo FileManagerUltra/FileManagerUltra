@@ -9,7 +9,7 @@
 use rsa::pkcs1v15::Pkcs1v15Sign;
 use rsa::rand_core::{TryCryptoRng, TryRng};
 use rsa::traits::PublicKeyParts;
-use rsa::{BoxedUint, RsaPrivateKey, RsaPublicKey};
+use rsa::{BoxedUint, PrivateKey, PublicKey};
 use std::convert::Infallible;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
@@ -80,7 +80,7 @@ impl TryCryptoRng for SystemRandom {}
 
 /// This computer's ADB identity for the running app.
 pub struct AdbKey {
-    private: RsaPrivateKey,
+    private: PrivateKey,
     /// The public key as sent to the phone: base64 of the structure, a space, a name, NUL.
     public: Vec<u8>,
 }
@@ -95,14 +95,14 @@ impl AdbKey {
     /// Make a new key.
     pub fn generate() -> Result<Self, KeyError> {
         let mut rng = SystemRandom { failed: false };
-        let private = RsaPrivateKey::new(&mut rng, BITS).map_err(|_| KeyError::Generate)?;
+        let private = PrivateKey::new(&mut rng, BITS).map_err(|_| KeyError::Generate)?;
         if rng.failed {
             return Err(KeyError::Random);
         }
         Self::from_private(private)
     }
 
-    fn from_private(private: RsaPrivateKey) -> Result<Self, KeyError> {
+    fn from_private(private: PrivateKey) -> Result<Self, KeyError> {
         let n = private.n().as_ref().to_be_bytes();
         let blob = android_public_key(&n, EXPONENT).ok_or(KeyError::Generate)?;
         let name = format!("{}@computer", fm_brand::APP_SLUG);
@@ -222,7 +222,7 @@ pub fn android_public_key(n_be: &[u8], exponent: u32) -> Option<Vec<u8>> {
 
 /// The modulus (big-endian) and exponent of an Android public key as a phone receives it
 /// ("base64 name\0"); `None` for anything malformed or inconsistent.
-pub fn parse_public_key(text: &[u8]) -> Option<RsaPublicKey> {
+pub fn parse_public_key(text: &[u8]) -> Option<PublicKey> {
     let end = text
         .iter()
         .position(|b| *b == b' ' || *b == 0)
@@ -249,7 +249,7 @@ pub fn parse_public_key(text: &[u8]) -> Option<RsaPublicKey> {
     }
     let n = BoxedUint::from_be_slice_vartime(&n_be);
     let e = BoxedUint::from_be_slice_vartime(&exponent.to_be_bytes());
-    RsaPublicKey::new(n, e).ok()
+    PublicKey::new(n, e).ok()
 }
 
 const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";

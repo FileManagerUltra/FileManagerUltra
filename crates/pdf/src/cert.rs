@@ -114,7 +114,7 @@ pub(crate) fn hex(bytes: &[u8], sep: &str) -> String {
 
 /// A signing key.
 pub(crate) enum SignKey {
-    Rsa(Box<rsa::RsaPrivateKey>),
+    Rsa(Box<rsa::PrivateKey>),
     P256(p256::ecdsa::SigningKey),
     P384(p384::ecdsa::SigningKey),
 }
@@ -457,7 +457,7 @@ fn decode_key(der: &[u8]) -> Result<(SignKey, String, Vec<u8>), PdfError> {
     let info = pkcs8::PrivateKeyInfoRef::from_der(der).map_err(|_| bad())?;
     let oid = info.algorithm.oid;
     if oid == OID_RSA {
-        let key = rsa::RsaPrivateKey::from_pkcs8_der(der).map_err(|_| bad())?;
+        let key = rsa::PrivateKey::from_pkcs8_der(der).map_err(|_| bad())?;
         let bits = rsa::traits::PublicKeyParts::n(&key).bit_width();
         if !(2048..=8192).contains(&bits) {
             return Err(PdfError::Certificate(format!(

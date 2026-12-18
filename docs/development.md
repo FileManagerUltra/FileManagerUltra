@@ -135,7 +135,7 @@ one line.
 - By hand: `cargo update` moves `Cargo.lock` to the newest semver-compatible versions;
   `cargo update -p <crate>` updates one. A major bump means editing the version in the
   root `Cargo.toml`, then `cargo check`.
-- The vendored crates (`vt100`, `egui-winit`, `russh-sftp`, patched in `[patch.crates-io]`)
+- The vendored crates (`sspi`, `vt100`, `egui-winit`, `russh-sftp`, patched in `[patch.crates-io]`)
   are excluded from Dependabot: re-vendor and re-diff them as `vendor/FM-VENDORED.md`
   describes.
 

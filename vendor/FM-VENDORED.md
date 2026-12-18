@@ -1,5 +1,17 @@
 # Vendored crates
 
+## sspi 0.23.1 (MIT OR Apache-2.0)
+
+Identical to crates.io except `Cargo.toml`: the `=` pins on `picky` (`=7.0.0-rc.27`),
+`rsa` (`=0.10.0-rc.18`) and the macOS-only `pkcs1` (`=0.8.0-rc.4`) are caret ranges, so
+the final `rsa` 0.10.0 (which fixes the Marvin timing attack, RUSTSEC-2023-0071), `picky`
+7.0.1, `pkcs1` 0.8.0 and `russh` 0.65.4 (which needs that `rsa`) can be used. `smb` 0.13
+pins `sspi = "=0.23.1"`.
+
+On every `smb` bump re-vendor the `sspi` it pins and re-diff (`diff -r` against
+crates.io: only `Cargo.toml` may differ); drop this copy once a release no longer pins
+pre-release crypto crates.
+
 ## vt100 0.18.1 (MIT)
 
 Source: <https://github.com/doy/vt100-rust>, crates.io release 0.18.1.

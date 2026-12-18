@@ -667,7 +667,7 @@ pub mod certs {
             }
             KeySpec::Rsa2048 => {
                 let mut rng = getrandom::rand_core::UnwrapErr(getrandom::SysRng);
-                let k = rsa::RsaPrivateKey::new(&mut rng, 2048).expect("rsa");
+                let k = rsa::PrivateKey::new(&mut rng, 2048).expect("rsa");
                 (
                     k.to_pkcs8_der().expect("pkcs8").as_bytes().to_vec(),
                     k.to_public_key().to_public_key_der().expect("spki"),
