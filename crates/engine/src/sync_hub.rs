@@ -149,7 +149,6 @@ fn leaf(rel: &str) -> &str {
 enum Follow {
     Watch,
     AutoApply,
-    Refresh,
 }
 
 enum TaskResult {
@@ -1041,12 +1040,16 @@ impl Session {
                                 // Stopping it yourself is not an error.
                                 infos.push(format!("{summary} (stopped)"));
                             }
+                            // What is left after the run, from what it did: no new compare.
+                            match state.plan.as_mut() {
+                                Some(plan) => {
+                                    plan.after_run(&report.applied);
+                                    state.phase = Phase::Ready;
+                                }
+                                None => state.phase = Phase::Idle,
+                            }
                             state.report = Some(report);
-                            state.plan = None;
-                            state.rows.clear();
-                            state.phase = Phase::Idle;
-                            // Show what is left after the run.
-                            follow.push((id.clone(), Follow::Refresh));
+                            state.refresh_rows();
                         }
                         TaskResult::Ran(Err(FmError::Cancelled)) => {
                             self.console.warn(
@@ -1101,8 +1104,6 @@ impl Session {
                     }
                 }
                 Follow::AutoApply => self.sync_auto_apply(&id, &mut notices),
-                // Best-effort: shows what is left after a run.
-                Follow::Refresh => drop(self.sync_compare(&id, false)),
             }
         }
         for n in notices {

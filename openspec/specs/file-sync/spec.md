@@ -83,6 +83,12 @@ A profile SHALL support include and exclude globs on root-relative, `/`-normaliz
 ### Requirement: A settings change re-plans from the last scan
 Compare SHALL walk both folders at the same time, unless both are on the same server connection, which is walked one side after the other. Each walk SHALL list several folders at once (up to 8 on a network or phone side, 4 on a local disk, never more than 16) from one shared queue, with the same caps, cancel and result as a walk of one folder at a time. The walk SHALL skip excluded folders but keep every file of the folders it enters, and the sync SHALL keep the last walk for up to 30 minutes. After the filters, the ignore list, the mode or the direction change, the next compare SHALL list the differences again from that walk without reading the folders, as long as the new filter still leaves out every folder the walk skipped. A different folder or link policy, a run, an automatic compare while keeping in sync, and Compare again with nothing changed SHALL read the folders anew.
 
+After a run the list SHALL show what is left without comparing again: an item whose copy succeeded becomes equal on both sides, one whose delete succeeded leaves the list, and failed, skipped or unreached items stay as they were. Compare again reads the folders when the user wants to check.
+
+#### Scenario: After a run
+- **WHEN** a run copies 1 800 files and one copy fails
+- **THEN** the list shows the failed file still to copy and the copied files as equal, at once, with no new scan
+
 #### Scenario: Ignore without waiting
 - **WHEN** the list was compared and the user adds an item to the ignore list
 - **THEN** the list updates from the last scan without walking either folder, so the next item can be ignored right away

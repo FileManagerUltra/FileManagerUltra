@@ -43,6 +43,9 @@ pub struct RunReport {
     /// What was done, one line each (`copied to right: a/b.txt`), for the Console.
     /// Capped at [`MAX_DONE_LINES`]; `copied` and `deleted` stay exact.
     pub done: Vec<String>,
+    /// Every path whose copy or delete succeeded, sorted: [`Plan::after_run`] turns the
+    /// plan into what the folders now hold without comparing again.
+    pub applied: Vec<String>,
 }
 
 /// Longest [`RunReport::done`] list.
@@ -417,6 +420,12 @@ pub fn run(
         .filter(|i| i.action == Action::Skip)
         .count();
     on_progress(&progress);
+
+    report.applied = outcome
+        .iter()
+        .filter(|(_, o)| matches!(o, Outcome::Done))
+        .map(|(rel, _)| (*rel).to_string())
+        .collect();
 
     // 5. Two-way history, from verified state only.
     if plan.profile.mode == SyncMode::TwoWay

@@ -913,6 +913,52 @@ mod tests {
     }
 
     #[test]
+    fn after_a_run_the_list_shows_what_is_left_without_comparing_again() {
+        let tmp = tempfile::tempdir().expect("tmp");
+        let (l, r, c) = (
+            tmp.path().join("l"),
+            tmp.path().join("r"),
+            tmp.path().join("cfg"),
+        );
+        for d in [&l, &r, &c] {
+            std::fs::create_dir_all(d).expect("mkdir");
+        }
+        std::fs::write(l.join("a.txt"), "a").expect("w");
+        std::fs::create_dir_all(l.join("sub")).expect("mkdir");
+        std::fs::write(l.join("sub/b.txt"), "b").expect("w");
+        std::fs::write(r.join("old.txt"), "x").expect("w");
+        let mut s = session_with(&l, &r, &c);
+        s.dispatch("sync.compare", &json!({})).expect("compare");
+        pump_until_idle(&mut s);
+        s.dispatch("sync.run", &json!({"confirmed": true}))
+            .expect("run");
+        // Written while nothing compares: only a new compare would list it.
+        std::fs::write(l.join("later.txt"), "n").expect("w");
+        pump_until_idle(&mut s);
+        let st = s.sync.current_state().expect("state");
+        assert_eq!(
+            st.phase,
+            crate::sync_hub::Phase::Ready,
+            "no compare started"
+        );
+        let plan = st.plan.as_ref().expect("plan kept");
+        for rel in ["a.txt", "sub", "sub/b.txt"] {
+            let it = plan.find(rel).expect(rel);
+            assert_eq!(
+                (it.status, it.action),
+                (Status::Equal, Action::None),
+                "{rel} copied"
+            );
+        }
+        assert!(plan.find("old.txt").is_none(), "deleted from the list");
+        assert!(
+            plan.find("later.txt").is_none(),
+            "the folders were not read again"
+        );
+        assert_eq!(plan.summary.copy_right + plan.guards.deletes, 0);
+    }
+
+    #[test]
     fn a_filter_or_ignore_change_replans_without_walking_the_folders_again() {
         let tmp = tempfile::tempdir().expect("tmp");
         let (l, r, c) = (

@@ -365,6 +365,56 @@ fn an_unreadable_folder_is_unknown_not_deleted() {
     assert_eq!(action(&plan, "locked/only-right.txt"), Action::Skip);
 }
 
+#[cfg(unix)]
+#[test]
+fn after_a_run_the_plan_matches_a_fresh_compare_and_keeps_what_failed() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut e = env(SyncMode::Mirror);
+    e.profile.attrs = AttrSet::TIMES;
+    write(&e.left, "new.txt", b"new", T);
+    write(&e.left, "d/changed.txt", b"v2", T + 100);
+    write(&e.left, "same.txt", b"same", T);
+    write(&e.left, "ro/blocked.txt", b"b", T);
+    write(&e.right, "d/changed.txt", b"v1", T);
+    write(&e.right, "same.txt", b"same", T);
+    write(&e.right, "extra.txt", b"x", T);
+    fs::create_dir(e.right.join("ro")).expect("mkdir");
+    let ro = e.right.join("ro");
+    fs::set_permissions(&ro, fs::Permissions::from_mode(0o555)).expect("chmod");
+    let mut plan = plan_for(&e);
+    let report = apply(&e, &plan);
+    fs::set_permissions(&ro, fs::Permissions::from_mode(0o755)).expect("chmod");
+    plan.after_run(&report.applied);
+    let fresh = plan_for(&e);
+    let view = |p: &Plan| -> Vec<(String, fm_sync::Status, Action)> {
+        p.items
+            .iter()
+            .map(|i| (i.rel.clone(), i.status, i.action))
+            .collect()
+    };
+    if report.failed.is_empty() {
+        // Running as root: nothing failed, so the two must simply agree.
+        assert_eq!(view(&plan), view(&fresh));
+        return;
+    }
+    assert_eq!(
+        report
+            .failed
+            .iter()
+            .map(|(r, _)| r.as_str())
+            .collect::<Vec<_>>(),
+        ["ro/blocked.txt"]
+    );
+    assert_eq!(
+        view(&plan),
+        view(&fresh),
+        "what is left equals a new compare"
+    );
+    assert_eq!(action(&plan, "ro/blocked.txt"), Action::CopyToRight);
+    assert_eq!(plan.summary.copy_right, 1);
+    assert_eq!(plan.guards.deletes, 0);
+}
+
 #[test]
 fn hostile_names_and_big_trees_copy_without_surprises() {
     let src = fm_testkit::hostile_tree("/l", 300);

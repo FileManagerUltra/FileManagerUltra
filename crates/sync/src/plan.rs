@@ -326,6 +326,61 @@ impl Plan {
         self.summary = s;
     }
 
+    /// The plan as the folders stand after a run that carried out `applied` (the paths whose
+    /// copy or delete succeeded, sorted): a copied item is now the same on both sides, a
+    /// deleted one is gone. Failed, skipped and unreached items stay as they were, so the
+    /// list shows what is left without walking the folders again.
+    pub fn after_run(&mut self, applied: &[String]) {
+        let done = |rel: &str| applied.binary_search_by(|a| a.as_str().cmp(rel)).is_ok();
+        let (mut left_total, mut right_total) = (self.left_total, self.right_total);
+        self.items.retain_mut(|it| {
+            if !done(&it.rel) {
+                return true;
+            }
+            let (gone, kept) = match it.action {
+                Action::CopyToRight | Action::CopyToLeft => {
+                    let (from, to) = if it.action == Action::CopyToRight {
+                        (it.left.clone(), &mut it.right)
+                    } else {
+                        (it.right.clone(), &mut it.left)
+                    };
+                    if to.is_none() {
+                        if it.action == Action::CopyToRight {
+                            right_total += 1;
+                        } else {
+                            left_total += 1;
+                        }
+                    }
+                    *to = from;
+                    it.status = Status::Equal;
+                    it.action = Action::None;
+                    it.note = None;
+                    return true;
+                }
+                Action::DeleteLeft => {
+                    left_total = left_total.saturating_sub(1);
+                    it.left = None;
+                    (Side::Left, it.right.is_some())
+                }
+                Action::DeleteRight => {
+                    right_total = right_total.saturating_sub(1);
+                    it.right = None;
+                    (Side::Right, it.left.is_some())
+                }
+                Action::None | Action::Skip => return true,
+            };
+            if kept {
+                it.status = Status::OnlyOn(gone.other());
+                it.action = Action::None;
+                it.note = None;
+            }
+            kept
+        });
+        self.left_total = left_total;
+        self.right_total = right_total;
+        self.refresh();
+    }
+
     pub fn find(&self, rel: &str) -> Option<&Item> {
         self.items
             .binary_search_by(|i| i.rel.as_str().cmp(rel))
