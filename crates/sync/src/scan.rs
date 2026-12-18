@@ -4,8 +4,9 @@
 //! the scan instead of exhausting memory.
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
-use std::time::SystemTime;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, SystemTime};
 
 use fm_ops::{CancelFlag, validate_name};
 use fm_vfs::{EntryKind, FmError, Vfs, VfsUri};
@@ -20,6 +21,12 @@ pub const MAX_ENTRIES: usize = 1_000_000;
 pub const MAX_DEPTH: usize = 64;
 /// Most nested folder links followed on one path.
 const MAX_LINK_CHAIN: usize = 16;
+/// Most folders listed at once by one walk.
+pub const MAX_WORKERS: usize = 16;
+/// Folders listed at once on a network or phone side, where each listing mostly waits.
+pub const REMOTE_WORKERS: usize = 8;
+/// Folders listed at once on a local disk.
+pub const LOCAL_WORKERS: usize = 4;
 /// Most warnings kept; the rest are counted.
 const MAX_WARNINGS: usize = 200;
 
@@ -149,6 +156,8 @@ impl Filter {
 pub struct ScanLimits {
     pub max_entries: usize,
     pub max_depth: usize,
+    /// Folders listed at the same time (1 walks one folder after another).
+    pub workers: usize,
 }
 
 impl Default for ScanLimits {
@@ -156,6 +165,7 @@ impl Default for ScanLimits {
         Self {
             max_entries: MAX_ENTRIES,
             max_depth: MAX_DEPTH,
+            workers: LOCAL_WORKERS,
         }
     }
 }
@@ -172,8 +182,234 @@ pub fn is_copy_temp(name: &str) -> bool {
     name.starts_with(".fmpart-") || name.starts_with(".fmbak-")
 }
 
+/// One folder's worth of results, gathered without holding any lock.
+#[derive(Default)]
+struct Found {
+    nodes: Vec<(String, Node)>,
+    warnings: Vec<String>,
+    skipped: Vec<String>,
+    unreadable: Option<String>,
+    folders: Vec<Frame>,
+}
+
+/// List one folder and sort its entries into nodes, folders to enter and warnings.
+fn visit(
+    vfs: &dyn Vfs,
+    frame: &Frame,
+    filter: &Filter,
+    symlinks: SymlinkPolicy,
+) -> Result<Found, FmError> {
+    let mut found = Found::default();
+    let entries = match vfs.read_dir(&frame.uri) {
+        Ok(e) => e,
+        // The root must be readable; a vanished or locked subfolder is a warning, and
+        // its contents are then simply absent (never "deleted" — see planner guard).
+        Err(e) if frame.depth > 0 => {
+            found.warnings.push(format!("{}: {e}", frame.rel));
+            found.unreadable = Some(frame.rel.clone());
+            return Ok(found);
+        }
+        Err(e) => return Err(e),
+    };
+    for entry in entries {
+        if validate_name(&entry.name).is_err() {
+            found
+                .warnings
+                .push(format!("skipped unsafe name {:?}", entry.name));
+            continue;
+        }
+        if is_copy_temp(&entry.name) {
+            continue;
+        }
+        let rel = if frame.rel.is_empty() {
+            entry.name.clone()
+        } else {
+            format!("{}/{}", frame.rel, entry.name)
+        };
+        let Ok(child_uri) = frame.uri.join(&entry.name) else {
+            found
+                .warnings
+                .push(format!("skipped unsafe name {:?}", entry.name));
+            continue;
+        };
+        let (kind, descend, chain) = match &entry.kind {
+            EntryKind::Dir => (NodeKind::Dir, true, frame.chain.clone()),
+            EntryKind::File => (NodeKind::File, false, frame.chain.clone()),
+            EntryKind::Symlink { .. } if symlinks == SymlinkPolicy::Skip => continue,
+            EntryKind::Symlink { target } if symlinks == SymlinkPolicy::Follow => {
+                if !entry.link_to_dir {
+                    found
+                        .warnings
+                        .push(format!("{rel}: file links are not followed; skipped"));
+                    continue;
+                }
+                if frame.chain.contains(target) || frame.chain.len() >= MAX_LINK_CHAIN {
+                    found
+                        .warnings
+                        .push(format!("{rel}: link cycle, not entered"));
+                    continue;
+                }
+                let mut chain = (*frame.chain).clone();
+                chain.push(target.clone());
+                (NodeKind::Dir, true, Arc::new(chain))
+            }
+            EntryKind::Symlink { .. } => (NodeKind::Symlink, false, frame.chain.clone()),
+            _ => {
+                found.warnings.push(format!("{rel}: special file skipped"));
+                continue;
+            }
+        };
+        if kind == NodeKind::Dir && filter.is_excluded(&rel) {
+            found.skipped.push(rel);
+            continue;
+        }
+        let link = match &entry.kind {
+            EntryKind::Symlink { target } if kind == NodeKind::Symlink => Some(target.clone()),
+            _ => None,
+        };
+        found.nodes.push((
+            rel.clone(),
+            Node {
+                kind,
+                size: if kind == NodeKind::File {
+                    entry.size.unwrap_or(0)
+                } else {
+                    0
+                },
+                mtime: entry.modified,
+                link,
+            },
+        ));
+        if descend {
+            found.folders.push(Frame {
+                uri: child_uri,
+                rel,
+                depth: frame.depth + 1,
+                chain,
+            });
+        }
+    }
+    Ok(found)
+}
+
+/// Folders waiting to be listed, and how many workers are listing one right now.
+struct Queue {
+    frames: Vec<Frame>,
+    busy: usize,
+}
+
+/// The state the workers of one walk share.
+struct Walk<'a> {
+    vfs: &'a dyn Vfs,
+    filter: &'a Filter,
+    symlinks: SymlinkPolicy,
+    limits: ScanLimits,
+    cancel: &'a CancelFlag,
+    progress: &'a (dyn Fn(usize) + Sync),
+    queue: Mutex<Queue>,
+    more: Condvar,
+    out: Mutex<Scan>,
+    error: Mutex<Option<FmError>>,
+    /// Set on the first error: the other workers stop.
+    stop: AtomicBool,
+}
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+impl Walk<'_> {
+    fn halted(&self) -> bool {
+        self.stop.load(Ordering::SeqCst) || self.cancel.is_cancelled()
+    }
+
+    fn fail(&self, e: FmError) {
+        lock(&self.error).get_or_insert(e);
+        self.stop.store(true, Ordering::SeqCst);
+    }
+
+    /// The next folder to list, or `None` once the walk is over (or stopped).
+    fn next(&self) -> Option<Frame> {
+        let mut q = lock(&self.queue);
+        loop {
+            if self.halted() {
+                return None;
+            }
+            if let Some(frame) = q.frames.pop() {
+                q.busy += 1;
+                return Some(frame);
+            }
+            if q.busy == 0 {
+                return None;
+            }
+            // Woken when a busy worker adds folders or finishes; the timeout notices a cancel.
+            q = self
+                .more
+                .wait_timeout(q, Duration::from_millis(100))
+                .map_or_else(|e| e.into_inner().0, |(g, _)| g);
+        }
+    }
+
+    fn worker(&self) {
+        while let Some(frame) = self.next() {
+            let folders = match visit(self.vfs, &frame, self.filter, self.symlinks)
+                .and_then(|found| self.add(found))
+            {
+                Ok(folders) => folders,
+                Err(e) => {
+                    self.fail(e);
+                    Vec::new()
+                }
+            };
+            let mut q = lock(&self.queue);
+            q.frames.extend(folders);
+            q.busy -= 1;
+            drop(q);
+            self.more.notify_all();
+        }
+        // Wake the others so they see the walk is over.
+        self.more.notify_all();
+    }
+
+    /// Store one folder's results; returns the folders to enter next.
+    fn add(&self, found: Found) -> Result<Vec<Frame>, FmError> {
+        if found
+            .folders
+            .iter()
+            .any(|f| f.depth > self.limits.max_depth)
+        {
+            return Err(FmError::InvalidParams(format!(
+                "folders nested deeper than {} levels",
+                self.limits.max_depth
+            )));
+        }
+        let mut out = lock(&self.out);
+        let before = out.tree.len();
+        if before + found.nodes.len() > self.limits.max_entries {
+            return Err(FmError::InvalidParams(format!(
+                "more than {} entries; narrow the folder or add filters",
+                self.limits.max_entries
+            )));
+        }
+        out.tree.extend(found.nodes);
+        for w in found.warnings {
+            out.warn(w);
+        }
+        out.skipped.extend(found.skipped);
+        out.unreadable.extend(found.unreadable);
+        let after = out.tree.len();
+        drop(out);
+        if after / 500 != before / 500 {
+            (self.progress)(after);
+        }
+        Ok(found.folders)
+    }
+}
+
 /// Scan `root` on `vfs`. Folders `filter` excludes are not entered; every file is kept, so
-/// [`Scan::filtered`] can apply any later filter. `progress` receives the running entry count.
+/// [`Scan::filtered`] can apply any later filter. `limits.workers` folders are listed at a
+/// time (a network folder spends most of its time waiting on each answer). `progress`
+/// receives the running entry count, from any of the workers.
 pub fn scan(
     vfs: &dyn Vfs,
     root: &VfsUri,
@@ -181,123 +417,54 @@ pub fn scan(
     symlinks: SymlinkPolicy,
     limits: ScanLimits,
     cancel: &CancelFlag,
-    progress: &mut dyn FnMut(usize),
+    progress: &(dyn Fn(usize) + Sync),
 ) -> Result<Scan, FmError> {
     let root_entry = vfs.stat(root)?;
     if !root_entry.is_dir() {
         return Err(FmError::NotADirectory(root.to_string()));
     }
-    let mut out = Scan::default();
-    let mut stack = vec![Frame {
-        uri: root.clone(),
-        rel: String::new(),
-        depth: 0,
-        chain: Arc::new(Vec::new()),
-    }];
-    while let Some(frame) = stack.pop() {
-        if cancel.is_cancelled() {
-            return Err(FmError::Cancelled);
+    let walk = Walk {
+        vfs,
+        filter,
+        symlinks,
+        limits,
+        cancel,
+        progress,
+        queue: Mutex::new(Queue {
+            frames: vec![Frame {
+                uri: root.clone(),
+                rel: String::new(),
+                depth: 0,
+                chain: Arc::new(Vec::new()),
+            }],
+            busy: 0,
+        }),
+        more: Condvar::new(),
+        out: Mutex::new(Scan::default()),
+        error: Mutex::new(None),
+        stop: AtomicBool::new(false),
+    };
+    std::thread::scope(|scope| {
+        // A worker that cannot start just leaves the others more to do.
+        for n in 1..limits.workers.clamp(1, MAX_WORKERS) {
+            let walk = &walk;
+            std::thread::Builder::new()
+                .name(format!("fm-sync-walk-{n}"))
+                .spawn_scoped(scope, move || walk.worker())
+                .ok();
         }
-        let entries = match vfs.read_dir(&frame.uri) {
-            Ok(e) => e,
-            // The root must be readable; a vanished or locked subfolder is a warning, and
-            // its contents are then simply absent (never "deleted" — see planner guard).
-            Err(e) if frame.depth > 0 => {
-                out.warn(format!("{}: {e}", frame.rel));
-                out.unreadable.push(frame.rel.clone());
-                continue;
-            }
-            Err(e) => return Err(e),
-        };
-        for entry in entries {
-            if validate_name(&entry.name).is_err() {
-                out.warn(format!("skipped unsafe name {:?}", entry.name));
-                continue;
-            }
-            if is_copy_temp(&entry.name) {
-                continue;
-            }
-            let rel = if frame.rel.is_empty() {
-                entry.name.clone()
-            } else {
-                format!("{}/{}", frame.rel, entry.name)
-            };
-            let child_uri = match frame.uri.join(&entry.name) {
-                Ok(u) => u,
-                Err(_) => {
-                    out.warn(format!("skipped unsafe name {:?}", entry.name));
-                    continue;
-                }
-            };
-            let (kind, descend, chain) = match &entry.kind {
-                EntryKind::Dir => (NodeKind::Dir, true, frame.chain.clone()),
-                EntryKind::File => (NodeKind::File, false, frame.chain.clone()),
-                EntryKind::Symlink { .. } if symlinks == SymlinkPolicy::Skip => continue,
-                EntryKind::Symlink { target } if symlinks == SymlinkPolicy::Follow => {
-                    if !entry.link_to_dir {
-                        out.warn(format!("{rel}: file links are not followed; skipped"));
-                        continue;
-                    }
-                    if frame.chain.contains(target) || frame.chain.len() >= MAX_LINK_CHAIN {
-                        out.warn(format!("{rel}: link cycle, not entered"));
-                        continue;
-                    }
-                    let mut chain = (*frame.chain).clone();
-                    chain.push(target.clone());
-                    (NodeKind::Dir, true, Arc::new(chain))
-                }
-                EntryKind::Symlink { .. } => (NodeKind::Symlink, false, frame.chain.clone()),
-                _ => {
-                    out.warn(format!("{rel}: special file skipped"));
-                    continue;
-                }
-            };
-            if kind == NodeKind::Dir && filter.is_excluded(&rel) {
-                out.skipped.push(rel);
-                continue;
-            }
-            if out.tree.len() >= limits.max_entries {
-                return Err(FmError::InvalidParams(format!(
-                    "more than {} entries; narrow the folder or add filters",
-                    limits.max_entries
-                )));
-            }
-            let link = match &entry.kind {
-                EntryKind::Symlink { target } if kind == NodeKind::Symlink => Some(target.clone()),
-                _ => None,
-            };
-            out.tree.insert(
-                rel.clone(),
-                Node {
-                    kind,
-                    size: if kind == NodeKind::File {
-                        entry.size.unwrap_or(0)
-                    } else {
-                        0
-                    },
-                    mtime: entry.modified,
-                    link,
-                },
-            );
-            if out.tree.len() % 500 == 0 {
-                progress(out.tree.len());
-            }
-            if descend {
-                if frame.depth + 1 > limits.max_depth {
-                    return Err(FmError::InvalidParams(format!(
-                        "folders nested deeper than {} levels",
-                        limits.max_depth
-                    )));
-                }
-                stack.push(Frame {
-                    uri: child_uri,
-                    rel,
-                    depth: frame.depth + 1,
-                    chain,
-                });
-            }
-        }
+        walk.worker();
+    });
+    if let Some(e) = walk.error.into_inner().unwrap_or_else(|e| e.into_inner()) {
+        return Err(e);
     }
+    if cancel.is_cancelled() {
+        return Err(FmError::Cancelled);
+    }
+    let mut out = walk.out.into_inner().unwrap_or_else(|e| e.into_inner());
+    // Workers finish in any order; keep the lists stable.
+    out.skipped.sort();
+    out.unreadable.sort();
     progress(out.tree.len());
     Ok(out)
 }
@@ -316,7 +483,7 @@ mod tests {
             sym,
             lim,
             &CancelFlag::new(),
-            &mut |_| {},
+            &|_| {},
         )
     }
 
@@ -403,6 +570,62 @@ mod tests {
     }
 
     #[test]
+    fn many_workers_walk_the_same_tree_as_one() {
+        let fs = MemFs::new();
+        for a in 0..12 {
+            for b in 0..6 {
+                fs.put_str(&format!("/r/d{a}/s{b}/f.txt"), b"x")
+                    .expect("put");
+                fs.put_str(&format!("/r/d{a}/s{b}/skip/g.txt"), b"y")
+                    .expect("put");
+            }
+            fs.put_str(&format!("/r/d{a}/top.bin"), b"zz").expect("put");
+        }
+        let f = Filters {
+            include: vec![],
+            exclude: vec!["skip".into()],
+        };
+        let walk = |workers| {
+            let lim = ScanLimits {
+                workers,
+                ..ScanLimits::default()
+            };
+            run(&fs, &f, SymlinkPolicy::Preserve, lim).expect("scan")
+        };
+        let (one, many) = (walk(1), walk(8));
+        assert_eq!(one.tree, many.tree);
+        assert_eq!(one.skipped, many.skipped);
+        assert_eq!(many.tree.len(), 12 * (1 + 6 * 2 + 1));
+        assert_eq!(many.skipped.len(), 72, "no excluded folder entered");
+        // The cap still fails the whole walk, whichever worker crosses it.
+        let lim = ScanLimits {
+            workers: 8,
+            max_entries: 50,
+            ..ScanLimits::default()
+        };
+        assert!(run(&fs, &f, SymlinkPolicy::Preserve, lim).is_err());
+    }
+
+    #[test]
+    fn a_cancelled_parallel_walk_stops_with_cancelled() {
+        let cancel = CancelFlag::new();
+        cancel.cancel();
+        let res = scan(
+            &tree(),
+            &VfsUri::parse("/r").expect("uri"),
+            &Filter::default(),
+            SymlinkPolicy::Preserve,
+            ScanLimits {
+                workers: 4,
+                ..ScanLimits::default()
+            },
+            &cancel,
+            &|_| {},
+        );
+        assert!(matches!(res, Err(FmError::Cancelled)));
+    }
+
+    #[test]
     fn caps_fail_the_scan_instead_of_truncating() {
         let lim = ScanLimits {
             max_entries: 3,
@@ -453,7 +676,7 @@ mod tests {
             SymlinkPolicy::Preserve,
             ScanLimits::default(),
             &c,
-            &mut |_| {},
+            &|_| {},
         );
         assert!(matches!(r, Err(FmError::Cancelled)));
     }
@@ -468,7 +691,7 @@ mod tests {
             SymlinkPolicy::Preserve,
             ScanLimits::default(),
             &CancelFlag::new(),
-            &mut |_| {},
+            &|_| {},
         );
         assert!(r.is_err());
     }

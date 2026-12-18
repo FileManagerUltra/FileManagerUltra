@@ -39,6 +39,16 @@ pub fn compare(
     plan_from(profile, &scans, left, right, store, cancel)
 }
 
+/// Folders one walk lists at a time on `vfs`: a network or phone listing mostly waits for
+/// the answer, so more of them overlap there than on a local disk.
+fn workers(vfs: &dyn Vfs) -> usize {
+    if vfs.is_native_local() {
+        crate::scan::LOCAL_WORKERS
+    } else {
+        crate::scan::REMOTE_WORKERS
+    }
+}
+
 /// Walk both folders at the same time (a slow network side no longer waits for the local
 /// one). Never writes.
 pub fn scan_both(
@@ -51,7 +61,7 @@ pub fn scan_both(
     profile.validate()?;
     let filter = Filter::compile(&profile.filters)?;
     let (lu, ru) = (profile.left_uri()?, profile.right_uri()?);
-    let limits = ScanLimits::default();
+    let shared = Arc::ptr_eq(left, right);
     let side_scan = |vfs: &Arc<dyn Vfs>, uri: &fm_vfs::VfsUri, side: Side| match vfs.stat(uri) {
         // A folder that does not exist yet is an empty side; a run creates it.
         Err(FmError::NotFound(_)) => Ok(Scan {
@@ -59,6 +69,10 @@ pub fn scan_both(
             ..Scan::default()
         }),
         _ => {
+            let limits = ScanLimits {
+                workers: workers(vfs.as_ref()),
+                ..ScanLimits::default()
+            };
             let res = scan(
                 vfs.as_ref(),
                 uri,
@@ -66,7 +80,7 @@ pub fn scan_both(
                 profile.symlinks,
                 limits,
                 cancel,
-                &mut |n| progress(side, n),
+                &|n| progress(side, n),
             );
             // One side failing stops the other: its walk would be wasted.
             if res.is_err() {
@@ -75,9 +89,9 @@ pub fn scan_both(
             res
         }
     };
-    // Two folders on one connection are walked one after the other: a backend session is
-    // only ever used by one walk at a time.
-    if Arc::ptr_eq(left, right) {
+    // Two folders on one connection are walked one after the other, so the connection
+    // never has more than one walk's listings in flight.
+    if shared {
         let l = side_scan(left, &lu, Side::Left)?;
         let r = side_scan(right, &ru, Side::Right)?;
         return Ok(Scans { left: l, right: r });
