@@ -459,13 +459,18 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
                     }
                 }
                 Body::Grid(items) => multi_grid(ui, pane, tokens, items, &mut actions),
-                Body::Table(v) if slot.source => text_view(
-                    ui,
-                    pane,
-                    tokens,
-                    &v.doc.raw,
-                    slot.wraps(s.prefs.content_wrap),
-                ),
+                Body::Table(v) if slot.source => {
+                    let strip = slot.find.open
+                        && slot
+                            .find
+                            .matches
+                            .as_ref()
+                            .is_some_and(|m| !m.hits.is_empty());
+                    let wrap = slot.wraps(s.prefs.content_wrap);
+                    with_find_strip(ui, tokens, strip, |ui| {
+                        text_view(ui, pane, tokens, &v.doc.raw, wrap);
+                    });
+                }
                 Body::Table(v) => table::body(ui, pane, tokens, v, &mut actions),
                 Body::Log(v) => {
                     log_body(ui, pane, tokens, v, &mut actions);
@@ -801,7 +806,9 @@ fn toolbar(ui: &mut Ui, s: &Session, pane: PaneId, tokens: &Tokens, actions: &mu
     // Also while the Diff view is on (a changed file in a repository opens with it): F4
     // edits the file either way, and the button must agree.
     let editable = editable_body(slot);
-    let searchable = static_content.is_some_and(fm_engine::content_find_cmds::searchable);
+    let searchable = fm_engine::content_find_cmds::slot_searchable(slot);
+    // The rows of a table filter; its Source view is text, searched with Find.
+    let table_grid = table && !slot.source;
     let find_enabled = diff_active || log || table || searchable;
     let wraps = if diff_active {
         s.diff_shows_text(pane)
@@ -824,7 +831,7 @@ fn toolbar(ui: &mut Ui, s: &Session, pane: PaneId, tokens: &Tokens, actions: &mu
         find_active: slot.find.open || (log && log_ui.filters_open),
         find_tip: if log {
             "Show or hide log search and filters (Ctrl+F). Applied filters stay active when hidden."
-        } else if table {
+        } else if table_grid {
             "Filter the rows (Ctrl+F)"
         } else if slot.find.open {
             "Close Find (Esc)"
@@ -963,7 +970,7 @@ fn toolbar(ui: &mut Ui, s: &Session, pane: PaneId, tokens: &Tokens, actions: &mu
         actions.push(("content.toggle_wrap", json!({})));
     }
     if clicks.find {
-        if table {
+        if table_grid {
             table::focus_filter(ui, pane);
         } else if log && !diff_active {
             log_ui.filters_open = !log_ui.filters_open;

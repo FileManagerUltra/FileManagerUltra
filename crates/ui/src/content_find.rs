@@ -5,12 +5,12 @@ use std::{ops::Range, sync::Arc};
 use egui::{Id, Ui, text::LayoutJob};
 use fm_engine::{
     Session,
-    content_find_cmds::{MAX_QUERY, Matches, searchable},
+    content_find_cmds::{MAX_QUERY, Matches, slot_searchable},
 };
 use fm_layout::PaneId;
 use serde_json::json;
 
-use super::{Action, Body};
+use super::Action;
 use crate::kit::{self, Glyph};
 use crate::theme::Tokens;
 
@@ -90,7 +90,7 @@ pub(super) fn bar(
     let Some(slot) = s.content_slot(pane) else {
         return;
     };
-    if !matches!(&slot.body, Body::Static(p) if searchable(p)) {
+    if !slot_searchable(slot) {
         return;
     }
     let find = &slot.find;

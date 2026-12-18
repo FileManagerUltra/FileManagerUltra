@@ -9065,3 +9065,50 @@ fn content_text_stays_clear_of_the_scroll_bar() {
         }
     }
 }
+
+/// A table's Source view is text: the Find button opens Find (not the row filter), and the
+/// matches are found and marked on the overview strip.
+#[test]
+fn content_table_source_is_searchable() {
+    let csv: String = std::iter::once("sku,name\n".to_string())
+        .chain((0..50).map(|i| format!("{i},Zandslurf {i}\n")))
+        .collect();
+    let (mut s, pane) = content_fixture("items.csv", csv.as_bytes(), false);
+    assert!(
+        s.content_slot(pane).expect("slot").table().is_some(),
+        "a table"
+    );
+    s.layout.focus_pane(pane).expect("focus preview");
+    s.dispatch("content.toggle_source", &serde_json::json!({"pane": pane}))
+        .expect("source");
+    let tokens = Tokens::dark();
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(700.0, 400.0))
+        .build_ui_state(
+            move |ui, s: &mut Session| {
+                theme::apply_to(ui.ctx(), &tokens);
+                fm_ui::content::show(ui, s, pane, &tokens);
+            },
+            s,
+        );
+    harness.run_steps(3);
+    harness
+        .get_by_role_and_label(egui::accesskit::Role::Button, "Find")
+        .click();
+    harness.run_steps(3);
+    assert!(harness.state().content_slot(pane).expect("slot").find.open);
+    harness
+        .state_mut()
+        .dispatch(
+            "content.find.set",
+            &serde_json::json!({"query": "zandslurf"}),
+        )
+        .expect("query");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while harness.query_by_label_contains("Find overview").is_none() {
+        assert!(Instant::now() < deadline, "no matches shown");
+        harness.run_steps(2);
+    }
+    let slot = harness.state().content_slot(pane).expect("slot");
+    assert_eq!(slot.find.total(), 50);
+}

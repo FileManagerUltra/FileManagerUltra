@@ -12,7 +12,10 @@ use fm_vfs::FmError;
 use regex::RegexBuilder;
 
 use crate::content_find_far::{FarHit, MAX_FAR};
-use crate::{CommandSpec, Params, Session, content_cmds::Body};
+use crate::{
+    CommandSpec, Params, Session,
+    content_cmds::{Body, ContentSlot},
+};
 
 pub const MAX_QUERY: usize = 1024;
 /// Matches listed at a time; past them Find keeps counting, and Next/Previous fetch the next
@@ -268,6 +271,9 @@ pub struct Find {
     /// A match outside the held part of a large file, being loaded: made current once the
     /// part around it is shown and searched.
     goto: Option<usize>,
+    /// A table's raw text (its Source view) as a text document, made once per table so
+    /// Find sees the same document every frame: `(table identity, document)`.
+    table_text: Option<(usize, Arc<Content>)>,
 }
 
 impl Find {
@@ -291,19 +297,47 @@ pub fn searchable(p: &Content) -> bool {
     ) || matches!(p, Content::Pdf(d) if d.document().is_some())
 }
 
+/// Whether `slot` shows text Find searches: a searchable preview, or a table's Source view.
+pub fn slot_searchable(slot: &ContentSlot) -> bool {
+    match &slot.body {
+        Body::Static(p) => searchable(p.as_ref()),
+        Body::Table(_) => slot.source,
+        _ => false,
+    }
+}
+
+/// The document Find searches in `slot`, see [`slot_searchable`]. A table's Source view is
+/// its raw text, wrapped once as a text document.
+fn find_document(slot: &mut ContentSlot) -> Option<Arc<Content>> {
+    match &slot.body {
+        Body::Static(p) if searchable(p) => Some(p.clone()),
+        Body::Table(v) if slot.source => {
+            let key = Arc::as_ptr(&v.doc) as usize;
+            if let Some((k, doc)) = &slot.find.table_text
+                && *k == key
+            {
+                return Some(doc.clone());
+            }
+            let doc = Arc::new(Content::Text(v.doc.raw.clone()));
+            slot.find.table_text = Some((key, doc.clone()));
+            Some(doc)
+        }
+        _ => None,
+    }
+}
+
 pub fn available(s: &Session) -> bool {
     crate::diff_find_cmds::available(s)
-        || s.content_slot(s.layout.focused()).is_some_and(|slot| {
-            matches!(&slot.body, Body::Log(_))
-                || matches!(&slot.body, Body::Static(p) if searchable(p))
-        }) && s.focused_kind() == Some(fm_layout::PaneKind::Content)
+        || s.content_slot(s.layout.focused())
+            .is_some_and(|slot| matches!(&slot.body, Body::Log(_)) || slot_searchable(slot))
+            && s.focused_kind() == Some(fm_layout::PaneKind::Content)
 }
 
 fn text_available(s: &Session) -> bool {
     crate::diff_find_cmds::available(s)
         || available(s)
             && s.content_slot(s.layout.focused())
-                .is_some_and(|slot| matches!(&slot.body, Body::Static(p) if searchable(p)))
+                .is_some_and(slot_searchable)
 }
 
 fn can_navigate(s: &Session) -> bool {
@@ -538,11 +572,9 @@ fn prepare_ready(s: &mut Session, pane: PaneId) {
     let Some(slot) = s.contents.slots.get_mut(&pane) else {
         return;
     };
+    let doc = find_document(slot);
+    let doc = doc.as_ref();
     let find = &mut slot.find;
-    let doc = match &slot.body {
-        Body::Static(p) if searchable(p) => Some(p),
-        _ => None,
-    };
     let same = find.pretty == (slot.pretty || slot.source)
         && find.searched == find.options
         && find.diagrams == diagrams
@@ -698,10 +730,7 @@ fn change(s: &mut Session, params: &Params, mode: &str) -> Result<(), FmError> {
         .slots
         .get_mut(&pane)
         .ok_or(FmError::Unsupported("no loaded content"))?;
-    if mode != "close"
-        && !matches!(&slot.body, Body::Log(_))
-        && !matches!(&slot.body, Body::Static(p) if searchable(p))
-    {
+    if mode != "close" && !matches!(&slot.body, Body::Log(_)) && !slot_searchable(slot) {
         return Err(FmError::Unsupported(
             "Find is available in text, structured, Markdown, PDF and log previews",
         ));

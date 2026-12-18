@@ -12,7 +12,9 @@ whose value spans several lines SHALL show its first line followed by a line-bre
 marker. The grid SHALL lay out only the visible rows and columns and SHALL address rows
 exactly for any row count, including counts beyond 10 million. The toolbar SHALL show
 the row and column counts. The raw text SHALL be available with the existing
-Preview/Source toggle.
+Preview/Source toggle. In the Source view Find (the Find button and Ctrl+F) SHALL search
+that text as in the text preview, with the overview strip; in the table view they open
+the row filter.
 
 #### Scenario: Shop export with quoted multi-line fields
 - **WHEN** a `,`-delimited file whose quoted description fields contain HTML and line breaks is previewed
@@ -25,6 +27,10 @@ Preview/Source toggle.
 #### Scenario: Raw text
 - **WHEN** the user switches the Preview/Source toggle
 - **THEN** the file's text is shown as in the text preview, and switching back restores the table with its sort and filter
+
+#### Scenario: Find in the raw text
+- **WHEN** the Source view of a CSV is shown and the user clicks Find and types `zandslurf`
+- **THEN** every match in the text is counted and highlighted, instead of "Find is available in text, structured, Markdown, PDF and log previews"
 
 ### Requirement: Dialect and header are detected and can be overridden
 The delimiter SHALL be detected from the content among comma, semicolon, tab and `|`
