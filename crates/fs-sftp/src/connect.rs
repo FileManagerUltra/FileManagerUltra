@@ -171,10 +171,11 @@ impl client::Handler for Handler {
     ) -> Result<(), Self::Error> {
         self.trace.emit(|| {
             format!(
-                "key exchange done: kex {}, host key {}, cipher {}, mac {}/{}, compression {:?}/{:?}",
+                "key exchange done: kex {}, host key {}, cipher {}/{}, mac {}/{}, compression {:?}/{:?}",
                 names.kex.as_ref(),
                 names.key,
-                names.cipher.as_ref(),
+                names.client_cipher.as_ref(),
+                names.server_cipher.as_ref(),
                 names.client_mac.as_ref(),
                 names.server_mac.as_ref(),
                 names.client_compression,
