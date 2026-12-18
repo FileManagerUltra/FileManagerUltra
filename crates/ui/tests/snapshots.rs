@@ -1861,7 +1861,7 @@ fn content_find_options_recompute_and_report_invalid_regex() {
             s,
         );
     harness.get_by_label("Find in content").type_text("needle");
-    for (toggle, expected) in [(None, 3), (Some("Aa"), 2), (Some("Word"), 1)] {
+    for (toggle, expected) in [(None, 3), (Some("Match case"), 2), (Some("Whole words"), 1)] {
         if let Some(toggle) = toggle {
             harness.get_by_label(toggle).click();
         }
@@ -1880,7 +1880,7 @@ fn content_find_options_recompute_and_report_invalid_regex() {
             std::thread::sleep(Duration::from_millis(5));
         }
     }
-    harness.get_by_label(".*").click();
+    harness.get_by_label("Regular expression").click();
     harness.run_steps(2);
     harness.get_by_label("Find in content").click();
     harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);

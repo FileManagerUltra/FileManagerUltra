@@ -11,7 +11,6 @@ use fm_layout::PaneId;
 use serde_json::json;
 
 use super::Action;
-use crate::kit::{self, Glyph};
 use crate::theme::Tokens;
 
 #[derive(Clone)]
@@ -86,85 +85,66 @@ pub(super) fn bar(
     pane: PaneId,
     tokens: &Tokens,
     actions: &mut Vec<Action>,
-) {
+) -> bool {
     let Some(slot) = s.content_slot(pane) else {
-        return;
+        return false;
     };
     if !slot_searchable(slot) {
-        return;
+        return false;
     }
     let find = &slot.find;
     if !find.open {
-        return;
+        return false;
     }
     let mut options = find.options.clone();
-    ui.horizontal_wrapped(|ui| {
-        let query_id = Id::NULL.with(("pv-find-query", pane));
-        if ui.memory(|m| m.has_focus(query_id)) {
-            for (modifiers, id) in [
-                (egui::Modifiers::SHIFT, "content.find.previous"),
-                (egui::Modifiers::NONE, "content.find.next"),
-            ] {
-                if ui.input_mut(|i| i.consume_key(modifiers, egui::Key::Enter)) {
-                    actions.push((id, json!({})));
-                }
-            }
-        }
-        let response = ui.add(
-            egui::TextEdit::singleline(&mut options.query)
-                .id(query_id)
-                .hint_text("Find in content")
-                .desired_width(160.0)
-                .char_limit(MAX_QUERY),
-        );
-        response.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Find in content")
-        });
-        let focus_id = Id::NULL.with(("pv-find-focus", pane));
-        if ui.data(|d| d.get_temp::<u64>(focus_id)) != Some(find.focus) {
-            response.request_focus();
-            ui.data_mut(|d| d.insert_temp(focus_id, find.focus));
-        }
-        let count = find.total();
-        let status = if find.busy && count == 0 {
-            "Searching...".into()
-        } else if options.query.is_empty() {
-            "Loaded content only".into()
-        } else if count == 0 {
-            "No matches".into()
-        } else {
-            format!("{} / {}", find.current_index() + 1, count)
-        };
-        ui.label(tokens.muted(status));
-        for (label, id, glyph, tip) in [
-            (
-                "Previous",
-                "content.find.previous",
-                Glyph::Up,
-                "Go to the previous match",
-            ),
-            (
-                "Next",
-                "content.find.next",
-                Glyph::Down,
-                "Go to the next match",
-            ),
-        ] {
-            if kit::button_enabled(ui, count > 0, glyph, label, tip).clicked() {
-                actions.push((id, json!({})));
-            }
-        }
-        ui.checkbox(&mut options.case_sensitive, "Aa")
-            .on_hover_text("Match case");
-        ui.checkbox(&mut options.whole_word, "Word")
-            .on_hover_text("Whole words only (Unicode word boundaries)");
-        ui.checkbox(&mut options.regex, ".*")
-            .on_hover_text("Use a regular expression");
-        if kit::cancel(ui, "Close", "Close find (Escape)").clicked() {
-            actions.push(("content.find.close", json!({})));
-            response.surrender_focus();
-        }
-    });
+    let count = find.total();
+    let status = if let Some(error) = &find.error {
+        egui::RichText::new(error).color(tokens.error)
+    } else if find.busy && count == 0 {
+        tokens.muted("Searching…")
+    } else if options.query.is_empty() {
+        tokens.muted("")
+    } else if count == 0 {
+        crate::find_bar::none(tokens)
+    } else {
+        crate::find_bar::count(tokens, Some(find.current_index()), count, false)
+    };
+    let focus_id = Id::NULL.with(("pv-find-focus", pane));
+    let focus = ui.data(|d| d.get_temp::<u64>(focus_id)) != Some(find.focus);
+    if focus {
+        ui.data_mut(|d| d.insert_temp(focus_id, find.focus));
+    }
+    let out = crate::find_bar::show(
+        ui,
+        tokens,
+        crate::find_bar::Spec {
+            id: Id::NULL.with(("pv-find-query", pane)),
+            name: "Find in content",
+            max_chars: MAX_QUERY,
+            status,
+            can_step: count > 0,
+            focus,
+            replace: None,
+            // Esc is the `content.find.close` shortcut already.
+            escape_closes: false,
+        },
+        crate::find_bar::Options {
+            query: &mut options.query,
+            case: &mut options.case_sensitive,
+            word: Some(&mut options.whole_word),
+            regex: Some(&mut options.regex),
+        },
+        |_| {},
+    );
+    if out.previous {
+        actions.push(("content.find.previous", json!({})));
+    }
+    if out.next {
+        actions.push(("content.find.next", json!({})));
+    }
+    if out.close {
+        actions.push(("content.find.close", json!({})));
+    }
     if options != find.options {
         actions.push((
             "content.find.set",
@@ -174,9 +154,7 @@ pub(super) fn bar(
             }),
         ));
     }
-    if let Some(error) = &find.error {
-        ui.colored_label(tokens.error, error);
-    }
+    true
 }
 
 /// A segment the engine counted but the view does not draw as text (a Mermaid diagram).

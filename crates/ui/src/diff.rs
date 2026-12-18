@@ -105,9 +105,12 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) {
     if diff.picker {
         picker(ui, s, pane, &diff, anchor.rect, tokens);
     }
-    find_bar(ui, s, pane);
+    // The Find bar draws its own rule below it.
+    let find_shown = find_bar(ui, s, pane, tokens);
     patch_bar(ui, s, pane, &diff);
-    ui.separator();
+    if !find_shown {
+        ui.separator();
+    }
 
     if let Some(mode) = picked_mode {
         let mode = match mode {
@@ -383,107 +386,69 @@ fn column_headers(
     .inner
 }
 
-/// Find row under the diff bar (Ctrl+F). All changes go through the `content.find.*` commands.
-fn find_bar(ui: &mut Ui, s: &mut Session, pane: PaneId) {
+/// Find row under the diff bar (Ctrl+F): the shared Find bar, with only Match case. All
+/// changes go through the `content.find.*` commands.
+fn find_bar(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> bool {
     let Some(find) = s.diffs_find(pane).filter(|f| f.open) else {
-        return;
+        return false;
     };
     let (mut query, mut case) = (find.query.clone(), find.case_sensitive);
+    let (was_query, was_case) = (query.clone(), case);
     let (count, current, capped, focus) = (find.hits.len(), find.current, find.capped, find.focus);
-    let mut actions: Vec<(&str, serde_json::Value)> = Vec::new();
-    let row = vec2(ui.available_width(), ui.spacing().interact_size.y);
-    ui.allocate_ui_with_layout(
-        row,
-        egui::Layout::right_to_left(egui::Align::Center),
-        |ui| {
-            if kit::cancel(ui, "Close", "Close find in the diff (Escape)").clicked() {
-                actions.push(("content.find.close", json!({"pane": pane})));
-            }
-            // Laid out right to left: Previous ends up before Next, as in the Preview's Find
-            // bar. Words, not arrows: the arrow glyphs are not in every UI font.
-            for (label, id, glyph, tip) in [
-                (
-                    "Next",
-                    "content.find.next",
-                    Glyph::Down,
-                    "Next match (Enter, F3)",
-                ),
-                (
-                    "Previous",
-                    "content.find.previous",
-                    Glyph::Up,
-                    "Previous match (Shift+Enter, Shift+F3)",
-                ),
-            ] {
-                if kit::button_enabled(ui, count > 0, glyph, label, tip).clicked() {
-                    actions.push((id, json!({"pane": pane})));
-                }
-            }
-            if ui
-                .add(egui::Button::selectable(case, "Aa"))
-                .on_hover_text("Match case")
-                .clicked()
-            {
-                case = !case;
-            }
-            let status = if query.is_empty() {
-                String::new()
-            } else if count == 0 {
-                "No matches".into()
-            } else {
-                format!(
-                    "{} / {}{}",
-                    current + 1,
-                    count,
-                    if capped { "+" } else { "" }
-                )
-            };
-            ui.label(status);
-            let query_id = egui::Id::NULL.with(("diff-find-query", pane));
-            if ui.memory(|m| m.has_focus(query_id)) {
-                for (modifiers, id) in [
-                    (egui::Modifiers::SHIFT, "content.find.previous"),
-                    (egui::Modifiers::NONE, "content.find.next"),
-                ] {
-                    if ui.input_mut(|i| i.consume_key(modifiers, egui::Key::Enter)) {
-                        actions.push((id, json!({"pane": pane})));
-                    }
-                }
-            }
-            let response = ui.add(
-                egui::TextEdit::singleline(&mut query)
-                    .id(query_id)
-                    .hint_text("Find in diff")
-                    .desired_width(ui.available_width().max(40.0))
-                    .char_limit(fm_engine::content_find_cmds::MAX_QUERY),
-            );
-            response.widget_info(|| {
-                egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Find in diff")
-            });
-            let focus_id = egui::Id::NULL.with(("diff-find-focus", pane));
-            if ui.data(|d| d.get_temp::<u64>(focus_id)) != Some(focus) {
-                response.request_focus();
-                ui.data_mut(|d| d.insert_temp(focus_id, focus));
-            }
+    let status = if query.is_empty() {
+        tokens.muted("")
+    } else if count == 0 {
+        crate::find_bar::none(tokens)
+    } else {
+        crate::find_bar::count(tokens, Some(current), count, capped)
+    };
+    let focus_id = egui::Id::NULL.with(("diff-find-focus", pane));
+    let take_focus = ui.data(|d| d.get_temp::<u64>(focus_id)) != Some(focus);
+    if take_focus {
+        ui.data_mut(|d| d.insert_temp(focus_id, focus));
+    }
+    let out = crate::find_bar::show(
+        ui,
+        tokens,
+        crate::find_bar::Spec {
+            id: egui::Id::NULL.with(("diff-find-query", pane)),
+            name: "Find in diff",
+            max_chars: fm_engine::content_find_cmds::MAX_QUERY,
+            status,
+            can_step: count > 0,
+            focus: take_focus,
+            replace: None,
+            // Esc is the `content.find.close` shortcut already.
+            escape_closes: false,
         },
+        crate::find_bar::Options {
+            query: &mut query,
+            case: &mut case,
+            word: None,
+            regex: None,
+        },
+        |_| {},
     );
-    if query
-        != s.diffs_find(pane)
-            .map(|f| f.query.clone())
-            .unwrap_or_default()
-        || case != s.diffs_find(pane).is_some_and(|f| f.case_sensitive)
-    {
-        actions.insert(
-            0,
-            (
-                "content.find.set",
-                json!({"pane": pane, "query": query, "case_sensitive": case}),
-            ),
-        );
+    let mut actions: Vec<(&str, serde_json::Value)> = Vec::new();
+    if query != was_query || case != was_case {
+        actions.push((
+            "content.find.set",
+            json!({"pane": pane, "query": query, "case_sensitive": case}),
+        ));
+    }
+    for (hit, id) in [
+        (out.previous, "content.find.previous"),
+        (out.next, "content.find.next"),
+        (out.close, "content.find.close"),
+    ] {
+        if hit {
+            actions.push((id, json!({"pane": pane})));
+        }
     }
     for (id, params) in actions {
         s.dispatch_or_notice(id, &params);
     }
+    true
 }
 
 /// Room the revision button and "vs Working copy" need before the options go inline.

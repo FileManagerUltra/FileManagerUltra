@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The Find bar in previews and diffs now looks and works like the editor's: toggle buttons for Aa, W and .*, a "2 of 6" count, arrow buttons and a close button on the right. The editor also shows which match the cursor is on.
 - Clicking the Find button in a preview or in the editor while Find is open closes it again.
 - A slow or timed-out Devices scan (often a disk spinning up) is no longer reported in Activity; it is written to the console instead. Other Devices errors still show in Activity.
 - Preferences › Terminal › Line spacing now goes down to 75 %, for rows tighter than the font's own line height. Letters that reach into the next line stay whole.

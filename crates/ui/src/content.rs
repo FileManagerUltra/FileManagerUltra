@@ -201,9 +201,12 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
     let mut published: Option<fm_engine::file_cmds::GridSelection> = None;
     toolbar(ui, s, pane, tokens, &mut actions);
     pdf_sign::dialog(ui.ctx(), s, pane, tokens, &mut actions);
-    find::bar(ui, s, pane, tokens, &mut actions);
+    // The Find bar draws its own rule below it.
+    let find_shown = find::bar(ui, s, pane, tokens, &mut actions);
     find::begin(ui, s, pane);
-    ui.separator();
+    if !find_shown {
+        ui.separator();
+    }
     let can_page = s.layout.focused() == pane
         && !crate::dialogs::keyboard_taken(ui.ctx(), s)
         && ui.is_enabled()

@@ -715,158 +715,115 @@ fn find_bar(
     };
     let find = doc.find.clone();
     let editable = doc.ensure_editable().is_ok();
+    // The match the selection is on, if any: "2 of 6" rather than "6 matches".
+    let (sel_a, sel_b) = doc.selection();
+    let current = find
+        .matches
+        .iter()
+        .position(|m| m.start == sel_a && m.end == sel_b);
     let mut query = find.query.clone();
     let mut replacement = find.replacement.clone();
+    let mut options = find.options;
     let mut set: Option<Value> = None;
     let p = json!({ "pane": pane });
-    use crate::tool_icons::{self as icons, Icon};
-    let field_w = (ui.available_width() * 0.35).clamp(140.0, 280.0);
-    egui::Frame::new()
-        .fill(tokens.panel)
-        .inner_margin(egui::Margin::symmetric(8, 5))
-        .show(ui, |ui| {
-            ui.spacing_mut().item_spacing = vec2(4.0, 5.0);
+    let status = if let Some(err) = &find.error {
+        egui::RichText::new(err).color(tokens.error)
+    } else if find.busy {
+        tokens.muted("Searching…")
+    } else if find.query.is_empty() {
+        tokens.muted("")
+    } else if find.matches.is_empty() {
+        crate::find_bar::none(tokens)
+    } else {
+        crate::find_bar::count(tokens, current, find.matches.len(), find.truncated)
+    };
+    let focus = !view.find_focus;
+    view.find_focus = true;
+    let field_w = crate::find_bar::field_width(ui);
+    let out = crate::find_bar::show(
+        ui,
+        tokens,
+        crate::find_bar::Spec {
+            id: Id::NULL.with(("fm-editor-find", pane)),
+            name: "Find",
+            max_chars: usize::MAX,
+            status,
+            can_step: !find.matches.is_empty(),
+            focus,
+            replace: Some(find.replace),
+            escape_closes: true,
+        },
+        crate::find_bar::Options {
+            query: &mut query,
+            case: &mut options.case_sensitive,
+            word: Some(&mut options.whole_word),
+            regex: Some(&mut options.regex),
+        },
+        |ui| {
+            if !find.replace {
+                return;
+            }
             ui.horizontal(|ui| {
                 let edit = ui.add(
-                    egui::TextEdit::singleline(&mut query)
-                        .hint_text("Find")
-                        .desired_width(field_w)
-                        .id(Id::NULL.with(("fm-editor-find", pane))),
+                    egui::TextEdit::singleline(&mut replacement)
+                        .hint_text("Replace with")
+                        .desired_width(field_w),
                 );
-                if !view.find_focus {
-                    edit.request_focus();
-                    view.find_focus = true;
-                }
                 if edit.changed() {
-                    set = Some(json!({ "query": query, "pane": pane }));
+                    set = Some(json!({ "replacement": replacement, "pane": pane }));
                 }
-                if edit.has_focus() || edit.lost_focus() {
-                    let (enter, shift, esc) = ui.input(|i| {
-                        (
-                            i.key_pressed(Key::Enter),
-                            i.modifiers.shift,
-                            i.key_pressed(Key::Escape),
-                        )
-                    });
-                    if enter {
-                        actions.push((
-                            if shift {
-                                "editor.find_previous"
-                            } else {
-                                "editor.find_next"
-                            },
-                            p.clone(),
-                        ));
-                        edit.request_focus();
-                    }
-                    if esc {
-                        actions.push(("editor.find_close", p.clone()));
-                    }
-                }
-                for (label, hint, on, key) in [
-                    ("Aa", "Match case", find.options.case_sensitive, "case"),
-                    ("W", "Whole words", find.options.whole_word, "word"),
-                    (".*", "Regular expression", find.options.regex, "regex"),
-                ] {
-                    let chip =
-                        egui::Button::selectable(on, egui::RichText::new(label).font(mono(tokens)))
-                            .min_size(icons::BUTTON * tokens.zoom);
-                    if ui.add(chip).on_hover_text(hint).clicked() {
-                        set = Some(json!({ key: !on, "pane": pane }));
-                    }
-                }
-                ui.add_space(6.0);
-                let count = if let Some(err) = &find.error {
-                    egui::RichText::new(err).color(tokens.error)
-                } else if find.busy {
-                    tokens.muted("Counting…")
-                } else if find.query.is_empty() {
-                    tokens.muted("")
-                } else if find.matches.is_empty() {
-                    egui::RichText::new("No matches").color(tokens.warning)
-                } else {
-                    let more = if find.truncated { "+" } else { "" };
-                    let n = find.matches.len();
-                    tokens.muted(format!(
-                        "{n}{more} {}",
-                        if n == 1 { "match" } else { "matches" }
-                    ))
-                };
-                ui.label(count);
-                let any = !find.matches.is_empty();
-                if icons::button(
+                let enabled = editable && !find.matches.is_empty();
+                if kit::button_enabled(
                     ui,
-                    tokens,
-                    Icon::Up,
-                    "Previous match (Shift+F3)",
-                    any,
-                    false,
+                    enabled,
+                    Glyph::Pencil,
+                    "Replace",
+                    "Replace this match and go to the next",
                 )
                 .clicked()
                 {
-                    actions.push(("editor.find_previous", p.clone()));
+                    actions.push(("editor.replace", p.clone()));
                 }
-                if icons::button(ui, tokens, Icon::Down, "Next match (F3)", any, false).clicked() {
-                    actions.push(("editor.find_next", p.clone()));
-                }
-                if ui
-                    .add(
-                        egui::Button::selectable(find.replace, "Replace")
-                            .min_size(vec2(0.0, icons::BUTTON.y * tokens.zoom)),
-                    )
-                    .on_hover_text("Show the replace field")
-                    .clicked()
+                if kit::button_enabled(
+                    ui,
+                    enabled,
+                    Glyph::Pencil,
+                    "Replace All",
+                    "Replace every match; one undo step",
+                )
+                .clicked()
                 {
-                    set = Some(json!({ "replace": !find.replace, "pane": pane }));
+                    actions.push(("editor.replace", json!({ "all": true, "pane": pane })));
                 }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if icons::button(ui, tokens, Icon::Close, "Close (Esc)", true, false).clicked()
-                    {
-                        actions.push(("editor.find_close", p.clone()));
-                    }
-                });
             });
-            if find.replace {
-                ui.horizontal(|ui| {
-                    let edit = ui.add(
-                        egui::TextEdit::singleline(&mut replacement)
-                            .hint_text("Replace with")
-                            .desired_width(field_w),
-                    );
-                    if edit.changed() {
-                        set = Some(json!({ "replacement": replacement, "pane": pane }));
-                    }
-                    let enabled = editable && !find.matches.is_empty();
-                    if kit::button_enabled(
-                        ui,
-                        enabled,
-                        Glyph::Pencil,
-                        "Replace",
-                        "Replace this match and go to the next",
-                    )
-                    .clicked()
-                    {
-                        actions.push(("editor.replace", p.clone()));
-                    }
-                    if kit::button_enabled(
-                        ui,
-                        enabled,
-                        Glyph::Pencil,
-                        "Replace All",
-                        "Replace every match; one undo step",
-                    )
-                    .clicked()
-                    {
-                        actions.push(("editor.replace", json!({ "all": true, "pane": pane })));
-                    }
-                });
-            }
-        });
-    ui.painter().hline(
-        ui.max_rect().x_range(),
-        ui.cursor().top(),
-        Stroke::new(tokens.border_width.max(1.0), tokens.border),
+        },
     );
+    if out.changed {
+        if query != find.query {
+            set = Some(json!({ "query": query, "pane": pane }));
+        }
+        for (key, now, was) in [
+            ("case", options.case_sensitive, find.options.case_sensitive),
+            ("word", options.whole_word, find.options.whole_word),
+            ("regex", options.regex, find.options.regex),
+        ] {
+            if now != was {
+                set = Some(json!({ key: now, "pane": pane }));
+            }
+        }
+    }
+    if out.toggle_replace {
+        set = Some(json!({ "replace": !find.replace, "pane": pane }));
+    }
+    if out.previous {
+        actions.push(("editor.find_previous", p.clone()));
+    }
+    if out.next {
+        actions.push(("editor.find_next", p.clone()));
+    }
+    if out.close {
+        actions.push(("editor.find_close", p.clone()));
+    }
     if let Some(params) = set {
         s.dispatch_or_notice("editor.find", &params);
     }

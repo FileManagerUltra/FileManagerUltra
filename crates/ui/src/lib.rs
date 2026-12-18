@@ -28,6 +28,7 @@ pub mod dnd;
 pub mod editor;
 pub mod ffmpeg_prompt;
 pub mod filetype;
+mod find_bar;
 mod focus_nav;
 pub mod frame_cache;
 pub mod git_marks;
