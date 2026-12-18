@@ -12,9 +12,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::OnceLock;
 use std::time::Duration;
 
-use merman::svg::{
-    DiagramTheme, DiagramThemeCompiler, DiagramThemeSpec, MermaidThemeCompatibility, SvgPipeline,
-};
+use merman::svg::SvgPipeline;
 use merman::{OperationControl, RenderError, RenderOutput, RenderRequest, Renderer, SvgRequest};
 
 use crate::{Limits, fonts, svg, thumbs::Thumb};
@@ -27,6 +25,8 @@ pub const DEADLINE: Duration = Duration::from_secs(2);
 pub const MAX_SVG: usize = 8 << 20;
 /// Diagrams drawn per document; later ones stay code blocks.
 pub const MAX_PER_DOCUMENT: usize = 50;
+/// Edges of one flowchart; the parser refuses more.
+const MAX_FLOWCHART_EDGES: u64 = 250;
 /// Longest reason shown under "Diagram not drawn: ".
 const MAX_REASON: usize = 160;
 
@@ -90,7 +90,10 @@ impl Palette {
         fnv1a(text.as_bytes())
     }
 
-    fn theme(&self) -> Result<DiagramTheme, String> {
+    /// The palette as Mermaid site configuration: the `base` theme, dark mode, the bundled
+    /// face and the theme variables. [`hardened_parser`] locks these keys against the
+    /// document.
+    fn theme(&self) -> serde_json::Value {
         let text = self.text.as_str();
         let variables: [(&str, &str); 19] = [
             ("background", &self.background),
@@ -113,22 +116,19 @@ impl Palette {
             ("noteBkgColor", &self.note_fill),
             ("noteBorderColor", &self.note_border),
         ];
-        let mut compat = MermaidThemeCompatibility::default()
-            .with_theme("base")
-            .and_then(|c| c.with_dark_mode(self.dark))
-            .map_err(|e| e.to_string())?;
+        let mut vars = serde_json::Map::new();
         for (name, value) in variables {
-            compat = compat
-                .with_variable(name, value)
-                .map_err(|e| e.to_string())?;
+            vars.insert(name.into(), value.into());
         }
-        compat = compat
-            .with_variable("noteTextColor", text)
-            .and_then(|c| c.with_variable("fontFamily", fonts::FAMILY))
-            .map_err(|e| e.to_string())?;
-        DiagramThemeCompiler::new()
-            .compile(DiagramThemeSpec::new().with_mermaid_compatibility(compat))
-            .map_err(|e| e.to_string())
+        vars.insert("noteTextColor".into(), text.into());
+        vars.insert("fontFamily".into(), fonts::FAMILY.into());
+        vars.insert("darkMode".into(), self.dark.into());
+        serde_json::json!({
+            "theme": "base",
+            "darkMode": self.dark,
+            "fontFamily": fonts::FAMILY,
+            "themeVariables": vars,
+        })
     }
 }
 
@@ -345,7 +345,7 @@ const LOCKED_KEYS: [&str; 7] = [
     "look",
 ];
 
-fn hardened_parser() -> merman::SemanticParser {
+fn hardened_parser(theme: serde_json::Value) -> merman::SemanticParser {
     let mut secure: Vec<serde_json::Value> = merman::default_site_config()
         .as_value()
         .get("secure")
@@ -357,9 +357,13 @@ fn hardened_parser() -> merman::SemanticParser {
             secure.push(key.into());
         }
     }
-    merman::SemanticParser::new().with_site_config(merman::MermaidConfig::from_value(
-        serde_json::json!({ "secure": secure }),
-    ))
+    let mut site = theme;
+    if let Some(map) = site.as_object_mut() {
+        map.insert("secure".into(), secure.into());
+        // Larger flowcharts are refused before layout, which grows faster than the edges.
+        map.insert("maxEdges".into(), MAX_FLOWCHART_EDGES.into());
+    }
+    merman::SemanticParser::new().with_site_config(merman::MermaidConfig::from_value(site))
 }
 
 /// Measurement fonts, built once from the bundled face.
@@ -407,9 +411,7 @@ fn render_svg(source: &str, palette: &Palette, cancel: &Cancel) -> Result<String
     if diagram_kind(source).is_none() {
         return Err(DiagramError::Unsupported);
     }
-    let theme = palette
-        .theme()
-        .map_err(|e| DiagramError::Failed(reason(&e)))?;
+    let theme = palette.theme();
     let environment = measurement()?.clone();
     let control = cancel.0.clone().with_deadline(DEADLINE);
     let svg = catch_unwind(AssertUnwindSafe(|| {
@@ -419,8 +421,8 @@ fn render_svg(source: &str, palette: &Palette, cancel: &Cancel) -> Result<String
             ..Default::default()
         };
         Renderer::new()
-            .with_semantic_parser(hardened_parser())
-            .render(RenderRequest::svg(source, control, request).with_theme(theme))
+            .with_semantic_parser(hardened_parser(theme))
+            .render(RenderRequest::svg(source, control, request))
     }))
     .map_err(|_| DiagramError::Failed("the diagram renderer failed".into()))?;
     let svg = match svg {
