@@ -135,7 +135,16 @@ mod tests {
             t.write(b"sleep 30\r").expect("write");
         }
         let deadline = Instant::now() + Duration::from_secs(10);
-        while !session.terminal_busy(7) {
+        // Busy shows once the shell forks; the child is "sleep" only after its exec.
+        let named = |s: &Session| {
+            cfg!(not(target_os = "linux"))
+                || s.terminals
+                    .get(&7)
+                    .and_then(|t| t.foreground_name())
+                    .as_deref()
+                    == Some("sleep")
+        };
+        while !(session.terminal_busy(7) && named(&session)) {
             assert!(Instant::now() < deadline, "sleep never took the terminal");
             std::thread::sleep(Duration::from_millis(10));
         }

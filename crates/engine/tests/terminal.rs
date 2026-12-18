@@ -535,8 +535,18 @@ fn closing_a_busy_terminal_pane_or_tab_asks_first() {
     let pane = s.layout.focused();
     s.dispatch("term.input", &json!({"data": "sleep 30\r"}))
         .expect("input");
+    // Busy shows as soon as the shell forks; the child is named "sleep" only once it has
+    // exec'd, a moment later.
+    let named = |s: &Session| {
+        cfg!(not(target_os = "linux"))
+            || s.terminals
+                .get(&pane)
+                .and_then(|t| t.foreground_name())
+                .as_deref()
+                == Some("sleep")
+    };
     let deadline = Instant::now() + Duration::from_secs(10);
-    while !s.terminal_busy(pane) && Instant::now() < deadline {
+    while !(s.terminal_busy(pane) && named(&s)) && Instant::now() < deadline {
         s.poll();
         std::thread::sleep(Duration::from_millis(10));
     }
