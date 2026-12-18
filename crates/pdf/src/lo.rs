@@ -53,7 +53,7 @@ pub fn get_text(doc: &Document, d: &Dictionary, key: &[u8]) -> Option<String> {
 pub fn get_num(doc: &Document, d: &Dictionary, key: &[u8]) -> Option<f64> {
     match get(doc, d, key)? {
         Object::Integer(i) => Some(*i as f64),
-        Object::Real(r) => Some(f64::from(*r)),
+        Object::Real(r) => Some(*r),
         _ => None,
     }
 }
@@ -61,7 +61,7 @@ pub fn get_num(doc: &Document, d: &Dictionary, key: &[u8]) -> Option<f64> {
 pub fn num(obj: &Object) -> Option<f64> {
     match obj {
         Object::Integer(i) => Some(*i as f64),
-        Object::Real(r) => Some(f64::from(*r)),
+        Object::Real(r) => Some(*r),
         _ => None,
     }
 }

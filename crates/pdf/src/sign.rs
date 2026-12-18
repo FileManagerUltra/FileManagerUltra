@@ -270,7 +270,7 @@ impl Build<'_> {
                 "V" => sig_id,
                 "F" => 132,
                 "P" => page_id,
-                "Rect" => rect.iter().map(|v| Object::Real(*v as f32)).collect::<Vec<_>>(),
+                "Rect" => rect.iter().map(|v| Object::Real(*v)).collect::<Vec<_>>(),
             };
             if let Some(ap) = ap {
                 widget.set("AP", dictionary! { "N" => ap });
@@ -527,7 +527,7 @@ impl Build<'_> {
         self.new.add_object(Stream::new(
             dictionary! {
                 "Type" => "XObject", "Subtype" => "Form",
-                "BBox" => vec![0.into(), 0.into(), Object::Real(w as f32), Object::Real(h as f32)],
+                "BBox" => vec![0.into(), 0.into(), Object::Real(w), Object::Real(h)],
                 "Resources" => resources,
             },
             content,

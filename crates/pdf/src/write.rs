@@ -204,7 +204,7 @@ impl Writer<'_> {
         let ap = self.add(Stream::new(
             dictionary! {
                 "Type" => "XObject", "Subtype" => "Form",
-                "BBox" => vec![0.into(), 0.into(), Object::Real(w as f32), Object::Real(h as f32)],
+                "BBox" => vec![0.into(), 0.into(), Object::Real(w), Object::Real(h)],
                 "Resources" => dictionary! { "Font" => fonts },
             },
             content,
@@ -358,7 +358,7 @@ impl Writer<'_> {
         self.add(Stream::new(
             dictionary! {
                 "Type" => "XObject", "Subtype" => "Form",
-                "BBox" => vec![0.into(), 0.into(), Object::Real(w as f32), Object::Real(h as f32)],
+                "BBox" => vec![0.into(), 0.into(), Object::Real(w), Object::Real(h)],
                 "Resources" => resources,
             },
             p.visual.fitted(w, h),
