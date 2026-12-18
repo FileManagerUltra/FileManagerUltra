@@ -1507,8 +1507,11 @@ fn text_view(ui: &mut Ui, pane: PaneId, tokens: &Tokens, d: &TextDoc, wrap: bool
     // without laying it out and only the rows in sight are drawn.
     let char_w = ui.fonts_mut(|f| f.glyph_width(&mono(tokens), '0')).max(1.0);
     let gutter_w = gutter as f32 * char_w + ui.spacing().item_spacing.x;
-    let text_w =
-        (ui.available_width() - gutter_w - ui.spacing().scroll.allocated_width()).max(char_w);
+    // The scroll bar floats over the right edge (it allocates no width), so wrapped text
+    // keeps the bar's width and a little air free there.
+    let scroll = &ui.spacing().scroll;
+    let bar = scroll.allocated_width() + scroll.bar_width + scroll.bar_outer_margin + 6.0;
+    let text_w = (ui.available_width() - gutter_w - bar).max(char_w);
     let cols = ((text_w / char_w).floor() as usize).max(1);
     let starts = wrap.then(|| wrap_starts(ui, pane, d, cols));
     let line_y = |row: usize| {
@@ -1619,6 +1622,8 @@ fn text_view(ui: &mut Ui, pane: PaneId, tokens: &Tokens, d: &TextDoc, wrap: bool
                         selection_job(ui, tokens, spans_job(tokens, &line, false, 0.0)),
                         false,
                     );
+                    // Scrolled to the end, the longest line stops short of the floating bar.
+                    ui.add_space(bar);
                 });
             });
             // The floating horizontal bar must not cover the last line.

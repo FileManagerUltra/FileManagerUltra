@@ -8985,3 +8985,52 @@ fn content_find_button_opens_and_closes_find() {
         assert_eq!(slot.find.open, open);
     }
 }
+
+/// Text never runs under the floating vertical scroll bar: wrapped rows break before it, and
+/// unwrapped, scrolled fully right, the longest line ends before it.
+#[test]
+fn content_text_stays_clear_of_the_scroll_bar() {
+    let line = "0123456789".repeat(30);
+    let text: String = (0..200).map(|i| format!("{i:03} {line}END\n")).collect();
+    for wrap in [true, false] {
+        let (mut s, pane) = content_fixture("long.txt", text.as_bytes(), false);
+        if wrap {
+            s.dispatch("content.toggle_wrap", &serde_json::json!({"pane": pane}))
+                .expect("wrap");
+        }
+        let tokens = Tokens::dark();
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(700.0, 500.0))
+            .build_ui_state(
+                move |ui, s: &mut Session| {
+                    theme::apply_to(ui.ctx(), &tokens);
+                    fm_ui::content::show(ui, s, pane, &tokens);
+                },
+                s,
+            );
+        harness.run_steps(3);
+        if !wrap {
+            harness.hover_at(egui::pos2(300.0, 250.0));
+            harness.event(egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(-100_000.0, 0.0),
+                modifiers: egui::Modifiers::NONE,
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Wheel,
+            });
+            harness.run_steps(5);
+        }
+        // The bar plus a little air: text touching the bar reads as running under it.
+        let bar = theme::SCROLL_BAR_WIDE + 6.0;
+        let rows: Vec<_> = harness.query_all_by_label_contains("END").collect();
+        assert!(!rows.is_empty(), "wrap {wrap}: rows ending in sight");
+        for row in rows {
+            let right = row.rect().right();
+            assert!(
+                right <= 700.0 - bar,
+                "wrap {wrap}: text reaches {right}, too close to the bar ({} free)",
+                700.0 - bar
+            );
+        }
+    }
+}
