@@ -53,9 +53,60 @@ pub struct Scan {
     pub unreadable: Vec<String>,
     /// The root folder does not exist (yet); it is treated as empty and created by a run.
     pub missing: bool,
+    /// Folders the filter excluded, so not entered. A later filter can reuse this scan only
+    /// while it still leaves all of them out (see [`Scan::serves`]).
+    pub skipped: Vec<String>,
+}
+
+/// Every folder above `rel`, nearest last: `a/b/c` → `a`, `a/b`.
+fn ancestors(rel: &str) -> impl Iterator<Item = &str> {
+    rel.match_indices('/').filter_map(|(i, _)| rel.get(..i))
 }
 
 impl Scan {
+    /// This scan holds everything `filter` lets through: no folder it allows was skipped.
+    pub fn serves(&self, filter: &Filter) -> bool {
+        self.skipped
+            .iter()
+            .all(|d| filter.is_excluded(d) || ancestors(d).any(|a| filter.is_excluded(a)))
+    }
+
+    /// What `filter` keeps of this scan: the scan stores every file of the folders it
+    /// entered, so changing includes or file excludes needs no new walk.
+    pub fn filtered(&self, filter: &Filter) -> Scan {
+        let mut out_dirs = std::collections::HashSet::new();
+        let mut tree = Tree::new();
+        for (rel, node) in &self.tree {
+            let is_dir = node.kind == NodeKind::Dir;
+            if ancestors(rel).any(|a| out_dirs.contains(a)) {
+                if is_dir {
+                    out_dirs.insert(rel.as_str());
+                }
+                continue;
+            }
+            if filter.allows(rel, is_dir) {
+                tree.insert(rel.clone(), node.clone());
+            } else if is_dir {
+                out_dirs.insert(rel.as_str());
+            }
+        }
+        let gone =
+            |rel: &str| filter.is_excluded(rel) || ancestors(rel).any(|a| filter.is_excluded(a));
+        Scan {
+            tree,
+            warnings: self.warnings.clone(),
+            more_warnings: self.more_warnings,
+            unreadable: self
+                .unreadable
+                .iter()
+                .filter(|r| !gone(r))
+                .cloned()
+                .collect(),
+            missing: self.missing,
+            skipped: self.skipped.clone(),
+        }
+    }
+
     fn warn(&mut self, msg: String) {
         if self.warnings.len() < MAX_WARNINGS {
             self.warnings.push(msg);
@@ -121,7 +172,8 @@ pub fn is_copy_temp(name: &str) -> bool {
     name.starts_with(".fmpart-") || name.starts_with(".fmbak-")
 }
 
-/// Scan `root` on `vfs`. `progress` receives the running entry count.
+/// Scan `root` on `vfs`. Folders `filter` excludes are not entered; every file is kept, so
+/// [`Scan::filtered`] can apply any later filter. `progress` receives the running entry count.
 pub fn scan(
     vfs: &dyn Vfs,
     root: &VfsUri,
@@ -200,7 +252,8 @@ pub fn scan(
                     continue;
                 }
             };
-            if !filter.allows(&rel, kind == NodeKind::Dir) {
+            if kind == NodeKind::Dir && filter.is_excluded(&rel) {
+                out.skipped.push(rel);
                 continue;
             }
             if out.tree.len() >= limits.max_entries {
@@ -296,18 +349,57 @@ mod tests {
             include: vec![],
             exclude: vec!["*.tmp".into(), "e".into()],
         };
-        let s = run(&tree(), &f, SymlinkPolicy::Preserve, ScanLimits::default()).expect("scan");
+        let raw = run(&tree(), &f, SymlinkPolicy::Preserve, ScanLimits::default()).expect("scan");
+        assert_eq!(raw.skipped, ["d/e"], "the excluded folder is not entered");
+        let s = raw.filtered(&Filter::compile(&f).expect("filter"));
         assert!(!s.tree.contains_key("d/e") && !s.tree.contains_key("d/e/c.tmp"));
         let f = Filters {
             include: vec!["*.txt".into()],
             exclude: vec![],
         };
-        let s = run(&tree(), &f, SymlinkPolicy::Preserve, ScanLimits::default()).expect("scan");
+        let raw = run(&tree(), &f, SymlinkPolicy::Preserve, ScanLimits::default()).expect("scan");
+        let s = raw.filtered(&Filter::compile(&f).expect("filter"));
         assert!(s.tree.contains_key("a.txt") && !s.tree.contains_key("d/e/c.tmp"));
         assert!(
             s.tree.contains_key("d/e"),
             "folders stay visible under includes"
         );
+    }
+
+    #[test]
+    fn a_new_filter_reuses_the_scan_unless_it_lets_a_skipped_folder_in() {
+        let compile = |include: &[&str], exclude: &[&str]| {
+            Filter::compile(&Filters {
+                include: include.iter().map(|s| s.to_string()).collect(),
+                exclude: exclude.iter().map(|s| s.to_string()).collect(),
+            })
+            .expect("filter")
+        };
+        let raw = run(
+            &tree(),
+            &Filters {
+                include: vec![],
+                exclude: vec!["e".into()],
+            },
+            SymlinkPolicy::Preserve,
+            ScanLimits::default(),
+        )
+        .expect("scan");
+        // Narrowing, or changing which files count, keeps the scan.
+        let narrower = compile(&["*.txt"], &["e", "a.txt"]);
+        assert!(raw.serves(&narrower));
+        let keys: Vec<String> = raw.filtered(&narrower).tree.into_keys().collect();
+        assert_eq!(keys, ["d", "d/b.txt"]);
+        // Excluding a parent of the skipped folder still covers it.
+        assert!(raw.serves(&compile(&[], &["d"])));
+        assert!(
+            raw.filtered(&compile(&[], &["d"]))
+                .tree
+                .keys()
+                .eq(["a.txt"])
+        );
+        // Letting the skipped folder back in needs a new walk.
+        assert!(!raw.serves(&compile(&[], &[])));
     }
 
     #[test]

@@ -31,6 +31,7 @@ pub(crate) fn table(
                 Phase::Comparing { left, right } => {
                     format!("Scanning… {left} items on the left, {right} on the right")
                 }
+                Phase::Replanning => "Updating the list from the last scan…".to_string(),
                 Phase::Failed(e) => e.clone(),
                 _ if state.awaiting_login => {
                     "Sign in to the server; the comparison starts once you are connected."

@@ -59,7 +59,7 @@ fn plan_for(e: &Env) -> Plan {
         &vfs(),
         Some(&e.store),
         &CancelFlag::new(),
-        &mut |_, _| {},
+        &|_, _| {},
     )
     .expect("compare")
 }
@@ -379,15 +379,8 @@ fn hostile_names_and_big_trees_copy_without_surprises() {
         mode: SyncMode::Mirror,
         ..Profile::default()
     };
-    let plan = compare(
-        &profile,
-        &src,
-        &dst,
-        None,
-        &CancelFlag::new(),
-        &mut |_, _| {},
-    )
-    .expect("compare");
+    let plan =
+        compare(&profile, &src, &dst, None, &CancelFlag::new(), &|_, _| {}).expect("compare");
     assert!(
         plan.items
             .iter()
@@ -430,7 +423,7 @@ fn a_missing_source_folder_is_an_error_not_a_creation() {
         &vfs(),
         Some(&e.store),
         &CancelFlag::new(),
-        &mut |_, _| {},
+        &|_, _| {},
     );
     assert!(res.is_err());
     assert!(!e.left.exists());

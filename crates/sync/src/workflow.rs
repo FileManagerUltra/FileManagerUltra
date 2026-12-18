@@ -10,6 +10,22 @@ use crate::profile::{Profile, Side, SyncMode};
 use crate::scan::{Filter, Scan, ScanLimits, scan};
 use crate::snapshot::{Loaded, SnapshotStore};
 
+/// Both sides of a compare, as walked: every file of the folders entered (see [`scan`]).
+#[derive(Debug, Default)]
+pub struct Scans {
+    pub left: Scan,
+    pub right: Scan,
+}
+
+impl Scans {
+    /// Serves a compare of `profile` without walking again: the filter leaves out every
+    /// folder the walk skipped. The caller checks the folders and link policy match.
+    pub fn serve(&self, profile: &Profile) -> bool {
+        Filter::compile(&profile.filters)
+            .is_ok_and(|f| self.left.serves(&f) && self.right.serves(&f))
+    }
+}
+
 /// Compare the two folders of `profile`. Never writes. `progress` gets `(side, entries so far)`.
 pub fn compare(
     profile: &Profile,
@@ -17,30 +33,91 @@ pub fn compare(
     right: &Arc<dyn Vfs>,
     store: Option<&SnapshotStore>,
     cancel: &CancelFlag,
-    progress: &mut dyn FnMut(Side, usize),
+    progress: &(dyn Fn(Side, usize) + Sync),
 ) -> Result<Plan, FmError> {
+    let scans = scan_both(profile, left, right, cancel, progress)?;
+    plan_from(profile, &scans, left, right, store, cancel)
+}
+
+/// Walk both folders at the same time (a slow network side no longer waits for the local
+/// one). Never writes.
+pub fn scan_both(
+    profile: &Profile,
+    left: &Arc<dyn Vfs>,
+    right: &Arc<dyn Vfs>,
+    cancel: &CancelFlag,
+    progress: &(dyn Fn(Side, usize) + Sync),
+) -> Result<Scans, FmError> {
     profile.validate()?;
     let filter = Filter::compile(&profile.filters)?;
     let (lu, ru) = (profile.left_uri()?, profile.right_uri()?);
     let limits = ScanLimits::default();
-    let mut side_scan = |vfs: &Arc<dyn Vfs>, uri: &fm_vfs::VfsUri, side: Side| match vfs.stat(uri) {
+    let side_scan = |vfs: &Arc<dyn Vfs>, uri: &fm_vfs::VfsUri, side: Side| match vfs.stat(uri) {
         // A folder that does not exist yet is an empty side; a run creates it.
         Err(FmError::NotFound(_)) => Ok(Scan {
             missing: true,
             ..Scan::default()
         }),
-        _ => scan(
-            vfs.as_ref(),
-            uri,
-            &filter,
-            profile.symlinks,
-            limits,
-            cancel,
-            &mut |n| progress(side, n),
-        ),
+        _ => {
+            let res = scan(
+                vfs.as_ref(),
+                uri,
+                &filter,
+                profile.symlinks,
+                limits,
+                cancel,
+                &mut |n| progress(side, n),
+            );
+            // One side failing stops the other: its walk would be wasted.
+            if res.is_err() {
+                cancel.cancel();
+            }
+            res
+        }
     };
-    let l = side_scan(left, &lu, Side::Left)?;
-    let r = side_scan(right, &ru, Side::Right)?;
+    // Two folders on one connection are walked one after the other: a backend session is
+    // only ever used by one walk at a time.
+    if Arc::ptr_eq(left, right) {
+        let l = side_scan(left, &lu, Side::Left)?;
+        let r = side_scan(right, &ru, Side::Right)?;
+        return Ok(Scans { left: l, right: r });
+    }
+    let (l, r) = std::thread::scope(|scope| {
+        let right_walk = std::thread::Builder::new()
+            .name("fm-sync-scan-right".into())
+            .spawn_scoped(scope, || side_scan(right, &ru, Side::Right));
+        let l = side_scan(left, &lu, Side::Left);
+        let r = match right_walk {
+            Ok(handle) => handle
+                .join()
+                .unwrap_or_else(|_| Err(FmError::backend("sync", "the folder scan stopped"))),
+            // No second thread: walk the right side after the left.
+            Err(_) => side_scan(right, &ru, Side::Right),
+        };
+        (l, r)
+    });
+    // Report the side that really failed, not the one stopped because of it.
+    match (l, r) {
+        (Err(FmError::Cancelled), Err(e)) | (Err(e), _) | (_, Err(e)) => Err(e),
+        (Ok(left), Ok(right)) => Ok(Scans { left, right }),
+    }
+}
+
+/// Plan from walked folders under the profile's current filters, mode and history. Never
+/// writes; reads file contents only when the compare method asks for it.
+pub fn plan_from(
+    profile: &Profile,
+    scans: &Scans,
+    left: &Arc<dyn Vfs>,
+    right: &Arc<dyn Vfs>,
+    store: Option<&SnapshotStore>,
+    cancel: &CancelFlag,
+) -> Result<Plan, FmError> {
+    profile.validate()?;
+    let filter = Filter::compile(&profile.filters)?;
+    let (lu, ru) = (profile.left_uri()?, profile.right_uri()?);
+    let l = scans.left.filtered(&filter);
+    let r = scans.right.filtered(&filter);
     if l.missing && r.missing {
         return Err(FmError::NotFound("neither folder exists".into()));
     }

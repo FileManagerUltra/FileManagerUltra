@@ -234,6 +234,8 @@ fn profile_set() -> CommandSpec {
                 state.arming = Arming::Off;
             }
             if reset {
+                // New folders need a new walk; other changes re-plan from the last one.
+                state.replan = state.plan.is_some() || state.replan;
                 state.plan = None;
                 state.rows.clear();
                 state.phase = crate::sync_hub::Phase::Idle;
@@ -908,6 +910,53 @@ mod tests {
                 .mode();
             assert_eq!(mode & 0o077, 0);
         }
+    }
+
+    #[test]
+    fn a_filter_or_ignore_change_replans_without_walking_the_folders_again() {
+        let tmp = tempfile::tempdir().expect("tmp");
+        let (l, r, c) = (
+            tmp.path().join("l"),
+            tmp.path().join("r"),
+            tmp.path().join("cfg"),
+        );
+        for d in [&l, &r, &c] {
+            std::fs::create_dir_all(d).expect("mkdir");
+        }
+        std::fs::write(l.join("a.txt"), "a").expect("w");
+        std::fs::write(l.join("b.log"), "b").expect("w");
+        let mut s = session_with(&l, &r, &c);
+        s.dispatch("sync.compare", &json!({})).expect("compare");
+        pump_until_idle(&mut s);
+        let has = |s: &Session, rel: &str| {
+            s.sync
+                .current_state()
+                .and_then(|st| st.plan.as_ref())
+                .is_some_and(|p| p.find(rel).is_some())
+        };
+        assert!(has(&s, "a.txt") && has(&s, "b.log"));
+        // A file added now shows only once the folders are read again.
+        std::fs::write(l.join("new.txt"), "n").expect("w");
+        s.dispatch("sync.ignore", &json!({ "rel": "b.log" }))
+            .expect("ignore");
+        pump_until_idle(&mut s);
+        assert!(has(&s, "a.txt") && !has(&s, "b.log"), "ignored at once");
+        assert!(
+            !has(&s, "new.txt"),
+            "the ignore re-planned from the last walk"
+        );
+        s.dispatch(
+            "sync.profile.set",
+            &json!({ "patch": { "filters": { "include": ["*.txt"], "exclude": [] } } }),
+        )
+        .expect("filter");
+        s.dispatch("sync.compare", &json!({})).expect("compare");
+        pump_until_idle(&mut s);
+        assert!(has(&s, "a.txt") && !has(&s, "b.log") && !has(&s, "new.txt"));
+        // Compare again with nothing changed reads the folders.
+        s.dispatch("sync.compare", &json!({})).expect("compare");
+        pump_until_idle(&mut s);
+        assert!(has(&s, "new.txt"), "compare again walks the folders");
     }
 
     #[test]

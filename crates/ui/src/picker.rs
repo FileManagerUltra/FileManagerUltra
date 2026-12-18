@@ -251,14 +251,14 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
                                                     let row = ui.add_sized(
                                                         [ui.available_width(), 28.0],
                                                         egui::Button::selectable(selected, "")
-                                                            .left_text(entry.name.as_str())
+                                                            .left_text(entry.display_name())
                                                             .truncate(),
                                                     );
                                                     row.widget_info(|| {
                                                         egui::WidgetInfo::labeled(
                                                             egui::Role::Button,
                                                             true,
-                                                            entry.name.as_str(),
+                                                            entry.display_name(),
                                                         )
                                                     });
                                                     row

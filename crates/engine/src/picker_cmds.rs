@@ -108,10 +108,18 @@ pub fn places(s: &crate::Session) -> Vec<(&'static str, Vec<Place>)> {
     } else {
         ("File system", PlaceKind::Computer)
     };
-    out.push((
-        "Computer",
-        vec![place(root_name.to_string(), root, root_kind, false)],
-    ));
+    // Windows: the drives sit under This PC, with their labels, as in the sidebar.
+    let drives = if root.is_drive_list() {
+        s.dirs
+            .entries(&root)
+            .map(|e| drive_places(&e))
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    let mut computer = vec![place(root_name.to_string(), root, root_kind, false)];
+    computer.extend(drives);
+    out.push(("Computer", computer));
     let mut network = vec![
         place(
             "Network".into(),
@@ -134,6 +142,22 @@ pub fn places(s: &crate::Session) -> Vec<(&'static str, Vec<Place>)> {
     out.push(("Network", network));
     out.retain(|(_, list)| !list.is_empty());
     out
+}
+
+/// The drives of a drive listing as shortcuts, labelled like the file list ("Backup (D:)").
+fn drive_places(entries: &[fm_vfs::Entry]) -> Vec<Place> {
+    let mut drives: Vec<Place> = entries
+        .iter()
+        .filter(|e| e.is_dir_like())
+        .map(|e| Place {
+            name: e.display_name().to_string(),
+            uri: e.uri.clone(),
+            bookmark: false,
+            kind: PlaceKind::Computer,
+        })
+        .collect();
+    drives.sort_by_key(|a| a.uri.to_string());
+    drives
 }
 
 /// Per-frame upkeep: once a sign-in finished, read the folder the picker was waiting on.
@@ -230,6 +254,14 @@ fn open() -> CommandSpec {
             })?;
             if s.parked_pickers.len() >= MAX_PARKED {
                 return Err(FmError::Unsupported("too many choosers are open"));
+            }
+            // Windows: read the drive list so the drives show under This PC. Unreadable just
+            // leaves This PC on its own.
+            let root = VfsUri::root_file();
+            if root.is_drive_list()
+                && matches!(s.dirs.state(&root), crate::dircache::DirState::Absent)
+            {
+                s.ensure_read(root).ok();
             }
             if let Some(open) = s.picker.take() {
                 s.parked_pickers.push(open);
@@ -480,6 +512,25 @@ mod tests {
         let (purpose, path) = s.picked.take().expect("picked");
         assert_eq!(purpose, "sub");
         assert!(path.ends_with("a.srt"));
+    }
+
+    #[test]
+    fn drives_are_listed_with_their_labels_in_drive_order() {
+        use fm_vfs::{Entry, EntryKind};
+        let drive = |path: &str, label: Option<&str>| {
+            let mut e = Entry::new(VfsUri::parse(path).expect("uri"), EntryKind::Dir);
+            e.label = label.map(str::to_string);
+            e
+        };
+        let file = Entry::new(VfsUri::parse("/x.txt").expect("uri"), EntryKind::File);
+        let list = drive_places(&[
+            drive("/media/d", Some("Backup (D:)")),
+            drive("/media/c", None),
+            file,
+        ]);
+        let names: Vec<_> = list.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["c", "Backup (D:)"]);
+        assert!(list.iter().all(|p| p.kind == PlaceKind::Computer));
     }
 
     #[test]

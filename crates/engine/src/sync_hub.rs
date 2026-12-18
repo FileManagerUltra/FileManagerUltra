@@ -12,8 +12,8 @@ use std::time::{Duration, Instant, SystemTime};
 
 use fm_ops::CancelFlag;
 use fm_sync::{
-    Plan, Profile, RunOptions, RunReport, Side, SnapshotStore, Status, SyncProgress, compare,
-    profile::fresh_id,
+    Plan, Profile, RunOptions, RunReport, Scans, Side, SnapshotStore, Status, SyncProgress,
+    plan_from, profile::fresh_id, scan_both,
 };
 use fm_vfs::{FmError, Scheme};
 use notify::{RecursiveMode, Watcher as _};
@@ -57,7 +57,12 @@ pub const WIZARD_REVIEW: u8 = 6;
 #[derive(Clone, Debug, PartialEq)]
 pub enum Phase {
     Idle,
-    Comparing { left: usize, right: usize },
+    Comparing {
+        left: usize,
+        right: usize,
+    },
+    /// Listing the differences again from the last walk, after a settings change.
+    Replanning,
     Ready,
     Running(SyncProgress),
     Failed(String),
@@ -152,8 +157,33 @@ enum TaskResult {
     Ran(Result<RunReport, FmError>),
 }
 
+/// The folders as the last compare walked them, kept so a settings change re-plans without
+/// walking again (large or network folders take minutes).
+pub(crate) struct KeptScans {
+    left: String,
+    right: String,
+    symlinks: fm_sync::SymlinkPolicy,
+    at: Instant,
+    scans: Scans,
+}
+
+/// How long a kept scan stands in for the folders; after that a compare reads them again.
+const KEEP_SCANS: Duration = Duration::from_secs(30 * 60);
+
+impl KeptScans {
+    fn serves(&self, p: &Profile, now: Instant) -> bool {
+        self.left == p.left
+            && self.right == p.right
+            && self.symlinks == p.symlinks
+            && now.saturating_duration_since(self.at) < KEEP_SCANS
+            && self.scans.serve(p)
+    }
+}
+
 #[derive(Default)]
 struct Shared {
+    /// The walk of a compare that read the folders, to keep.
+    walked: Option<Arc<KeptScans>>,
     scanned: (usize, usize),
     progress: SyncProgress,
     result: Option<TaskResult>,
@@ -240,6 +270,11 @@ pub struct SyncState {
     watch: Option<WatchState>,
     /// Actions the user chose for rows, by path (see [`Decision`]).
     decisions: BTreeMap<String, Decision>,
+    /// The last compare's walk of both folders.
+    kept: Option<Arc<KeptScans>>,
+    /// Filters, mode or direction changed since that compare: the next compare re-plans from
+    /// the kept walk. Compare again with nothing changed reads the folders anew.
+    pub(crate) replan: bool,
 }
 
 impl SyncState {
@@ -265,6 +300,8 @@ impl SyncState {
             task: None,
             watch: None,
             decisions: BTreeMap::new(),
+            kept: None,
+            replan: false,
         }
     }
 
@@ -608,6 +645,12 @@ impl Session {
         }
         let profile = state.profile.clone();
         profile.validate()?;
+        // A settings change re-plans from the last walk; anything else reads the folders.
+        let reuse = (!auto && state.replan)
+            .then(|| state.kept.clone())
+            .flatten()
+            .filter(|k| k.serves(&profile, Instant::now()));
+        let walk = reuse.is_none();
         let (lu, ru) = (profile.left_uri()?, profile.right_uri()?);
         let (left, right) = (self.backends.require(&lu)?, self.backends.require(&ru)?);
         let shared = Arc::new(Mutex::new(Shared::default()));
@@ -616,20 +659,41 @@ impl Session {
         std::thread::Builder::new()
             .name("fm-sync-scan".into())
             .spawn(move || {
-                let mut on = |side: Side, n: usize| {
+                let on = |side: Side, n: usize| {
                     let mut g = lock(&t_shared);
                     match side {
                         Side::Left => g.scanned.0 = n,
                         Side::Right => g.scanned.1 = n,
                     }
                 };
-                let res = compare(&profile, &left, &right, store.as_ref(), &t_cancel, &mut on);
+                let kept = match reuse {
+                    Some(kept) => Ok(kept),
+                    None => scan_both(&profile, &left, &right, &t_cancel, &on).map(|scans| {
+                        let kept = Arc::new(KeptScans {
+                            left: profile.left.clone(),
+                            right: profile.right.clone(),
+                            symlinks: profile.symlinks,
+                            at: Instant::now(),
+                            scans,
+                        });
+                        lock(&t_shared).walked = Some(kept.clone());
+                        kept
+                    }),
+                };
+                let res = kept.and_then(|k| {
+                    plan_from(&profile, &k.scans, &left, &right, store.as_ref(), &t_cancel)
+                });
                 lock(&t_shared).result = Some(TaskResult::Compared(res.map(Box::new)));
             })
             .map_err(FmError::Io)?;
         let state = self.sync.states.get_mut(id);
         if let Some(state) = state {
-            state.phase = Phase::Comparing { left: 0, right: 0 };
+            state.replan = false;
+            state.phase = if walk {
+                Phase::Comparing { left: 0, right: 0 }
+            } else {
+                Phase::Replanning
+            };
             state.confirm = false;
             state.task = Some(Task {
                 shared,
@@ -667,6 +731,9 @@ impl Session {
             state.confirm = true;
             return Ok(());
         }
+        // The run changes the folders: the kept walk no longer describes them.
+        state.kept = None;
+        state.replan = false;
         let (left, right) = (
             self.backends.require(&plan.left_root)?,
             self.backends.require(&plan.right_root)?,
@@ -907,6 +974,9 @@ impl Session {
                     _ => {}
                 }
                 let result = g.result.take();
+                if let Some(walked) = g.walked.take() {
+                    state.kept = Some(walked);
+                }
                 drop(g);
                 let auto = task.auto;
                 if let Some(result) = result {

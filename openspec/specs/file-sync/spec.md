@@ -80,6 +80,17 @@ A profile SHALL support include and exclude globs on root-relative, `/`-normaliz
 - **WHEN** the target holds `build/x.o` and the profile excludes `build/**`
 - **THEN** mirror does not delete it
 
+### Requirement: A settings change re-plans from the last scan
+Compare SHALL walk both folders at the same time, unless both are on the same server connection, which is walked one side after the other. The walk SHALL skip excluded folders but keep every file of the folders it enters, and the sync SHALL keep the last walk for up to 30 minutes. After the filters, the ignore list, the mode or the direction change, the next compare SHALL list the differences again from that walk without reading the folders, as long as the new filter still leaves out every folder the walk skipped. A different folder or link policy, a run, an automatic compare while keeping in sync, and Compare again with nothing changed SHALL read the folders anew.
+
+#### Scenario: Ignore without waiting
+- **WHEN** the list was compared and the user adds an item to the ignore list
+- **THEN** the list updates from the last scan without walking either folder, so the next item can be ignored right away
+
+#### Scenario: A filter lets a skipped folder back in
+- **WHEN** the last walk skipped `build/` and the new filter no longer excludes it
+- **THEN** the next compare walks both folders again
+
 ### Requirement: Symlink policy
 A profile SHALL select `Preserve` (default; recreate the link, never follow), `Follow` (copy the target, cycle-guarded) or `Skip`. A link SHALL never be dereferenced outside the sync root under `Preserve`.
 

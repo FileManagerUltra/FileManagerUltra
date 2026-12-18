@@ -252,6 +252,10 @@ fn line_for(id: &str, state: &SyncState) -> Line {
             running = true;
             text = format!("Comparing… {left} / {right} items");
         }
+        Phase::Replanning => {
+            running = true;
+            text = "Updating the list…".to_string();
+        }
         Phase::Failed(e) => {
             attention = true;
             text = e.clone();
@@ -1195,10 +1199,14 @@ pub(crate) fn status_bar(
             );
             ui.label(RichText::new(run_detail(p, state.run_stats())).color(tokens.text_muted));
         }
-        Phase::Comparing { left, right } => {
+        Phase::Comparing { .. } | Phase::Replanning => {
+            let label = match &state.phase {
+                Phase::Comparing { left, right } => format!("Scanning… {left} / {right}"),
+                _ => "Updating the list from the last scan…".to_string(),
+            };
             ui.horizontal(|ui| {
                 ui.add(crate::spinner::Spinner::new());
-                ui.label(format!("Scanning… {left} / {right}"));
+                ui.label(label);
                 if crate::kit::button(
                     ui,
                     crate::kit::Glyph::Cross,

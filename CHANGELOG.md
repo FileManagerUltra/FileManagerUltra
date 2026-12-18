@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Synchronize: compare reads both folders at the same time, so a large network folder no longer waits for the local one to finish. Changing filters, the mode or the direction, or adding an item to the ignore list, updates the list from the last scan in moments instead of reading both folders again. Compare again still reads them anew.
 - Whole words in Find now treats `_` and punctuation as word breaks, so `OPTS` is found in `JAVA_OPTS` and `$OPTS`. This applies in previews, large files and Edit mode.
 - The Find bar in previews and diffs now looks and works like the editor's: toggle buttons for Aa, W and .*, a "2 of 6" count, arrow buttons and a close button on the right. The editor also shows which match the cursor is on.
 - Clicking the Find button in a preview or in the editor while Find is open closes it again.
@@ -33,6 +34,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The folder chooser (used by Synchronize and other dialogs) lists the drives under This PC on Windows and names them with their labels, such as "Backup (D:)", instead of only "D:".
 - Find works in the Source view of a CSV or other table file. It used to say Find is unavailable there.
 - Text in a preview, a table, a log, a hex view and the editor no longer runs under the scroll bar on the right, wrapped or not. With Find open, the scroll bar shows again beside the strip of matches instead of being covered by it. A hex view keeps 16 bytes per line in a narrow pane and scrolls sideways.
 - The editor scrolls through a file that is one very long line when wrapped, smoothly, however large the line; the scroll bar and the cursor follow inside the line.

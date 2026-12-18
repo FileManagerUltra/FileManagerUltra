@@ -20,4 +20,4 @@ pub use profile::{
 };
 pub use scan::{Filter, Node, NodeKind, Scan, ScanLimits, scan};
 pub use snapshot::{Loaded, Snapshot, SnapshotStore};
-pub use workflow::compare;
+pub use workflow::{Scans, compare, plan_from, scan_both};
