@@ -475,6 +475,18 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
                     if response.double_clicked() && !arrow_clicked {
                         open = Some(row.uri.clone());
                     }
+                    if saved_servers
+                        && row.depth == 0
+                        && ui
+                            .with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                ui.add_space(tokens.padding);
+                                add_server_button(ui, tokens)
+                            })
+                            .inner
+                    {
+                        let _ = s.layout.focus_pane(pane);
+                        s.dispatch_or_notice("servers.add", &serde_json::Value::Null);
+                    }
                     if saved_servers && row.depth == 1 {
                         crate::context_menu::attach_server(
                             &response, s, &row.name, &row.uri, &mut open,
@@ -556,6 +568,33 @@ fn is_connected_host(s: &Session, uri: &VfsUri) -> bool {
         && uri.path_str() == "/"
         && s.remote.state(uri.scheme(), uri.authority())
             == Some(&fm_engine::remote::ConnState::Ready)
+}
+
+/// The "+" beside the Saved servers row, as on the Bookmarks heading: opens the connect popup
+/// for a new server. Returns `true` when clicked.
+fn add_server_button(ui: &mut Ui, tokens: &Tokens) -> bool {
+    let side = tokens.row_height * 0.8;
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(side, side), egui::Sense::click());
+    response
+        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Add saved server"));
+    let hot = response.hovered() || response.has_focus();
+    let painter = ui.painter();
+    if hot {
+        painter.rect_filled(rect, tokens.corner_radius, tokens.hover_bg);
+    }
+    let colour = if hot {
+        tokens.accent_text
+    } else {
+        tokens.text_muted
+    };
+    let c = rect.center();
+    let a = rect.width() * 0.28;
+    let stroke = egui::Stroke::new(1.5, colour);
+    painter.line_segment([c - egui::vec2(a, 0.0), c + egui::vec2(a, 0.0)], stroke);
+    painter.line_segment([c - egui::vec2(0.0, a), c + egui::vec2(0.0, a)], stroke);
+    response
+        .on_hover_text("Add a saved server: opens Connect to Server with a name filled in")
+        .clicked()
 }
 
 fn paint_chevron(ui: &Ui, rect: egui::Rect, expanded: bool, selected: bool, tokens: &Tokens) {

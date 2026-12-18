@@ -248,6 +248,17 @@ impl Session {
         });
     }
 
+    /// Open the popup for a new saved server, its name filled in as the first free
+    /// "Connection N" (the Saved servers folder's add button).
+    pub fn add_server(&mut self) {
+        let name = next_server_name(self.prefs.profiles.iter().map(|p| p.name.as_str()));
+        self.remote.sftp_prompt = Some(SftpPrompt {
+            navigate: true,
+            save_as: name,
+            ..SftpPrompt::default()
+        });
+    }
+
     /// Open the popup filled from the saved server `name` (Edit).
     pub fn edit_server(&mut self, name: &str) -> Result<(), FmError> {
         let p = self
@@ -578,6 +589,16 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![open(), connect_dialog(), login(), cancel()]
 }
 
+/// The first "Connection N" (N from 1) no saved server is called, names compared without
+/// regard to case.
+pub fn next_server_name<'a>(taken: impl Iterator<Item = &'a str>) -> String {
+    let taken: std::collections::HashSet<String> = taken.map(str::to_lowercase).collect();
+    (1..=taken.len() + 1)
+        .map(|n| format!("Connection {n}"))
+        .find(|name| !taken.contains(&name.to_lowercase()))
+        .unwrap_or_else(|| format!("Connection {}", taken.len() + 1))
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::expect_used, clippy::unwrap_used)]
@@ -586,6 +607,40 @@ mod tests {
     use fm_testkit::MemFs;
     use serde_json::json;
     use std::sync::Arc;
+
+    #[test]
+    fn new_server_names_take_the_first_free_number() {
+        assert_eq!(next_server_name([].into_iter()), "Connection 1");
+        assert_eq!(
+            next_server_name(["nas", "connection 1", "Connection 3"].into_iter()),
+            "Connection 2"
+        );
+        assert_eq!(
+            next_server_name(["Connection 1", "Connection 2"].into_iter()),
+            "Connection 3"
+        );
+    }
+
+    #[test]
+    fn adding_a_server_opens_the_popup_with_a_free_name() {
+        let mut s = Session::new().expect("session");
+        s.prefs.profiles.push(crate::prefs::Profile {
+            protocol: crate::prefs::Protocol::Sftp,
+            name: "Connection 1".into(),
+            host: "nas".into(),
+            port: 22,
+            user: "me".into(),
+            key_path: None,
+            start_dir: None,
+            domain: None,
+            share: None,
+        });
+        s.dispatch("servers.add", &json!({})).expect("add");
+        let prompt = s.remote.sftp_prompt.as_ref().expect("popup");
+        assert_eq!(prompt.save_as, "Connection 2");
+        assert!(!prompt.editing, "a new server, not an edit");
+        assert!(prompt.host.is_empty());
+    }
 
     fn wait(s: &mut Session, mut done: impl FnMut(&Session) -> bool) {
         for _ in 0..400 {

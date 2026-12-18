@@ -2885,3 +2885,37 @@ fn renaming_a_folder_from_the_tree_names_it_in_its_parent() {
     assert_eq!(dir, VfsUri::parse("/code").expect("uri"));
     assert_eq!(current, "project");
 }
+
+/// The "+" on the Saved servers row opens Connect to Server with "Connection N" filled in.
+#[test]
+fn saved_servers_plus_opens_connect_with_a_name() {
+    let tokens = Tokens::dark();
+    let mut s = Session::new().expect("session");
+    let pane = s.layout.focused();
+    s.open_servers(pane).expect("servers");
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(400.0, 300.0))
+        .build_ui_state(
+            move |ui, s: &mut Session| {
+                s.poll();
+                fm_ui::theme::apply_to(ui.ctx(), &tokens);
+                fm_ui::tree::show(ui, s, pane, &tokens);
+            },
+            s,
+        );
+    h.run_steps(3);
+    h.get_by_label("Add saved server").click();
+    h.run_steps(2);
+    let prompt = h
+        .state()
+        .remote
+        .sftp_prompt
+        .as_ref()
+        .expect("connect popup");
+    assert!(
+        prompt.save_as.starts_with("Connection "),
+        "{}",
+        prompt.save_as
+    );
+    assert!(!prompt.editing);
+}

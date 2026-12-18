@@ -151,6 +151,22 @@ pub fn connect_cancel() -> CommandSpec {
     }
 }
 
+/// `servers.add` — open the connect popup for a new saved server, named "Connection N".
+pub fn servers_add() -> CommandSpec {
+    CommandSpec {
+        id: "servers.add",
+        label: "Add Saved Server…",
+        menu: &["File", "Connect to Server…", "Add saved server"],
+        shortcut: None,
+        params: "none",
+        enabled: |_| true,
+        run: |s, _p: &Params| {
+            s.add_server();
+            Ok(())
+        },
+    }
+}
+
 /// `servers.edit` — open the connect popup filled from a saved server.
 pub fn servers_edit() -> CommandSpec {
     CommandSpec {
@@ -409,6 +425,7 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         connect_dialog(),
         connect_cancel(),
+        servers_add(),
         servers_edit(),
         connect(),
         connect_smb(),

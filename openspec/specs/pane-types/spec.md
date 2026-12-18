@@ -96,7 +96,11 @@ An SFTP pane without a connection SHALL show `servers:///` as its tree root, lis
 - **THEN** the pane connects and the server appears under Saved servers on the next visit
 
 ### Requirement: Managing saved servers
-A context menu on a saved server SHALL offer Connect, Edit and Delete. Edit SHALL reopen the popup prefilled (never with a password). Delete SHALL remove the profile after the existing command rules and SHALL NOT touch an open connection.
+A context menu on a saved server SHALL offer Connect, Edit and Delete. Edit SHALL reopen the popup prefilled (never with a password). Delete SHALL remove the profile after the existing command rules and SHALL NOT touch an open connection. The Saved servers row SHALL have a "+" button, as the Bookmarks heading does (`servers.add`), that opens the connect popup for a new server with "Save as" filled in as the first free "Connection N" (names compared without regard to case); it SHALL be a focusable button named "Add saved server" for screen readers.
+
+#### Scenario: Add with a name filled in
+- **WHEN** servers `nas` and `Connection 1` are saved and the user clicks "+" on the Saved servers row
+- **THEN** the connect popup opens empty except "Save as", which reads "Connection 2"
 
 #### Scenario: Delete
 - **WHEN** the user chooses Delete on `nas`
