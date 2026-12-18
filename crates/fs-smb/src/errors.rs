@@ -56,6 +56,18 @@ pub(crate) fn is_auth_status(status: u32) -> bool {
     )
 }
 
+/// [`map_err`] for a login (session setup plus tree connect). A rejected login comes back
+/// unsigned, because the server has no session key to sign it with; smb checks the signature
+/// before the status, so a wrong password surfaces as an unsigned-message error.
+pub(crate) fn map_login_err(e: &smb::Error, path: &str) -> FmError {
+    match e {
+        smb::Error::InvalidMessage(m) if m.contains("not signed") => {
+            FmError::backend("smb", "authentication failed")
+        }
+        other => map_err(other, path),
+    }
+}
+
 pub(crate) fn map_err(e: &smb::Error, path: &str) -> FmError {
     if let Some(status) = status_of(e) {
         return match status {
@@ -89,5 +101,32 @@ pub(crate) fn map_err(e: &smb::Error, path: &str) -> FmError {
         smb::Error::MissingPermissions(_) => FmError::PermissionDenied(path.to_string()),
         smb::Error::SspiError(_) => FmError::backend("smb", "authentication failed"),
         other => FmError::backend("smb", format!("{path}: {other}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_unsigned_reply_to_a_login_is_an_authentication_failure() {
+        let unsigned = smb::Error::InvalidMessage(
+            "Message not signed or encrypted, but signing is required for the session!".into(),
+        );
+        assert_eq!(
+            map_login_err(&unsigned, "share").to_string(),
+            FmError::backend("smb", "authentication failed").to_string()
+        );
+        let refused = smb::Error::UnexpectedMessageStatus(LOGON_FAILURE);
+        assert_eq!(
+            map_login_err(&refused, "share").to_string(),
+            map_err(&refused, "share").to_string()
+        );
+        let other = smb::Error::InvalidMessage("Message not for this session!".into());
+        assert!(
+            !map_login_err(&other, "share")
+                .to_string()
+                .contains("authentication")
+        );
     }
 }

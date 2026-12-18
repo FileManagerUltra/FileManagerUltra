@@ -161,7 +161,7 @@ tokio = { version = "1", default-features = false, features = ["rt-multi-thread"
 secrecy = "0.10"
 
 # external — SMB (fm-fs-smb only; pure Rust, sync mode, NTLM)
-smb = { version = "=0.12.1", default-features = false, features = ["sign", "encrypt", "multi_threaded"] }
+smb = { version = "=0.13.0", default-features = false, features = ["sign", "encrypt", "multi_threaded"] }
 # external — LAN discovery (fm-discovery only; pure Rust mDNS, no async runtime)
 mdns-sd = { version = "0.21", default-features = false }
 if-addrs = "0.15"
@@ -244,8 +244,6 @@ opt-level = 3
 opt-level = 3
 
 [patch.crates-io]
-sspi = { path = "vendor/sspi" }
-smb-transport = { path = "vendor/smb-transport" }
 vt100 = { path = "vendor/vt100" }
 egui-winit = { path = "vendor/egui-winit" }
 russh-sftp = { path = "vendor/russh-sftp" }

@@ -190,7 +190,7 @@ SMB passwords SHALL live in memory only (never in `Prefs`, profiles, workspaces 
 - **THEN** the connection is refused with an actionable message
 
 ### Requirement: Temporary opened files and vendored crates
-A remote file opened with its default application SHALL be downloaded to an owner-only (0700) per-process folder as a non-executable file; remote `run` mode and downloads over 1 GiB SHALL be refused. The app SHALL delete its own folders on quit and folders older than 24 hours at start. Vendored crates (`vendor/sspi`, `vendor/smb-transport`) SHALL be listed with their deviations in `vendor/FM-VENDORED.md`.
+A remote file opened with its default application SHALL be downloaded to an owner-only (0700) per-process folder as a non-executable file; remote `run` mode and downloads over 1 GiB SHALL be refused. The app SHALL delete its own folders on quit and folders older than 24 hours at start. Vendored crates (every directory under `vendor/`) SHALL be listed with their deviations in `vendor/FM-VENDORED.md`.
 
 #### Scenario: Open a remote file
 - **WHEN** the user opens a file on a remote location

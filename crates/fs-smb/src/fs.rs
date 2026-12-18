@@ -22,7 +22,7 @@ use smb::{
     UncPath,
 };
 
-use crate::errors::map_err;
+use crate::errors::{map_err, map_login_err};
 
 /// Reads and writes move in chunks this size; a reported file size is never trusted
 /// for an allocation.
@@ -305,7 +305,7 @@ impl SmbFs {
                 &self.inner.account,
                 self.inner.password.expose_secret().to_string(),
             )
-            .map_err(|e| map_err(&e, share));
+            .map_err(|e| map_login_err(&e, share));
         self.mark(r)?;
         shares.push(share.to_string());
         Ok(())
@@ -342,7 +342,7 @@ impl SmbFs {
                     &self.inner.account,
                     self.inner.password.expose_secret().to_string(),
                 )
-                .map_err(|e| map_err(&e, &self.inner.server));
+                .map_err(|e| map_login_err(&e, &self.inner.server));
             self.mark(r)?;
             self.inner.ipc.store(true, Ordering::Relaxed);
         }
@@ -392,15 +392,16 @@ impl SmbFs {
     fn open_dir(&self, loc: &Loc, display: &str) -> Result<smb::Directory, FmError> {
         let mut options = CreateOptions::new();
         options.set_directory_file(true);
-        let args = FileCreateArgs {
-            disposition: CreateDisposition::Open,
-            attributes: FileAttributes::new(),
-            options,
-            desired_access: DirAccessMask::new()
-                .with_list_directory(true)
-                .with_synchronize(true)
-                .into(),
-        };
+        // The default shares read, write and delete with other handles.
+        let args = FileCreateArgs::default()
+            .with_disposition(CreateDisposition::Open)
+            .with_options(options)
+            .with_desired_access(
+                DirAccessMask::new()
+                    .with_list_directory(true)
+                    .with_synchronize(true)
+                    .into(),
+            );
         match self.open(loc, &args, display)? {
             Resource::Directory(d) => Ok(d),
             other => {
@@ -705,14 +706,15 @@ impl Vfs for SmbFs {
         let display = uri.path_str();
         let mut options = CreateOptions::new();
         options.set_non_directory_file(true);
-        let args = FileCreateArgs {
-            disposition: CreateDisposition::Open,
-            attributes: FileAttributes::new(),
-            options,
-            desired_access: FileAccessMask::new()
-                .with_generic_read(true)
-                .with_synchronize(true),
-        };
+        // The default shares read, write and delete with other handles.
+        let args = FileCreateArgs::default()
+            .with_disposition(CreateDisposition::Open)
+            .with_options(options)
+            .with_desired_access(
+                FileAccessMask::new()
+                    .with_generic_read(true)
+                    .with_synchronize(true),
+            );
         match self.open(&loc, &args, display)? {
             Resource::File(file) => Ok(Box::new(SmbReader {
                 file,
@@ -737,15 +739,16 @@ impl Vfs for SmbFs {
         };
         let mut options = CreateOptions::new();
         options.set_non_directory_file(true);
-        let args = FileCreateArgs {
-            disposition,
-            attributes: FileAttributes::new(),
-            options,
-            desired_access: FileAccessMask::new()
-                .with_generic_write(true)
-                .with_file_read_attributes(true)
-                .with_synchronize(true),
-        };
+        // The default shares read, write and delete with other handles.
+        let args = FileCreateArgs::default()
+            .with_disposition(disposition)
+            .with_options(options)
+            .with_desired_access(
+                FileAccessMask::new()
+                    .with_generic_write(true)
+                    .with_file_read_attributes(true)
+                    .with_synchronize(true),
+            );
         let file = match self.open(&loc, &args, display)? {
             Resource::File(f) => f,
             other => {

@@ -10,7 +10,7 @@ use secrecy::{ExposeSecret, SecretString};
 use smb::connection::EncryptionMode;
 use smb::{Client, ClientConfig, ConnectionConfig, UncPath};
 
-use crate::errors::map_err;
+use crate::errors::{map_err, map_login_err};
 use crate::fs::{Inner, SmbFs};
 
 pub const DEFAULT_OP_TIMEOUT_SECS: u64 = 30;
@@ -122,14 +122,14 @@ pub fn connect(params: &ConnectParams) -> Result<SmbFs, FmError> {
         // Authenticate against the pipes share; this is also what lists the shares.
         client
             .ipc_connect(&server, &account, password)
-            .map_err(|e| map_err(&e, &server))?;
+            .map_err(|e| map_login_err(&e, &server))?;
         ipc = true;
     } else {
         let first = UncPath::from_str(&format!("\\\\{server}\\{}", params.share))
             .map_err(|e| map_err(&e, &params.share))?;
         client
             .share_connect(&first, &account, password)
-            .map_err(|e| map_err(&e, &params.share))?;
+            .map_err(|e| map_login_err(&e, &params.share))?;
     }
 
     Ok(SmbFs {
