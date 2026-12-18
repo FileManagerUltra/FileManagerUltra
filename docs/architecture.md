@@ -877,10 +877,28 @@ their contents. Live tail is single-file only. Source filenames and fold control
 are excluded from text selection; log bodies use selectable labels and a
 virtualized cumulative row index for multiline expansion.
 
+Text, structured raw/pretty and Markdown/SVG/RTF source previews share one model,
+`fm-content::textdoc::TextDoc` (`preview-whole-text`): the raw text as read
+(`Arc<String>`, no second copy), the byte offset of every row, the rows that continue
+a split line (a line over 4 000 characters becomes several rows, never cut; the
+gutter numbers the first and shows "·", named "continued", on the rest), the cell
+width of every row and compact colour runs for the first 20 000 lines within 1 MiB;
+spans are made per drawn row. Text and data files are read whole up to
+`Limits::text_view_bytes` (1 GiB); Pretty re-indents up to 16 MiB. A file over 1 MiB
+is rendered progressively: the first 1 MiB is delivered at once (`loading`, the
+slot counts as busy, Pretty waits) and the whole follows even past the time budget.
+A file over 1 GiB holds a 1 GiB part starting on a line start (`start_byte`,
+`first_line`, gutter numbers are the file's). The wrapped view is virtualized by
+character count: per pane, document and column count a prefix-sum cache of wrapped
+row starts places only the rows in sight; a file with a line over 4 000 characters
+wraps by itself.
+
 Whole-document preview selection is model-backed in `engine::content_text_cmds`,
 not egui's visible-label selection: `content.text.select_all` captures the loaded
-document identity and raw/pretty mode; `content.text.copy` exports its full bounded
-text, excluding gutters and Markdown formatting. The UI highlights loaded text
+document identity and raw/pretty mode; `content.text.copy` reads the file itself on
+its lane (`engine::content_text_copy`, re-indented when Pretty is shown, refused
+over 64 MiB with a notice) so the copy is whole, excluding gutters; rendered
+Markdown copies the model without formatting. The UI highlights loaded text
 and routes Ctrl/Cmd+A and copy only while the preview owns the keyboard.
 Document replacement or mode changes make stale selections unavailable.
 
@@ -897,10 +915,18 @@ command keeps its open/close semantics.
 bounded match indices for loaded text, structured raw/pretty text and Markdown.
 At most one worker per pane matches Unicode text/regexes; document identity,
 mode and option checks discard stale results. Queries cap at 1024 characters,
-compiled regex/DFA caches at 1 MiB each, and stored hits at 10 000. Text-line and
+compiled regex/DFA caches at 1 MiB each, and stored hits at 10 000. Matching runs
+per line on the raw text (so a match across a row split is found); every match is
+counted into a 1 024-bucket histogram for the overview strip, and Next/Previous past
+the stored window fetch the next 10 000 onward, so every match is reachable. For a
+part of a file over 1 GiB, `engine::content_find_far` scans the rest of the file from
+disk on its own thread (4 MiB chunks, lines over 16 MiB in overlapping pieces,
+cancelled when the search is replaced), keeping up to 1 000 000 far matches;
+going to one loads the part around it (`Session::load_text_part`). The strip marks
+the shown part only. Text-line and
 Markdown render-segment indices let the UI highlight syntax sections without
-changing copyable text, retain unwrapped text virtualization, and reveal matches
-through nested scroll areas. Find never performs filesystem I/O. Ctrl+F is
+changing copyable text, retain text virtualization, and reveal matches
+through nested scroll areas. Apart from the far scan, Find performs no filesystem I/O. Ctrl+F is
 context-routed before the Files filter shortcut; in logs it opens/focuses the
 existing record filter instead. Non-text/card-grid previews disable Find.
 Find, zoom and content-specific controls share the source/title toolbar row,
