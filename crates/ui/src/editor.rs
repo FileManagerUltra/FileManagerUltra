@@ -29,6 +29,8 @@ const GUTTER_PAD: f32 = 10.0;
 const SCROLLBAR: f32 = 10.0;
 /// Breathing room between the last line and the horizontal scroll bar.
 const BOTTOM_MARGIN: f32 = 6.0;
+/// Breathing room between the text and the vertical scroll bar.
+const RIGHT_MARGIN: f32 = 6.0;
 
 /// View state the engine does not need: horizontal offset, the sub-line part of the
 /// vertical position, text of the inline prompts.
@@ -1005,7 +1007,7 @@ fn text_area(
         GUTTER_PAD
     } + fold_w;
     let text_left = rect.left() + gutter_w;
-    let text_w = (rect.width() - gutter_w - SCROLLBAR).max(char_w * 4.0);
+    let text_w = (rect.width() - gutter_w - SCROLLBAR - RIGHT_MARGIN).max(char_w * 4.0);
     let rows_fit = ((rect.height() - SCROLLBAR - BOTTOM_MARGIN) / row_h)
         .floor()
         .max(1.0) as usize;
@@ -1231,7 +1233,10 @@ fn text_area(
     let (sel_a, sel_b) = doc.selection();
     let clip = Rect::from_min_max(
         pos2(text_left - 2.0, rect.top()),
-        pos2(rect.right() - SCROLLBAR, rect.bottom() - SCROLLBAR),
+        pos2(
+            rect.right() - SCROLLBAR - RIGHT_MARGIN,
+            rect.bottom() - SCROLLBAR,
+        ),
     );
     let text_painter = ui.painter_at(clip);
     // Current line, selection, find matches, bracket pair: behind the text.

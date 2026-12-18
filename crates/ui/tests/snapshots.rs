@@ -1503,7 +1503,9 @@ fn content_find_navigates_offscreen_text_and_keeps_keyboard_in_the_query() {
                 move |ui, (s, offset, horizontal): &mut (Session, f32, f32)| {
                     theme::apply_to(ui.ctx(), &tokens);
                     fm_ui::content::show(ui, s, pane, &tokens);
-                    let id = ui.make_persistent_id(egui::IdSalt::new(("pv-text", pane)));
+                    let id = ui
+                        .make_persistent_id(egui::IdSalt::new("pv-body"))
+                        .with(egui::IdSalt::new(("pv-text", pane)));
                     let scroll = egui::scroll_area::State::load(ui.ctx(), id)
                         .expect("scroll")
                         .clamped_offset();
@@ -3510,7 +3512,14 @@ fn content_page_keys_scroll_only_the_focused_body() {
             .build_ui_state(
                 |ui, (session, offset, horizontal): &mut (Session, f32, f32)| {
                     fm_ui::content::show(ui, session, pane, &Tokens::dark());
-                    let id = ui.make_persistent_id(egui::IdSalt::new((salt, pane)));
+                    // A file's text is drawn in the body's own child Ui (see
+                    // `with_find_strip`); a log is drawn straight in the pane.
+                    let id = if at_tail {
+                        ui.make_persistent_id(egui::IdSalt::new((salt, pane)))
+                    } else {
+                        ui.make_persistent_id(egui::IdSalt::new("pv-body"))
+                            .with(egui::IdSalt::new((salt, pane)))
+                    };
                     let state = egui::scroll_area::State::load(ui.ctx(), id)
                         .expect("scroll state")
                         .clamped_offset();
@@ -8987,12 +8996,13 @@ fn content_find_button_opens_and_closes_find() {
 }
 
 /// Text never runs under the floating vertical scroll bar: wrapped rows break before it, and
-/// unwrapped, scrolled fully right, the longest line ends before it.
+/// unwrapped, scrolled fully right, the longest line ends before it. With Find open the
+/// overview strip sits right of the bar, so the text ends before the bar left of the strip.
 #[test]
 fn content_text_stays_clear_of_the_scroll_bar() {
     let line = "0123456789".repeat(30);
     let text: String = (0..200).map(|i| format!("{i:03} {line}END\n")).collect();
-    for wrap in [true, false] {
+    for (wrap, find) in [(true, false), (false, false), (true, true), (false, true)] {
         let (mut s, pane) = content_fixture("long.txt", text.as_bytes(), false);
         if wrap {
             s.dispatch("content.toggle_wrap", &serde_json::json!({"pane": pane}))
@@ -9009,6 +9019,25 @@ fn content_text_stays_clear_of_the_scroll_bar() {
                 s,
             );
         harness.run_steps(3);
+        // The right edge of what the text may use: the window's, or the strip's left.
+        let mut edge = 700.0;
+        if find {
+            harness
+                .state_mut()
+                .dispatch("content.find.open", &serde_json::Value::Null)
+                .expect("open");
+            harness
+                .state_mut()
+                .dispatch("content.find.set", &serde_json::json!({"query": "END"}))
+                .expect("query");
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while harness.query_by_label_contains("Find overview").is_none() {
+                assert!(Instant::now() < deadline, "no strip");
+                fm_engine::content_find_cmds::prepare(harness.state_mut(), pane);
+                harness.run_steps(2);
+            }
+            edge = harness.get_by_label_contains("Find overview").rect().left();
+        }
         if !wrap {
             harness.hover_at(egui::pos2(300.0, 250.0));
             harness.event(egui::Event::MouseWheel {
@@ -9021,15 +9050,17 @@ fn content_text_stays_clear_of_the_scroll_bar() {
             harness.run_steps(5);
         }
         // The bar plus a little air: text touching the bar reads as running under it.
-        let bar = theme::SCROLL_BAR_WIDE + 6.0;
+        let limit = edge - theme::SCROLL_BAR_WIDE - 6.0;
         let rows: Vec<_> = harness.query_all_by_label_contains("END").collect();
-        assert!(!rows.is_empty(), "wrap {wrap}: rows ending in sight");
+        assert!(
+            !rows.is_empty(),
+            "wrap {wrap} find {find}: rows ending in sight"
+        );
         for row in rows {
             let right = row.rect().right();
             assert!(
-                right <= 700.0 - bar,
-                "wrap {wrap}: text reaches {right}, too close to the bar ({} free)",
-                700.0 - bar
+                right <= limit,
+                "wrap {wrap} find {find}: text reaches {right}, too close to the bar ({limit} free)"
             );
         }
     }

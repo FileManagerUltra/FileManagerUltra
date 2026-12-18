@@ -24,6 +24,8 @@ const MAX_CHARS: f32 = 40.0;
 const MIN_WIDTH: f32 = 28.0;
 /// Scrollbar thickness.
 const BAR: f32 = 10.0;
+/// Room between the cells' text and the vertical scroll bar.
+const AIR: f32 = 6.0;
 
 /// Identity of the shown document, so per-file UI state resets with the file.
 fn doc_id(v: &TableView) -> usize {
@@ -545,7 +547,7 @@ fn grid(
     let digits = count(v.total_rows().max(rows_total).max(1)).len() as f32;
     let num_w = (digits * char_w + 2.0 * pad).max(3.0 * char_w);
     let data_left = rect.min.x + num_w;
-    let data_w = (rect.max.x - BAR - data_left).max(1.0);
+    let data_w = (rect.max.x - BAR - AIR - data_left).max(1.0);
     let need_hbar = content_w > data_w;
     let body_top = rect.min.y + header_h;
     let body_bottom = rect.max.y - if need_hbar { BAR } else { 0.0 };
@@ -642,7 +644,7 @@ fn grid(
     // Cells.
     let data_clip = Rect::from_min_max(
         Pos2::new(data_left, body_top),
-        Pos2::new(rect.max.x - BAR, body_bottom),
+        Pos2::new(rect.max.x - BAR - AIR, body_bottom),
     );
     let cells = painter.with_clip_rect(data_clip);
     let grid_line = tokens.border.linear_multiply(0.5);
@@ -650,7 +652,7 @@ fn grid(
     let mut col_x: Vec<(usize, f32, f32)> = Vec::new();
     for (k, c) in visible_cols.iter().enumerate() {
         let w = widths.get(k).copied().unwrap_or(60.0);
-        if x + w >= data_left && x <= rect.max.x - BAR {
+        if x + w >= data_left && x <= rect.max.x - BAR - AIR {
             col_x.push((*c, x, w));
         }
         x += w;
@@ -761,7 +763,7 @@ fn grid(
     );
     let header_clip = Rect::from_min_max(
         Pos2::new(data_left, rect.min.y),
-        Pos2::new(rect.max.x - BAR, body_top),
+        Pos2::new(rect.max.x - BAR - AIR, body_top),
     );
     let heads = painter.with_clip_rect(header_clip);
     let (shift, command) = ui.input(|i| (i.modifiers.shift, i.modifiers.command));

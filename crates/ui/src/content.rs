@@ -411,13 +411,9 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
                             .as_ref()
                             .is_some_and(|m| !m.hits.is_empty())
                         && fm_engine::content_find_cmds::searchable(&p);
-                    let block = if strip {
-                        with_find_strip(ui, tokens, |ui| {
-                            static_body(ui, pane, tokens, &p, view, &mut link, inputs, &mut want)
-                        })
-                    } else {
+                    let block = with_find_strip(ui, tokens, strip, |ui| {
                         static_body(ui, pane, tokens, &p, view, &mut link, inputs, &mut want)
-                    };
+                    });
                     if let Some(block) = block {
                         actions.push(("content.code.copy", json!({ "block": block })));
                     }
@@ -698,16 +694,34 @@ fn geometry_id() -> Id {
     Id::NULL.with("pv-scroll-geometry")
 }
 
-/// Draw `body` narrowed by the Find overview strip, then the strip beside its scroll area
-/// with a tick at every match.
-fn with_find_strip<R>(ui: &mut Ui, tokens: &Tokens, body: impl FnOnce(&mut Ui) -> R) -> R {
+/// Draw `body`; with `strip`, narrowed by the Find overview strip, then the strip beside its
+/// scroll area with a tick at every match.
+fn with_find_strip<R>(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    strip: bool,
+    body: impl FnOnce(&mut Ui) -> R,
+) -> R {
     use crate::overview_strip::{self, GAP, Marks, WIDTH};
     let full = ui.available_rect_before_wrap();
     ui.data_mut(|d| d.remove::<(Id, overview_strip::View)>(geometry_id()));
-    // Narrowed in place, not in a child Ui: ids (and so scroll positions) stay as they are
+    // A child Ui with its own rect: `set_max_width` cannot narrow a Ui that is already as
+    // wide as the toolbar above, so the strip used to cover the scroll bar. The child is
+    // made with and without the strip, so ids (and scroll positions) stay as they are
     // whether Find is open or not.
-    ui.set_max_width((full.width() - WIDTH - GAP).max(0.0));
-    let out = body(ui);
+    let mut rect = full;
+    if strip {
+        rect.max.x = (full.right() - WIDTH - GAP).max(full.left());
+    }
+    let out = ui
+        .scope_builder(
+            egui::UiBuilder::new().id_salt("pv-body").max_rect(rect),
+            body,
+        )
+        .inner;
+    if !strip {
+        return out;
+    }
     let geometry = ui.data(|d| d.get_temp::<(Id, overview_strip::View)>(geometry_id()));
     if let Some((id, view)) = geometry
         && let Some((ticks, current, count)) =
@@ -1509,8 +1523,7 @@ fn text_view(ui: &mut Ui, pane: PaneId, tokens: &Tokens, d: &TextDoc, wrap: bool
     let gutter_w = gutter as f32 * char_w + ui.spacing().item_spacing.x;
     // The scroll bar floats over the right edge (it allocates no width), so wrapped text
     // keeps the bar's width and a little air free there.
-    let scroll = &ui.spacing().scroll;
-    let bar = scroll.allocated_width() + scroll.bar_width + scroll.bar_outer_margin + 6.0;
+    let bar = bar_room(ui);
     let text_w = (ui.available_width() - gutter_w - bar).max(char_w);
     let cols = ((text_w / char_w).floor() as usize).max(1);
     let starts = wrap.then(|| wrap_starts(ui, pane, d, cols));
@@ -1556,6 +1569,7 @@ fn text_view(ui: &mut Ui, pane: PaneId, tokens: &Tokens, d: &TextDoc, wrap: bool
         let row_at = move |line: u32| starts.partition_point(|s| *s <= line).saturating_sub(1);
         area.show_viewport(ui, |ui, viewport| {
             tight_rows(ui);
+            clear_of_bar(ui);
             select_edge_scroll(ui, egui::Vec2b::new(false, true));
             ui.set_height(total_h);
             let width = ui.available_width();
@@ -1605,6 +1619,7 @@ fn text_view(ui: &mut Ui, pane: PaneId, tokens: &Tokens, d: &TextDoc, wrap: bool
         find::fixed_rows(ui, stride);
         area.show_rows(ui, row_h, d.len(), |ui, range| {
             tight_rows(ui);
+            clear_of_bar(ui);
             select_edge_scroll(ui, egui::Vec2b::TRUE);
             let range_end = range.end;
             let stride = row_h + ui.spacing().item_spacing.y;
@@ -1648,6 +1663,28 @@ fn text_view(ui: &mut Ui, pane: PaneId, tokens: &Tokens, d: &TextDoc, wrap: bool
         ui.data_mut(|data| data.insert_temp(mid_id, (line, wrap)));
     }
     remember_scroll(ui, &output);
+}
+
+/// Room kept free at a scroll area's right edge, where the vertical scroll bar floats over
+/// the content (it allocates no width): the bar and a little air.
+pub(super) fn bar_room(ui: &Ui) -> f32 {
+    let scroll = &ui.spacing().scroll;
+    scroll.allocated_width() + scroll.bar_width + scroll.bar_outer_margin + 6.0
+}
+
+/// Clips a scroll area's content short of its right edge by [`bar_room`]: long lines stop
+/// before the floating bar instead of running under it. Call inside the area's closure.
+pub(super) fn clear_of_bar(ui: &mut Ui) {
+    let mut clip = ui.clip_rect();
+    clip.max.x = (clip.max.x - bar_room(ui)).max(clip.min.x);
+    ui.set_clip_rect(clip);
+}
+
+/// Widens a scroll area's content by [`bar_room`]: scrolled fully right, the widest row ends
+/// before the floating bar. Call last inside the area's closure.
+pub(super) fn pad_for_bar(ui: &mut Ui) {
+    let width = ui.min_rect().width() + bar_room(ui);
+    ui.allocate_exact_size(vec2(width, 0.0), Sense::hover());
 }
 
 /// Where each row of `d` starts, in visual lines, when wrapped at `cols` characters: one more
@@ -1924,6 +1961,7 @@ fn hex(ui: &mut Ui, tokens: &Tokens, h: &HexDoc) {
     let output = paged_scroll(ui, ScrollArea::both(), "pv-hex")
         .auto_shrink(false)
         .show_rows(ui, row_h, rows, |ui, range| {
+            clear_of_bar(ui);
             for r in range {
                 let chunk = h
                     .bytes
@@ -1946,10 +1984,15 @@ fn hex(ui: &mut Ui, tokens: &Tokens, h: &HexDoc) {
                         }
                     })
                     .collect();
-                ui.label(
-                    RichText::new(format!("{:08x}  {hexs} {ascii}", r * 16)).font(mono(tokens)),
+                // One line per 16 bytes, however narrow the pane: it scrolls sideways.
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(format!("{:08x}  {hexs} {ascii}", r * 16)).font(mono(tokens)),
+                    )
+                    .extend(),
                 );
             }
+            pad_for_bar(ui);
         });
     remember_scroll(ui, &output);
     if (h.bytes.len() as u64) < h.total {
@@ -3582,6 +3625,7 @@ fn log_body(ui: &mut Ui, pane: PaneId, tokens: &Tokens, v: &LogView, actions: &m
 
     let area = ScrollArea::both().auto_shrink(false).stick_to_bottom(true);
     let out = paged_scroll(ui, area, ("pv-log", pane)).show_rows(ui, row_h, count, |ui, range| {
+        clear_of_bar(ui);
         let stride = row_h + ui.spacing().item_spacing.y;
         keep::rows(ui, range, count, stride, |ui, i| {
             if i >= body_rows {
@@ -3628,6 +3672,7 @@ fn log_body(ui: &mut Ui, pane: PaneId, tokens: &Tokens, v: &LogView, actions: &m
                 actions,
             );
         });
+        pad_for_bar(ui);
     });
     remember_scroll(ui, &out);
     if v.follow
