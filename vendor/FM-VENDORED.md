@@ -42,24 +42,23 @@ history eviction and cursor retention. On each bump, diff these files against
 the upstream release and rerun the terminal/engine/UI gates. Drop the patch when
 upstream provides compatible normal-buffer reflow.
 
-## egui-winit 0.37.0 (MIT OR Apache-2.0)
+## egui-winit 0.38.1 (MIT OR Apache-2.0)
 
-Identical to crates.io except `src/lib.rs` (change `windows-wgpu`, design D3d): on Windows
-`WindowEvent::Moved` no longer asks for a repaint. With Direct3D's flip model a frame
-presented during a window move ties each step of the move to that frame, so dragging the
-window lagged behind the mouse; the window's contents do not change when it moves, and the
-position is read again at the next frame. `EGUI_WINIT_MOVE_REPAINT=1` restores upstream
-behaviour for comparison. Other platforms behave as upstream.
+Identical to crates.io except `src/lib.rs`, diagnostics only: `on_window_event` and
+`on_mouse_motion` count the events that asked for a repaint by kind;
+`take_repaint_events()` hands the counts to the app, which writes them into the diagnostic
+log's `repaint=[…]` column as `event:<kind>`.
 
-Diagnostics (same file): `on_window_event` and `on_mouse_motion` count the events that
-asked for a repaint by kind; `take_repaint_events()` hands the counts to the app, which
-writes them into the diagnostic log's `repaint=[…]` column as `event:<kind>`.
+Until 0.37 this copy also stopped `WindowEvent::Moved` from asking for a repaint on Windows
+(change `windows-wgpu`, design D3d: with Direct3D's flip model a frame presented during a
+move made dragging the window lag behind the mouse). egui-winit 0.38 no longer repaints on
+moves on any platform, so that part of the patch and its `EGUI_WINIT_MOVE_REPAINT` switch are
+gone.
 
-The version must match eframe's: on every egui bump re-vendor the new release, re-apply
-the change (`diff -r` against crates.io shows it) or drop the patch once egui stops
-repainting on moves (or offers an option). The upstream macOS scroll-momentum module
-keeps its own `unsafe` (AppKit), as in the crates.io release.
-
+The version must match eframe's: on every egui bump re-vendor the new release and re-apply
+the change (`diff -r` against crates.io shows it), or drop the copy once the app no longer
+needs the repaint counts. The upstream macOS scroll-momentum module keeps its own `unsafe`
+(AppKit), as in the crates.io release.
 
 ## russh-sftp 3.0.1 (Apache-2.0)
 

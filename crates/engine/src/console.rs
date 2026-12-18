@@ -118,7 +118,7 @@ impl Entry {
     pub fn to_text(&self, tz: &jiff::tz::TimeZone) -> String {
         let at = self
             .at
-            .to_zoned(tz.clone())
+            .to_zoned_datetime(tz.clone())
             .strftime("%Y-%m-%d %H:%M:%S%.3f");
         let mut out = format!(
             "{at} [{}] {}: {}",

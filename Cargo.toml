@@ -39,7 +39,7 @@ fm-engine = { path = "crates/engine" }
 fm-ui = { path = "crates/ui" }
 
 # external — UI: eframe with the glow renderer; Windows adds wgpu in fm-app (change windows-wgpu)
-eframe = { version = "0.37", default-features = false, features = [
+eframe = { version = "0.38", default-features = false, features = [
     "accesskit",
     "glow",
     "wayland",
@@ -49,10 +49,10 @@ eframe = { version = "0.37", default-features = false, features = [
     "links",
     "system_fonts",
 ] }
-egui = "0.37"
-egui_extras = { version = "0.37", default-features = false, features = ["datepicker"] }
-jiff = "0.2"
-egui_kittest = { version = "0.37", features = ["snapshot", "wgpu"] }
+egui = "0.38"
+egui_extras = { version = "0.38", default-features = false, features = ["datepicker"] }
+jiff = "1"
+egui_kittest = { version = "0.38", features = ["snapshot", "wgpu"] }
 # eframe/egui-winit both build winit with `default-features = false`, which drops
 # `wayland-csd-adwaita`. Without it Wayland windows get winit's fallback CSD frame,
 # whose `set_title` is a no-op (smithay-client-toolkit's fallback frame) — the title

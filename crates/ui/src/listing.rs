@@ -2118,7 +2118,7 @@ mod tests {
         set_time_zone(&zone);
         let format = |raw: &str| {
             let timestamp: jiff::Timestamp = raw.parse().expect("timestamp");
-            format_mtime(timestamp.into())
+            format_mtime(SystemTime::try_from(timestamp).unwrap())
         };
         assert_eq!(format("2026-01-15T12:00:00Z"), "2026-01-15 13:00");
         assert_eq!(format("2026-07-15T12:00:00Z"), "2026-07-15 14:00");
@@ -2134,7 +2134,7 @@ mod tests {
     fn local_times_keep_date_preferences_and_support_fractional_offsets() {
         use fm_engine::{DateFormat, SizeUnits};
         let timestamp: jiff::Timestamp = "2026-10-29T20:30:09Z".parse().expect("timestamp");
-        let t = timestamp.into();
+        let t = SystemTime::try_from(timestamp).unwrap();
         set_time_zone(&jiff::tz::TimeZone::get("Asia/Kathmandu").expect("timezone"));
         for (style, expected) in [
             (DateFormat::Iso, "2026-10-30 02:15"),
@@ -2148,14 +2148,17 @@ mod tests {
         set_display(SizeUnits::Binary, DateFormat::Iso);
         set_time_zone(&jiff::tz::TimeZone::get("America/New_York").expect("timezone"));
         let midnight: jiff::Timestamp = "2026-01-01T00:30:00Z".parse().expect("timestamp");
-        assert_eq!(format_mtime(midnight.into()), "2025-12-31 19:30");
+        assert_eq!(
+            format_mtime(SystemTime::try_from(midnight).unwrap()),
+            "2025-12-31 19:30"
+        );
         set_time_zone(&jiff::tz::TimeZone::UTC);
     }
 
     #[test]
     fn listing_paints_local_times_without_changing_cached_timestamps() {
         let timestamp: jiff::Timestamp = "2026-07-15T12:00:00Z".parse().expect("timestamp");
-        let modified = timestamp.into();
+        let modified = SystemTime::try_from(timestamp).unwrap();
         for tokens in [Tokens::dark(), Tokens::light()] {
             let (mut s, uri) = ready_session();
             let mut entries = s.dirs.entries(&uri).expect("entries").to_vec();
