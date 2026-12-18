@@ -107,7 +107,15 @@ Holding Shift SHALL bypass application mouse input for local text selection and 
 - **THEN** it returns an error without writing to the shell or panicking
 
 ### Requirement: Copy, paste, scrollback
-`Ctrl+Shift+C` SHALL copy the selection and `Ctrl+Shift+V` SHALL paste (bracketed when the app enabled it). Scrollback MUST be capped by the persisted `terminal_scrollback_rows` preference: integer values from 5 000 through 1 000 000 visual rows, default 10 000, excluding the visible screen. Preferences > Terminal SHALL expose this through `prefs.set` and explain the memory cost of large histories. Rows SHALL allocate as output arrives, not upfront. Changes SHALL apply only to new or restarted terminals, leaving running sessions unchanged. Invalid command values SHALL fail without changing preferences; hand-edited out-of-range values SHALL be bounded when used. Paste larger than 1 MiB is rejected with a notice.
+`Ctrl+Shift+C` SHALL copy the selection and `Ctrl+Shift+V` SHALL paste (bracketed when the app enabled it). A right-click SHALL open a menu with Copy (off while nothing is selected in that terminal) and Paste, each showing its shortcut and acting on that terminal. Where dragging selects text the pointer SHALL be the text cursor, except over the history bar and over a Ctrl-hovered link. While an application uses the mouse, both follow the selection rule: a plain right-click goes to the application, and the text cursor and the menu need Shift. Scrollback MUST be capped by the persisted `terminal_scrollback_rows` preference: integer values from 5 000 through 1 000 000 visual rows, default 10 000, excluding the visible screen. Preferences > Terminal SHALL expose this through `prefs.set` and explain the memory cost of large histories. Rows SHALL allocate as output arrives, not upfront. Changes SHALL apply only to new or restarted terminals, leaving running sessions unchanged. Invalid command values SHALL fail without changing preferences; hand-edited out-of-range values SHALL be bounded when used. Paste larger than 1 MiB is rejected with a notice.
+
+#### Scenario: Copy from the right-click menu
+- **WHEN** the user selects text in a terminal and right-clicks it
+- **THEN** a menu offers Copy and Paste, and Copy puts the selected text on the clipboard
+
+#### Scenario: Right-click in a program that uses the mouse
+- **WHEN** htop or vim has mouse reporting on and the user right-clicks
+- **THEN** the program gets the click and no menu opens; Shift+right-click opens the menu
 
 #### Scenario: Configure terminal history
 - **WHEN** the user changes scrollback to 5 000 or 1 000 000 rows

@@ -362,6 +362,18 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens, focused
         );
     }
     if interactive {
+        // Dragging selects text unless a program uses the mouse (then only with Shift).
+        let selectable = !snap.mouse.enabled() || ui.input(|i| i.modifiers.shift);
+        // The history bar keeps the arrow.
+        let over_bar = bar.is_some()
+            && ui
+                .input(|i| i.pointer.hover_pos())
+                .is_some_and(|p| p.x >= rect.right() - crate::theme::SCROLL_BAR_WIDE);
+        if selectable && response.hovered() && !over_bar {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Text);
+        }
+        copy_paste_menu(ui, s, pane, &response, selectable);
+        // After the text cursor: a Ctrl-hovered link shows the hand instead.
         link_under_pointer(ui, s, pane, tokens, &response, rect, &vm, &view);
     }
     terminal_a11y::expose(
@@ -785,6 +797,47 @@ fn word_span(snap: &Snapshot, row: u16, col: u16) -> (u16, u16) {
         to += 1;
     }
     (from, to)
+}
+
+/// Right-click menu with Copy and Paste. While a program uses the mouse a right-click is
+/// its own, so the menu then opens with Shift+right-click, like selecting.
+fn copy_paste_menu(
+    ui: &Ui,
+    s: &mut Session,
+    pane: PaneId,
+    response: &egui::Response,
+    selectable: bool,
+) {
+    let menu_id = response.id.with("copy-paste-menu");
+    if !selectable && !egui::Popup::is_id_open(ui.ctx(), menu_id) {
+        return;
+    }
+    let selected = s.terminal_selection.is_some_and(|x| x.pane == pane);
+    let (mut copy, mut paste) = (false, false);
+    egui::Popup::context_menu(response).id(menu_id).show(|ui| {
+        let item = |label: &str, keys: &str| egui::Button::new(label).shortcut_text(keys);
+        let r = ui
+            .add_enabled(selected, item("Copy", "Ctrl+Shift+C"))
+            .on_disabled_hover_text("Select text first: drag over it, or double-click a word");
+        if r.clicked() {
+            copy = true;
+            ui.close();
+        }
+        if ui.add(item("Paste", "Ctrl+Shift+V")).clicked() {
+            paste = true;
+            ui.close();
+        }
+    });
+    if copy || paste {
+        // Both act on the focused terminal: make it this one.
+        let _ = s.layout.focus_pane(pane);
+    }
+    if copy {
+        s.dispatch_or_notice("term.copy", &serde_json::Value::Null);
+    }
+    if paste {
+        request_paste(ui.ctx());
+    }
 }
 
 /// Ctrl+click (Cmd on macOS) opens a web link; while the key is held the link is underlined.

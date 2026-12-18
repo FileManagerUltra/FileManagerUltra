@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Terminal: the pointer is a text cursor where you can select text, and a right-click opens a menu with Copy and Paste. While a program such as htop or vim uses the mouse, the right-click stays the program's; hold Shift to select or to open the menu.
 - Find Files: the Look in field suggests folders as you type, like the location bar. Use Tab or the arrow keys and Enter to pick one, and Esc to hide the list.
 - Find Files results now look and work like a file list: one line per result with Name, Folder, Size and Modified columns. Click a column header to sort, and click it again to reverse the order. A filter field narrows the results by name.
 - Saved servers has a + button, like Bookmarks: it opens Connect to Server for a new server, with a name such as "Connection 1" already filled in.
