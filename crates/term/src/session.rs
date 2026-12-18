@@ -470,13 +470,16 @@ mod tests {
         assert_eq!(s.foreground_name(), None);
         s.write(b"sleep 30\r").expect("write");
         let deadline = Instant::now() + Duration::from_secs(10);
-        while !s.has_foreground_job() {
+        // Busy shows as soon as the shell forks; the child is named "sleep" only after its
+        // exec, a moment later.
+        let named = |s: &TermSession| {
+            cfg!(not(target_os = "linux")) || s.foreground_name().as_deref() == Some("sleep")
+        };
+        while !(s.has_foreground_job() && named(&s)) {
             assert!(Instant::now() < deadline, "sleep never took the terminal");
             s.pump();
             std::thread::sleep(Duration::from_millis(10));
         }
-        #[cfg(target_os = "linux")]
-        assert_eq!(s.foreground_name().as_deref(), Some("sleep"));
         // Ctrl+C ends it and the shell has the terminal again.
         s.write(b"\x03").expect("interrupt");
         let deadline = Instant::now() + Duration::from_secs(10);
