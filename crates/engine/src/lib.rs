@@ -128,6 +128,7 @@ pub mod registry;
 pub mod remote;
 pub mod remote_cmds;
 pub mod search_cmds;
+pub mod search_view_cmds;
 pub mod select_cmds;
 pub mod servers;
 pub mod session;

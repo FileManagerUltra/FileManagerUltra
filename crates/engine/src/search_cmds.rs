@@ -9,7 +9,9 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 
-use fm_layout::PaneId;
+use std::time::{Duration, Instant};
+
+use fm_layout::{PaneId, SortSpec};
 use fm_vfs::{Entry, EntryKind, FmError, Scheme, Vfs, VfsUri};
 
 use crate::file_cmds::{focused_dir, object, parse_uri};
@@ -161,8 +163,30 @@ pub struct Search {
     pub origin: PaneId,
     /// Hidden from view while the search goes on; the Activity panel shows it.
     pub minimized: bool,
+    /// Column the results are sorted by; `None` keeps the order they were found in.
+    pub sort: Option<SortSpec>,
+    /// Name filter over the results, as in the Files pane (`*.rs; read*`); empty shows all.
+    pub filter: String,
     run: Option<Run>,
+    /// Counts runs, so a new search rebuilds the view even at the same result count.
+    runs: u64,
+    /// Indexes into the results, in the order the window lists them.
+    view: Vec<u32>,
+    view_key: Option<ViewKey>,
+    view_at: Option<Instant>,
 }
+
+/// What the view was built from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ViewKey {
+    run: u64,
+    len: usize,
+    sort: Option<SortSpec>,
+    filter: String,
+}
+
+/// While a sorted search is still finding things, it is re-sorted at most this often.
+const RESORT_EVERY: Duration = Duration::from_millis(300);
 
 fn lock(m: &Mutex<Shared>) -> std::sync::MutexGuard<'_, Shared> {
     m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -176,11 +200,95 @@ impl Search {
             .unwrap_or_default()
     }
 
-    /// Clone of result `i` (the window asks only for the rows it shows).
+    pub(crate) fn new(origin: PaneId) -> Self {
+        Self {
+            query: SearchQuery::default(),
+            origin,
+            minimized: false,
+            sort: None,
+            filter: String::new(),
+            run: None,
+            runs: 0,
+            view: Vec::new(),
+            view_key: None,
+            view_at: None,
+        }
+    }
+
+    /// How many results the window lists: all found, or those the filter lets through.
+    pub fn shown(&self) -> usize {
+        self.view.len()
+    }
+
+    /// Clone of the `i`th result as listed (sorted and filtered); the window asks only for
+    /// the rows it shows.
     pub fn result(&self, i: usize) -> Option<Entry> {
+        let ix = *self.view.get(i)? as usize;
         self.run
             .as_ref()
-            .and_then(|r| lock(&r.shared).results.get(i).cloned())
+            .and_then(|r| lock(&r.shared).results.get(ix).cloned())
+    }
+
+    /// Brings the listed order up to date with the results, the sort and the filter.
+    /// While a sorted search runs, new results are sorted in at most every
+    /// [`RESORT_EVERY`]. Returns whether the list changed.
+    pub fn refresh_view(&mut self, now: Instant) -> bool {
+        let Some(run) = &self.run else {
+            let changed = !self.view.is_empty();
+            self.view.clear();
+            self.view_key = None;
+            return changed;
+        };
+        let shared = lock(&run.shared);
+        let key = ViewKey {
+            run: self.runs,
+            len: shared.results.len(),
+            sort: self.sort.clone(),
+            filter: self.filter.clone(),
+        };
+        if self.view_key.as_ref() == Some(&key) {
+            return false;
+        }
+        let only_grew = self.view_key.as_ref().is_some_and(|old| {
+            old.run == key.run && old.sort == key.sort && old.filter == key.filter
+        });
+        if only_grew
+            && self.sort.is_some()
+            && shared.status.running
+            && self
+                .view_at
+                .is_some_and(|at| now.saturating_duration_since(at) < RESORT_EVERY)
+        {
+            return false;
+        }
+        // An unusable filter (too long) shows nothing rather than everything.
+        let test = match self.filter.trim() {
+            "" => None,
+            text => Some(NameTest::parse(text)),
+        };
+        let results = &shared.results;
+        let mut view: Vec<u32> = (0..results.len() as u32)
+            .filter(|i| match &test {
+                None => true,
+                Some(Ok(test)) => results
+                    .get(*i as usize)
+                    .is_some_and(|e| test.matches(&e.name)),
+                Some(Err(_)) => false,
+            })
+            .collect();
+        if let Some(sort) = &self.sort {
+            view.sort_by(
+                |a, b| match (results.get(*a as usize), results.get(*b as usize)) {
+                    (Some(a), Some(b)) => sort.compare(a, b),
+                    _ => std::cmp::Ordering::Equal,
+                },
+            );
+        }
+        drop(shared);
+        self.view = view;
+        self.view_key = Some(key);
+        self.view_at = Some(now);
+        true
     }
 }
 
@@ -576,14 +684,13 @@ fn start(s: &mut Session, query: SearchQuery) -> Result<(), FmError> {
         })
         .map_err(FmError::Io)?;
     let origin = s.layout.focused();
-    let search = s.search.get_or_insert_with(|| Search {
-        query: SearchQuery::default(),
-        origin,
-        minimized: false,
-        run: None,
-    });
+    let search = s.search.get_or_insert_with(|| Search::new(origin));
     search.query = query.clone();
     search.run = Some(Run { shared, cancel });
+    // A new search keeps the column it is sorted by, but not the filter on the old results.
+    search.runs += 1;
+    search.filter.clear();
+    search.refresh_view(Instant::now());
     s.remember_search(&query);
     Ok(())
 }
@@ -624,12 +731,7 @@ pub fn open() -> CommandSpec {
             };
             let origin = s.layout.focused();
             let origin_is_files = s.layout.state(origin).is_some_and(|p| p.kind.is_files());
-            let search = s.search.get_or_insert_with(|| Search {
-                query: SearchQuery::default(),
-                origin,
-                minimized: false,
-                run: None,
-            });
+            let search = s.search.get_or_insert_with(|| Search::new(origin));
             if origin_is_files {
                 search.origin = origin;
             }
@@ -655,12 +757,7 @@ pub fn open_everywhere() -> CommandSpec {
             object(params)?;
             let origin = s.layout.focused();
             let origin_is_files = s.layout.state(origin).is_some_and(|p| p.kind.is_files());
-            let search = s.search.get_or_insert_with(|| Search {
-                query: SearchQuery::default(),
-                origin,
-                minimized: false,
-                run: None,
-            });
+            let search = s.search.get_or_insert_with(|| Search::new(origin));
             if origin_is_files {
                 search.origin = origin;
             }
@@ -954,7 +1051,6 @@ mod tests {
     use super::*;
     use crate::registry::Params;
     use serde_json::json;
-    use std::time::{Duration, Instant};
 
     /// Run one walker over `root` and return the sorted result paths.
     fn walk(root: &VfsUri, name: &str, content: &str, hidden: bool, local: bool) -> Vec<String> {
@@ -1277,10 +1373,15 @@ mod tests {
     }
 
     fn names(s: &Session) -> Vec<String> {
+        // In the order found: the window's sorted, filtered view is tested on its own.
         let search = s.search.as_ref().expect("search");
-        (0..search.status().found)
-            .filter_map(|i| search.result(i).map(|e| e.name))
-            .collect()
+        search.run.as_ref().map_or_else(Vec::new, |r| {
+            lock(&r.shared)
+                .results
+                .iter()
+                .map(|e| e.name.clone())
+                .collect()
+        })
     }
 
     /// A session with an in-memory SMB server `nas` holding share `media`.

@@ -20,7 +20,8 @@ struct Draft {
     hidden: bool,
     /// The engine root this draft last copied, so `search.open` on another folder refreshes it.
     synced_root: Option<String>,
-    selected: Option<usize>,
+    /// The result last clicked, by address: it stays selected when the list is re-sorted.
+    selected: Option<String>,
     focus: bool,
 }
 
@@ -30,6 +31,9 @@ fn draft_id() -> Id {
 
 /// Render the window while `s.search` is open. Call once per frame.
 pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
+    if let Some(search) = s.search.as_mut() {
+        search.refresh_view(std::time::Instant::now());
+    }
     let Some(search) = s.search.as_ref() else {
         ctx.data_mut(|d| d.remove_temp::<Draft>(draft_id()));
         return;
@@ -57,10 +61,14 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
     if status.running {
         ctx.request_repaint_after(std::time::Duration::from_millis(100));
     }
+    let shown = search.shown();
+    let sort = search.sort.clone();
+    let mut filter = search.filter.clone();
     let mut open = true;
     let mut command: Option<(&'static str, serde_json::Value)> = None;
     let mut start = false;
     let mut close_requested = false;
+    let mut filter_change: Option<String> = None;
     if crate::dialog_style::close_on_escape(ctx, &mut open) {
         close_requested = true;
     }
@@ -231,24 +239,59 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
             });
             ui.separator();
             ui.horizontal(|ui| {
-                if status.running {
-                    ui.add(crate::spinner::Spinner::new());
-                }
-                ui.add(
-                    egui::Label::new(
-                        RichText::new(status_line(&status))
-                            .font(egui::FontId::proportional(tokens.font_size - 1.0))
-                            .color(tokens.text_muted),
+                let field = ui
+                    .allocate_ui_with_layout(
+                        egui::vec2(ui.available_width(), 28.0),
+                        egui::Layout::right_to_left(egui::Align::Center),
+                        |ui| {
+                            let field = ui
+                                .add(
+                                    egui::TextEdit::singleline(&mut filter)
+                                        .hint_text("Filter results")
+                                        .margin(egui::vec2(8.0, 6.0))
+                                        .desired_width(200.0),
+                                )
+                                .on_hover_text(
+                                    "Show only results whose name matches: text, or * ? [a-z]; separate alternatives with ;",
+                                );
+                            field.widget_info(|| {
+                                egui::WidgetInfo::labeled(
+                                    egui::Role::TextInput,
+                                    true,
+                                    "Filter results",
+                                )
+                            });
+                            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                                if status.running {
+                                    ui.add(crate::spinner::Spinner::new());
+                                }
+                                let mut line = status_line(&status);
+                                if !filter.trim().is_empty() && status.found > 0 {
+                                    line = format!("{shown} of {line}");
+                                }
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(line)
+                                            .font(egui::FontId::proportional(tokens.font_size - 1.0))
+                                            .color(tokens.text_muted),
+                                    )
+                                    .truncate(),
+                                );
+                            });
+                            field
+                        },
                     )
-                    .truncate(),
-                );
+                    .inner;
+                if field.changed() {
+                    filter_change = Some(filter.clone());
+                }
             });
             if let Some(err) = &status.error {
                 ui.label(RichText::new(err).color(tokens.error));
             }
             // Sized from the screen, not the free space: a window that fills its free space grows forever.
             let list_height = (ui.ctx().content_rect().height() - 460.0).clamp(160.0, 480.0);
-            let row_height = tokens.row_height * 2.0 + 6.0;
+            let row_height = tokens.row_height + 6.0;
             egui::Frame::new()
                 .fill(tokens.bg)
                 .stroke(egui::Stroke::new(tokens.border_width, tokens.border))
@@ -256,13 +299,24 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
                 .show(ui, |ui| {
                     ui.set_min_size(egui::vec2(ui.available_width(), list_height));
                     ui.spacing_mut().item_spacing.y = 0.0;
-                    if status.found == 0 {
+                    let widths = Widths::measure(ui, tokens);
+                    let (head, _) = ui.allocate_exact_size(
+                        egui::vec2(ui.available_width(), row_height),
+                        egui::Sense::hover(),
+                    );
+                    if let Some(key) = header(ui, tokens, head, widths, sort.as_ref()) {
+                        command = Some(("search.sort", json!({ "key": key })));
+                    }
+                    let list_height = list_height - row_height;
+                    if shown == 0 {
                         ui.allocate_ui(egui::vec2(ui.available_width(), list_height), |ui| {
                             ui.centered_and_justified(|ui| {
                                 crate::dialog_style::hint(
                                     ui,
                                     tokens,
-                                    if status.running {
+                                    if status.found > 0 {
+                                        "No results match the filter"
+                                    } else if status.running {
                                         "Searching…"
                                     } else {
                                         "No results"
@@ -276,20 +330,21 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
                         .id_salt("fm-search-results")
                         .auto_shrink([false, false])
                         .max_height(list_height)
-                        .show_rows(ui, row_height, status.found, |ui, range| {
+                        .show_rows(ui, row_height, shown, |ui, range| {
                             for i in range {
                                 let Some(entry) = search_result(s, i) else {
                                     continue;
                                 };
                                 let dir = entry.kind == EntryKind::Dir;
+                                let uri = entry.uri.to_string();
                                 let (response, action) = result_row(
                                     ui,
                                     tokens,
                                     &entry,
                                     row_height,
-                                    draft.selected == Some(i),
+                                    widths,
+                                    draft.selected.as_deref() == Some(uri.as_str()),
                                 );
-                                let uri = entry.uri.to_string();
                                 match action {
                                     Some(RowAction::Open) => {
                                         command = Some(if dir {
@@ -308,9 +363,8 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
                                     None => {}
                                 }
                                 if response.clicked() || response.secondary_clicked() {
-                                    draft.selected = Some(i);
+                                    draft.selected = Some(uri.clone());
                                 }
-                                let uri = entry.uri.to_string();
                                 response.context_menu(|ui| {
                                     let sources = json!({ "sources": [&uri] });
                                     let items: [(&str, &str, serde_json::Value); 6] = [
@@ -340,11 +394,10 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
                                     }
                                 });
                                 if response.double_clicked() {
-                                    let uri = entry.uri.to_string();
                                     command = Some(if dir {
-                                        ("file.reveal", json!({ "uri": uri }))
+                                        ("file.reveal", json!({ "uri": &uri }))
                                     } else {
-                                        ("file.open", json!({ "uri": uri }))
+                                        ("file.open", json!({ "uri": &uri }))
                                     });
                                 }
                             }
@@ -372,6 +425,9 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
             .as_ref()
             .and_then(|x| x.query.root.as_ref())
             .map(display_path);
+    }
+    if let Some(text) = filter_change.filter(|_| open) {
+        s.dispatch_or_notice("search.filter", &json!({ "text": text }));
     }
     if let Some((id, params)) = command.filter(|_| open) {
         s.dispatch_or_notice(id, &params);
@@ -465,12 +521,181 @@ fn paint_row_icon(painter: &egui::Painter, c: egui::Pos2, action: RowAction, str
     }
 }
 
-/// Two lines per hit: the name with its size, and the folder it lives in. Long text is clipped.
+/// Width of the three action buttons before the name.
+const ACTIONS_W: f32 = 3.0 * 24.0 + 12.0;
+
+/// Widths of the right-hand columns, fitted to the font and the date style.
+#[derive(Clone, Copy)]
+struct Widths {
+    size: f32,
+    modified: f32,
+    /// Kept free at the right for the floating scroll bar.
+    bar: f32,
+}
+
+impl Widths {
+    fn measure(ui: &egui::Ui, tokens: &Tokens) -> Self {
+        let width = |text: String| {
+            ui.painter()
+                .layout_no_wrap(
+                    text,
+                    egui::FontId::proportional(tokens.font_size - 1.0),
+                    tokens.text,
+                )
+                .size()
+                .x
+        };
+        let scroll = &ui.style().spacing.scroll;
+        Self {
+            size: width("1023.9 MiB".into()).max(width("Size".into())) + 24.0,
+            modified: width(crate::listing::format_mtime(std::time::SystemTime::now()))
+                .max(width("Modified".into()))
+                + 24.0,
+            bar: scroll.bar_width + scroll.bar_outer_margin + 6.0,
+        }
+    }
+}
+
+/// Where each column of a row, or of the header, sits.
+struct Cols {
+    name: egui::Rect,
+    folder: egui::Rect,
+    size: egui::Rect,
+    modified: egui::Rect,
+}
+
+fn columns(rect: egui::Rect, w: Widths) -> Cols {
+    let at = |left: f32, right: f32| {
+        egui::Rect::from_min_max(
+            egui::pos2(left, rect.top()),
+            egui::pos2(right.max(left), rect.bottom()),
+        )
+    };
+    let right = rect.right() - w.bar;
+    let modified = at(right - w.modified, right);
+    let size = at(modified.left() - w.size, modified.left());
+    let left = rect.left() + ACTIONS_W;
+    let split = left + (size.left() - left).max(0.0) * 0.45;
+    Cols {
+        name: at(left, split),
+        folder: at(split, size.left()),
+        size,
+        modified,
+    }
+}
+
+/// One line of text in a cell, clipped to it; numbers and dates sit at its right edge.
+fn cell_text(
+    painter: &egui::Painter,
+    cell: egui::Rect,
+    text: String,
+    font: egui::FontId,
+    color: egui::Color32,
+    right: bool,
+) {
+    let inner = cell.shrink2(egui::vec2(6.0, 0.0));
+    let (pos, align) = if right {
+        (inner.right_center(), egui::Align2::RIGHT_CENTER)
+    } else {
+        (inner.left_center(), egui::Align2::LEFT_CENTER)
+    };
+    painter
+        .with_clip_rect(inner.intersect(painter.clip_rect()))
+        .text(pos, align, text, font, color);
+}
+
+/// The column header: Name, Size and Modified sort the results when clicked (again: the
+/// other way round); Folder is shown but not sortable. Returns the key to sort by.
+fn header(
+    ui: &mut egui::Ui,
+    tokens: &Tokens,
+    rect: egui::Rect,
+    widths: Widths,
+    sort: Option<&fm_layout::SortSpec>,
+) -> Option<&'static str> {
+    use fm_layout::{SortDir, SortKey};
+    let cols = columns(rect, widths);
+    let painter = ui.painter_at(rect);
+    painter.line_segment(
+        [rect.left_bottom(), rect.right_bottom()],
+        egui::Stroke::new(tokens.border_width, tokens.border),
+    );
+    let font = egui::FontId::proportional(tokens.font_size - 1.0);
+    let mut clicked = None;
+    for (key, label, cell, sort_key) in [
+        ("name", "Name", cols.name, Some(SortKey::Name)),
+        ("folder", "Folder", cols.folder, None),
+        ("size", "Size", cols.size, Some(SortKey::Size)),
+        ("modified", "Modified", cols.modified, Some(SortKey::Mtime)),
+    ] {
+        let right = matches!(key, "size" | "modified");
+        let dir = sort.filter(|s| Some(s.key) == sort_key).map(|s| s.dir);
+        let arrow = tokens.font_size * 0.35;
+        let mut text_cell = cell;
+        if sort_key.is_some() {
+            let r = ui.interact(
+                cell,
+                Id::NULL.with(("fm-search-sort", key)),
+                egui::Sense::click(),
+            );
+            if r.hovered() {
+                painter.rect_filled(
+                    cell.shrink2(egui::vec2(1.0, 3.0)),
+                    tokens.corner_radius,
+                    tokens.hover_bg,
+                );
+            }
+            r.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Sort by {label}"))
+            });
+            let state = match dir {
+                Some(SortDir::Asc) => "Sorted ascending; click to sort descending",
+                Some(SortDir::Desc) => "Sorted descending; click to sort ascending",
+                None => "Click to sort",
+            };
+            ui.ctx()
+                .accesskit_node_builder(r.id, |node| node.set_description(state));
+            if r.clicked() {
+                clicked = Some(key);
+            }
+            r.on_hover_text(format!("Sort by {}", label.to_lowercase()));
+        }
+        if let Some(dir) = dir {
+            let galley = painter.layout_no_wrap(label.to_string(), font.clone(), tokens.text_muted);
+            let x = if right {
+                text_cell.max.x -= arrow * 2.0 + 4.0;
+                cell.right() - 6.0 - arrow
+            } else {
+                (cell.left() + 6.0 + galley.size().x + 6.0 + arrow).min(cell.right() - 6.0 - arrow)
+            };
+            crate::listing::paint_sort_arrow(
+                &painter,
+                egui::pos2(x, cell.center().y),
+                arrow,
+                dir,
+                tokens,
+            );
+        }
+        cell_text(
+            &painter,
+            text_cell,
+            label.to_string(),
+            font.clone(),
+            tokens.text_muted,
+            right,
+        );
+    }
+    clicked
+}
+
+/// One line per hit, as in a Files pane: the action buttons, then name, folder, size and
+/// date in columns. Long text is clipped.
 fn result_row(
     ui: &mut egui::Ui,
     tokens: &Tokens,
     entry: &fm_vfs::Entry,
     height: f32,
+    widths: Widths,
     selected: bool,
 ) -> (egui::Response, Option<RowAction>) {
     let dir = entry.kind == EntryKind::Dir;
@@ -483,7 +708,25 @@ fn result_row(
     } else {
         entry.name.clone()
     };
+    let folder = entry
+        .uri
+        .parent()
+        .map(|p| display_path(&p))
+        .unwrap_or_default();
+    let size = (!dir).then_some(entry.size).flatten().map(human_size);
+    let modified = entry.modified.map(crate::listing::format_mtime);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name.clone()));
+    let description = [
+        Some(format!("in {folder}")),
+        size.clone(),
+        modified.as_ref().map(|m| format!("modified {m}")),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join(", ");
+    ui.ctx()
+        .accesskit_node_builder(response.id, |node| node.set_description(description));
     if !ui.is_rect_visible(rect) {
         return (response, None);
     }
@@ -507,7 +750,6 @@ fn result_row(
     } else {
         (tokens.text, tokens.text_muted)
     };
-    let pad = 10.0;
     let mut action = None;
     let mut left = rect.left() + 6.0;
     for (act, label) in [
@@ -524,59 +766,24 @@ fn result_row(
         if r.hovered() {
             painter.rect_filled(slot, tokens.corner_radius, tokens.border);
         }
-        let color = if selected {
-            tokens.selection_text
-        } else {
-            tokens.text_muted
-        };
-        paint_row_icon(&painter, slot.center(), act, egui::Stroke::new(1.3, color));
+        paint_row_icon(&painter, slot.center(), act, egui::Stroke::new(1.3, muted));
         if r.clicked() {
             action = Some(act);
         }
         r.on_hover_text(label);
         left += 24.0;
     }
-    let mut right = rect.right() - pad;
-    if !dir && let Some(size) = entry.size {
-        let galley = painter.layout_no_wrap(
-            human_size(size),
-            egui::FontId::proportional(tokens.font_size - 1.0),
-            muted,
-        );
-        right -= galley.size().x;
-        painter.galley(egui::pos2(right, rect.top() + 7.0), galley, muted);
-        right -= 12.0;
+    let cols = columns(rect, widths);
+    let font = egui::FontId::proportional(tokens.font_size);
+    let small = egui::FontId::proportional(tokens.font_size - 1.0);
+    cell_text(&painter, cols.name, name, font, name_color, false);
+    cell_text(&painter, cols.folder, folder, small.clone(), muted, false);
+    if let Some(size) = size {
+        cell_text(&painter, cols.size, size, small.clone(), muted, true);
     }
-    let folder = entry
-        .uri
-        .parent()
-        .map(|p| display_path(&p))
-        .unwrap_or_default();
-    let left = left + 6.0;
-    painter
-        .with_clip_rect(egui::Rect::from_min_max(
-            egui::pos2(left, rect.top()),
-            egui::pos2(right.max(left), rect.bottom()),
-        ))
-        .text(
-            egui::pos2(left, rect.top() + 6.0),
-            egui::Align2::LEFT_TOP,
-            name,
-            egui::FontId::proportional(tokens.font_size),
-            name_color,
-        );
-    painter
-        .with_clip_rect(egui::Rect::from_min_max(
-            egui::pos2(left, rect.top()),
-            egui::pos2(rect.right() - pad, rect.bottom()),
-        ))
-        .text(
-            egui::pos2(left, rect.top() + 6.0 + tokens.font_size + 4.0),
-            egui::Align2::LEFT_TOP,
-            folder,
-            egui::FontId::proportional(tokens.font_size - 1.0),
-            muted,
-        );
+    if let Some(modified) = modified {
+        cell_text(&painter, cols.modified, modified, small, muted, true);
+    }
     (response, action)
 }
 

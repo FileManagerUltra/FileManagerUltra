@@ -537,6 +537,10 @@ impl Session {
         changed |= self.pump_image_clip();
         changed |= self.pump_git();
         changed |= self.pump_git_panel();
+        changed |= self
+            .search
+            .as_mut()
+            .is_some_and(|x| x.refresh_view(std::time::Instant::now()));
         changed |= self.pump_diffs();
         changed |= self.pump_table_copies();
         changed |= self.pump_text_copies();

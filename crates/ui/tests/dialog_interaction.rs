@@ -1324,6 +1324,65 @@ fn a_minimised_search_shows_in_the_jobs_panel_and_comes_back() {
 }
 
 #[test]
+fn found_files_sort_by_column_and_filter_by_name() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    for (name, size) in [("b.pdf", 300), ("a10.pdf", 10), ("a9.pdf", 2000)] {
+        std::fs::write(tmp.path().join(name), vec![b'x'; size]).expect("file");
+    }
+    let root = tmp.path().to_str().expect("utf8").to_string();
+    let mut s = Session::new().expect("session");
+    s.dispatch("search.start", &json!({"root": root, "name": "*.pdf"}))
+        .expect("start");
+    let mut h = harness(Tokens::dark(), s, fm_ui::search::show);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while h
+        .state()
+        .search
+        .as_ref()
+        .is_some_and(|x| x.status().running)
+    {
+        assert!(std::time::Instant::now() < deadline);
+        h.run_steps(2);
+    }
+    h.run();
+    let order = |h: &Harness<'_, Session>| -> Vec<String> {
+        let mut rows: Vec<(f32, String)> = ["a9.pdf", "a10.pdf", "b.pdf"]
+            .into_iter()
+            .filter_map(|n| h.query_by_label(n).map(|r| (r.rect().top(), n.to_string())))
+            .collect();
+        rows.sort_by(|a, b| a.0.total_cmp(&b.0));
+        rows.into_iter().map(|(_, n)| n).collect()
+    };
+    h.get_by_label("Sort by Size").click();
+    h.run();
+    assert_eq!(order(&h), ["a10.pdf", "b.pdf", "a9.pdf"], "smallest first");
+    h.get_by_label("Sort by Size").click();
+    h.run();
+    assert_eq!(
+        order(&h),
+        ["a9.pdf", "b.pdf", "a10.pdf"],
+        "clicked again: largest first"
+    );
+    h.get_by_label("Sort by Name").click();
+    h.run();
+    assert_eq!(
+        order(&h),
+        ["a9.pdf", "a10.pdf", "b.pdf"],
+        "names in natural order"
+    );
+    h.get_by_label("Filter results").click();
+    h.run();
+    h.get_by_label("Filter results").type_text("a*");
+    h.run();
+    assert_eq!(order(&h), ["a9.pdf", "a10.pdf"]);
+    assert_eq!(h.state().search.as_ref().expect("search").filter, "a*");
+    h.get_by_label("Filter results").type_text("zz");
+    h.run();
+    assert!(order(&h).is_empty());
+    h.get_by_label_contains("No results match the filter");
+}
+
+#[test]
 fn right_clicking_a_found_file_opens_its_menu() {
     let tmp = tempfile::tempdir().expect("tmp");
     std::fs::write(tmp.path().join("report.pdf"), b"x").expect("file");

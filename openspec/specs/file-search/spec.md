@@ -56,11 +56,22 @@ The last 20 searches (folder, name, text and hidden setting; newest first, witho
 - **THEN** the form is filled with it and the search runs again
 
 ### Requirement: Results are actionable in place
-Each found item SHALL show Open, Show in Folder and Copy Path icon buttons before its name, and a right-click menu with Open, Open With…, Show in Folder, Copy Path, Copy Name and Properties acting on that item. The window title bar SHALL carry Minimize and Close buttons, and Minimize SHALL be available whether or not a search is running. Show in Folder SHALL scroll the Files pane so the item sits in the middle of the list where the folder is long enough.
+Each found item SHALL show Open, Show in Folder and Copy Path icon buttons before its name (one line per item, with its Folder, Size and Modified columns), and a right-click menu with Open, Open With…, Show in Folder, Copy Path, Copy Name and Properties acting on that item. The window title bar SHALL carry Minimize and Close buttons, and Minimize SHALL be available whether or not a search is running. Show in Folder SHALL scroll the Files pane so the item sits in the middle of the list where the folder is long enough.
 
 #### Scenario: Reveal a result
 - **WHEN** the user clicks the Show in Folder icon on a result deep in a long folder
 - **THEN** the Files pane selects the item and scrolls it to the middle of the list
+
+### Requirement: Results sort and filter like a file list
+The results SHALL be listed one per line under a column header: Name, Folder, Size and Modified. Clicking Name, Size or Modified (`search.sort {key: "name"|"size"|"modified"|"found", dir?}`) SHALL sort the results by that column with folders first, as in a Files pane (names in natural order); clicking the sorted column again SHALL reverse it, and the header SHALL show the direction with the Files pane's arrow. Until a column is chosen, results stay in the order they were found. A filter field (`search.filter {text}`) SHALL list only the results whose name matches, with the Files pane quick filter's rules (case-insensitive text, `* ? [a-z]`, alternatives split by `;`); the status SHALL then read "M of N matches", and an empty list SHALL say that no results match the filter. Sorting and filtering SHALL work on the results in memory, never search again, and SHALL keep up while a search is still running (a sorted list is re-sorted at most every 300 ms). A new search SHALL keep the sort and clear the filter. A selected result SHALL stay selected when the list is re-sorted. For screen readers, the sortable headers SHALL be buttons named "Sort by Name/Size/Modified" whose description says the current direction, the filter field SHALL be named "Filter results", and each result SHALL be named by its file name with its folder, size and date as description.
+
+#### Scenario: Biggest files first
+- **WHEN** a search for `*.mkv` has found 300 files and the user clicks Size twice
+- **THEN** the largest file is listed first and the Size header shows a downward arrow
+
+#### Scenario: Narrow the results
+- **WHEN** the user types `*2024*` in the filter field
+- **THEN** only results with 2024 in their name are listed and the status reads "12 of 300 matches"
 
 ### Requirement: The search folder is shown and typed in the system's form
 The Find Files folder field SHALL show the search folder in its display form (see `path-display`): Search everywhere shows `This PC` on Windows and `/` on Linux and macOS. `search.start {root}` SHALL accept the same absolute forms as the location bar (display forms, `This PC`, a bare drive such as `D:`, `~`, UNC paths, `smb://` and `sftp://` addresses) and reject relative text with an error.
