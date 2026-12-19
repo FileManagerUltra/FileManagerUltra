@@ -163,7 +163,8 @@ secrecy = "0.10"
 # external — SMB (fm-fs-smb only; pure Rust, sync mode, NTLM)
 smb = { version = "=0.13.0", default-features = false, features = ["sign", "encrypt", "multi_threaded"] }
 # external — LAN discovery (fm-discovery only; pure Rust mDNS, no async runtime)
-mdns-sd = { version = "0.23", default-features = false }
+# `logging`: its records reach the Console during a network probe (and nowhere else).
+mdns-sd = { version = "0.23", default-features = false, features = ["logging"] }
 if-addrs = "0.16"
 socket2 = "0.6"
 
