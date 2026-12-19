@@ -51,7 +51,8 @@ fn network_open_roots_the_tree_and_lists_hosts() {
         panic!("not ready");
     };
     let names: Vec<_> = entries.iter().map(|e| e.name.clone()).collect();
-    assert_eq!(names, ["nas (File Sharing)", "pi (Remote Login)"]);
+    // `pi` offers only SFTP: the SFTP pane lists it, not the Network folder.
+    assert_eq!(names, ["nas (File Sharing)"]);
 }
 
 #[test]

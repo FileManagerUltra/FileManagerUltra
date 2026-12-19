@@ -427,7 +427,8 @@ pub fn attach_folder(response: &Response, s: &mut Session, pane: PaneId, folder:
 }
 
 /// The menu of a saved-server row (Saved servers folder): connect, edit, delete. These act on
-/// the profile called `name`, so they dispatch straight away with that parameter.
+/// the profile called `name`, so they dispatch straight away with that parameter. A server
+/// found on the network has no profile: it only offers Connect.
 pub fn attach_server(
     response: &Response,
     s: &mut Session,
@@ -435,14 +436,19 @@ pub fn attach_server(
     uri: &VfsUri,
     open: &mut Option<VfsUri>,
 ) {
+    let found = s.found_server(uri);
     response.context_menu(|ui| {
-        if ui
-            .button("Connect")
-            .on_hover_text("Open this saved server in the pane")
-            .clicked()
-        {
+        let tip = if found {
+            "Open this server in the pane (it asks for your user name and password)"
+        } else {
+            "Open this saved server in the pane"
+        };
+        if ui.button("Connect").on_hover_text(tip).clicked() {
             *open = Some(uri.clone());
             ui.close();
+        }
+        if found {
+            return;
         }
         if ui
             .button("Edit…")

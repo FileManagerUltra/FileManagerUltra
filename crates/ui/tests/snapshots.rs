@@ -4464,9 +4464,34 @@ fn saved_servers_pane_dark_light() {
             domain: None,
             share: None,
         });
+        // Found on the network: `nas` is the saved nas.local and stays hidden; `pi` is new.
+        let hosts = fm_discovery::HostList::new();
+        for (name, ip) in [("nas", "192.168.1.20"), ("pi", "192.168.1.44")] {
+            hosts.upsert(
+                name,
+                name,
+                ip.parse().expect("ip"),
+                fm_discovery::Service::Sftp,
+                22,
+            );
+        }
+        session
+            .backends
+            .register_network(Arc::new(fm_discovery::NetworkFs::fixed(hosts)));
         session.layout.state_mut(1).expect("pane").kind = fm_layout::PaneKind::Sftp;
         session.open_servers(1).expect("servers");
-        wait_ready(&mut session, &VfsUri::servers());
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            session.poll();
+            if let fm_engine::DirState::Ready { entries, .. } =
+                session.dirs.state(&VfsUri::servers())
+                && entries.len() == 3
+            {
+                break;
+            }
+            assert!(Instant::now() < deadline, "found host never listed");
+            std::thread::sleep(Duration::from_millis(5));
+        }
         let mut harness = Harness::builder().renderer(renderer).build_ui(move |ui| {
             theme::apply_to(ui.ctx(), &tokens);
             let _ = pane::show(ui, &mut session, 1, &tokens);
