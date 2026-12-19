@@ -126,6 +126,10 @@ pub fn window_owns_keyboard(s: &Session) -> bool {
         || s.unsaved_prompt.is_some()
         || s.remote.sftp_prompt.is_some()
         || s.remote.login_prompt.is_some()
+        || matches!(
+            s.firewall.state(),
+            fm_engine::firewall::FirewallState::Confirming(_)
+        )
 }
 
 /// Ask for a subtitle file, starting in the current video's folder.

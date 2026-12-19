@@ -129,6 +129,8 @@ pub struct Session {
     pub clipboard_image: Option<crate::image_clip_cmds::ClipImage>,
     /// Background decodes for `image.copy`.
     pub image_clip: crate::image_clip_cmds::ImageClip,
+    /// The Windows firewall notice in the Network pane.
+    pub firewall: crate::firewall::Firewall,
     /// Background reads for copying a text preview's whole file.
     pub text_copies: crate::content_text_copy::TextCopies,
     /// A pane-type switch waiting for the user to confirm ending a running terminal job.
@@ -272,6 +274,7 @@ impl Default for Session {
             clipboard_out: None,
             clipboard_image: None,
             image_clip: Default::default(),
+            firewall: Default::default(),
             text_copies: Default::default(),
             pending_kind: None,
             about_open: false,
@@ -514,6 +517,7 @@ impl Session {
             || self.thumbs.is_busy()
             || self.pdf.is_busy()
             || self.image_clip.is_busy()
+            || self.firewall.is_busy()
             || self.fileops.jobs().iter().any(|j| j.state.is_running())
     }
 
@@ -535,6 +539,7 @@ impl Session {
         changed |= self.pump_remote_lost();
         changed |= self.pump_trash();
         changed |= self.pump_image_clip();
+        changed |= self.pump_firewall();
         changed |= self.pump_git();
         changed |= self.pump_git_panel();
         changed |= self

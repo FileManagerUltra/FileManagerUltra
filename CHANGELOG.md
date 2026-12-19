@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Windows: when the firewall blocks devices announcing themselves (as on a Wi-Fi set to Public), the Network folder says so in a banner and offers the fix: make your home network private, or allow the app on private networks. Windows asks for administrator approval first; "Not now" hides the banner until the app starts again.
 - Terminal: the pointer is a text cursor where you can select text, and a right-click opens a menu with Copy and Paste. While a program such as htop or vim uses the mouse, the right-click stays the program's; hold Shift to select or to open the menu.
 - Find Files: the Look in field suggests folders as you type, like the location bar. Use Tab or the arrow keys and Enter to pick one, and Esc to hide the list.
 - Find Files results now look and work like a file list: one line per result with Name, Folder, Size and Modified columns. Click a column header to sort, and click it again to reverse the order. A filter field narrows the results by name.
@@ -35,6 +36,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Network: devices that announce themselves over mDNS (most NAS boxes, Macs, Linux machines) now show by name in the Network folder even when a firewall blocks their announcements, as Windows does on a network set to Public. The app now also asks for them directly, when the Network folder opens and every 30 seconds while it is shown.
 - The Console lists every failed file of a sync run or file job, first and in full: only the list of copied files is shortened, never the failures. A large job whose items were listed one by one repeats its failures at the end. When the Activity panel shows only the first 100 failures, it says how many more there are and that the Console lists them all.
 - The folder chooser (used by Synchronize and other dialogs) lists the drives under This PC on Windows and names them with their labels, such as "Backup (D:)", instead of only "D:".
 - Find works in the Source view of a CSV or other table file. It used to say Find is unavailable there.

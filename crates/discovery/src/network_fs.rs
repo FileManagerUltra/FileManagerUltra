@@ -24,6 +24,21 @@ pub struct NetworkFs {
     daemon: Mutex<Option<ServiceDaemon>>,
     /// Host roots opened by address that discovery may never announce, oldest first.
     visited: Mutex<Vec<VfsUri>>,
+    /// Listings of the folder, which pace the direct mDNS questions.
+    activity: crate::mdns_unicast::Activity,
+}
+
+impl Drop for NetworkFs {
+    /// Discovery threads end with the folder: they would otherwise keep their sockets and
+    /// probe for the rest of the process (each holds a clone of the host list).
+    fn drop(&mut self) {
+        self.hosts.stop();
+        if let Ok(mut slot) = self.daemon.lock()
+            && let Some(daemon) = slot.take()
+        {
+            let _ = daemon.shutdown();
+        }
+    }
 }
 
 impl std::fmt::Debug for NetworkFs {
@@ -39,10 +54,8 @@ impl NetworkFs {
 
     /// A folder over a fixed host list that never touches the network (tests).
     pub fn fixed(hosts: HostList) -> Self {
-        let fs = Self {
-            hosts,
-            ..Self::default()
-        };
+        let mut fs = Self::default();
+        fs.hosts = hosts;
         let _ = fs.started.set(());
         fs
     }
@@ -50,6 +63,23 @@ impl NetworkFs {
     /// The live host list (tests and the engine can seed or inspect it).
     pub fn hosts(&self) -> &HostList {
         &self.hosts
+    }
+
+    /// Ask the network again soon (direct mDNS questions), for example after a firewall
+    /// or network change. Does nothing for a [`NetworkFs::fixed`] folder.
+    pub fn requery(&self) {
+        self.activity.force();
+        if let Ok(slot) = self.daemon.lock()
+            && let Some(daemon) = slot.as_ref()
+        {
+            crate::mdns::rebrowse(daemon, &self.hosts);
+        }
+    }
+
+    /// Whether mDNS announcements seem blocked (a firewall drops them): a host answered
+    /// direct questions but the listener never reported it.
+    pub fn announcements_blocked(&self) -> bool {
+        self.hosts.announcements_blocked()
     }
 
     /// Keep the host of `uri` (an `smb://` or `sftp://` location that just listed) in the
@@ -89,6 +119,14 @@ impl NetworkFs {
             .spawn(move || crate::wsd::run(hosts, WSD_INTERVAL))
         {
             log::debug!("ws-discovery thread: {e}");
+        }
+        let hosts = self.hosts.clone();
+        let activity = self.activity.clone();
+        if let Err(e) = std::thread::Builder::new()
+            .name("fm-mdns-ask".into())
+            .spawn(move || crate::mdns_unicast::run(hosts, activity))
+        {
+            log::debug!("mdns questions thread: {e}");
         }
     }
 }
@@ -130,6 +168,7 @@ impl Vfs for NetworkFs {
             return Err(FmError::NotFound(uri.to_string()));
         }
         self.start();
+        self.activity.listed(std::time::Instant::now());
         let mut entries: Vec<Entry> = self
             .hosts
             .snapshot()
@@ -197,6 +236,55 @@ impl Vfs for NetworkFs {
 mod tests {
     use super::*;
     use crate::hosts::Service;
+
+    #[test]
+    fn dropping_the_folder_stops_its_discovery() {
+        let hosts = HostList::new();
+        let fs = NetworkFs::fixed(hosts.clone());
+        // Two discovery threads' own clones: neither is ever "the last one", so only the
+        // folder's stop flag can end them.
+        let other_thread = hosts.clone();
+        let thread_view = hosts;
+        assert!(!thread_view.orphaned());
+        drop(fs);
+        assert!(thread_view.orphaned() && other_thread.orphaned());
+    }
+
+    /// Threads named by discovery (`fm-wsd`, `fm-mdns…`) running in this process.
+    #[cfg(target_os = "linux")]
+    fn discovery_threads() -> usize {
+        std::fs::read_dir("/proc/self/task")
+            .map(|tasks| {
+                tasks
+                    .flatten()
+                    .filter_map(|t| std::fs::read_to_string(t.path().join("comm")).ok())
+                    .filter(|name| name.starts_with("fm-wsd") || name.starts_with("fm-mdns"))
+                    .count()
+            })
+            .unwrap_or(0)
+    }
+
+    /// The Windows engine fuzz tests aborted on exit while dozens of leaked discovery
+    /// threads were still probing: every started folder left its threads running.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn discovery_threads_end_with_their_folder() {
+        for _ in 0..3 {
+            let fs = NetworkFs::new();
+            let _ = fs.read_dir(&VfsUri::network());
+            std::thread::sleep(Duration::from_millis(200));
+            drop(fs);
+        }
+        let deadline = std::time::Instant::now() + Duration::from_secs(15);
+        while discovery_threads() > 0 {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "{} discovery threads still running",
+                discovery_threads()
+            );
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
 
     #[test]
     fn lists_hosts_as_links_and_is_read_only() {

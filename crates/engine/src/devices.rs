@@ -145,6 +145,16 @@ pub struct Devices {
     local_next: Option<Instant>,
     /// A disk image opened from the app whose mount is not listed yet.
     awaiting: Option<images::AwaitImage>,
+    /// Set when this list is dropped: scan threads still running for it stop their tools
+    /// (a PowerShell scan on Windows) instead of outliving the session.
+    abandoned: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl Drop for Devices {
+    fn drop(&mut self) {
+        self.abandoned
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+    }
 }
 
 impl Devices {
@@ -303,10 +313,11 @@ impl Devices {
         }
         let (tx, rx) = bounded(1);
         let waker = self.waker.clone();
+        let abandoned = std::sync::Arc::clone(&self.abandoned);
         std::thread::Builder::new()
             .name("devices-scan".into())
             .spawn(move || {
-                let result = work().and_then(|entries| {
+                let result = platform::abandonable(abandoned, work).and_then(|entries| {
                     if entries.len() > MAX_DEVICES {
                         Err(FmError::backend(
                             "devices",
@@ -337,7 +348,10 @@ impl Devices {
         }
         self.start(|| {
             let mut entries = platform::scan()?;
-            entries.extend(phones());
+            // Phones are asked over COM on Windows: not for a session that is gone.
+            if !platform::abandoned() {
+                entries.extend(phones());
+            }
             Ok(entries)
         })?;
         self.next_scan = Some(Instant::now() + SCAN_INTERVAL);
@@ -594,6 +608,50 @@ fn remove_with(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// On Windows a device scan runs PowerShell; a session dropped mid-scan used to leave
+    /// it running (up to its 10 s limit), which outlived test processes and, mid-COM, could
+    /// abort them on exit. `sleep` stands in for the tool here.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_dropped_device_list_stops_its_scan_tool() {
+        let mut devices = Devices::default();
+        let began = Instant::now();
+        devices
+            .start(|| {
+                platform::output(std::process::Command::new("sleep").arg("30")).map(|_| Vec::new())
+            })
+            .expect("scan");
+        let result = devices.pending.clone().expect("pending");
+        std::thread::sleep(Duration::from_millis(200));
+        drop(devices);
+        let outcome = result
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the scan ended with its owner");
+        let err = outcome.expect_err("an abandoned scan reports no devices");
+        assert!(err.to_string().contains("abandoned"), "{err}");
+        assert!(began.elapsed() < Duration::from_secs(5));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_scan_whose_owner_lives_runs_its_tool_to_the_end() {
+        let mut devices = Devices::default();
+        devices
+            .start(|| {
+                platform::output(
+                    std::process::Command::new("sh").args(["-c", "sleep 0.3; echo ok"]),
+                )
+                .map(|out| {
+                    assert_eq!(out, b"ok\n");
+                    Vec::new()
+                })
+            })
+            .expect("scan");
+        let result = devices.pending.clone().expect("pending");
+        let outcome = result.recv_timeout(Duration::from_secs(5)).expect("done");
+        assert!(outcome.is_ok(), "{outcome:?}");
+    }
 
     pub(super) fn device() -> Device {
         Device {

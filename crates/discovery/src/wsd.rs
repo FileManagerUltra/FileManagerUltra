@@ -119,7 +119,7 @@ fn probe_once(hosts: &HostList) -> std::io::Result<()> {
     let deadline = Instant::now() + LISTEN;
     let mut next_probe = Instant::now();
     let mut buf = vec![0u8; MAX_DATAGRAM];
-    while Instant::now() < deadline {
+    while Instant::now() < deadline && !hosts.orphaned() {
         // UDP multicast is lossy: repeat the probe while listening.
         if Instant::now() >= next_probe {
             for s in &sockets {
