@@ -1,5 +1,8 @@
+use std::cell::RefCell;
 use std::io::Read;
 use std::process::{Command, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use fm_vfs::{FmError, VfsUri};
@@ -29,8 +32,34 @@ fn read_limited(reader: impl Read, cap: usize) -> Result<Vec<u8>, FmError> {
     Ok(bytes)
 }
 
+thread_local! {
+    /// Set on a scan thread: once its owner (the session's device list) is gone, a tool
+    /// still running for it is killed. Removal jobs never set it, so an eject is never cut
+    /// short.
+    static ABANDONED: RefCell<Option<Arc<AtomicBool>>> = const { RefCell::new(None) };
+}
+
+/// Run `work` on this thread so that the tools it starts stop once `abandoned` is set.
+pub(super) fn abandonable<T>(abandoned: Arc<AtomicBool>, work: impl FnOnce() -> T) -> T {
+    ABANDONED.with(|slot| *slot.borrow_mut() = Some(abandoned));
+    let result = work();
+    ABANDONED.with(|slot| *slot.borrow_mut() = None);
+    result
+}
+
+/// Whether the scan running on this thread no longer has an owner.
+pub(super) fn abandoned() -> bool {
+    ABANDONED.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .is_some_and(|flag| flag.load(Ordering::Relaxed))
+    })
+}
+
+const ABANDONED_SCAN: &str = "The device scan was abandoned";
+
 /// Drain both pipes concurrently and bound runtime/output. No shell, no elevation, no force.
-fn output(command: &mut Command) -> Result<Vec<u8>, FmError> {
+pub(super) fn output(command: &mut Command) -> Result<Vec<u8>, FmError> {
     let mut child = command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -67,7 +96,7 @@ fn output(command: &mut Command) -> Result<Vec<u8>, FmError> {
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break Ok(status),
-            Ok(None) if Instant::now() < deadline => {
+            Ok(None) if Instant::now() < deadline && !abandoned() => {
                 std::thread::sleep(Duration::from_millis(20));
             }
             other => {
@@ -75,6 +104,7 @@ fn output(command: &mut Command) -> Result<Vec<u8>, FmError> {
                 let _ = child.wait();
                 break Err(match other {
                     Err(e) => error(format!("Cannot wait for volume tool: {e}")),
+                    _ if abandoned() => error(ABANDONED_SCAN),
                     _ => error(TIMED_OUT),
                 });
             }
