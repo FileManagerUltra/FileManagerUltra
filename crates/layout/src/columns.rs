@@ -702,15 +702,27 @@ mod tests {
 
     #[test]
     fn the_unix_default_becomes_attributes_on_windows_only() {
+        // Built directly: loading applies this platform's rule already.
         let unix = |widths: [f32; 6]| {
-            let json: Vec<String> = UNIX_DETAILS
+            let prefs = UNIX_DETAILS
                 .iter()
                 .zip(widths)
-                .map(|(id, w)| format!(r#"{{"id":"{}","width":{w}}}"#, id.as_str()))
+                .map(|(id, width)| ColumnPref { id: *id, width })
                 .collect();
-            serde_json::from_str::<DetailsColumns>(&format!("[{}]", json.join(","))).expect("set")
+            DetailsColumns::new(prefs).expect("set")
         };
         let ids = |set: &DetailsColumns| set.columns().iter().map(|c| c.id).collect::<Vec<_>>();
+        let json: Vec<String> = UNIX_DETAILS
+            .iter()
+            .map(|id| format!(r#"{{"id":"{}"}}"#, id.as_str()))
+            .collect();
+        let loaded: DetailsColumns =
+            serde_json::from_str(&format!("[{}]", json.join(","))).expect("set");
+        assert_eq!(
+            ids(&loaded),
+            DEFAULT_DETAILS,
+            "loading follows this platform"
+        );
         let saved = unix([0.0, 0.0, 0.0, 90.0, 0.0, 0.0]).for_platform(true);
         assert_eq!(ids(&saved), WINDOWS_DETAILS);
         assert_eq!(saved.columns().get(3).map(|c| c.width), Some(0.0));
@@ -805,18 +817,10 @@ mod tests {
     fn toggled_inserts_in_catalogue_order_and_removes() {
         let set = DetailsColumns::default().toggled(ColumnId::Created);
         let ids: Vec<_> = set.columns().iter().map(|c| c.id).collect();
-        assert_eq!(
-            ids,
-            [
-                ColumnId::Size,
-                ColumnId::Modified,
-                ColumnId::Type,
-                ColumnId::Created,
-                ColumnId::Permissions,
-                ColumnId::Owner,
-                ColumnId::Group
-            ]
-        );
+        // The default differs per platform (Permissions or Attributes after Type).
+        let mut expected = DEFAULT_DETAILS.to_vec();
+        expected.insert(3, ColumnId::Created);
+        assert_eq!(ids, expected);
         let back = set.toggled(ColumnId::Created);
         assert_eq!(back, DetailsColumns::default());
         assert_eq!(
