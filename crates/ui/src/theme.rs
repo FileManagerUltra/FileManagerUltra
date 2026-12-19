@@ -509,6 +509,7 @@ impl Tokens {
             ],
             code: CodePalette::app_dark(),
         }
+        .with_accent(DEFAULT_ACCENT)
         .with_archive_tint()
     }
 
@@ -624,6 +625,7 @@ impl Tokens {
             ],
             code: CodePalette::app_light(),
         }
+        .with_accent(DEFAULT_ACCENT)
         .with_archive_tint()
     }
 
@@ -762,21 +764,43 @@ impl Tokens {
         }
     }
 
+    /// Ink for text and icons drawn on `fill` (an accent tile): the action ink when it
+    /// reads at 4.5:1, else whichever of the theme's text and background, or pure black
+    /// or white, reads best. A light accent such as the default blue takes dark ink in the
+    /// light theme.
+    pub fn ink_on(&self, fill: Color32) -> Color32 {
+        if contrast(self.action_text, fill) >= 4.5 {
+            return self.action_text;
+        }
+        // Pure black and white last: a mid-tone accent (the Red preset) needs the extreme.
+        [self.text, self.bg, Color32::BLACK, Color32::WHITE]
+            .into_iter()
+            .max_by(|a, b| contrast(*a, fill).total_cmp(&contrast(*b, fill)))
+            .unwrap_or(self.action_text)
+    }
+
+    /// Use `rgb` as the accent: its readable variant for text and outlines, the terminal
+    /// cursor, and a selection tinted with it over the panel.
+    fn with_accent(mut self, [r, g, b]: [u8; 3]) -> Self {
+        let accent = Color32::from_rgb(r, g, b);
+        self.accent = accent;
+        self.accent_text =
+            readable_accent(accent, self.text, [self.bg, self.panel, self.hover_bg], 4.5);
+        self.term_cursor = accent;
+        let mix = |a: u8, b: u8| ((u16::from(a) * 35 + u16::from(b) * 65) / 100) as u8;
+        self.selection_bg = Color32::from_rgb(
+            mix(r, self.panel.r()),
+            mix(g, self.panel.g()),
+            mix(b, self.panel.b()),
+        );
+        self
+    }
+
     /// Resolve the preference and apply the user's look: accent, density and text sizes.
     pub fn resolve_with(prefs: &fm_engine::Prefs, system_dark: bool) -> Self {
         let mut t = Self::resolve(prefs.theme, system_dark);
-        if let Some([r, g, b]) = prefs.accent_rgb() {
-            let accent = Color32::from_rgb(r, g, b);
-            t.accent = accent;
-            t.accent_text = readable_accent(accent, t.text, [t.bg, t.panel, t.hover_bg], 4.5);
-            t.term_cursor = accent;
-            // Selection reads as a tint of the accent over the panel.
-            let mix = |a: u8, b: u8| ((u16::from(a) * 35 + u16::from(b) * 65) / 100) as u8;
-            t.selection_bg = Color32::from_rgb(
-                mix(r, t.panel.r()),
-                mix(g, t.panel.g()),
-                mix(b, t.panel.b()),
-            );
+        if let Some(rgb) = prefs.accent_rgb() {
+            t = t.with_accent(rgb);
         }
         // The archive colour follows the (readable) accent.
         t = t.with_archive_tint();
@@ -1091,6 +1115,9 @@ pub fn scale_style(style: &mut egui::Style, factor: f32) {
     spacing.text_edit_width *= factor;
 }
 
+/// The accent colour of both themes (the Blue preset) while no other is chosen.
+pub const DEFAULT_ACCENT: [u8; 3] = [0x5c, 0xb2, 0xff];
+
 /// Accent presets offered in Preferences: label and `#rrggbb`.
 pub const ACCENT_PRESETS: [(&str, &str); 7] = [
     ("Blue", "#5cb2ff"),
@@ -1332,9 +1359,11 @@ mod tests {
             for surface in [t.bg, t.panel, t.hover_bg] {
                 assert!(contrast(t.accent_text, surface) >= 4.5);
             }
+            // The built-in accent is the default blue; its readable variant serves text.
+            assert_eq!(t.accent, Color32::from_rgb(0x5c, 0xb2, 0xff));
             assert_eq!(
                 readable_accent(t.accent, t.text, [t.bg, t.panel, t.hover_bg], 4.5),
-                t.accent
+                t.accent_text
             );
         }
     }
@@ -1708,6 +1737,25 @@ mod tests {
     }
 
     #[test]
+    fn accent_tiles_get_readable_ink_for_every_preset_in_both_themes() {
+        for theme in [ThemePreference::Light, ThemePreference::Dark] {
+            let presets = ACCENT_PRESETS.iter().map(|(_, hex)| Some(hex.to_string()));
+            for accent in presets.chain([None]) {
+                let prefs = fm_engine::Prefs {
+                    theme,
+                    accent: accent.clone(),
+                    ..Default::default()
+                };
+                let t = Tokens::resolve_with(&prefs, false);
+                for fill in [t.accent, t.accent_text] {
+                    let ratio = contrast(t.ink_on(fill), fill);
+                    assert!(ratio >= 4.5, "{theme:?} {accent:?} {fill:?}: {ratio:.2}:1");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn fill_and_sign_tiles_are_readable() {
         for t in [Tokens::dark(), Tokens::light()] {
             for (name, fill) in [
@@ -1719,7 +1767,6 @@ mod tests {
                 ("action_save_as", t.action_save_as),
                 ("action_replace", t.action_replace),
                 ("action_discard", t.action_discard),
-                ("accent", t.accent),
                 // The signature-problem square on the pages.
                 ("sig_valid", t.sig_valid),
                 ("sig_changed", t.sig_changed),

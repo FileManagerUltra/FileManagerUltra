@@ -1766,7 +1766,7 @@ fn fill_menu(
     if resp.has_focus() {
         focus_ring(&painter, tokens, head, radius);
     }
-    let ink = tokens.action_text;
+    let ink = tokens.ink_on(fill);
     sign_icon(
         &painter,
         pos2(head.center().x, head.min.y + side * 0.36),
@@ -2037,13 +2037,13 @@ pub(super) fn bar_button(
     if !bar_button_shown(s, pane) {
         return;
     }
-    let ink = tokens.action_text;
     let h = ui.spacing().interact_size.y;
     let icon = h * 0.7;
     // Room on the left of the label for the painted pen, whose barrel reaches about 0.8
     // of its size right of the centre.
     let indent = icon * 1.3 + 6.0;
-    let label = RichText::new("Fill & Sign").color(ink).strong();
+    // No colour of its own: the ink follows the fill (hovered or not) when painted.
+    let label = RichText::new("Fill & Sign").strong();
     let galley = egui::WidgetText::from(label).into_galley(
         ui,
         Some(egui::TextWrapMode::Extend),
@@ -2060,15 +2060,13 @@ pub(super) fn bar_button(
     }
     let painter = ui.painter();
     let radius = tokens.corner_radius;
-    painter.rect_filled(
-        r,
-        radius,
-        if hovered {
-            tokens.accent_text
-        } else {
-            tokens.accent
-        },
-    );
+    let fill = if hovered {
+        tokens.accent_text
+    } else {
+        tokens.accent
+    };
+    let ink = tokens.ink_on(fill);
+    painter.rect_filled(r, radius, fill);
     if resp.has_focus() {
         focus_ring(painter, tokens, r, radius);
     }
