@@ -289,7 +289,8 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) {
     } else if s.trash.listing.truncated {
         format!("{count} items shown (the trash holds more)")
     } else {
-        format!("{count} items, {selected} selected")
+        let noun = if count == 1 { "item" } else { "items" };
+        format!("{count} {noun}, {selected} selected")
     };
     ui.label(tokens.muted(&status));
     ui.separator();

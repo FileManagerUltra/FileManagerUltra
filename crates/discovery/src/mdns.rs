@@ -34,7 +34,9 @@ fn browse(daemon: &ServiceDaemon, ty: &'static str, service: Service, hosts: Hos
                     ServiceEvent::SearchStarted(what) => {
                         // Sent once per browse (not for its repeats): which interfaces
                         // the listener asks and hears on.
-                        trace.emit(TraceLevel::Info, || {
+                        // Every fresh browse (a probe, a firewall change) says it
+                        // again; only a change of interfaces is news.
+                        trace.changed(ty, TraceLevel::Info, || {
                             format!("mDNS listener asking for {}", clean(&what))
                         });
                     }

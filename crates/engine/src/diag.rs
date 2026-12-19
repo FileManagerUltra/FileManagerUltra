@@ -339,8 +339,11 @@ pub fn start(dir: &Path, header: Vec<String>) -> Result<PathBuf, FmError> {
 /// Stop writing; the file is flushed and closed. A no-op while not running.
 pub fn stop() {
     ENABLED.store(false, Ordering::Relaxed);
-    // No `log` record is formatted or even dispatched while the log is off.
-    log::set_max_level(log::LevelFilter::Off);
+    // No `log` record is formatted or even dispatched while the log is off (a running
+    // capture turns it off itself when it ends).
+    if !CAPTURING.load(Ordering::Relaxed) {
+        log::set_max_level(log::LevelFilter::Off);
+    }
     let running = lock(&RUNNING).take();
     if let Some(mut running) = running {
         let _ = running.stop.try_send(());
@@ -768,12 +771,111 @@ fn accepted(target: &str, level: log::Level) -> bool {
     }
 }
 
+// ---- short captures of one library's records into the Console ----------------------------
+
+/// A capture running: one library's `log` records go to the Console (never to the
+/// diagnostics file), for a short time and a bounded number of lines.
+struct Capture {
+    crate_name: &'static str,
+    sink: Box<dyn Fn(String) + Send>,
+    left: usize,
+    left_out: usize,
+}
+
+static CAPTURING: AtomicBool = AtomicBool::new(false);
+static CAPTURE: Mutex<Option<Capture>> = Mutex::new(None);
+/// [`install_log_sink`] succeeded: records can reach this module at all.
+static INSTALLED: AtomicBool = AtomicBool::new(false);
+/// [`startup_done`] ran: with the log off, records are not wanted any more.
+static STARTUP_OVER: AtomicBool = AtomicBool::new(false);
+
+fn captured(target: &str, level: log::Level) -> bool {
+    CAPTURING.load(Ordering::Relaxed)
+        && level <= log::Level::Debug
+        && lock(&CAPTURE)
+            .as_ref()
+            .is_some_and(|c| target.split("::").next() == Some(c.crate_name))
+}
+
+/// Send the `log` records of `crate_name` (debug and above) to `sink` for `duration`, at
+/// most `max` lines, then one line saying how many were left out. Returns `false` when
+/// records cannot be captured (no sink installed, as in tests, or a capture is running).
+pub fn capture(
+    crate_name: &'static str,
+    duration: Duration,
+    max: usize,
+    sink: impl Fn(String) + Send + 'static,
+) -> bool {
+    if !INSTALLED.load(Ordering::Relaxed) {
+        return false;
+    }
+    {
+        let mut slot = lock(&CAPTURE);
+        if slot.is_some() {
+            return false;
+        }
+        *slot = Some(Capture {
+            crate_name,
+            sink: Box::new(sink),
+            left: max,
+            left_out: 0,
+        });
+    }
+    CAPTURING.store(true, Ordering::Relaxed);
+    log::set_max_level(log::LevelFilter::Debug);
+    let ended = std::thread::Builder::new()
+        .name("fm-log-capture".into())
+        .spawn(move || {
+            std::thread::sleep(duration);
+            end_capture();
+        });
+    if ended.is_err() {
+        end_capture();
+        return false;
+    }
+    true
+}
+
+fn end_capture() {
+    CAPTURING.store(false, Ordering::Relaxed);
+    let Some(c) = lock(&CAPTURE).take() else {
+        return;
+    };
+    if c.left_out > 0 {
+        (c.sink)(format!(
+            "… {} more {} lines left out",
+            c.left_out, c.crate_name
+        ));
+    }
+    if !enabled() && STARTUP_OVER.load(Ordering::Relaxed) {
+        log::set_max_level(log::LevelFilter::Off);
+    }
+}
+
+fn capture_record(record: &log::Record<'_>) {
+    let mut slot = lock(&CAPTURE);
+    let Some(c) = slot.as_mut() else { return };
+    if c.left == 0 {
+        c.left_out += 1;
+        return;
+    }
+    c.left -= 1;
+    let mut text = format!("{}: {}", record.level(), record.args()).replace('\n', " | ");
+    truncate(&mut text, MAX_LINE);
+    (c.sink)(text);
+}
+
 impl log::Log for Sink {
     fn enabled(&self, metadata: &log::Metadata<'_>) -> bool {
         accepted(metadata.target(), metadata.level())
+            || captured(metadata.target(), metadata.level())
     }
 
     fn log(&self, record: &log::Record<'_>) {
+        if captured(record.target(), record.level()) {
+            capture_record(record);
+            return;
+        }
         if !accepted(record.target(), record.level()) {
             return;
         }
@@ -797,6 +899,7 @@ impl log::Log for Sink {
 /// opens). Records arriving before the log is turned on are kept (bounded) for its header.
 pub fn install_log_sink() {
     if log::set_logger(&SINK).is_ok() {
+        INSTALLED.store(true, Ordering::Relaxed);
         log::set_max_level(log::LevelFilter::Debug);
     }
 }
@@ -804,7 +907,8 @@ pub fn install_log_sink() {
 /// Startup is over (the renderer has reported its driver): while the log is off, the `log`
 /// macros everywhere return at their level check and nothing reaches the sink.
 pub fn startup_done() {
-    if !enabled() {
+    STARTUP_OVER.store(true, Ordering::Relaxed);
+    if !enabled() && !CAPTURING.load(Ordering::Relaxed) {
         log::set_max_level(log::LevelFilter::Off);
     }
 }
@@ -820,6 +924,56 @@ mod tests {
         SERIAL
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    #[test]
+    fn a_capture_passes_one_library_bounded_and_then_stops() {
+        use log::Log as _;
+        let _g = serial();
+        let lines: std::sync::Arc<Mutex<Vec<String>>> = std::sync::Arc::default();
+        let sink = lines.clone();
+        assert!(
+            !capture("mdns_sd", Duration::from_millis(300), 2, |_| {}),
+            "no sink installed"
+        );
+        INSTALLED.store(true, Ordering::Relaxed);
+        assert!(capture(
+            "mdns_sd",
+            Duration::from_millis(300),
+            2,
+            move |l| {
+                sink.lock().unwrap().push(l);
+            }
+        ));
+        assert!(
+            !capture("mdns_sd", Duration::from_millis(300), 2, |_| {}),
+            "one at a time"
+        );
+        let record = |target: &'static str, text: &'static str| {
+            SINK.log(
+                &log::Record::builder()
+                    .target(target)
+                    .level(log::Level::Debug)
+                    .args(format_args!("{text}"))
+                    .build(),
+            );
+        };
+        record("mdns_sd::service_daemon", "handle_read: 120 bytes");
+        record("other_crate", "not captured");
+        record("mdns_sd", "second");
+        record("mdns_sd", "third, left out");
+        std::thread::sleep(Duration::from_millis(800));
+        record("mdns_sd", "after the end");
+        INSTALLED.store(false, Ordering::Relaxed);
+        assert_eq!(
+            *lines.lock().unwrap(),
+            [
+                "DEBUG: handle_read: 120 bytes",
+                "DEBUG: second",
+                "… 1 more mdns_sd lines left out",
+            ]
+        );
+        assert!(!CAPTURING.load(Ordering::Relaxed));
     }
 
     #[test]

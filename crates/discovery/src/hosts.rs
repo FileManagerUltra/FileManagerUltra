@@ -200,8 +200,15 @@ impl HostList {
         // Only the first sighting of each host, service and path: bounded by the cap.
         if let Some((name, addr)) = news {
             self.2.emit(TraceLevel::Info, || {
+                // WS-Discovery names a host only by its address until mDNS or NetBIOS
+                // gives the real name.
+                let who = if name == addr.to_string() {
+                    "A host".to_string()
+                } else {
+                    name
+                };
                 format!(
-                    "{name} at {addr}: {} on port {port}, found by {}",
+                    "{who} at {addr}: {} on port {port}, found by {}",
                     service.label(),
                     source.how()
                 )
@@ -289,6 +296,13 @@ mod tests {
                 "nas at 10.0.0.2: Remote Control (SFTP) on port 22, found by an answer to a direct mDNS question",
                 "nas at 10.0.0.2: File Sharing on port 445, found by WS-Discovery",
             ]
+        );
+        let (trace, lines) = crate::trace::tests::recording();
+        let l = HostList(Arc::default(), Arc::default(), trace);
+        l.upsert("ws:10.0.0.3", "10.0.0.3", ip("10.0.0.3"), Service::Smb, 445);
+        assert_eq!(
+            lines.lock().unwrap()[0].1,
+            "A host at 10.0.0.3: File Sharing on port 445, found by WS-Discovery"
         );
     }
 

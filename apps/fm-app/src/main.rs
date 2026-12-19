@@ -597,7 +597,11 @@ impl eframe::App for App {
                         self.session.info = None;
                     }
                 }
-                ui.label(tokens.muted(format!("{count} items")));
+                ui.label(tokens.muted(if count == 1 {
+                    "1 item".to_string()
+                } else {
+                    format!("{count} items")
+                }));
                 if let Some(space) = space {
                     ui.label(tokens.muted(space));
                 }
