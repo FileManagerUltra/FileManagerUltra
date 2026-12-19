@@ -173,6 +173,26 @@ impl Firewall {
         }
     }
 
+    /// Read the connected networks' profiles on a worker thread and log them through
+    /// `sink` (a network probe). Changes no state; does nothing off Windows.
+    pub(crate) fn log_profiles(
+        &self,
+        sink: impl Fn(crate::console::Level, String) + Send + 'static,
+    ) {
+        // Unit tests (the command fuzzer dispatches every command) never start PowerShell:
+        // a child outliving its test holds the test harness's output pipes.
+        if !self.active || cfg!(test) {
+            return;
+        }
+        let runner = Arc::clone(&self.runner);
+        let spawned = std::thread::Builder::new()
+            .name("fm-firewall-log".into())
+            .spawn(move || sink_profiles(&sink, &runner.profiles()));
+        if let Err(e) = spawned {
+            log::debug!("firewall log thread: {e}");
+        }
+    }
+
     /// Begin the elevated change for the shown network. Errors leave the state as it was.
     fn start_change(&mut self, p: NetProfile) -> Result<(), FmError> {
         match p.profile {
@@ -294,6 +314,51 @@ impl Firewall {
     }
 }
 
+fn profile_name(p: Profile) -> &'static str {
+    match p {
+        Profile::Public => "Public",
+        Profile::Private => "Private",
+        Profile::Domain => "Domain",
+    }
+}
+
+/// One Console line for a profile read: every connected network and its category.
+fn profiles_line(rows: &Result<Vec<NetProfile>, String>) -> (crate::console::Level, String) {
+    use crate::console::Level;
+    match rows {
+        Ok(rows) if rows.is_empty() => (Level::Info, "Windows reports no connected network".into()),
+        Ok(rows) => {
+            let parts: Vec<String> = rows
+                .iter()
+                .map(|r| {
+                    format!(
+                        "“{}” {} (interface {})",
+                        r.network,
+                        profile_name(r.profile),
+                        r.if_index
+                    )
+                })
+                .collect();
+            (
+                Level::Info,
+                format!("Windows network profiles: {}", parts.join(", ")),
+            )
+        }
+        Err(why) => (
+            Level::Warn,
+            format!("Windows network profiles could not be read: {why}"),
+        ),
+    }
+}
+
+fn sink_profiles(
+    sink: &impl Fn(crate::console::Level, String),
+    rows: &Result<Vec<NetProfile>, String>,
+) {
+    let (level, line) = profiles_line(rows);
+    sink(level, line);
+}
+
 fn nothing_to_change() -> FmError {
     FmError::Unsupported("there is no firewall problem to fix right now")
 }
@@ -345,6 +410,20 @@ impl Session {
     }
 
     fn apply_firewall(&mut self, msg: Msg, now: Instant) {
+        if let Msg::Profiles(rows) = &msg
+            && self.firewall.state == FirewallState::Checking
+        {
+            use crate::console::{Level, Source};
+            self.console.push(
+                Source::Network,
+                Level::Info,
+                "Announcements seem blocked: a host answered direct questions but the mDNS \
+                 listener never heard it; reading the Windows network profile",
+                None,
+            );
+            let (level, line) = profiles_line(rows);
+            self.console.push(Source::Network, level, &line, None);
+        }
         let fw = &mut self.firewall;
         match (msg, fw.state.clone()) {
             (Msg::Profiles(Ok(rows)), FirewallState::Checking) => {

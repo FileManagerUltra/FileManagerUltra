@@ -40,11 +40,13 @@ pub enum Source {
     Local,
     Git,
     Phone,
+    /// Finding hosts on the local network (the Network folder's discovery).
+    Network,
     App,
 }
 
 impl Source {
-    pub const ALL: [Source; 8] = [
+    pub const ALL: [Source; 9] = [
         Source::Job,
         Source::Sync,
         Source::Sftp,
@@ -52,6 +54,7 @@ impl Source {
         Source::Local,
         Source::Git,
         Source::Phone,
+        Source::Network,
         Source::App,
     ];
 
@@ -64,6 +67,7 @@ impl Source {
             Source::Local => "local",
             Source::Git => "git",
             Source::Phone => "phone",
+            Source::Network => "network",
             Source::App => "app",
         }
     }
@@ -222,7 +226,7 @@ impl DetailBuilder {
 const MAX_PENDING_TRACE: usize = 5_000;
 
 /// Protocol trace lines sent from worker threads, turned into entries by `poll`.
-type TraceInbox = Arc<Mutex<VecDeque<(jiff::Timestamp, Source, Level, String)>>>;
+type TraceInbox = Arc<Mutex<VecDeque<(jiff::Timestamp, Source, Level, String, Option<String>)>>>;
 
 /// Outcomes of `console.save` jobs, drained by `Session::poll`.
 pub(crate) type SaveInbox = Arc<Mutex<Vec<(PathBuf, Result<(), String>)>>>;
@@ -490,13 +494,22 @@ impl ConsoleLog {
 
     /// Like [`Self::trace_sink`], for lines of any level (connections, errors).
     pub fn sink(&self, source: Source) -> impl Fn(Level, String) + Send + Sync + 'static {
+        let sink = self.detail_sink(source);
+        move |level, line| sink(level, line, None)
+    }
+
+    /// Like [`Self::sink`], for an entry with detail lines under its text.
+    pub fn detail_sink(
+        &self,
+        source: Source,
+    ) -> impl Fn(Level, String, Option<String>) + Send + Sync + 'static {
         let inbox = self.trace.clone();
-        move |level, line| {
+        move |level, line, detail| {
             let mut queue = inbox.lock().unwrap_or_else(|p| p.into_inner());
             if queue.len() >= MAX_PENDING_TRACE {
                 queue.pop_front();
             }
-            queue.push_back((jiff::Timestamp::now(), source, level, line));
+            queue.push_back((jiff::Timestamp::now(), source, level, line, detail));
         }
     }
 
@@ -504,8 +517,8 @@ impl ConsoleLog {
     pub(crate) fn drain_trace(&mut self) -> bool {
         let lines = std::mem::take(&mut *self.trace.lock().unwrap_or_else(|p| p.into_inner()));
         let changed = !lines.is_empty();
-        for (at, source, level, line) in lines {
-            self.push_at(at, source, level, &line, None);
+        for (at, source, level, line, detail) in lines {
+            self.push_at(at, source, level, &line, detail);
         }
         changed
     }

@@ -190,6 +190,18 @@ fn header(ui: &mut Ui, s: &mut Session, tokens: &Tokens) {
             {
                 s.dispatch_or_notice("console.copy", &json!({"scope": "visible"}));
             }
+            let can_probe = s.backends.network().is_some();
+            if kit::icon_only(
+                ui,
+                can_probe,
+                Glyph::Search,
+                "Probe network: ask the local network for hosts now and log what each \
+                 discovery path hears",
+            )
+            .clicked()
+            {
+                s.dispatch_or_notice("network.probe", &serde_json::Value::Null);
+            }
         });
     });
 }

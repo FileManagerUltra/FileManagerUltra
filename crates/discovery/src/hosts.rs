@@ -4,6 +4,8 @@ use std::net::IpAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+use crate::trace::{Trace, TraceLevel};
+
 /// Hard cap on remembered hosts (hostile networks can announce unbounded names).
 pub const MAX_HOSTS: usize = 512;
 const MAX_NAME_CHARS: usize = 64;
@@ -31,6 +33,25 @@ enum Source {
     Listener,
     Query,
     Wsd,
+}
+
+impl Source {
+    fn how(self) -> &'static str {
+        match self {
+            Source::Listener => "an mDNS announcement (multicast)",
+            Source::Query => "an answer to a direct mDNS question",
+            Source::Wsd => "WS-Discovery",
+        }
+    }
+}
+
+impl Service {
+    fn label(self) -> &'static str {
+        match self {
+            Service::Smb => "File Sharing",
+            Service::Sftp => "Remote Control (SFTP)",
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -75,9 +96,10 @@ struct Inner {
 }
 
 /// The discovered hosts, shared by the folder and its discovery threads. The second field
-/// is the stop flag the folder sets when it is dropped.
+/// is the stop flag the folder sets when it is dropped; the third is where discovery
+/// reports what it did.
 #[derive(Clone, Debug, Default)]
-pub struct HostList(Arc<Mutex<Inner>>, Arc<AtomicBool>);
+pub struct HostList(Arc<Mutex<Inner>>, Arc<AtomicBool>, Trace);
 
 /// Rounds of direct questions after which a host the listener never reported means its
 /// announcements are blocked.
@@ -86,6 +108,11 @@ pub const BLOCKED_AFTER_ROUNDS: usize = 2;
 impl HostList {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Where discovery reports what it did (the app's Console).
+    pub fn trace(&self) -> &Trace {
+        &self.2
     }
 
     /// Record `service` for the announcement `key` (the listener, or `ws:<ip>` for
@@ -145,21 +172,40 @@ impl HostList {
                 hosts.len() - 1
             }
         };
+        let mut news = None;
         if let Some(h) = hosts.get_mut(idx) {
             // A real name beats the bare address a WS-Discovery reply gives us.
             if h.name == h.addr.to_string() || !key.starts_with("ws:") {
                 h.name = name;
                 h.key = key.to_string();
             }
-            match service {
-                Service::Smb => h.smb = Some(port),
-                Service::Sftp => h.sftp = Some(port),
+            let slot = match service {
+                Service::Smb => &mut h.smb,
+                Service::Sftp => &mut h.sftp,
+            };
+            let new_service = *slot != Some(port);
+            *slot = Some(port);
+            let seen = match source {
+                Source::Listener => &mut h.seen.listener,
+                Source::Query => &mut h.seen.query,
+                Source::Wsd => &mut h.seen.wsd,
+            };
+            let new_path = !*seen;
+            *seen = true;
+            if new_service || new_path {
+                news = Some((h.name.clone(), h.addr));
             }
-            match source {
-                Source::Listener => h.seen.listener = true,
-                Source::Query => h.seen.query = true,
-                Source::Wsd => h.seen.wsd = true,
-            }
+        }
+        drop(inner);
+        // Only the first sighting of each host, service and path: bounded by the cap.
+        if let Some((name, addr)) = news {
+            self.2.emit(TraceLevel::Info, || {
+                format!(
+                    "{name} at {addr}: {} on port {port}, found by {}",
+                    service.label(),
+                    source.how()
+                )
+            });
         }
         true
     }
@@ -180,6 +226,11 @@ impl HostList {
 
     pub fn snapshot(&self) -> Vec<Host> {
         self.0.lock().map(|i| i.hosts.clone()).unwrap_or_default()
+    }
+
+    /// Rounds of direct mDNS questions finished so far.
+    pub fn query_rounds(&self) -> usize {
+        self.0.lock().map(|i| i.query_rounds).unwrap_or(0)
     }
 
     /// A round of direct mDNS questions finished.
@@ -220,6 +271,25 @@ mod tests {
 
     fn ip(s: &str) -> IpAddr {
         s.parse().unwrap()
+    }
+
+    #[test]
+    fn each_host_service_and_path_is_logged_once() {
+        let (trace, lines) = crate::trace::tests::recording();
+        let l = HostList(Arc::default(), Arc::default(), trace);
+        l.upsert_queried("nas.", "nas", ip("10.0.0.2"), Service::Smb, 445);
+        l.upsert_queried("nas.", "nas", ip("10.0.0.2"), Service::Smb, 445);
+        l.upsert_queried("nas.", "nas", ip("10.0.0.2"), Service::Sftp, 22);
+        l.upsert("ws:10.0.0.2", "10.0.0.2", ip("10.0.0.2"), Service::Smb, 445);
+        let got: Vec<String> = lines.lock().unwrap().iter().map(|l| l.1.clone()).collect();
+        assert_eq!(
+            got,
+            [
+                "nas at 10.0.0.2: File Sharing on port 445, found by an answer to a direct mDNS question",
+                "nas at 10.0.0.2: Remote Control (SFTP) on port 22, found by an answer to a direct mDNS question",
+                "nas at 10.0.0.2: File Sharing on port 445, found by WS-Discovery",
+            ]
+        );
     }
 
     #[test]

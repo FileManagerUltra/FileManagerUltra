@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::hosts::{HostList, Service};
+use crate::trace::TraceLevel;
 
 pub const SMB_TYPE: &str = "_smb._tcp.local";
 pub const SFTP_TYPE: &str = "_sftp-ssh._tcp.local";
@@ -371,6 +372,9 @@ pub fn run(hosts: HostList, activity: Activity) {
             activity.started(now);
             if let Err(e) = round(&hosts) {
                 log::debug!("mdns questions: {e}");
+                hosts.trace().changed(REPORT, TraceLevel::Warn, || {
+                    format!("Direct mDNS questions could not be sent: {e}")
+                });
             }
         }
         std::thread::sleep(Duration::from_millis(250));
@@ -379,9 +383,41 @@ pub fn run(hosts: HostList, activity: Activity) {
 
 struct Iface {
     socket: UdpSocket,
+    name: String,
     ip: Ipv4Addr,
     mask: Ipv4Addr,
 }
+
+/// The name of the repeating report of each round.
+const REPORT: &str = "mdns-ask";
+
+/// `name 192.168.0.12/24` for each interface: which networks a round covered.
+pub(crate) fn describe(ifaces: impl IntoIterator<Item = (String, Ipv4Addr, Ipv4Addr)>) -> String {
+    let parts: Vec<String> = ifaces
+        .into_iter()
+        .map(|(name, ip, mask)| {
+            let bits = u32::from(mask).count_ones();
+            let name: String = name.chars().filter(|c| !c.is_control()).take(40).collect();
+            format!("{name} {ip}/{bits}")
+        })
+        .collect();
+    parts.join(", ")
+}
+
+/// Sender addresses as a short list, at most [`MAX_LISTED`] of them.
+pub(crate) fn list_ips(ips: &[IpAddr]) -> String {
+    let mut parts: Vec<String> = ips
+        .iter()
+        .take(MAX_LISTED)
+        .map(|ip| ip.to_string())
+        .collect();
+    if ips.len() > MAX_LISTED {
+        parts.push(format!("and {} more", ips.len() - MAX_LISTED));
+    }
+    parts.join(", ")
+}
+
+const MAX_LISTED: usize = 16;
 
 /// Whether `from` is on the interface's own subnet (RFC 6762 §11: only on-link answers).
 pub fn on_link(from: IpAddr, ip: Ipv4Addr, mask: Ipv4Addr) -> bool {
@@ -411,6 +447,7 @@ fn interfaces() -> std::io::Result<Vec<Iface>> {
         {
             out.push(Iface {
                 socket,
+                name: iface.name.clone(),
                 ip: v4.ip,
                 mask: v4.netmask,
             });
@@ -420,6 +457,13 @@ fn interfaces() -> std::io::Result<Vec<Iface>> {
         return Err(std::io::Error::other("no usable network interface"));
     }
     Ok(out)
+}
+
+/// Remember `ip` once, up to a bound (a hostile network can answer from many addresses).
+fn note(list: &mut Vec<IpAddr>, ip: IpAddr) {
+    if !list.contains(&ip) && list.len() < MAX_LISTED + 1 {
+        list.push(ip);
+    }
 }
 
 fn fresh_id() -> u16 {
@@ -444,6 +488,8 @@ pub fn round(hosts: &HostList) -> std::io::Result<()> {
     let mut resent = false;
     let mut pool: Vec<Record> = Vec::new();
     let mut buf = vec![0u8; MAX_DATAGRAM];
+    let mut answered: Vec<IpAddr> = Vec::new();
+    let mut off_link: Vec<IpAddr> = Vec::new();
     while start.elapsed() < LISTEN {
         if !resent && start.elapsed() >= RESEND {
             resent = true;
@@ -460,16 +506,44 @@ pub fn round(hosts: &HostList) -> std::io::Result<()> {
                 continue;
             };
             if from.port() != PORT || !on_link(from.ip(), i.ip, i.mask) {
+                note(&mut off_link, from.ip());
                 continue;
             }
             let Some(records) = buf.get(..n).and_then(|d| parse(d, id)) else {
                 continue;
             };
+            note(&mut answered, from.ip());
             let room = MAX_POOL.saturating_sub(pool.len());
             pool.extend(records.into_iter().take(room));
         }
     }
     let (found, _) = resolve(&pool);
+    hosts.trace().changed(REPORT, TraceLevel::Info, || {
+        let on = describe(ifaces.iter().map(|i| (i.name.clone(), i.ip, i.mask)));
+        let mut line = if answered.is_empty() {
+            format!("Direct mDNS questions on {on}: no answers")
+        } else {
+            let mut names: Vec<&str> = found.iter().map(|f| f.name.as_str()).collect();
+            names.sort_unstable();
+            names.dedup();
+            format!(
+                "Direct mDNS questions on {on}: answers from {} naming {}",
+                list_ips(&answered),
+                if names.is_empty() {
+                    "nothing usable".to_string()
+                } else {
+                    names.join(", ")
+                }
+            )
+        };
+        if !off_link.is_empty() {
+            line.push_str(&format!(
+                "; ignored replies from outside these networks: {}",
+                list_ips(&off_link)
+            ));
+        }
+        line
+    });
     for f in found {
         for addr in &f.addrs {
             if hosts.upsert_queried(&f.key, &f.name, *addr, f.service, f.port) {

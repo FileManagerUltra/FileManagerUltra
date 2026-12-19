@@ -336,7 +336,29 @@ impl Session {
             };
             phone(level, line);
         });
+        session.trace_network();
         Ok(session)
+    }
+
+    /// What the Network folder's discovery does shows in the Console. A multi-line report
+    /// (a probe) becomes one entry: the first line, with the rest as its detail.
+    pub(crate) fn trace_network(&self) {
+        let Some(net) = self.backends.network() else {
+            return;
+        };
+        let sink = self.console.detail_sink(crate::console::Source::Network);
+        net.hosts().trace().set(move |level, text| {
+            use crate::console::Level;
+            let level = match level {
+                fm_discovery::TraceLevel::Debug => Level::Debug,
+                fm_discovery::TraceLevel::Info => Level::Info,
+                fm_discovery::TraceLevel::Warn => Level::Warn,
+            };
+            match text.split_once('\n') {
+                Some((head, rest)) => sink(level, head.to_string(), Some(rest.to_string())),
+                None => sink(level, text, None),
+            }
+        });
     }
 
     /// The single entry point for all behaviour. Untrusted `params` are capped

@@ -5,9 +5,12 @@
 //! with a Resolve; the device is simply the sender of the reply, so that address is used.
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::hosts::{HostList, Service, usable};
+use crate::trace::TraceLevel;
 
 const WSD_GROUP: Ipv4Addr = Ipv4Addr::new(239, 255, 255, 250);
 const PORT: u16 = 3702;
@@ -126,15 +129,17 @@ fn probe_once(hosts: &HostList) -> std::io::Result<()> {
     // One socket per local IPv4 interface: the default route may be a VPN, which would
     // swallow a single unbound multicast probe.
     let mut sockets: Vec<UdpSocket> = Vec::new();
+    let mut covered: Vec<(String, Ipv4Addr, Ipv4Addr)> = Vec::new();
     for iface in if_addrs::get_if_addrs()? {
-        if let IpAddr::V4(ip) = iface.ip()
-            && !ip.is_loopback()
-            && !ip.is_link_local()
+        if let if_addrs::IfAddr::V4(v4) = &iface.addr
+            && !v4.ip.is_loopback()
+            && !v4.ip.is_link_local()
             && sockets.len() < MAX_IFACES
-            && let Ok(s) = bind_on(ip)
+            && let Ok(s) = bind_on(v4.ip)
             && s.set_read_timeout(Some(Duration::from_millis(50))).is_ok()
         {
             sockets.push(s);
+            covered.push((iface.name.clone(), v4.ip, v4.netmask));
         }
     }
     if sockets.is_empty() {
@@ -144,6 +149,7 @@ fn probe_once(hosts: &HostList) -> std::io::Result<()> {
     let deadline = Instant::now() + LISTEN;
     let mut next_probe = Instant::now();
     let mut buf = vec![0u8; MAX_DATAGRAM];
+    let mut answered: Vec<IpAddr> = Vec::new();
     while Instant::now() < deadline && !hosts.orphaned() {
         // UDP multicast is lossy: repeat the probe while listening.
         if Instant::now() >= next_probe {
@@ -157,7 +163,11 @@ fn probe_once(hosts: &HostList) -> std::io::Result<()> {
                 continue;
             };
             let Some(data) = buf.get(..n) else { continue };
-            for ip in reply_hosts(data, from.ip()) {
+            let named = reply_hosts(data, from.ip());
+            if !named.is_empty() && !answered.contains(&from.ip()) && answered.len() <= 16 {
+                answered.push(from.ip());
+            }
+            for ip in named {
                 // mDNS knows the real name; only add hosts it has not already named.
                 if !hosts.contains_addr(&ip) {
                     hosts.upsert(&format!("ws:{ip}"), &ip.to_string(), ip, Service::Smb, 445);
@@ -169,19 +179,38 @@ fn probe_once(hosts: &HostList) -> std::io::Result<()> {
             }
         }
     }
+    hosts.trace().changed(REPORT, TraceLevel::Info, || {
+        let on = crate::mdns_unicast::describe(covered);
+        if answered.is_empty() {
+            format!("WS-Discovery on {on}: no answers")
+        } else {
+            format!(
+                "WS-Discovery on {on}: answers from {}",
+                crate::mdns_unicast::list_ips(&answered)
+            )
+        }
+    });
     Ok(())
 }
 
-/// Probe every `interval` until the owning folder is dropped.
-pub fn run(hosts: HostList, interval: Duration) {
+/// The name of the repeating report of each probe.
+const REPORT: &str = "wsd";
+
+/// Probe every `interval` until the owning folder is dropped; setting `now` starts the
+/// next probe at once (a probe the user asked for).
+pub fn run(hosts: HostList, interval: Duration, now: Arc<AtomicBool>) {
     while !hosts.orphaned() {
+        now.store(false, Ordering::Relaxed);
         if let Err(e) = probe_once(&hosts) {
             log::debug!("ws-discovery probe failed: {e}");
+            hosts.trace().changed(REPORT, TraceLevel::Warn, || {
+                format!("WS-Discovery could not probe: {e}")
+            });
         }
         let mut waited = Duration::ZERO;
-        while waited < interval && !hosts.orphaned() {
-            std::thread::sleep(Duration::from_secs(1));
-            waited += Duration::from_secs(1);
+        while waited < interval && !hosts.orphaned() && !now.load(Ordering::Relaxed) {
+            std::thread::sleep(Duration::from_millis(250));
+            waited += Duration::from_millis(250);
         }
     }
 }
