@@ -50,6 +50,15 @@ fn browse(daemon: &ServiceDaemon, ty: &'static str, service: Service, hosts: Hos
     }
 }
 
+/// Browse again: a fresh multicast question, so the listener hears the answers once a
+/// firewall lets them in. The old browse's thread ends when its channel closes.
+pub fn rebrowse(daemon: &ServiceDaemon, hosts: &HostList) {
+    for (ty, service) in [(SMB, Service::Smb), (SFTP, Service::Sftp)] {
+        let _ = daemon.stop_browse(ty);
+        browse(daemon, ty, service, hosts.clone());
+    }
+}
+
 /// Start browsing; the returned daemon must be kept alive for as long as results are wanted.
 pub fn start(hosts: &HostList) -> Option<ServiceDaemon> {
     match ServiceDaemon::new() {

@@ -9,10 +9,10 @@
 
 ## 2. Engine: firewall state and commands (Windows)
 
-- [ ] 2.1 `engine/src/firewall.rs`: state enum, detection polled from discovery on Windows only, profile read (`Get-NetConnectionProfile` JSON, 64 KiB cap, hidden PowerShell), interface-index mapping, sanitised network name; parse tests incl. garbage/oversized → Unknown
-- [ ] 2.2 Elevated runner: fixed scripts with one placeholder, `ps_literal()`, UTF-16LE base64, `Start-Process -Verb RunAs -Wait -PassThru`; tests that only the index/path changes and hostile values stay literal
-- [ ] 2.3 `engine/src/firewall_cmds.rs`: `network.firewall.make_private` (→ Confirming, then Changing on confirm), `network.firewall.allow_private`, `network.firewall.dismiss`; params must be null/empty; disabled off Windows and in the wrong state; register in `commands.rs`; fuzz + bad-params tests
-- [ ] 2.4 Outcome mapping with an injected runner: success → re-check + requery; UAC cancel → Failed(no approval); other → Failed(manual steps for that case)
+- [x] 2.1 `engine/src/firewall.rs`: state enum, detection polled from discovery on Windows only, profile read (`Get-NetConnectionProfile` JSON, 64 KiB cap, hidden PowerShell), interface-index mapping, sanitised network name; parse tests incl. garbage/oversized → Unknown
+- [x] 2.2 Elevated runner: fixed scripts with one placeholder, `ps_literal()`, UTF-16LE base64, `Start-Process -Verb RunAs -Wait -PassThru`; tests that only the index/path changes and hostile values stay literal
+- [x] 2.3 `engine/src/firewall_cmds.rs`: `network.firewall.make_private` (→ Confirming, then Changing on confirm), `network.firewall.allow_private`, `network.firewall.cancel`, `network.firewall.dismiss`; params must be null/empty; disabled off Windows and in the wrong state; register in `commands.rs`; fuzz + bad-params tests
+- [x] 2.4 Outcome mapping with an injected runner: success → re-check + requery; UAC cancel → Failed(no approval); other → Failed(manual steps for that case)
 
 ## 3. UI: banner and confirmation
 
@@ -24,4 +24,5 @@
 
 - [ ] 4.1 `docs/architecture.md` network discovery (three paths, detection, elevation), `docs/development.md` manual Windows check, `CHANGELOG.md` Added/Fixed lines
 - [ ] 4.2 Gate: discovery/engine/ui tests, clippy (engine also for `x86_64-pc-windows-msvc`), layers, brand-check, fmt; Windows CI run
+- [x] 4.2a Scripts checked on Windows 11 / PowerShell 5.1 (2026-12-19, read-only): profile query runs and parses; all four scripts parse; encoded command round-trips; quoted path literal correct
 - [ ] 4.3 Manual check on Windows (user): Public Wi-Fi → NAS by name without changes → banner → Make private → UAC → banner gone; UAC cancel; Not now; Narrator/NVDA reads banner and dialog

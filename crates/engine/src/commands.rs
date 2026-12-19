@@ -125,6 +125,7 @@ pub fn specs() -> Vec<CommandSpec> {
     specs.extend(workspace_cmds::specs());
     specs.extend(crate::remote_cmds::specs());
     specs.extend(crate::network::specs());
+    specs.extend(crate::firewall_cmds::specs());
     specs.extend(crate::trash_cmds::specs());
     specs.extend(crate::select_cmds::specs());
     specs.extend(crate::item_cmds::specs());

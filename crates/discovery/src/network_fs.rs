@@ -58,6 +58,11 @@ impl NetworkFs {
     /// or network change. Does nothing for a [`NetworkFs::fixed`] folder.
     pub fn requery(&self) {
         self.activity.force();
+        if let Ok(slot) = self.daemon.lock()
+            && let Some(daemon) = slot.as_ref()
+        {
+            crate::mdns::rebrowse(daemon, &self.hosts);
+        }
     }
 
     /// Whether mDNS announcements seem blocked (a firewall drops them): a host answered

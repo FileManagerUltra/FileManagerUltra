@@ -95,12 +95,17 @@ firewall lets them in).
 
 On Windows, once a block is detected, the engine runs one PowerShell command off the
 UI thread (hidden window, `-NoProfile -NonInteractive`):
-`Get-NetConnectionProfile | Select-Object InterfaceIndex, Name, NetworkCategory |
-ConvertTo-Json`, output capped at 64 KiB. It picks the profile of the interface whose
-socket received unicast answers (mapped by interface index from `if-addrs`). State
-on the Session:
-`Firewall { Unknown, Fine, Blocked { profile: Public | Private | Domain, network:
-String, if_index: u32 }, Confirming, Changing, Failed(String), Dismissed }`.
+`Get-NetConnectionProfile | Select-Object InterfaceIndex, Name, Category (as text) |
+ConvertTo-Json`, output capped at 64 KiB. It picks a Public network first (the usual
+home network marked Public), then Private, then Domain; matching the interface that
+received the answers was dropped as needless (one connected network is the norm).
+Checked on Windows 11 / PowerShell 5.1: `{"InterfaceIndex":16,"Name":"…","Category":"Public"}`.
+State on the Session:
+`FirewallState { Idle, Checking, Blocked(NetProfile), Confirming(NetProfile),
+Changing(NetProfile), Failed(NetProfile, String), Quiet(until), Dismissed }`. `Quiet`
+follows a successful change for 45 s (the listener catches up after `requery()`, which
+also restarts the `mdns-sd` browse so a fresh multicast question goes out) and a failed
+or empty profile read for 5 minutes; after it, detection may run again.
 `network` is sanitised (control and bidi characters stripped, 64 chars) and used only
 for display.
 
@@ -117,7 +122,8 @@ encoded as UTF-16LE base64, so no quoting layer applies:
   `Set-NetConnectionProfile -InterfaceIndex <n> -NetworkCategory Private`. A UI
   confirmation comes first: "Make “<network>” a private network? Do this only for
   your own home or work network: devices on it can then find this PC." Buttons:
-  Make Private and Cancel.
+  Make Private (a second `network.firewall.make_private`) and Cancel
+  (`network.firewall.cancel`, back to the banner).
 - `network.firewall.allow_private` (profile Private): the value is the program's
   path from `current_exe()`, as a PowerShell single-quoted literal (`'` doubled). For
   each local-store inbound rule of this program with `Action Block` whose profiles
