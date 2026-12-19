@@ -16,7 +16,6 @@ updates:
       # Replaced by patched copies in vendor/ (see vendor/FM-VENDORED.md); a version bump
       # here would no longer match the vendored source. Update these by hand.
       - dependency-name: sspi
-      - dependency-name: smb-transport
       - dependency-name: vt100
       - dependency-name: egui-winit
 

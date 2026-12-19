@@ -2,7 +2,7 @@
 //! installed system fonts. `<image>` references (files, URLs and `data:` payloads) are
 //! refused, so an SVG can read nothing from disk or the network besides those fonts.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, OnceLock};
 
 use fm_vfs::{Entry, FmError, Vfs};
@@ -145,6 +145,11 @@ struct Fonts {
     serif: String,
     /// Lower-case names of every installed family.
     families: HashSet<String>,
+    /// usvg's keys for the faces of `db`: the position of each face, as
+    /// [`usvg::FontdbResolver`] numbers them.
+    keys: HashMap<fontdb::ID, usvg::FontKey>,
+    /// usvg's resolver over the same `db`, for fallback faces and face data.
+    upstream: usvg::FontdbResolver,
 }
 
 fn fonts() -> &'static Fonts {
@@ -213,10 +218,19 @@ fn fonts() -> &'static Fonts {
                     .map(|(family, _)| family.to_lowercase())
             })
             .collect();
+        let keys = db
+            .faces()
+            .enumerate()
+            .map(|(i, face)| (face.id, usvg::FontKey(i as u64)))
+            .collect();
+        let db = Arc::new(db);
+        let shared = Arc::clone(&db);
         Fonts {
-            db: Arc::new(db),
+            db,
             serif,
             families,
+            keys,
+            upstream: usvg::FontdbResolver::new(move || shared),
         }
     })
 }
@@ -243,8 +257,9 @@ fn stand_in(name: &str) -> fontdb::Family<'static> {
 
 /// usvg's own selector, except that an absent named font falls back to its stand-in before
 /// the final serif fallback (instead of every absent font turning serif).
-fn select_font(font: &usvg::Font, db: &mut Arc<fontdb::Database>) -> Option<fontdb::ID> {
-    let installed = &fonts().families;
+fn select_font(font: &usvg::Font) -> Option<fontdb::ID> {
+    let fonts = fonts();
+    let installed = &fonts.families;
     let mut names = Vec::new();
     let mut stand_ins = Vec::new();
     for family in font.families() {
@@ -280,7 +295,7 @@ fn select_font(font: &usvg::Font, db: &mut Arc<fontdb::Database>) -> Option<font
         usvg::FontStyle::Italic => fontdb::Style::Italic,
         usvg::FontStyle::Oblique => fontdb::Style::Oblique,
     };
-    db.query(&fontdb::Query {
+    fonts.db.query(&fontdb::Query {
         families: &names,
         weight: fontdb::Weight(font.weight()),
         stretch,
@@ -288,29 +303,52 @@ fn select_font(font: &usvg::Font, db: &mut Arc<fontdb::Database>) -> Option<font
     })
 }
 
-fn options() -> usvg::Options<'static> {
-    let fonts = fonts();
+/// The system fonts for usvg: faces are picked by [`select_font`]; fallback faces and face
+/// data come from usvg's own resolver over the same database.
+struct SystemFonts;
+
+impl usvg::FontResolver for SystemFonts {
+    fn select_font(&self, font: &usvg::Font) -> Option<usvg::FontKey> {
+        select_font(font).and_then(|id| fonts().keys.get(&id).copied())
+    }
+
+    fn select_fallback(
+        &self,
+        c: char,
+        font: &usvg::Font,
+        used: &[usvg::FontKey],
+    ) -> Option<usvg::FontKey> {
+        fonts().upstream.select_fallback(c, font, used)
+    }
+
+    fn load(&self, key: usvg::FontKey) -> Option<usvg::FontData> {
+        fonts().upstream.load(key)
+    }
+}
+
+fn options() -> usvg::Options {
     usvg::Options {
-        fontdb: fonts.db.clone(),
         // Like browsers: text without a font-family is serif.
-        font_family: fonts.serif.clone(),
-        font_resolver: usvg::FontResolver {
-            select_font: Box::new(select_font),
-            select_fallback: usvg::FontResolver::default_fallback_selector(),
-        },
-        // Never follow `<image href>`: the default resolver reads any local path.
-        image_href_resolver: usvg::ImageHrefResolver {
-            resolve_data: Box::new(|_, _, _| None),
-            resolve_string: Box::new(|_, _| None),
-        },
+        font_family: fonts().serif.clone(),
         resources_dir: None,
         ..usvg::Options::default()
     }
 }
 
+fn resolvers() -> usvg::Resolvers<'static> {
+    usvg::Resolvers {
+        // Never follow `<image href>`: the default resolver reads any local path.
+        image_href: usvg::ImageHrefResolver {
+            resolve_data: Box::new(|_, _, _, _| None),
+            resolve_string: Box::new(|_, _, _| None),
+        },
+        font: &SystemFonts,
+    }
+}
+
 fn parse(bytes: &[u8]) -> Result<usvg::Tree, String> {
-    let opt = options();
-    let tree = usvg::Tree::from_data(bytes, &opt).map_err(|_| "The SVG could not be read")?;
+    let tree = usvg::Tree::from_data(bytes, &options(), &resolvers())
+        .map_err(|_| "The SVG could not be read")?;
     let size = tree.size();
     let (w, h) = (size.width(), size.height());
     if !(w.is_finite() && h.is_finite()) || w < 1.0 || h < 1.0 {

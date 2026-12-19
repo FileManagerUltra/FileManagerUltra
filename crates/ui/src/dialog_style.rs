@@ -8,11 +8,32 @@ use crate::theme::Tokens;
 /// window changes size (another screen, maximize, restore): then the dialog is centered
 /// again instead of staying where the old layout put it.
 pub fn window<'a>(ctx: &Context, tokens: &Tokens, title: &str, open: &'a mut bool) -> Window<'a> {
+    let center = ctx.content_rect().center();
+    window_at(
+        ctx,
+        tokens,
+        title,
+        open,
+        egui::Align2::CENTER_CENTER,
+        center,
+    )
+}
+
+/// [`window`] with its `pivot` point at `home` (instead of its center at the screen's
+/// center): it opens there and returns there when the app window changes size.
+pub fn window_at<'a>(
+    ctx: &Context,
+    tokens: &Tokens,
+    title: &str,
+    open: &'a mut bool,
+    pivot: egui::Align2,
+    home: egui::Pos2,
+) -> Window<'a> {
     let screen = ctx.content_rect();
     let window =
         Window::new(RichText::new(title).font(FontId::proportional(tokens.font_size + 2.0)));
     let window = if screen_changed(ctx, title, screen.size()) {
-        window.current_pos(screen.center())
+        window.current_pos(home)
     } else {
         window
     };
@@ -21,8 +42,8 @@ pub fn window<'a>(ctx: &Context, tokens: &Tokens, title: &str, open: &'a mut boo
         .collapsible(false)
         .resizable(false)
         .movable(true)
-        .pivot(egui::Align2::CENTER_CENTER)
-        .default_pos(ctx.content_rect().center())
+        .pivot(pivot)
+        .default_pos(home)
         .frame(crate::dialogs::frame(tokens))
 }
 

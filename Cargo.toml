@@ -39,7 +39,7 @@ fm-engine = { path = "crates/engine" }
 fm-ui = { path = "crates/ui" }
 
 # external — UI: eframe with the glow renderer; Windows adds wgpu in fm-app (change windows-wgpu)
-eframe = { version = "0.37", default-features = false, features = [
+eframe = { version = "0.38", default-features = false, features = [
     "accesskit",
     "glow",
     "wayland",
@@ -49,10 +49,10 @@ eframe = { version = "0.37", default-features = false, features = [
     "links",
     "system_fonts",
 ] }
-egui = "0.37"
-egui_extras = { version = "0.37", default-features = false, features = ["datepicker"] }
-jiff = "0.2"
-egui_kittest = { version = "0.37", features = ["snapshot", "wgpu"] }
+egui = "0.38"
+egui_extras = { version = "0.38", default-features = false, features = ["datepicker"] }
+jiff = "1"
+egui_kittest = { version = "0.38", features = ["snapshot", "wgpu"] }
 # eframe/egui-winit both build winit with `default-features = false`, which drops
 # `wayland-csd-adwaita`. Without it Wayland windows get winit's fallback CSD frame,
 # whose `set_title` is a no-op (smithay-client-toolkit's fallback frame) — the title
@@ -73,7 +73,7 @@ log = "0.4"
 sysinfo = "0.40"
 trash = "5"
 opener = { version = "0.9", default-features = false }
-reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
+reqwest = { version = "0.13", default-features = false, features = ["blocking", "rustls"] }
 semver = "1"
 notify = { version = "9", default-features = false, features = ["macos_fsevent"] }
 # fm-git only: pure-Rust git (no network, no hooks, no external programs)
@@ -107,13 +107,13 @@ quick-xml = "0.42"
 syntect = { version = "5", default-features = false }
 pulldown-cmark = { version = "0.13", default-features = false }
 fast_image_resize = "6"
-resvg = { version = "0.50", default-features = false, features = ["text", "system-fonts"] }
+resvg = { version = "0.51", default-features = false, features = ["text", "system-fonts"] }
 # Mermaid diagrams in Markdown (change markdown-mermaid): pure Rust, only behind fm_content::mermaid.
-merman = { version = "=0.11.0", default-features = false, features = ["svg", "native-fonts", "layout-elk", "diagram-flowchart", "diagram-sequence", "diagram-class", "diagram-state", "diagram-er", "diagram-gantt", "diagram-pie", "diagram-journey", "diagram-timeline", "diagram-git-graph", "diagram-mindmap"] }
-merman-export = { version = "=0.11.0", default-features = false, features = ["native-fonts"] }
+merman = { version = "=0.12.5", default-features = false, features = ["svg", "native-fonts", "layout-elk", "layout-dagre", "diagram-flowchart", "diagram-sequence", "diagram-class", "diagram-state", "diagram-er", "diagram-gantt", "diagram-pie", "diagram-journey", "diagram-timeline", "diagram-git-graph", "diagram-mindmap"] }
+merman-export = { version = "=0.12.5", default-features = false, features = ["native-fonts"] }
 plist = "1"
 # PDF (fm-pdf only; add-pdf-preview D1): hayro renders, lopdf writes incremental updates.
-hayro = { version = "=0.9.0", default-features = false, features = ["embed-fonts", "embed-cmaps"] }
+hayro = { version = "=0.10.0", default-features = false, features = ["embed-fonts", "embed-cmaps"] }
 lopdf = { version = "=0.48.0", default-features = false }
 zeroize = { version = "1.8", default-features = false }
 # PDF signing and verification (fm-pdf only; add-pdf-preview D9/D13): RustCrypto, pure
@@ -125,7 +125,7 @@ cms = { version = "=0.3.0-rc.2", default-features = false, features = ["std"] }
 pkcs12 = { version = "=0.2.0-rc.0", default-features = false, features = ["kdf"] }
 pkcs5 = { version = "0.8", default-features = false, features = ["pbes2", "3des", "alloc"] }
 pkcs8 = { version = "0.11", default-features = false, features = ["alloc", "std"] }
-rsa = { version = "=0.10.0-rc.18", default-features = false, features = ["std", "encoding"] }
+rsa = { version = "=0.10.0", default-features = false, features = ["std", "encoding", "pkcs1v15"] }
 p256 = { version = "0.14", default-features = false, features = ["ecdsa", "pkcs8", "std"] }
 p384 = { version = "0.14", default-features = false, features = ["ecdsa", "pkcs8", "std"] }
 p521 = { version = "0.14", default-features = false, features = ["ecdsa", "pkcs8", "std"] }
@@ -145,15 +145,15 @@ x11rb = { version = "0.14", default-features = false }
 wayland-client = "0.31"
 wayland-backend = { version = "0.3", default-features = false }
 rustix = "1"
-windows-core = "0.62"
-windows = "0.62"
+windows-core = "0.101"
+windows = "0.101"
 winresource = "0.1"
 
 # external — phones over USB (fm-fs-mtp only): pure-Rust USB, no libusb
 nusb = "0.2.9"
 
 # external — SFTP (fm-fs-sftp only; tokio never leaks to other crates)
-russh = "0.65"
+russh = "0.66"
 russh-sftp = "3"
 # Already in the tree through russh; only fm-fs-sftp tests name it.
 bytes = "1.12"
@@ -161,10 +161,10 @@ tokio = { version = "1", default-features = false, features = ["rt-multi-thread"
 secrecy = "0.10"
 
 # external — SMB (fm-fs-smb only; pure Rust, sync mode, NTLM)
-smb = { version = "=0.12.1", default-features = false, features = ["sign", "encrypt", "multi_threaded"] }
+smb = { version = "=0.13.0", default-features = false, features = ["sign", "encrypt", "multi_threaded"] }
 # external — LAN discovery (fm-discovery only; pure Rust mDNS, no async runtime)
-mdns-sd = { version = "0.21", default-features = false }
-if-addrs = "0.15"
+mdns-sd = { version = "0.23", default-features = false }
+if-addrs = "0.16"
 socket2 = "0.6"
 
 # Editor (fm-editor only; add-text-editor D2/D5). tree-sitter and its grammars are C,
@@ -198,14 +198,14 @@ proptest = "1"
 tempfile = "3"
 sha2 = "0.11"
 # external — sync checksums (fm-sync only; pure Rust build, no C/asm)
-blake3 = { version = "=1.8.7", default-features = false, features = ["pure"] }
+blake3 = { version = "=1.8.9", default-features = false, features = ["pure"] }
 zip = { version = "9", default-features = false, features = ["deflate"] }
 # Archives (fm-archive only; add-archive-vfs D4): pure Rust, default features off.
 tar = { version = "=0.4.47", default-features = false }
 bzip2 = { version = "=0.6.1" }
 lzma-rust2 = { version = "=0.26.1", default-features = false, features = ["std", "encoder", "optimization", "xz"] }
 ruzstd = { version = "=0.9.1", default-features = false, features = ["std", "hash"] }
-sevenz-rust2 = { version = "=0.25.0", default-features = false, features = ["aes256", "bzip2", "compress", "ppmd", "util"] }
+sevenz-rust2 = { version = "=0.28.0", default-features = false, features = ["aes256", "bzip2", "compress", "ppmd", "util"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
@@ -245,7 +245,6 @@ opt-level = 3
 
 [patch.crates-io]
 sspi = { path = "vendor/sspi" }
-smb-transport = { path = "vendor/smb-transport" }
 vt100 = { path = "vendor/vt100" }
 egui-winit = { path = "vendor/egui-winit" }
 russh-sftp = { path = "vendor/russh-sftp" }

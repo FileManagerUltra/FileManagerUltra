@@ -542,7 +542,7 @@ fn verify_signature(
     .contains(&oid);
     if is_rsa || oid == OID_RSA_PSS {
         use rsa::pkcs8::DecodePublicKey;
-        let pk = rsa::RsaPublicKey::from_public_key_der(&spki)
+        let pk = rsa::PublicKey::from_public_key_der(&spki)
             .map_err(|_| "the signer's RSA key is unreadable".to_string())?;
         let bits = rsa::traits::PublicKeyParts::n(&pk).bit_width();
         if bits < 2048 {

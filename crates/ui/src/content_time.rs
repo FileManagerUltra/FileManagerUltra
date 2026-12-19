@@ -160,7 +160,7 @@ pub(super) struct TimePicker {
 
 impl TimePicker {
     pub fn new(view: &LogView) -> Self {
-        let now = Timestamp::now().to_zoned(TimeZone::UTC).datetime();
+        let now = Timestamp::now().to_zoned_datetime(TimeZone::UTC).datetime();
         let mut picker = Self {
             open: true,
             from: Bound::new(view.filter.from.is_some(), now),
@@ -177,7 +177,7 @@ impl TimePicker {
                 seconds
                     .map(|s| {
                         Timestamp::from_second(s)
-                            .map(|ts| ts.to_zoned(TimeZone::UTC).datetime())
+                            .map(|ts| ts.to_zoned_datetime(TimeZone::UTC).datetime())
                             .map_err(|e| format!("Cannot use log date: {e}"))
                     })
                     .transpose()
@@ -216,7 +216,7 @@ impl TimePicker {
                 u64::try_from(seconds).map_err(|_| "Invalid quick range.".to_string())?,
             ))
             .map_err(|e| format!("Cannot calculate time range: {e}"))?;
-        Ok(start.to_zoned(TimeZone::UTC).datetime())
+        Ok(start.to_zoned_datetime(TimeZone::UTC).datetime())
     }
 
     fn select_relative(&mut self, seconds: i64, now: Timestamp) -> Result<(), String> {
@@ -534,10 +534,9 @@ mod tests {
     }
 
     #[test]
-    fn time_window_keeps_its_position_when_the_viewport_grows() {
+    fn time_window_is_centered_again_when_the_viewport_grows() {
         let ctx = Context::default();
         let mut picker = fixture();
-        let mut previous = None;
         for size in [egui::vec2(1100.0, 900.0), egui::vec2(1300.0, 1000.0)] {
             let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
             for _ in 0..3 {
@@ -553,18 +552,10 @@ mod tests {
             let window = ctx
                 .memory(|m| m.area_rect(Id::NULL.with(("pv-time", 1_u64))))
                 .expect("window");
-            if let Some(previous) = previous {
-                assert!(
-                    window.center().distance(previous) < 2.0,
-                    "dialog keeps its position"
-                );
-            } else {
-                assert!(
-                    window.center().distance(rect.center()) < 2.0,
-                    "initially centered: {window:?}, viewport {rect:?}"
-                );
-            }
-            previous = Some(window.center());
+            assert!(
+                window.center().distance(rect.center()) < 2.0,
+                "centered: {window:?}, viewport {rect:?}"
+            );
         }
     }
 

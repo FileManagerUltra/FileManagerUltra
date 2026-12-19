@@ -2414,13 +2414,13 @@ pub(crate) fn video_texture(
         Some((old, texture)) if Arc::ptr_eq(&old, frame) => texture,
         // Same size: overwrite the pixels in place. A full `set` re-specifies the texture every
         // frame, which some drivers (NVIDIA OpenGL with threaded optimization) free late.
-        Some((_, mut texture)) if texture.size() == size => {
+        Some((_, mut texture)) if texture.resolution() == size => {
             texture.set_partial([0, 0], frame_image(frame), egui::TextureOptions::LINEAR);
             diag::count(Counter::TexInPlace);
             texture
         }
         Some((_, mut texture)) => {
-            let old = texture.size();
+            let old = texture.resolution();
             texture.set(frame_image(frame), egui::TextureOptions::LINEAR);
             diag::count(Counter::TexResized);
             diag::event("texture", || {
@@ -4237,7 +4237,7 @@ mod tests {
             let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
                 let texture = video_texture(ui.ctx(), id, &frame(seq as u64, w, h));
                 // Always exactly the frame's size: drawn whole, nothing unused.
-                assert_eq!(texture.size(), [w as usize, h as usize]);
+                assert_eq!(texture.resolution(), [w as usize, h as usize]);
                 crate::frame_cache::sweep(ui.ctx());
             });
             let deltas: Vec<_> = out.textures_delta.set.values().flatten().collect();

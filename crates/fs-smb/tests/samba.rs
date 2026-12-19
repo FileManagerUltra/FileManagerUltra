@@ -15,7 +15,7 @@ const USER: &str = "alice";
 const PASS: &str = "s3cret";
 const SHARE: &str = "share";
 /// Tests that use the container; the last one to finish removes it.
-const USERS: usize = 5;
+const USERS: usize = 7;
 
 static FINISHED: AtomicUsize = AtomicUsize::new(0);
 

@@ -1,19 +1,16 @@
 # Vendored crates
 
-## sspi 0.21.3
+## sspi 0.23.1 (MIT OR Apache-2.0)
 
-Byte-identical to crates.io except `sspi/Cargo.toml`: the `=` pins on pre-release crypto
-crates were relaxed to caret ranges, and the macOS-only `curve25519-dalek`/`ed25519-dalek`
-pins were dropped, because they conflict with `russh`'s `curve25519-dalek ^5`.
+Identical to crates.io except `Cargo.toml`: the `=` pins on `picky` (`=7.0.0-rc.27`),
+`rsa` (`=0.10.0-rc.18`) and the macOS-only `pkcs1` (`=0.8.0-rc.4`) are caret ranges, so
+the final `rsa` 0.10.0 (which fixes the Marvin timing attack, RUSTSEC-2023-0071), `picky`
+7.0.1, `pkcs1` 0.8.0 and `russh` 0.65.4 (which needs that `rsa`) can be used. `smb` 0.13
+pins `sspi = "=0.23.1"`.
 
-Rules: keep `Cargo.lock` committed, build CI with `--locked`, and re-diff against the
-crates.io release (`diff -r`) on every bump. Only `Cargo.toml` may differ.
-
-## smb-transport 0.12.1
-
-Identical to crates.io except `src/tcp/transport.rs`: `set_nodelay(true)` after connecting.
-Without it Nagle + delayed ACK stalled every SMB read request ~40 ms (1.5 MiB/s instead of
-300+ MiB/s on loopback). Drop the patch once upstream exposes a nodelay option.
+On every `smb` bump re-vendor the `sspi` it pins and re-diff (`diff -r` against
+crates.io: only `Cargo.toml` may differ); drop this copy once a release no longer pins
+pre-release crypto crates.
 
 ## vt100 0.18.1 (MIT)
 
@@ -45,24 +42,23 @@ history eviction and cursor retention. On each bump, diff these files against
 the upstream release and rerun the terminal/engine/UI gates. Drop the patch when
 upstream provides compatible normal-buffer reflow.
 
-## egui-winit 0.37.0 (MIT OR Apache-2.0)
+## egui-winit 0.38.1 (MIT OR Apache-2.0)
 
-Identical to crates.io except `src/lib.rs` (change `windows-wgpu`, design D3d): on Windows
-`WindowEvent::Moved` no longer asks for a repaint. With Direct3D's flip model a frame
-presented during a window move ties each step of the move to that frame, so dragging the
-window lagged behind the mouse; the window's contents do not change when it moves, and the
-position is read again at the next frame. `EGUI_WINIT_MOVE_REPAINT=1` restores upstream
-behaviour for comparison. Other platforms behave as upstream.
+Identical to crates.io except `src/lib.rs`, diagnostics only: `on_window_event` and
+`on_mouse_motion` count the events that asked for a repaint by kind;
+`take_repaint_events()` hands the counts to the app, which writes them into the diagnostic
+log's `repaint=[…]` column as `event:<kind>`.
 
-Diagnostics (same file): `on_window_event` and `on_mouse_motion` count the events that
-asked for a repaint by kind; `take_repaint_events()` hands the counts to the app, which
-writes them into the diagnostic log's `repaint=[…]` column as `event:<kind>`.
+Until 0.37 this copy also stopped `WindowEvent::Moved` from asking for a repaint on Windows
+(change `windows-wgpu`, design D3d: with Direct3D's flip model a frame presented during a
+move made dragging the window lag behind the mouse). egui-winit 0.38 no longer repaints on
+moves on any platform, so that part of the patch and its `EGUI_WINIT_MOVE_REPAINT` switch are
+gone.
 
-The version must match eframe's: on every egui bump re-vendor the new release, re-apply
-the change (`diff -r` against crates.io shows it) or drop the patch once egui stops
-repainting on moves (or offers an option). The upstream macOS scroll-momentum module
-keeps its own `unsafe` (AppKit), as in the crates.io release.
-
+The version must match eframe's: on every egui bump re-vendor the new release and re-apply
+the change (`diff -r` against crates.io shows it), or drop the copy once the app no longer
+needs the repaint counts. The upstream macOS scroll-momentum module keeps its own `unsafe`
+(AppKit), as in the crates.io release.
 
 ## russh-sftp 3.0.1 (Apache-2.0)
 

@@ -385,10 +385,16 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
     let hold_id = Id::NULL.with("fm-jobs-hold");
     let held: Option<f32> = ctx.data(|d| d.get_temp(hold_id));
     let mut content_h = 0.0_f32;
-    let shown = crate::dialog_style::window(ctx, tokens, "Activity", &mut open)
-        .id(Id::NULL.with("fm-jobs-panel"))
-        .pivot(egui::Align2::RIGHT_BOTTOM)
-        .default_pos(ctx.content_rect().right_bottom() + egui::vec2(-8.0, -32.0))
+    let home = ctx.content_rect().right_bottom() + egui::vec2(-8.0, -32.0);
+    let shown = crate::dialog_style::window_at(
+        ctx,
+        tokens,
+        "Activity",
+        &mut open,
+        egui::Align2::RIGHT_BOTTOM,
+        home,
+    )
+    .id(Id::NULL.with("fm-jobs-panel"))
         .show(ctx, |ui| {
             use crate::activity_card::{self as card, Tone};
             crate::dialog_style::apply(ui, tokens);

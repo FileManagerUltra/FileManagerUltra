@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use rsa::RsaPublicKey;
+use rsa::PublicKey;
 use rsa::pkcs1v15::Pkcs1v15Sign;
 
 use super::key::{TOKEN, parse_public_key};
@@ -54,7 +54,7 @@ struct DevStream {
 struct State {
     files: BTreeMap<String, Node>,
     raw_names: Vec<(String, String)>,
-    trusted: Vec<RsaPublicKey>,
+    trusted: Vec<PublicKey>,
     allow: bool,
     v2: bool,
     prompts: u32,

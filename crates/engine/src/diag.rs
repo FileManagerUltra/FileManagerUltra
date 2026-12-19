@@ -301,7 +301,9 @@ pub fn start(dir: &Path, header: Vec<String>) -> Result<PathBuf, FmError> {
     }
     create_private_dir(dir).map_err(FmError::Io)?;
     prune(dir, KEEP_LOGS.saturating_sub(1));
-    let stamp = jiff::Zoned::now().strftime("%Y%m%d-%H%M%S").to_string();
+    let stamp = jiff::ZonedDateTime::now()
+        .strftime("%Y%m%d-%H%M%S")
+        .to_string();
     let path = dir.join(format!("diagnostics-{stamp}.log"));
     let file = open_private(&path).map_err(FmError::Io)?;
     for c in &COUNTS {
@@ -477,7 +479,9 @@ impl<W: std::io::Write> Out<W> {
         if self.full {
             return;
         }
-        let stamp = jiff::Zoned::now().strftime("%H:%M:%S%.3f").to_string();
+        let stamp = jiff::ZonedDateTime::now()
+            .strftime("%H:%M:%S%.3f")
+            .to_string();
         let t = self.start.elapsed().as_secs_f64();
         let line = format!("{stamp} {t:9.3} {text}\n");
         let end = "log size limit reached; nothing more is written\n";

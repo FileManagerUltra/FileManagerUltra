@@ -366,7 +366,10 @@ fn head_row(
         (Some(_), true) => "▾",
     };
     put(marker.to_string(), tokens.text_muted, &mut x);
-    let at = e.at.to_zoned(tz.clone()).strftime("%H:%M:%S").to_string();
+    let at =
+        e.at.to_zoned_datetime(tz.clone())
+            .strftime("%H:%M:%S")
+            .to_string();
     put(at, tokens.text_muted, &mut x);
     put(
         format!("{:<5}", e.level.as_str()),

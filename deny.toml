@@ -9,10 +9,6 @@ all-features = true
 [advisories]
 yanked = "deny"
 ignore = [
-    # Marvin timing side channel in RSA decryption; no fixed `rsa` release exists. We
-    # only sign (SSH/SMB client auth) and verify (PDF signatures), never decrypt for an
-    # attacker who can time us repeatedly. Drop this once russh/sspi move to a fixed rsa.
-    { id = "RUSTSEC-2023-0071", reason = "no fix upstream; client-side signing/verification only" },
     # Unmaintained, pulled in by winit, usvg and rustybuzz; nothing to replace it with
     # until those crates move on.
     { id = "RUSTSEC-2026-0192", reason = "transitive via winit/usvg; no maintained drop-in" },

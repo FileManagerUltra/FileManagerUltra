@@ -38,6 +38,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Network: devices that announce themselves over mDNS (most NAS boxes, Macs, Linux machines) now show by name in the Network folder even when a firewall blocks their announcements, as Windows does on a network set to Public. The app now also asks for them directly, when the Network folder opens and every 30 seconds while it is shown.
+- Network: a NAS running Samba (most home NAS boxes) now shows in the Network folder on Windows, also when the Wi-Fi is set to Public. Before, the app asked in a way such a NAS does not answer, and dropped the answer it did give.
+- Dialogs move back to the middle of the window when the window changes size (another screen, maximize, restore), and the Activity panel back to its corner.
 - The Console lists every failed file of a sync run or file job, first and in full: only the list of copied files is shortened, never the failures. A large job whose items were listed one by one repeats its failures at the end. When the Activity panel shows only the first 100 failures, it says how many more there are and that the Console lists them all.
 - The folder chooser (used by Synchronize and other dialogs) lists the drives under This PC on Windows and names them with their labels, such as "Backup (D:)", instead of only "D:".
 - Find works in the Source view of a CSV or other table file. It used to say Find is unavailable there.
