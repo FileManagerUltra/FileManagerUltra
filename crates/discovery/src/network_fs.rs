@@ -28,6 +28,19 @@ pub struct NetworkFs {
     activity: crate::mdns_unicast::Activity,
 }
 
+impl Drop for NetworkFs {
+    /// Discovery threads end with the folder: they would otherwise keep their sockets and
+    /// probe for the rest of the process (each holds a clone of the host list).
+    fn drop(&mut self) {
+        self.hosts.stop();
+        if let Ok(mut slot) = self.daemon.lock()
+            && let Some(daemon) = slot.take()
+        {
+            let _ = daemon.shutdown();
+        }
+    }
+}
+
 impl std::fmt::Debug for NetworkFs {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("NetworkFs").finish_non_exhaustive()
@@ -41,10 +54,8 @@ impl NetworkFs {
 
     /// A folder over a fixed host list that never touches the network (tests).
     pub fn fixed(hosts: HostList) -> Self {
-        let fs = Self {
-            hosts,
-            ..Self::default()
-        };
+        let mut fs = Self::default();
+        fs.hosts = hosts;
         let _ = fs.started.set(());
         fs
     }
@@ -225,6 +236,55 @@ impl Vfs for NetworkFs {
 mod tests {
     use super::*;
     use crate::hosts::Service;
+
+    #[test]
+    fn dropping_the_folder_stops_its_discovery() {
+        let hosts = HostList::new();
+        let fs = NetworkFs::fixed(hosts.clone());
+        // Two discovery threads' own clones: neither is ever "the last one", so only the
+        // folder's stop flag can end them.
+        let other_thread = hosts.clone();
+        let thread_view = hosts;
+        assert!(!thread_view.orphaned());
+        drop(fs);
+        assert!(thread_view.orphaned() && other_thread.orphaned());
+    }
+
+    /// Threads named by discovery (`fm-wsd`, `fm-mdns…`) running in this process.
+    #[cfg(target_os = "linux")]
+    fn discovery_threads() -> usize {
+        std::fs::read_dir("/proc/self/task")
+            .map(|tasks| {
+                tasks
+                    .flatten()
+                    .filter_map(|t| std::fs::read_to_string(t.path().join("comm")).ok())
+                    .filter(|name| name.starts_with("fm-wsd") || name.starts_with("fm-mdns"))
+                    .count()
+            })
+            .unwrap_or(0)
+    }
+
+    /// The Windows engine fuzz tests aborted on exit while dozens of leaked discovery
+    /// threads were still probing: every started folder left its threads running.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn discovery_threads_end_with_their_folder() {
+        for _ in 0..3 {
+            let fs = NetworkFs::new();
+            let _ = fs.read_dir(&VfsUri::network());
+            std::thread::sleep(Duration::from_millis(200));
+            drop(fs);
+        }
+        let deadline = std::time::Instant::now() + Duration::from_secs(15);
+        while discovery_threads() > 0 {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "{} discovery threads still running",
+                discovery_threads()
+            );
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
 
     #[test]
     fn lists_hosts_as_links_and_is_read_only() {

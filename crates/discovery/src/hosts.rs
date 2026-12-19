@@ -1,6 +1,7 @@
 //! The shared, capped list of discovered hosts.
 
 use std::net::IpAddr;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// Hard cap on remembered hosts (hostile networks can announce unbounded names).
@@ -73,8 +74,10 @@ struct Inner {
     query_rounds: usize,
 }
 
+/// The discovered hosts, shared by the folder and its discovery threads. The second field
+/// is the stop flag the folder sets when it is dropped.
 #[derive(Clone, Debug, Default)]
-pub struct HostList(Arc<Mutex<Inner>>);
+pub struct HostList(Arc<Mutex<Inner>>, Arc<AtomicBool>);
 
 /// Rounds of direct questions after which a host the listener never reported means its
 /// announcements are blocked.
@@ -198,9 +201,16 @@ impl HostList {
             .unwrap_or(false)
     }
 
-    /// Only the caller still holds the list: the folder that owned it is gone.
+    /// Tell every discovery thread using this list to finish.
+    pub fn stop(&self) {
+        self.1.store(true, Ordering::Relaxed);
+    }
+
+    /// The folder that owned the list is gone ([`HostList::stop`]), or only the caller
+    /// still holds it: discovery threads end. Each thread holds its own clone, so the
+    /// count alone never reaches one while several run.
     pub fn orphaned(&self) -> bool {
-        Arc::strong_count(&self.0) == 1
+        self.1.load(Ordering::Relaxed) || Arc::strong_count(&self.0) == 1
     }
 }
 
