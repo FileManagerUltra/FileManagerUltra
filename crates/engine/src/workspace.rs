@@ -612,7 +612,7 @@ impl Session {
     }
 
     fn kick_reads(&mut self) {
-        // Unconnected SFTP panes fall back to Saved servers instead of asking to sign in.
+        // Unconnected SFTP panes fall back to Servers instead of asking to sign in.
         self.normalize_sftp_panes();
         self.media_visibility_changed();
         let locations: Vec<VfsUri> = self

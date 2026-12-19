@@ -15,8 +15,9 @@ fn read_only() -> FmError {
     FmError::Unsupported("the Network folder is read-only")
 }
 
-/// The `network:///` folder: one entry per discovered host and service, each linking to
-/// the host's own `smb://` / `sftp://` root. Discovery starts on the first listing.
+/// The `network:///` folder: one entry per discovered SMB host, linking to the host's own
+/// `smb://` root. SFTP hosts are found too, but the SFTP pane lists them
+/// ([`NetworkFs::sftp_hosts`]). Discovery starts on the first listing.
 #[derive(Default)]
 pub struct NetworkFs {
     hosts: HostList,
@@ -82,11 +83,11 @@ impl NetworkFs {
         self.hosts.announcements_blocked()
     }
 
-    /// Keep the host of `uri` (an `smb://` or `sftp://` location that just listed) in the
-    /// folder, so a host typed by address shows in the Network tree. `true` when it is new.
-    /// Capped at [`MAX_VISITED`]; the oldest host makes room.
+    /// Keep the host of `uri` (an `smb://` location that just listed) in the folder, so a
+    /// host typed by address shows in the Network tree. `true` when it is new. Capped at
+    /// [`MAX_VISITED`]; the oldest host makes room.
     pub fn remember_host(&self, uri: &VfsUri) -> bool {
-        if !matches!(uri.scheme(), Scheme::Smb | Scheme::Sftp) {
+        if uri.scheme() != Scheme::Smb {
             return false;
         }
         let mut root = uri.clone();
@@ -104,6 +105,28 @@ impl NetworkFs {
         }
         visited.push(root);
         true
+    }
+
+    /// The SFTP hosts found on the network, as (display name, `sftp://addr[:port]/`), for the
+    /// SFTP pane's server list. Counts as a listing of the folder: it starts discovery and
+    /// keeps the direct questions going (hosts behind a firewall show here too).
+    pub fn sftp_hosts(&self) -> Vec<(String, VfsUri)> {
+        self.start();
+        self.activity.listed(std::time::Instant::now());
+        self.hosts
+            .snapshot()
+            .iter()
+            .filter_map(|host| {
+                let port = host.sftp?;
+                let port = if port == 22 {
+                    String::new()
+                } else {
+                    format!(":{port}")
+                };
+                let uri = VfsUri::parse(&format!("sftp://{}{port}/", address(host))).ok()?;
+                Some((host.name.clone(), uri))
+            })
+            .collect()
     }
 
     fn start(&self) {
@@ -131,31 +154,26 @@ impl NetworkFs {
     }
 }
 
-fn host_entries(host: &Host) -> Vec<Entry> {
-    let mut out = Vec::new();
-    let addr = match host.addr {
+/// A host's address as a URI authority (IPv6 bracketed).
+fn address(host: &Host) -> String {
+    match host.addr {
         std::net::IpAddr::V4(a) => a.to_string(),
         std::net::IpAddr::V6(a) => format!("[{a}]"),
-    };
-    let mut push = |scheme: &str, port: u16, default: u16, label: &str| {
-        let port = if port == default {
-            String::new()
-        } else {
-            format!(":{port}")
-        };
-        if let Ok(uri) = VfsUri::parse(&format!("{scheme}://{addr}{port}/")) {
-            let mut e = Entry::new(uri, EntryKind::Dir);
-            e.name = format!("{} ({label})", host.name);
-            out.push(e);
-        }
-    };
-    if let Some(p) = host.smb {
-        push("smb", p, 445, "File Sharing");
     }
-    if let Some(p) = host.sftp {
-        push("sftp", p, 22, "Remote Login");
-    }
-    out
+}
+
+/// The Network folder's entry for `host`: its SMB root, when it offers SMB.
+fn host_entry(host: &Host) -> Option<Entry> {
+    let port = host.smb?;
+    let port = if port == 445 {
+        String::new()
+    } else {
+        format!(":{port}")
+    };
+    let uri = VfsUri::parse(&format!("smb://{}{port}/", address(host))).ok()?;
+    let mut e = Entry::new(uri, EntryKind::Dir);
+    e.name = format!("{} (File Sharing)", host.name);
+    Some(e)
 }
 
 impl Vfs for NetworkFs {
@@ -173,20 +191,15 @@ impl Vfs for NetworkFs {
             .hosts
             .snapshot()
             .iter()
-            .flat_map(host_entries)
+            .filter_map(host_entry)
             .collect();
         let visited = self.visited.lock().map(|v| v.clone()).unwrap_or_default();
         for root in visited {
-            if entries.iter().any(|e| e.uri == root) {
+            if root.scheme() != Scheme::Smb || entries.iter().any(|e| e.uri == root) {
                 continue;
             }
-            let label = if root.scheme() == Scheme::Smb {
-                "File Sharing"
-            } else {
-                "Remote Login"
-            };
             let mut e = Entry::new(root.clone(), EntryKind::Dir);
-            e.name = format!("{} ({label})", sanitize_name(&root.authority().host));
+            e.name = format!("{} (File Sharing)", sanitize_name(&root.authority().host));
             entries.push(e);
         }
         entries.sort_by_cached_key(|e| (e.name.to_lowercase(), e.uri.to_string()));
@@ -297,9 +310,9 @@ mod tests {
         let net = VfsUri::network();
         let list = fs.read_dir(&net).unwrap();
         let names: Vec<_> = list.iter().map(|e| e.name.as_str()).collect();
-        assert_eq!(names, ["nas (File Sharing)", "nas (Remote Login)"]);
+        // SFTP belongs to the SFTP pane: only the SMB side is listed here.
+        assert_eq!(names, ["nas (File Sharing)"]);
         assert_eq!(list[0].uri.to_string(), "smb://192.168.1.9/");
-        assert_eq!(list[1].uri.to_string(), "sftp://192.168.1.9:2222/");
         let file = VfsUri::parse("file:///tmp").unwrap();
         assert!(fs.read_dir(&file).is_err());
         assert!(fs.create_dir(&net).is_err());
@@ -319,8 +332,9 @@ mod tests {
         assert!(!fs.remember_host(&share), "already known");
         // A discovered host is not listed twice.
         assert!(fs.remember_host(&VfsUri::parse("smb://192.168.0.9/x").unwrap()));
-        // Only remote hosts count.
+        // Only SMB hosts count: SFTP servers are the SFTP pane's.
         assert!(!fs.remember_host(&VfsUri::parse("file:///tmp").unwrap()));
+        assert!(!fs.remember_host(&VfsUri::parse("sftp://192.168.0.7/").unwrap()));
         assert!(!fs.remember_host(&net));
         let list = fs.read_dir(&net).unwrap();
         let shown: Vec<_> = list
@@ -338,9 +352,40 @@ mod tests {
             ]
         );
         for n in 0..MAX_VISITED + 10 {
-            let uri = VfsUri::parse(&format!("sftp://10.0.{}.{}/", n / 200, n % 200 + 1)).unwrap();
+            let uri = VfsUri::parse(&format!("smb://10.0.{}.{}/", n / 200, n % 200 + 1)).unwrap();
             fs.remember_host(&uri);
         }
         assert!(fs.read_dir(&net).unwrap().len() <= MAX_VISITED + 1);
+    }
+
+    #[test]
+    fn sftp_hosts_are_reported_for_the_sftp_pane() {
+        let fs = NetworkFs::fixed(HostList::new());
+        let nas = "192.168.1.9".parse().unwrap();
+        let pi = "192.168.1.20".parse().unwrap();
+        let pc = "192.168.1.30".parse().unwrap();
+        fs.hosts().upsert("a", "nas", nas, Service::Smb, 445);
+        fs.hosts().upsert("a", "nas", nas, Service::Sftp, 22);
+        fs.hosts().upsert("b", "pi", pi, Service::Sftp, 2222);
+        fs.hosts().upsert("c", "pc", pc, Service::Smb, 445);
+        assert!(
+            !fs.activity.due(std::time::Instant::now()),
+            "nothing shown yet"
+        );
+        let mut found: Vec<_> = fs
+            .sftp_hosts()
+            .into_iter()
+            .map(|(name, uri)| (name, uri.to_string()))
+            .collect();
+        found.sort();
+        assert_eq!(
+            found,
+            [
+                ("nas".to_string(), "sftp://192.168.1.9/".to_string()),
+                ("pi".to_string(), "sftp://192.168.1.20:2222/".to_string()),
+            ]
+        );
+        // The SFTP list showing keeps the direct questions going, like the Network folder.
+        assert!(fs.activity.due(std::time::Instant::now()));
     }
 }

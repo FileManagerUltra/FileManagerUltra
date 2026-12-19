@@ -56,7 +56,7 @@ fn text<'a>(params: &'a Params, key: &str) -> Result<Option<&'a str>, FmError> {
     }
 }
 
-/// Where a result can be chosen: a real folder, not the Network or Saved servers lists.
+/// Where a result can be chosen: a real folder, not the Network or Servers lists.
 pub fn choosable(uri: &VfsUri) -> bool {
     supported(uri) && !uri.is_drive_list()
 }
@@ -128,7 +128,7 @@ pub fn places(s: &crate::Session) -> Vec<(&'static str, Vec<Place>)> {
             false,
         ),
         place(
-            "Saved servers".into(),
+            "Servers".into(),
             VfsUri::servers(),
             PlaceKind::Computer,
             false,

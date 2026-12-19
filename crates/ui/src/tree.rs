@@ -54,7 +54,7 @@ fn root_label(root: &VfsUri) -> String {
     if root.scheme() == fm_vfs::Scheme::Network {
         "Network".to_string()
     } else if root.scheme() == fm_vfs::Scheme::Servers {
-        "Saved servers".to_string()
+        "Servers".to_string()
     } else if root.is_drive_list() {
         "This PC".to_string()
     } else {
@@ -570,7 +570,7 @@ fn is_connected_host(s: &Session, uri: &VfsUri) -> bool {
             == Some(&fm_engine::remote::ConnState::Ready)
 }
 
-/// The "+" beside the Saved servers row, as on the Bookmarks heading: opens the connect popup
+/// The "+" beside the Servers row, as on the Bookmarks heading: opens the connect popup
 /// for a new server. Returns `true` when clicked.
 fn add_server_button(ui: &mut Ui, tokens: &Tokens) -> bool {
     let side = tokens.row_height * 0.8;

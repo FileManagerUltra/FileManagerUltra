@@ -1,5 +1,6 @@
 //! The `servers:///` folder: saved SFTP profiles as folders, each linking to the server's own
-//! `sftp://` root. The list is a snapshot of `Prefs.profiles` kept up to date by the session.
+//! `sftp://` root, then the SFTP hosts found on the network that are not saved yet. The list
+//! is a snapshot of `Prefs.profiles` and discovery kept up to date by the session.
 
 use std::io::{Read, Write};
 use std::sync::{Arc, Mutex};
@@ -10,11 +11,13 @@ use fm_vfs::{Entry, EntryKind, FmError, Scheme, SpaceInfo, Vfs, VfsUri, WriteOpt
 use crate::prefs::{Profile, Protocol};
 use crate::session::Session;
 
-/// One saved server as the folder lists it.
+/// One server as the folder lists it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Server {
     pub name: String,
     pub uri: VfsUri,
+    /// Found on the network, not a saved profile (so it cannot be edited or deleted).
+    pub found: bool,
 }
 
 /// Shared between the session (writer) and [`ServersFs`] (reader, on a job lane).
@@ -42,6 +45,7 @@ pub fn servers_of(profiles: &[Profile]) -> Vec<Server> {
             Some(Server {
                 name: p.name.clone(),
                 uri: profile_uri(p)?,
+                found: false,
             })
         })
         .collect();
@@ -49,10 +53,53 @@ pub fn servers_of(profiles: &[Profile]) -> Vec<Server> {
     out
 }
 
+/// The SFTP hosts discovery found, as `(name, sftp://addr[:port]/)`, that no saved SFTP
+/// profile points at (same host name or address, same port), named `<host> (found on
+/// network)` and sorted.
+pub fn found_servers(profiles: &[Profile], found: Vec<(String, VfsUri)>) -> Vec<Server> {
+    let saved = |name: &str, uri: &VfsUri| {
+        let auth = uri.authority();
+        let port = auth.port.unwrap_or(22);
+        profiles
+            .iter()
+            .filter(|p| p.protocol == Protocol::Sftp && p.port == port)
+            .any(|p| {
+                let host = p.host.trim_end_matches('.');
+                let short = host.strip_suffix(".local").unwrap_or(host);
+                host.eq_ignore_ascii_case(&auth.host)
+                    || host.eq_ignore_ascii_case(name)
+                    || short.eq_ignore_ascii_case(name)
+            })
+    };
+    let mut out: Vec<Server> = Vec::new();
+    for (name, uri) in found {
+        if saved(&name, &uri) || out.iter().any(|s| s.uri == uri) {
+            continue;
+        }
+        out.push(Server {
+            name: format!("{name} (found on network)"),
+            uri,
+            found: true,
+        });
+    }
+    out.sort_by_cached_key(|s| (s.name.to_lowercase(), s.uri.to_string()));
+    out
+}
+
 impl Session {
-    /// Refresh the `servers:///` list from the saved profiles; the folder re-reads when it changed.
+    /// Refresh the `servers:///` list from the saved profiles and, while a pane shows the
+    /// list, the SFTP hosts found on the network (asking starts discovery); the folder
+    /// re-reads when it changed.
     pub(crate) fn sync_servers(&mut self) {
-        let fresh = servers_of(&self.prefs.profiles);
+        let mut fresh = servers_of(&self.prefs.profiles);
+        let shown = self
+            .layout
+            .states
+            .values()
+            .any(|st| st.tree.root.scheme() == Scheme::Servers);
+        if shown && let Some(net) = self.backends.network() {
+            fresh.extend(found_servers(&self.prefs.profiles, net.sftp_hosts()));
+        }
         let changed = {
             let Ok(mut list) = self.remote.servers.lock() else {
                 return;
@@ -78,7 +125,16 @@ impl Session {
         }
     }
 
-    /// Point `pane` at the Saved servers folder (tree rooted there).
+    /// Whether `uri` is a server the list shows because it was found on the network (not a
+    /// saved profile).
+    pub fn found_server(&self, uri: &VfsUri) -> bool {
+        self.remote
+            .servers
+            .lock()
+            .is_ok_and(|list| list.iter().any(|s| s.found && s.uri == *uri))
+    }
+
+    /// Point `pane` at the Servers folder (tree rooted there).
     pub fn open_servers(&mut self, pane: PaneId) -> Result<(), FmError> {
         self.sync_servers();
         let root = VfsUri::servers();
@@ -92,7 +148,7 @@ impl Session {
     }
 
     /// An SFTP pane that is not on a live server (fresh, restored, or just disconnected)
-    /// shows the Saved servers folder. Inside an archive the pane counts as being where the
+    /// shows the Servers folder. Inside an archive the pane counts as being where the
     /// archive file is, so opening an archive on the server keeps the pane in it.
     pub(crate) fn normalize_sftp_panes(&mut self) {
         let stray: Vec<PaneId> = self
@@ -121,7 +177,7 @@ impl Session {
 }
 
 fn read_only() -> FmError {
-    FmError::Unsupported("the Saved servers folder is read-only")
+    FmError::Unsupported("the Servers folder is read-only")
 }
 
 #[derive(Debug)]
@@ -161,7 +217,7 @@ impl Vfs for ServersFs {
     fn stat(&self, uri: &VfsUri) -> Result<Entry, FmError> {
         if uri.scheme() == Scheme::Servers {
             let mut e = Entry::new(uri.clone(), EntryKind::Dir);
-            e.name = "Saved servers".into();
+            e.name = "Servers".into();
             Ok(e)
         } else {
             Err(FmError::NotFound(uri.to_string()))
@@ -234,6 +290,88 @@ mod tests {
         assert!(fs.create_dir(&root).is_err());
         assert!(fs.remove(&root).is_err());
         assert!(fs.open_write(&root, WriteOpts::default()).is_err());
+    }
+
+    fn found(name: &str, uri: &str) -> (String, VfsUri) {
+        (name.into(), VfsUri::parse(uri).unwrap())
+    }
+
+    #[test]
+    fn found_hosts_that_are_not_saved_are_listed_after_the_saved_ones() {
+        let profiles = [
+            profile("Home NAS", "nas.local", 22, Protocol::Sftp),
+            profile("pi", "192.168.1.20", 2222, Protocol::Sftp),
+            profile("files", "media", 445, Protocol::Smb),
+        ];
+        let hosts = vec![
+            // Saved by name (nas.local) and by address (with its port).
+            found("nas", "sftp://192.168.1.9/"),
+            found("pi", "sftp://192.168.1.20:2222/"),
+            // A different port is a different server; an SMB profile does not count.
+            found("box", "sftp://192.168.1.30:2200/"),
+            found("media", "sftp://192.168.1.40/"),
+            found("media", "sftp://192.168.1.40/"),
+        ];
+        let list = found_servers(&profiles, hosts);
+        let shown: Vec<_> = list
+            .iter()
+            .map(|s| (s.name.as_str(), s.uri.to_string(), s.found))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                (
+                    "box (found on network)",
+                    "sftp://192.168.1.30:2200/".into(),
+                    true
+                ),
+                (
+                    "media (found on network)",
+                    "sftp://192.168.1.40/".into(),
+                    true
+                ),
+            ]
+        );
+        assert!(servers_of(&profiles).iter().all(|s| !s.found));
+    }
+
+    #[test]
+    fn the_session_lists_found_hosts_only_while_the_server_list_is_shown() {
+        let hosts = fm_discovery::HostList::new();
+        hosts.upsert(
+            "k",
+            "nas",
+            "192.168.1.9".parse().unwrap(),
+            fm_discovery::Service::Sftp,
+            22,
+        );
+        let mut s = Session::default();
+        s.backends
+            .register_network(Arc::new(fm_discovery::NetworkFs::fixed(hosts)));
+        s.sync_servers();
+        assert!(
+            s.remote.servers.lock().unwrap().is_empty(),
+            "no pane shows the list"
+        );
+        s.open_servers(1).unwrap();
+        s.sync_servers();
+        let nas = VfsUri::parse("sftp://192.168.1.9/").unwrap();
+        let names: Vec<_> = s
+            .remote
+            .servers
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|x| x.name.clone())
+            .collect();
+        assert_eq!(names, ["nas (found on network)"]);
+        assert!(s.found_server(&nas));
+        assert!(!s.found_server(&VfsUri::parse("sftp://192.168.1.10/").unwrap()));
+        let listed = ServersFs::new(Arc::clone(&s.remote.servers))
+            .read_dir(&VfsUri::servers())
+            .unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].uri, nas);
     }
 
     #[test]

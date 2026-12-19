@@ -851,7 +851,7 @@ fn main() -> eframe::Result {
     }
     // Kick off the first pane's read so the UI starts in the loading state
     // and the first paint never blocks on I/O.
-    // A restored SFTP pane has no connection yet: it falls back to the Saved servers folder.
+    // A restored SFTP pane has no connection yet: it falls back to the Servers folder.
     if let Some(state) = session
         .layout
         .state(session.layout.focused())
