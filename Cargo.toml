@@ -145,8 +145,8 @@ x11rb = { version = "0.14", default-features = false }
 wayland-client = "0.31"
 wayland-backend = { version = "0.3", default-features = false }
 rustix = "1"
-windows-core = "0.62"
-windows = "0.62"
+windows-core = "0.101"
+windows = "0.101"
 winresource = "0.1"
 
 # external — phones over USB (fm-fs-mtp only): pure-Rust USB, no libusb
