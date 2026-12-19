@@ -1,4 +1,8 @@
 //! WS-Discovery (what Windows hosts announce): multicast probe + `XAddrs` parsing.
+//!
+//! Some responders (Samba's `wsdd`, used by most NAS boxes) answer a Probe with a
+//! ProbeMatch that holds only an endpoint id and no `XAddrs`. Windows then asks again
+//! with a Resolve; the device is simply the sender of the reply, so that address is used.
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
 use std::time::{Duration, Instant};
@@ -24,7 +28,10 @@ fn probe() -> String {
             r#"<soap:Header><wsa:To>urn:schemas-xmlsoap-org:ws:2005:04:discovery</wsa:To>"#,
             r#"<wsa:Action>http://schemas.xmlsoap.org/ws/2005/04/discovery/Probe</wsa:Action>"#,
             r#"<wsa:MessageID>urn:uuid:{id}</wsa:MessageID></soap:Header>"#,
-            r#"<soap:Body><wsd:Probe><wsd:Types>wsdp:Device pub:Computer</wsd:Types></wsd:Probe></soap:Body>"#,
+            // Only `wsdp:Device`: a device matches when it has every listed type, so
+            // Windows PCs (`wsdp:Device pub:Computer`) still answer, while Samba's wsdd
+            // answers nothing but this exact type.
+            r#"<soap:Body><wsd:Probe><wsd:Types>wsdp:Device</wsd:Types></wsd:Probe></soap:Body>"#,
             r#"</soap:Envelope>"#
         ),
         id = message_id()
@@ -69,6 +76,24 @@ pub fn parse_xaddrs(datagram: &[u8]) -> Vec<IpAddr> {
         }
     }
     out
+}
+
+/// The hosts a reply to our Probe names: its `XAddrs`, or, when a ProbeMatch has none,
+/// the address it came from. Anything that is not a ProbeMatch names no host.
+pub fn reply_hosts(datagram: &[u8], sender: IpAddr) -> Vec<IpAddr> {
+    let found = parse_xaddrs(datagram);
+    if !found.is_empty() {
+        return found;
+    }
+    let slice = datagram
+        .get(..datagram.len().min(MAX_DATAGRAM))
+        .unwrap_or(&[]);
+    let is_match = String::from_utf8_lossy(slice).contains("ProbeMatch>");
+    if is_match && usable(&sender) {
+        vec![sender]
+    } else {
+        Vec::new()
+    }
 }
 
 fn host_of(url: &str) -> Option<IpAddr> {
@@ -128,11 +153,11 @@ fn probe_once(hosts: &HostList) -> std::io::Result<()> {
             next_probe += Duration::from_secs(1);
         }
         for s in &sockets {
-            let Ok((n, _)) = s.recv_from(&mut buf) else {
+            let Ok((n, from)) = s.recv_from(&mut buf) else {
                 continue;
             };
             let Some(data) = buf.get(..n) else { continue };
-            for ip in parse_xaddrs(data) {
+            for ip in reply_hosts(data, from.ip()) {
                 // mDNS knows the real name; only add hosts it has not already named.
                 if !hosts.contains_addr(&ip) {
                     hosts.upsert(&format!("ws:{ip}"), &ip.to_string(), ip, Service::Smb, 445);
@@ -199,9 +224,59 @@ mod tests {
         assert!(parse_xaddrs(&huge).is_empty());
     }
 
+    /// A ProbeMatch as Samba's wsdd sends it (NAS, 2026-12-19): no `XAddrs`.
+    const WSDD_MATCH: &str = concat!(
+        r#"<?xml version="1.0" encoding="utf-8"?><soap:Envelope xmlns:soap="http://www.w3.org/2003/05/soap-envelope" "#,
+        r#"xmlns:wsa="http://schemas.xmlsoap.org/ws/2004/08/addressing" xmlns:wsd="http://schemas.xmlsoap.org/ws/2005/04/discovery">"#,
+        r#"<soap:Header><wsa:Action>http://schemas.xmlsoap.org/ws/2005/04/discovery/ProbeMatches</wsa:Action></soap:Header>"#,
+        r#"<soap:Body><wsd:ProbeMatches><wsd:ProbeMatch><wsa:EndpointReference>"#,
+        r#"<wsa:Address>urn:uuid:656a4c1e-f29a-4c29-8bd1-3414c31c0f90</wsa:Address></wsa:EndpointReference>"#,
+        r#"<wsd:Types>wsdp:Device pub:Computer</wsd:Types><wsd:MetadataVersion>1</wsd:MetadataVersion>"#,
+        r#"</wsd:ProbeMatch></wsd:ProbeMatches></soap:Body></soap:Envelope>"#
+    );
+
+    #[test]
+    fn a_probe_match_without_xaddrs_names_its_sender() {
+        let nas: IpAddr = "192.168.0.50".parse().unwrap();
+        assert_eq!(reply_hosts(WSDD_MATCH.as_bytes(), nas), vec![nas]);
+    }
+
+    #[test]
+    fn xaddrs_win_over_the_sender() {
+        let xml =
+            br#"<d:ProbeMatch><d:XAddrs>http://192.168.1.5:5357/abc</d:XAddrs></d:ProbeMatch>"#;
+        let relay: IpAddr = "192.168.1.9".parse().unwrap();
+        assert_eq!(
+            reply_hosts(xml, relay),
+            vec!["192.168.1.5".parse::<IpAddr>().unwrap()]
+        );
+    }
+
+    #[test]
+    fn only_a_probe_match_from_a_usable_sender_counts() {
+        let nas: IpAddr = "192.168.0.50".parse().unwrap();
+        // Our own Probe looped back, or anything else on the port, names no host.
+        assert!(reply_hosts(probe().as_bytes(), nas).is_empty());
+        assert!(reply_hosts(b"hello", nas).is_empty());
+        assert!(reply_hosts(b"", nas).is_empty());
+        for bad in ["127.0.0.1", "0.0.0.0", "224.0.0.251", "fe80::1"] {
+            let ip: IpAddr = bad.parse().unwrap();
+            assert!(reply_hosts(WSDD_MATCH.as_bytes(), ip).is_empty(), "{bad}");
+        }
+        let mut huge = vec![b'x'; MAX_DATAGRAM];
+        huge.extend_from_slice(b"<ProbeMatch>");
+        assert!(
+            reply_hosts(&huge, nas).is_empty(),
+            "past the cap is not read"
+        );
+    }
+
     #[test]
     fn probe_is_well_formed_text() {
         let p = probe();
-        assert!(p.contains("Probe") && p.contains("pub:Computer"));
+        assert!(
+            p.contains("<wsd:Types>wsdp:Device</wsd:Types>"),
+            "wsdd answers only this"
+        );
     }
 }

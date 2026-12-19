@@ -14,6 +14,10 @@ TBD - created by archiving change network-discovery. Update Purpose after archiv
 - **WHEN** a NAS advertises both `_smb._tcp` and `_sftp-ssh._tcp`
 - **THEN** the Network folder lists only `nas (File Sharing)`
 
+#### Scenario: NAS answers WS-Discovery without an address
+- **WHEN** a NAS running Samba's wsdd answers the WS-Discovery probe with a ProbeMatch that has no `XAddrs`
+- **THEN** the probe asks for type `wsdp:Device` only (wsdd ignores other type lists), and the host is listed at the address the reply came from, so it shows even where mDNS answers are blocked (Windows firewall on a Public network)
+
 #### Scenario: Nothing found
 - **WHEN** multicast is blocked
 - **THEN** the Network folder is empty and Connect… still opens the manual SMB popup
