@@ -23,6 +23,6 @@
 ## 4. Docs and gate
 
 - [x] 4.1 `docs/architecture.md` network discovery (three paths, detection, elevation), `docs/development.md` manual Windows check, `CHANGELOG.md` Added/Fixed lines
-- [ ] 4.2 Gate: discovery/engine/ui tests, clippy (engine also for `x86_64-pc-windows-msvc`), layers, brand-check, fmt; Windows CI run
+- [x] 4.2 Gate: discovery/engine/ui tests, clippy (engine also for `x86_64-pc-windows-msvc`), layers, brand-check, fmt; Windows CI run (the Windows-target clippy ran in CI, `clippy (windows-latest)`; Windows tests passed in runs 50495001545 and 50513018865)
 - [x] 4.2a Scripts checked on Windows 11 / PowerShell 5.1 (2026-12-19, read-only): profile query runs and parses; all four scripts parse; encoded command round-trips; quoted path literal correct
 - [ ] 4.3 Manual check on Windows (user): Public Wi-Fi → NAS by name without changes → banner → Make private → UAC → banner gone; UAC cancel; Not now; Narrator/NVDA reads banner and dialog
