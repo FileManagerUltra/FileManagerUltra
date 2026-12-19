@@ -26,6 +26,7 @@ pub const GIT_BRANCHES: &str = "git.branches";
 pub const CONSOLE_TOGGLE: &str = "console.toggle";
 pub const CONSOLE_CLEAR: &str = "console.clear";
 pub const CONSOLE_COPY: &str = "console.copy";
+pub const NETWORK_PROBE: &str = "network.probe";
 pub const PANE_SPLIT_H: &str = "pane.split.horizontal";
 pub const PANE_SWITCHER: &str = "pane.switcher";
 pub const PANE_OPEN: &str = "pane.open";
@@ -174,6 +175,7 @@ pub fn all_ids() -> &'static [&'static str] {
         CONSOLE_TOGGLE,
         CONSOLE_CLEAR,
         CONSOLE_COPY,
+        NETWORK_PROBE,
         PANE_SPLIT_H,
         PANE_SPLIT_V,
         PANE_CLOSE,
@@ -1293,6 +1295,7 @@ pub fn menu_bar(ui: &mut egui::Ui, session: &mut Session, dialogs: &mut Dialogs)
                 item(ui, session, dialogs, CONSOLE_TOGGLE);
                 item(ui, session, dialogs, CONSOLE_COPY);
                 item(ui, session, dialogs, CONSOLE_CLEAR);
+                item(ui, session, dialogs, NETWORK_PROBE);
                 ui.separator();
                 item(ui, session, dialogs, WINDOW_FULLSCREEN);
             },

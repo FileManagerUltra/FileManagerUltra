@@ -1,13 +1,19 @@
 use std::io::{Read, Write};
-use std::sync::{Mutex, OnceLock};
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use fm_vfs::{Entry, EntryKind, FmError, Scheme, SpaceInfo, Vfs, VfsUri, WriteOpts};
 use mdns_sd::ServiceDaemon;
 
 use crate::hosts::{Host, HostList, sanitize_name};
+use crate::trace::TraceLevel;
 
 const WSD_INTERVAL: Duration = Duration::from_secs(10);
+/// How long a probe waits for a round of direct questions and WS-Discovery to finish.
+const PROBE_WAIT: Duration = Duration::from_secs(12);
+/// A probe always gives WS-Discovery (4 s of listening) this long before reporting.
+const PROBE_MIN: Duration = Duration::from_secs(5);
 /// Hosts reached by address (typed `\\host` or `smb://host`) kept in the folder this run.
 pub const MAX_VISITED: usize = 64;
 
@@ -27,6 +33,10 @@ pub struct NetworkFs {
     visited: Mutex<Vec<VfsUri>>,
     /// Listings of the folder, which pace the direct mDNS questions.
     activity: crate::mdns_unicast::Activity,
+    /// Set to make WS-Discovery probe at once.
+    wsd_now: Arc<AtomicBool>,
+    /// A probe is running (one at a time).
+    probing: Arc<AtomicBool>,
 }
 
 impl Drop for NetworkFs {
@@ -77,6 +87,48 @@ impl NetworkFs {
         }
     }
 
+    /// Ask every discovery path at once and report what each one hears to the trace: the
+    /// interfaces, every host with the paths that found it, the listener's counters and
+    /// whether announcements look blocked. Returns at once; the report follows within
+    /// [`PROBE_WAIT`]. `false` when a probe is already running.
+    pub fn probe(&self) -> bool {
+        if self.probing.swap(true, Ordering::Relaxed) {
+            return false;
+        }
+        self.start();
+        let trace = self.hosts.trace();
+        trace.forget();
+        let before = self.hosts.query_rounds();
+        self.requery();
+        self.wsd_now.store(true, Ordering::Relaxed);
+        let hosts = self.hosts.clone();
+        let probing = self.probing.clone();
+        let daemon = self.daemon.lock().ok().and_then(|d| d.clone());
+        let spawned = std::thread::Builder::new()
+            .name("fm-net-probe".into())
+            .spawn(move || {
+                let start = Instant::now();
+                while !hosts.orphaned()
+                    && start.elapsed() < PROBE_WAIT
+                    && (hosts.query_rounds() == before || start.elapsed() < PROBE_MIN)
+                {
+                    std::thread::sleep(Duration::from_millis(250));
+                }
+                if !hosts.orphaned() {
+                    report(&hosts, daemon.as_ref(), hosts.query_rounds() > before);
+                }
+                probing.store(false, Ordering::Relaxed);
+            });
+        if let Err(e) = spawned {
+            self.probing.store(false, Ordering::Relaxed);
+            trace.emit(TraceLevel::Warn, || {
+                format!("The network probe could not start: {e}")
+            });
+            return false;
+        }
+        true
+    }
+
     /// Whether mDNS announcements seem blocked (a firewall drops them): a host answered
     /// direct questions but the listener never reported it.
     pub fn announcements_blocked(&self) -> bool {
@@ -112,7 +164,7 @@ impl NetworkFs {
     /// keeps the direct questions going (hosts behind a firewall show here too).
     pub fn sftp_hosts(&self) -> Vec<(String, VfsUri)> {
         self.start();
-        self.activity.listed(std::time::Instant::now());
+        self.activity.listed(Instant::now());
         self.hosts
             .snapshot()
             .iter()
@@ -137,9 +189,10 @@ impl NetworkFs {
             *slot = crate::mdns::start(&self.hosts);
         }
         let hosts = self.hosts.clone();
+        let now = self.wsd_now.clone();
         if let Err(e) = std::thread::Builder::new()
             .name("fm-wsd".into())
-            .spawn(move || crate::wsd::run(hosts, WSD_INTERVAL))
+            .spawn(move || crate::wsd::run(hosts, WSD_INTERVAL, now))
         {
             log::debug!("ws-discovery thread: {e}");
         }
@@ -152,6 +205,79 @@ impl NetworkFs {
             log::debug!("mdns questions thread: {e}");
         }
     }
+}
+
+/// The probe's report: one entry with the interfaces, every host and the verdict.
+fn report(hosts: &HostList, daemon: Option<&ServiceDaemon>, asked: bool) {
+    let trace = hosts.trace();
+    let found = hosts.snapshot();
+    let blocked = hosts.announcements_blocked();
+    trace.emit(TraceLevel::Info, || {
+        let mut lines = vec![format!(
+            "Network probe: {} host{} found",
+            found.len(),
+            if found.len() == 1 { "" } else { "s" }
+        )];
+        lines.push(format!("interfaces: {}", interfaces_line()));
+        if !asked {
+            lines.push("no round of direct mDNS questions finished in time".to_string());
+        }
+        for h in found.iter().take(64) {
+            lines.push(host_line(h));
+        }
+        if found.len() > 64 {
+            lines.push(format!("… and {} more hosts", found.len() - 64));
+        }
+        match daemon.and_then(crate::mdns::counters) {
+            Some(c) => lines.push(format!("mDNS listener counters: {c}")),
+            None => lines.push("mDNS listener: not running".to_string()),
+        }
+        lines.push(if blocked {
+            "verdict: hosts answer direct questions but their announcements never reached              the listener (multicast to port 5353 does not arrive)"
+                .to_string()
+        } else if found.iter().any(|h| h.seen.listener) {
+            "verdict: announcements arrive".to_string()
+        } else {
+            "verdict: nothing to compare yet (no host answered direct questions)".to_string()
+        });
+        lines.join("\n")
+    });
+}
+
+fn interfaces_line() -> String {
+    let Ok(all) = if_addrs::get_if_addrs() else {
+        return "unknown (the list could not be read)".to_string();
+    };
+    let v4 = all.into_iter().filter_map(|i| match i.addr {
+        if_addrs::IfAddr::V4(v4) if !v4.ip.is_loopback() => Some((i.name, v4.ip, v4.netmask)),
+        _ => None,
+    });
+    let text = crate::mdns_unicast::describe(v4.take(16));
+    if text.is_empty() {
+        "none".to_string()
+    } else {
+        text
+    }
+}
+
+fn host_line(h: &Host) -> String {
+    let mut offers = Vec::new();
+    if let Some(p) = h.smb {
+        offers.push(format!("File Sharing {p}"));
+    }
+    if let Some(p) = h.sftp {
+        offers.push(format!("SFTP {p}"));
+    }
+    let yes = |b: bool| if b { "yes" } else { "no" };
+    format!(
+        "{} at {}: {}; announcement {}, direct question {}, WS-Discovery {}",
+        h.name,
+        h.addr,
+        offers.join(", "),
+        yes(h.seen.listener),
+        yes(h.seen.query),
+        yes(h.seen.wsd)
+    )
 }
 
 /// A host's address as a URI authority (IPv6 bracketed).
@@ -186,7 +312,7 @@ impl Vfs for NetworkFs {
             return Err(FmError::NotFound(uri.to_string()));
         }
         self.start();
-        self.activity.listed(std::time::Instant::now());
+        self.activity.listed(Instant::now());
         let mut entries: Vec<Entry> = self
             .hosts
             .snapshot()
@@ -251,6 +377,57 @@ mod tests {
     use crate::hosts::Service;
 
     #[test]
+    fn a_probe_reports_every_host_and_the_paths_that_found_it() {
+        let hosts = HostList::new();
+        let lines: Arc<Mutex<Vec<String>>> = Arc::default();
+        let sink = lines.clone();
+        hosts
+            .trace()
+            .set(move |_, line| sink.lock().unwrap().push(line));
+        hosts.upsert_queried(
+            "nas.",
+            "nas",
+            "10.0.0.2".parse().unwrap(),
+            Service::Smb,
+            445,
+        );
+        let fs = NetworkFs::fixed(hosts.clone());
+        assert!(fs.probe());
+        assert!(!fs.probe(), "one probe at a time");
+        hosts.query_round_done();
+        hosts.query_round_done();
+        let deadline = Instant::now() + PROBE_WAIT + Duration::from_secs(5);
+        let report = loop {
+            let found = lines
+                .lock()
+                .unwrap()
+                .iter()
+                .find(|l| l.starts_with("Network probe:"))
+                .cloned();
+            if let Some(r) = found {
+                break r;
+            }
+            assert!(Instant::now() < deadline, "no report");
+            std::thread::sleep(Duration::from_millis(100));
+        };
+        assert!(
+            report.starts_with("Network probe: 1 host found\n"),
+            "{report}"
+        );
+        assert!(
+            report.contains(
+                "nas at 10.0.0.2: File Sharing 445; announcement no, direct question yes, WS-Discovery no"
+            ),
+            "{report}"
+        );
+        assert!(
+            report.contains("verdict: hosts answer direct questions"),
+            "{report}"
+        );
+        assert!(report.contains("mDNS listener: not running"), "{report}");
+    }
+
+    #[test]
     fn dropping_the_folder_stops_its_discovery() {
         let hosts = HostList::new();
         let fs = NetworkFs::fixed(hosts.clone());
@@ -288,10 +465,10 @@ mod tests {
             std::thread::sleep(Duration::from_millis(200));
             drop(fs);
         }
-        let deadline = std::time::Instant::now() + Duration::from_secs(15);
+        let deadline = Instant::now() + Duration::from_secs(15);
         while discovery_threads() > 0 {
             assert!(
-                std::time::Instant::now() < deadline,
+                Instant::now() < deadline,
                 "{} discovery threads still running",
                 discovery_threads()
             );
@@ -368,10 +545,7 @@ mod tests {
         fs.hosts().upsert("a", "nas", nas, Service::Sftp, 22);
         fs.hosts().upsert("b", "pi", pi, Service::Sftp, 2222);
         fs.hosts().upsert("c", "pc", pc, Service::Smb, 445);
-        assert!(
-            !fs.activity.due(std::time::Instant::now()),
-            "nothing shown yet"
-        );
+        assert!(!fs.activity.due(Instant::now()), "nothing shown yet");
         let mut found: Vec<_> = fs
             .sftp_hosts()
             .into_iter()
@@ -386,6 +560,6 @@ mod tests {
             ]
         );
         // The SFTP list showing keeps the direct questions going, like the Network folder.
-        assert!(fs.activity.due(std::time::Instant::now()));
+        assert!(fs.activity.due(Instant::now()));
     }
 }
