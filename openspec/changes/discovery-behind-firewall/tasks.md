@@ -16,13 +16,13 @@
 
 ## 3. UI: banner and confirmation
 
-- [ ] 3.1 Network pane banner (Public / Private / Domain / Changing / Failed variants), buttons dispatching the commands; confirmation dialog for Make private
-- [ ] 3.2 AccessKit: named group, polite live region, busy while Changing, dialog description; UI test for roles/names and dispatched ids
-- [ ] 3.3 Snapshots dark + light: `pane_network_firewall_{public,private,changing,failed}`, `dialog_make_private`
+- [x] 3.1 Network pane banner (Public / Private / Domain / Changing / Failed variants), buttons dispatching the commands; confirmation dialog for Make private
+- [x] 3.2 AccessKit: named group, polite live region, busy while Changing, dialog description; UI test for roles/names and dispatched ids
+- [x] 3.3 Snapshots dark + light: `pane_network_firewall_{public,private_failed,changing,confirm}_{dark,light}` (the confirmation is drawn over the pane)
 
 ## 4. Docs and gate
 
-- [ ] 4.1 `docs/architecture.md` network discovery (three paths, detection, elevation), `docs/development.md` manual Windows check, `CHANGELOG.md` Added/Fixed lines
+- [x] 4.1 `docs/architecture.md` network discovery (three paths, detection, elevation), `docs/development.md` manual Windows check, `CHANGELOG.md` Added/Fixed lines
 - [ ] 4.2 Gate: discovery/engine/ui tests, clippy (engine also for `x86_64-pc-windows-msvc`), layers, brand-check, fmt; Windows CI run
 - [x] 4.2a Scripts checked on Windows 11 / PowerShell 5.1 (2026-12-19, read-only): profile query runs and parses; all four scripts parse; encoded command round-trips; quoted path literal correct
 - [ ] 4.3 Manual check on Windows (user): Public Wi-Fi → NAS by name without changes → banner → Make private → UAC → banner gone; UAC cancel; Not now; Narrator/NVDA reads banner and dialog

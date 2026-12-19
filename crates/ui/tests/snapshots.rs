@@ -9112,3 +9112,147 @@ fn content_table_source_is_searchable() {
     let slot = harness.state().content_slot(pane).expect("slot");
     assert_eq!(slot.find.total(), 50);
 }
+
+/// The Windows firewall notice, through the real engine flow with a fake Windows side.
+mod firewall_notice {
+    use super::*;
+    use fm_discovery::{HostList, NetworkFs, Service};
+    use fm_engine::firewall::{FirewallRunner, FirewallState, NetProfile, Outcome, Profile};
+    use std::path::Path;
+    use std::sync::Mutex;
+    use std::sync::mpsc::{Receiver, Sender, channel};
+
+    #[derive(Debug)]
+    struct Fake {
+        profile: Profile,
+        /// While held, a change waits (the "Waiting for Windows" state).
+        hold: Mutex<Option<Receiver<()>>>,
+    }
+
+    impl FirewallRunner for Fake {
+        fn profiles(&self) -> Result<Vec<NetProfile>, String> {
+            Ok(vec![NetProfile {
+                if_index: 16,
+                network: "Home Wi-Fi".into(),
+                profile: self.profile,
+            }])
+        }
+        fn make_private(&self, _: u32) -> Outcome {
+            if let Some(rx) = self.hold.lock().expect("hold").take() {
+                let _ = rx.recv();
+            }
+            Outcome::Cancelled
+        }
+        fn allow_private(&self, _: &Path) -> Outcome {
+            Outcome::Cancelled
+        }
+    }
+
+    enum Step {
+        Blocked,
+        Confirming,
+        Changing,
+        Failed,
+    }
+
+    fn session(profile: Profile, step: &Step) -> (Session, Sender<()>) {
+        let (tx, rx) = channel();
+        let fake = Arc::new(Fake {
+            profile,
+            hold: Mutex::new(Some(rx)),
+        });
+        let hosts = HostList::new();
+        hosts.upsert(
+            "media-pc._smb._tcp.local.",
+            "media-pc",
+            "192.168.1.31".parse().expect("ip"),
+            Service::Smb,
+            445,
+        );
+        hosts.upsert_queried(
+            "nas._smb._tcp.local.",
+            "nas",
+            "192.168.1.20".parse().expect("ip"),
+            Service::Smb,
+            445,
+        );
+        hosts.query_round_done();
+        hosts.query_round_done();
+        let mut s = test_session();
+        s.registry = Session::new().expect("session").registry;
+        s.backends
+            .register_network(Arc::new(NetworkFs::fixed(hosts)));
+        s.firewall.use_runner(fake as Arc<dyn FirewallRunner>, true);
+        let net = VfsUri::network();
+        {
+            let st = s.layout.state_mut(1).expect("pane");
+            st.kind = fm_layout::PaneKind::Network;
+            st.tree = fm_layout::TreeState::new(net.clone());
+            st.navigate(net.clone());
+        }
+        s.submit_read(net.clone()).expect("submit");
+        wait_ready(&mut s, &net);
+        let until = |s: &mut Session, done: &dyn Fn(&FirewallState) -> bool| {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while !done(s.firewall.state()) {
+                s.poll();
+                assert!(Instant::now() < deadline, "stuck: {:?}", s.firewall.state());
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        until(&mut s, &|st| matches!(st, FirewallState::Blocked(_)));
+        let id = match profile {
+            Profile::Public => "network.firewall.make_private",
+            _ => "network.firewall.allow_private",
+        };
+        let null = serde_json::Value::Null;
+        match step {
+            Step::Blocked => {}
+            Step::Confirming => s.dispatch(id, &null).expect("confirm"),
+            Step::Changing => {
+                s.dispatch(id, &null).expect("confirm");
+                s.dispatch(id, &null).expect("change");
+            }
+            Step::Failed => {
+                drop(tx);
+                let (tx2, _) = channel();
+                s.dispatch(id, &null).expect("first");
+                if matches!(profile, Profile::Public) {
+                    s.dispatch(id, &null).expect("change");
+                }
+                until(&mut s, &|st| matches!(st, FirewallState::Failed(..)));
+                return (s, tx2);
+            }
+        }
+        (s, tx)
+    }
+
+    #[test]
+    fn firewall_notice_dark_light() {
+        let _gpu = lock_gpu();
+        let mut results = SnapshotResults::new();
+        for (tokens, theme) in [(Tokens::dark(), "dark"), (Tokens::light(), "light")] {
+            for (name, profile, step) in [
+                ("public", Profile::Public, Step::Blocked),
+                ("private_failed", Profile::Private, Step::Failed),
+                ("changing", Profile::Public, Step::Changing),
+                ("confirm", Profile::Public, Step::Confirming),
+            ] {
+                let Some(renderer) = renderer_or_skip() else {
+                    return;
+                };
+                let (mut session, hold) = session(profile, &step);
+                let mut harness = Harness::builder().renderer(renderer).build_ui(move |ui| {
+                    theme::apply_to(ui.ctx(), &tokens);
+                    let _ = pane::show(ui, &mut session, 1, &tokens);
+                    fm_ui::firewall_banner::confirm_dialog(ui.ctx(), &mut session, &tokens);
+                });
+                harness.set_size(egui::vec2(720.0, 360.0));
+                harness.run_steps(4);
+                harness.snapshot(format!("pane_network_firewall_{name}_{theme}"));
+                results.extend_harness(&mut harness);
+                drop(hold);
+            }
+        }
+    }
+}
