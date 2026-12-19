@@ -14,6 +14,7 @@ servers in the SFTP pane (user decision, 2026-12-19).
   signs in through the usual credentials popup. Its context menu offers only Connect, because
   Edit and Delete apply to saved profiles.
 - Showing the SFTP pane's server list starts discovery, as showing the Network folder does.
+- The folder is renamed from "Saved servers" to "Servers" (tree heading, path picker sidebar), since it no longer holds only saved servers.
 - The "Remote Login hosts" requirement (an Open SFTP Pane popup from the Network folder) is
   removed: there is nothing left to open from there.
 
@@ -22,7 +23,8 @@ servers in the SFTP pane (user decision, 2026-12-19).
 ### Modified Capabilities
 - `network-browsing`: the Network location lists SMB hosts only; the Remote Login requirement
   is removed.
-- `pane-types`: the Saved servers folder also lists SFTP hosts found on the network.
+- `pane-types`: the server list, renamed "Servers", also lists SFTP hosts found on the network.
+- `path-picker`: the sidebar entry reads "Servers".
 
 ## Impact
 

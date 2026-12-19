@@ -23,7 +23,7 @@ pub enum Scheme {
     Sftp,
     /// The virtual "Network" folder (`network:///`) listing discovered hosts.
     Network,
-    /// The virtual "Saved servers" folder (`servers:///`) listing saved SFTP profiles.
+    /// The virtual "Servers" folder (`servers:///`): saved SFTP profiles and SFTP hosts found on the network.
     Servers,
     /// Inside a mounted archive (`archive://<handle>/…`). The authority's host is the
     /// mount handle: 16 lowercase hex digits naming the archive file in the engine's
@@ -285,7 +285,7 @@ impl VfsUri {
         }
     }
 
-    /// The virtual Saved servers folder.
+    /// The virtual Servers folder.
     pub fn servers() -> Self {
         Self {
             scheme: Scheme::Servers,

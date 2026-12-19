@@ -14,6 +14,7 @@
 
 - [x] 3.1 Context menu: Connect only for a found host
 - [x] 3.2 Snapshot of the SFTP pane listing a saved and a found server, dark and light
+- [x] 3.3 Rename the folder "Saved servers" to "Servers" (tree heading, folder name, path picker)
 
 ## 4. Wrap-up
 

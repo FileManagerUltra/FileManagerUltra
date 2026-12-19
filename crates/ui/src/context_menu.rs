@@ -426,7 +426,7 @@ pub fn attach_folder(response: &Response, s: &mut Session, pane: PaneId, folder:
     });
 }
 
-/// The menu of a saved-server row (Saved servers folder): connect, edit, delete. These act on
+/// The menu of a saved-server row (Servers folder): connect, edit, delete. These act on
 /// the profile called `name`, so they dispatch straight away with that parameter. A server
 /// found on the network has no profile: it only offers Connect.
 pub fn attach_server(

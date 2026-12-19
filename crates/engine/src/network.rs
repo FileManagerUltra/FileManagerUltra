@@ -249,7 +249,7 @@ impl Session {
     }
 
     /// Open the popup for a new saved server, its name filled in as the first free
-    /// "Connection N" (the Saved servers folder's add button).
+    /// "Connection N" (the Servers folder's add button).
     pub fn add_server(&mut self) {
         let name = next_server_name(self.prefs.profiles.iter().map(|p| p.name.as_str()));
         self.remote.sftp_prompt = Some(SftpPrompt {

@@ -134,7 +134,7 @@ impl Session {
             .is_ok_and(|list| list.iter().any(|s| s.found && s.uri == *uri))
     }
 
-    /// Point `pane` at the Saved servers folder (tree rooted there).
+    /// Point `pane` at the Servers folder (tree rooted there).
     pub fn open_servers(&mut self, pane: PaneId) -> Result<(), FmError> {
         self.sync_servers();
         let root = VfsUri::servers();
@@ -148,7 +148,7 @@ impl Session {
     }
 
     /// An SFTP pane that is not on a live server (fresh, restored, or just disconnected)
-    /// shows the Saved servers folder. Inside an archive the pane counts as being where the
+    /// shows the Servers folder. Inside an archive the pane counts as being where the
     /// archive file is, so opening an archive on the server keeps the pane in it.
     pub(crate) fn normalize_sftp_panes(&mut self) {
         let stray: Vec<PaneId> = self
@@ -177,7 +177,7 @@ impl Session {
 }
 
 fn read_only() -> FmError {
-    FmError::Unsupported("the Saved servers folder is read-only")
+    FmError::Unsupported("the Servers folder is read-only")
 }
 
 #[derive(Debug)]
@@ -217,7 +217,7 @@ impl Vfs for ServersFs {
     fn stat(&self, uri: &VfsUri) -> Result<Entry, FmError> {
         if uri.scheme() == Scheme::Servers {
             let mut e = Entry::new(uri.clone(), EntryKind::Dir);
-            e.name = "Saved servers".into();
+            e.name = "Servers".into();
             Ok(e)
         } else {
             Err(FmError::NotFound(uri.to_string()))

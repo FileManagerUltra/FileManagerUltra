@@ -25,7 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- SFTP servers found on your network now appear in the SFTP pane, after your saved servers, instead of as "Remote Login" entries in the Network folder. The Network folder lists file shares only.
+- SFTP servers found on your network now appear in the SFTP pane, after your saved servers, instead of as "Remote Login" entries in the Network folder. The Network folder lists file shares only. The SFTP pane's "Saved servers" list is now called "Servers".
 - Synchronize: compare reads both folders at the same time, and within each folder reads several sub-folders at once (8 on a network share, 4 on a local disk), so large and network folders are scanned several times faster. Changing filters, the mode or the direction, or adding an item to the ignore list, updates the list from the last scan in moments instead of reading both folders again. Compare again still reads them anew. After Synchronize now, the list shows what is left straight away (the files that failed, or were not reached when you stopped it) instead of scanning both folders again.
 - Whole words in Find now treats `_` and punctuation as word breaks, so `OPTS` is found in `JAVA_OPTS` and `$OPTS`. This applies in previews, large files and Edit mode.
 - The Find bar in previews and diffs now looks and works like the editor's: toggle buttons for Aa, W and .*, a "2 of 6" count, arrow buttons and a close button on the right. The editor also shows which match the cursor is on.

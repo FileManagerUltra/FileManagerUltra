@@ -1220,9 +1220,9 @@ fn picker_size_is_stable_and_places_navigate() {
     };
     h.run_steps(5);
     let first = size(&h);
-    h.get_by_label("Saved servers").scroll_to_me();
+    h.get_by_label("Servers").scroll_to_me();
     h.run_steps(3);
-    h.get_by_label("Saved servers").click();
+    h.get_by_label("Servers").click();
     h.run_steps(30);
     let last = size(&h);
     assert!(first.x > 0.0);
@@ -3023,7 +3023,7 @@ fn renaming_a_folder_from_the_tree_names_it_in_its_parent() {
     assert_eq!(current, "project");
 }
 
-/// The "+" on the Saved servers row opens Connect to Server with "Connection N" filled in.
+/// The "+" on the Servers row opens Connect to Server with "Connection N" filled in.
 #[test]
 fn saved_servers_plus_opens_connect_with_a_name() {
     let tokens = Tokens::dark();
