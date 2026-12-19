@@ -2,10 +2,11 @@
 
 mod hosts;
 mod mdns;
+mod mdns_unicast;
 mod netbios;
 mod network_fs;
 mod wsd;
 
-pub use hosts::{Host, HostList, MAX_HOSTS, Service, sanitize_name};
+pub use hosts::{BLOCKED_AFTER_ROUNDS, Host, HostList, MAX_HOSTS, Seen, Service, sanitize_name};
 pub use network_fs::NetworkFs;
 pub use wsd::parse_xaddrs;

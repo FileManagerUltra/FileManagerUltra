@@ -24,6 +24,8 @@ pub struct NetworkFs {
     daemon: Mutex<Option<ServiceDaemon>>,
     /// Host roots opened by address that discovery may never announce, oldest first.
     visited: Mutex<Vec<VfsUri>>,
+    /// Listings of the folder, which pace the direct mDNS questions.
+    activity: crate::mdns_unicast::Activity,
 }
 
 impl std::fmt::Debug for NetworkFs {
@@ -50,6 +52,18 @@ impl NetworkFs {
     /// The live host list (tests and the engine can seed or inspect it).
     pub fn hosts(&self) -> &HostList {
         &self.hosts
+    }
+
+    /// Ask the network again soon (direct mDNS questions), for example after a firewall
+    /// or network change. Does nothing for a [`NetworkFs::fixed`] folder.
+    pub fn requery(&self) {
+        self.activity.force();
+    }
+
+    /// Whether mDNS announcements seem blocked (a firewall drops them): a host answered
+    /// direct questions but the listener never reported it.
+    pub fn announcements_blocked(&self) -> bool {
+        self.hosts.announcements_blocked()
     }
 
     /// Keep the host of `uri` (an `smb://` or `sftp://` location that just listed) in the
@@ -89,6 +103,14 @@ impl NetworkFs {
             .spawn(move || crate::wsd::run(hosts, WSD_INTERVAL))
         {
             log::debug!("ws-discovery thread: {e}");
+        }
+        let hosts = self.hosts.clone();
+        let activity = self.activity.clone();
+        if let Err(e) = std::thread::Builder::new()
+            .name("fm-mdns-ask".into())
+            .spawn(move || crate::mdns_unicast::run(hosts, activity))
+        {
+            log::debug!("mdns questions thread: {e}");
         }
     }
 }
@@ -130,6 +152,7 @@ impl Vfs for NetworkFs {
             return Err(FmError::NotFound(uri.to_string()));
         }
         self.start();
+        self.activity.listed(std::time::Instant::now());
         let mut entries: Vec<Entry> = self
             .hosts
             .snapshot()

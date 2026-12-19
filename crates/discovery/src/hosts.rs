@@ -14,6 +14,24 @@ pub enum Service {
     Sftp,
 }
 
+/// Which discovery paths reported a host.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Seen {
+    /// The `mdns-sd` listener: multicast answers and announcements on port 5353.
+    pub listener: bool,
+    /// A direct (legacy-unicast) mDNS question.
+    pub query: bool,
+    pub wsd: bool,
+}
+
+/// The path an upsert comes from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Source {
+    Listener,
+    Query,
+    Wsd,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Host {
     /// Announcement identity (mDNS full name or `ws:<ip>`), used for removal.
@@ -22,6 +40,7 @@ pub struct Host {
     pub addr: IpAddr,
     pub smb: Option<u16>,
     pub sftp: Option<u16>,
+    pub seen: Seen,
 }
 
 /// Clean an announced name for display: no control characters or path separators, capped.
@@ -47,23 +66,65 @@ pub fn usable(ip: &IpAddr) -> bool {
     }
 }
 
+#[derive(Debug, Default)]
+struct Inner {
+    hosts: Vec<Host>,
+    /// Completed rounds of direct mDNS questions.
+    query_rounds: usize,
+}
+
 #[derive(Clone, Debug, Default)]
-pub struct HostList(Arc<Mutex<Vec<Host>>>);
+pub struct HostList(Arc<Mutex<Inner>>);
+
+/// Rounds of direct questions after which a host the listener never reported means its
+/// announcements are blocked.
+pub const BLOCKED_AFTER_ROUNDS: usize = 2;
 
 impl HostList {
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Record `service` for the announcement `key`. Returns `false` if rejected.
+    /// Record `service` for the announcement `key` (the listener, or `ws:<ip>` for
+    /// WS-Discovery). Returns `false` if rejected.
     pub fn upsert(&self, key: &str, name: &str, addr: IpAddr, service: Service, port: u16) -> bool {
+        let source = if key.starts_with("ws:") {
+            Source::Wsd
+        } else {
+            Source::Listener
+        };
+        self.upsert_from(source, key, name, addr, service, port)
+    }
+
+    /// Record a host named by the answer to a direct mDNS question.
+    pub fn upsert_queried(
+        &self,
+        key: &str,
+        name: &str,
+        addr: IpAddr,
+        service: Service,
+        port: u16,
+    ) -> bool {
+        self.upsert_from(Source::Query, key, name, addr, service, port)
+    }
+
+    fn upsert_from(
+        &self,
+        source: Source,
+        key: &str,
+        name: &str,
+        addr: IpAddr,
+        service: Service,
+        port: u16,
+    ) -> bool {
         let name = sanitize_name(name);
         if name.is_empty() || !usable(&addr) || port == 0 {
             return false;
         }
-        let Ok(mut hosts) = self.0.lock() else {
+        let Ok(mut inner) = self.0.lock() else {
             return false;
         };
+        let hosts = &mut inner.hosts;
         let idx = match hosts.iter().position(|h| h.addr == addr) {
             Some(i) => i,
             None => {
@@ -76,6 +137,7 @@ impl HostList {
                     addr,
                     smb: None,
                     sftp: None,
+                    seen: Seen::default(),
                 });
                 hosts.len() - 1
             }
@@ -90,6 +152,11 @@ impl HostList {
                 Service::Smb => h.smb = Some(port),
                 Service::Sftp => h.sftp = Some(port),
             }
+            match source {
+                Source::Listener => h.seen.listener = true,
+                Source::Query => h.seen.query = true,
+                Source::Wsd => h.seen.wsd = true,
+            }
         }
         true
     }
@@ -97,19 +164,38 @@ impl HostList {
     pub fn contains_addr(&self, addr: &IpAddr) -> bool {
         self.0
             .lock()
-            .map(|h| h.iter().any(|x| &x.addr == addr))
+            .map(|i| i.hosts.iter().any(|x| &x.addr == addr))
             .unwrap_or(false)
     }
 
     /// Drop the host announced under `key` (mDNS goodbye).
     pub fn remove_key(&self, key: &str) {
-        if let Ok(mut hosts) = self.0.lock() {
-            hosts.retain(|h| h.key != key);
+        if let Ok(mut inner) = self.0.lock() {
+            inner.hosts.retain(|h| h.key != key);
         }
     }
 
     pub fn snapshot(&self) -> Vec<Host> {
-        self.0.lock().map(|h| h.clone()).unwrap_or_default()
+        self.0.lock().map(|i| i.hosts.clone()).unwrap_or_default()
+    }
+
+    /// A round of direct mDNS questions finished.
+    pub fn query_round_done(&self) {
+        if let Ok(mut inner) = self.0.lock() {
+            inner.query_rounds = inner.query_rounds.saturating_add(1);
+        }
+    }
+
+    /// Whether mDNS announcements seem blocked: after [`BLOCKED_AFTER_ROUNDS`] rounds of
+    /// direct questions, a host answered them that the listener never reported.
+    pub fn announcements_blocked(&self) -> bool {
+        self.0
+            .lock()
+            .map(|i| {
+                i.query_rounds >= BLOCKED_AFTER_ROUNDS
+                    && i.hosts.iter().any(|h| h.seen.query && !h.seen.listener)
+            })
+            .unwrap_or(false)
     }
 
     /// Only the caller still holds the list: the folder that owned it is gone.
@@ -170,6 +256,99 @@ mod tests {
         assert_eq!(hosts.len(), 1);
         assert_eq!(hosts[0].name, "nas");
         assert_eq!((hosts[0].smb, hosts[0].sftp), (Some(445), Some(22)));
+    }
+
+    #[test]
+    fn a_host_seen_by_listener_and_query_is_listed_once() {
+        let l = HostList::new();
+        l.upsert_queried(
+            "nas._smb._tcp.local.",
+            "nas",
+            ip("10.0.0.2"),
+            Service::Smb,
+            445,
+        );
+        l.upsert(
+            "nas._smb._tcp.local.",
+            "nas",
+            ip("10.0.0.2"),
+            Service::Smb,
+            445,
+        );
+        l.upsert_queried(
+            "nas._sftp-ssh._tcp.local.",
+            "nas",
+            ip("10.0.0.2"),
+            Service::Sftp,
+            22,
+        );
+        let hosts = l.snapshot();
+        assert_eq!(hosts.len(), 1);
+        assert_eq!((hosts[0].smb, hosts[0].sftp), (Some(445), Some(22)));
+        assert_eq!(
+            hosts[0].seen,
+            Seen {
+                listener: true,
+                query: true,
+                wsd: false
+            }
+        );
+    }
+
+    #[test]
+    fn a_queried_name_replaces_the_bare_ws_discovery_address() {
+        let l = HostList::new();
+        l.upsert("ws:10.0.0.2", "10.0.0.2", ip("10.0.0.2"), Service::Smb, 445);
+        l.upsert_queried(
+            "nas._smb._tcp.local.",
+            "nas",
+            ip("10.0.0.2"),
+            Service::Smb,
+            445,
+        );
+        let hosts = l.snapshot();
+        assert_eq!(
+            (hosts[0].name.as_str(), hosts[0].key.as_str()),
+            ("nas", "nas._smb._tcp.local.")
+        );
+        assert!(hosts[0].seen.wsd && hosts[0].seen.query);
+    }
+
+    #[test]
+    fn blocked_only_after_rounds_with_a_host_the_listener_missed() {
+        let l = HostList::new();
+        l.upsert_queried(
+            "nas._smb._tcp.local.",
+            "nas",
+            ip("10.0.0.2"),
+            Service::Smb,
+            445,
+        );
+        l.query_round_done();
+        assert!(!l.announcements_blocked(), "one round is not enough");
+        l.query_round_done();
+        assert!(l.announcements_blocked());
+        l.upsert(
+            "nas._smb._tcp.local.",
+            "nas",
+            ip("10.0.0.2"),
+            Service::Smb,
+            445,
+        );
+        assert!(
+            !l.announcements_blocked(),
+            "the listener heard it after all"
+        );
+        let quiet = HostList::new();
+        quiet.query_round_done();
+        quiet.query_round_done();
+        assert!(!quiet.announcements_blocked(), "nobody answered at all");
+        // WS-Discovery replies pass the firewall too: they say nothing about announcements.
+        let ws = HostList::new();
+        ws.upsert("ws:10.0.0.3", "10.0.0.3", ip("10.0.0.3"), Service::Smb, 445);
+        ws.query_round_done();
+        ws.query_round_done();
+        assert!(!ws.announcements_blocked());
     }
 
     #[test]

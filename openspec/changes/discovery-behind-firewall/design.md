@@ -51,8 +51,11 @@ without its SRV or address, the app sends one follow-up unicast query for the SR
 A record to the same group, still from the ephemeral port.
 
 Rounds: when a Network pane becomes visible, then every 30 s while one stays
-visible, each round listening 2 s and sending twice (UDP is lossy). This runs on the
-existing WS-Discovery thread's schedule, so discovery stays at one extra thread.
+visible, each round listening 2 s and sending twice (UDP is lossy); the second send
+also asks the follow-up questions. Visibility comes from the folder's own listings:
+the engine re-reads `network:///` every 500 ms while a pane shows it, so a gap of
+more than 2 s means it was hidden (`mdns_unicast::Activity`). The rounds run on their
+own thread (`fm-mdns-ask`), not WS-Discovery's, so `wsd.rs` stays untouched.
 
 Alternative: open a firewall hole or ask for admin on start. Rejected: it needs
 elevation for something an ordinary query already gets.
@@ -84,6 +87,9 @@ what happens today when mDNS wins.
 `NetworkFs::announcements_blocked()`: true when at least one host has `unicast` and
 not `listener` after two completed unicast rounds since the listener started. That
 is the detection; no rule is read. The engine polls it only on Windows.
+`NetworkFs::requery()` forces a round of direct questions at the next chance (the
+listener's sockets stay open, so it hears announcements again by itself once the
+firewall lets them in).
 
 ### 4. Network profile and the banner state
 

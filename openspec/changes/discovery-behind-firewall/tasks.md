@@ -1,11 +1,11 @@
 ## 1. Direct mDNS questions (fm-discovery)
 
-- [ ] 1.1 `mdns_unicast` query builder: random id, two PTR questions (`_smb._tcp.local`, `_sftp-ssh._tcp.local`), follow-up SRV/A query for an instance answered without them
-- [ ] 1.2 Bounded reply parser (PTR, SRV, A, AAAA; others skipped; compression backwards only, ≤32 hops; ≤9000 bytes, ≤64 records, name ≤255 bytes/128 labels); tests with the captured replies from the user's NAS, an Apple TV and a Chromecast, plus hostile cases (loop, forward pointer, overlong, truncated, 10 000 records, wrong id, QR=0)
-- [ ] 1.3 Per-interface sockets (ephemeral port, `IP_MULTICAST_IF`, TTL 255); accept only source port 5353 from an on-link address with the right id; rounds when a Network pane becomes visible and every 30 s while visible, on the WS-Discovery thread
-- [ ] 1.4 `HostList`: same keys as the listener, `seen_by` bits (listener/unicast/wsd), `ws:<ip>` replaced when mDNS names the address; tests for listed-once and replacement
-- [ ] 1.5 `NetworkFs::requery()` and `announcements_blocked()` (unicast-only host after two rounds); tests with a fixed host list
-- [ ] 1.6 Live check from Linux against the LAN (temporary, not committed): NAS 192.168.0.50 found by name with SMB and SFTP
+- [x] 1.1 `mdns_unicast` query builder: random id, two PTR questions (`_smb._tcp.local`, `_sftp-ssh._tcp.local`), follow-up SRV/A query for an instance answered without them
+- [x] 1.2 Bounded reply parser (PTR, SRV, A, AAAA; others skipped; compression backwards only, ≤32 hops; ≤9000 bytes, ≤64 records, name ≤255 bytes/128 labels); tests with the captured replies from the user's NAS, an Apple TV and a Chromecast, plus hostile cases (loop, forward pointer, overlong, truncated, 10 000 records, wrong id, QR=0)
+- [x] 1.3 Per-interface sockets (ephemeral port, `IP_MULTICAST_IF`, TTL 255); accept only source port 5353 from an on-link address with the right id; rounds when a Network pane becomes visible and every 30 s while visible, on the WS-Discovery thread
+- [x] 1.4 `HostList`: same keys as the listener, `seen_by` bits (listener/unicast/wsd), `ws:<ip>` replaced when mDNS names the address; tests for listed-once and replacement
+- [x] 1.5 `NetworkFs::requery()` and `announcements_blocked()` (unicast-only host after two rounds); tests with a fixed host list
+- [x] 1.6 Live check from Linux against the LAN (temporary, not committed): NAS 192.168.0.50 found by name with SMB and SFTP
 
 ## 2. Engine: firewall state and commands (Windows)
 
