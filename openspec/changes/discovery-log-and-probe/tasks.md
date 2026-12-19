@@ -10,6 +10,8 @@
 - [x] 2.2 `network.probe` command, View menu item and Console header button; fuzz-safe (no PowerShell under unit tests)
 - [x] 2.3 Tests: first-sighting log, report contents, dedup, command opens the Console, bad params refused; Console snapshots re-recorded
 
+- [x] 2.4 During a probe, the mDNS library's debug records reach the Console (15 s, 300 lines, never the diagnostics file); repeated listener lines are deduplicated; hosts known only by address read "A host at …"
+
 ## 3. Check on Windows
 
 - [ ] 3.1 Install the CI build on the Windows PC, open Network, run Probe Network, and read which path found the NAS (user)

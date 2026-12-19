@@ -7,6 +7,12 @@ use crate::console::{Level, Source};
 use crate::registry::{CommandSpec, Params};
 use crate::session::Session;
 
+/// The mDNS library's `log` target, captured during a probe.
+const MDNS_CRATE: &str = "mdns_sd";
+/// A probe reports within 12 s; the capture covers that and a little more.
+const CAPTURE_FOR: std::time::Duration = std::time::Duration::from_secs(15);
+const CAPTURE_LINES: usize = 300;
+
 fn no_params(p: &Params) -> Result<(), FmError> {
     match p {
         Params::Null => Ok(()),
@@ -49,6 +55,15 @@ pub fn specs() -> Vec<CommandSpec> {
                 None,
             );
             s.firewall.log_profiles(s.console.sink(Source::Network));
+            // What the mDNS library itself does meanwhile: which packets reach its
+            // socket, on which interface, and why it drops any.
+            // (The capture is process-wide: unit tests leave it to its own test.)
+            if !cfg!(test) {
+                let library = s.console.trace_sink(Source::Network);
+                crate::diag::capture(MDNS_CRATE, CAPTURE_FOR, CAPTURE_LINES, move |line| {
+                    library(format!("mDNS library: {line}"));
+                });
+            }
             Ok(())
         },
     }]

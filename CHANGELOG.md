@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Console: a new "network" source shows how the Network folder finds devices: which network connections it listens on, which way each device was found (its own announcement, a direct question or WS-Discovery), and who answered each round. View › Probe Network (or the magnifier in the Console) asks the network right away and writes one report with every device, how it was found, and whether announcements get through.
+- Console: a new "network" source shows how the Network folder finds devices: which network connections it listens on, which way each device was found (its own announcement, a direct question or WS-Discovery), and who answered each round. View › Probe Network (or the magnifier in the Console) asks the network right away and writes one report with every device, how it was found, and whether announcements get through. While a probe runs, the Console also shows what the network library itself receives.
 - Windows: when the firewall blocks devices announcing themselves (as on a Wi-Fi set to Public), the Network folder says so in a banner and offers the fix: make your home network private, or allow the app on private networks. Windows asks for administrator approval first; "Not now" hides the banner until the app starts again.
 - Terminal: the pointer is a text cursor where you can select text, and a right-click opens a menu with Copy and Paste. While a program such as htop or vim uses the mouse, the right-click stays the program's; hold Shift to select or to open the menu.
 - Find Files: the Look in field suggests folders as you type, like the location bar. Use Tab or the arrow keys and Enter to pick one, and Esc to hide the list.
@@ -38,6 +38,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The status bar says "1 item" instead of "1 items", in file panes and in the trash.
 - Network: devices that announce themselves over mDNS (most NAS boxes, Macs, Linux machines) now show by name in the Network folder even when a firewall blocks their announcements, as Windows does on a network set to Public. The app now also asks for them directly, when the Network folder opens and every 30 seconds while it is shown.
 - Network: a NAS running Samba (most home NAS boxes) now shows in the Network folder on Windows, also when the Wi-Fi is set to Public. Before, the app asked in a way such a NAS does not answer, and dropped the answer it did give.
 - Dialogs move back to the middle of the window when the window changes size (another screen, maximize, restore), and the Activity panel back to its corner.
