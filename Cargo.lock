@@ -5267,6 +5267,7 @@ dependencies = [
  "fastrand",
  "flume",
  "if-addrs 0.15.0",
+ "log",
  "mio",
  "socket-pktinfo",
  "socket2",

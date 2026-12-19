@@ -233,7 +233,8 @@ fn report(hosts: &HostList, daemon: Option<&ServiceDaemon>, asked: bool) {
             None => lines.push("mDNS listener: not running".to_string()),
         }
         lines.push(if blocked {
-            "verdict: hosts answer direct questions but their announcements never reached              the listener (multicast to port 5353 does not arrive)"
+            "verdict: hosts answer direct questions but their announcements never reached the \
+             listener (multicast to port 5353 does not arrive)"
                 .to_string()
         } else if found.iter().any(|h| h.seen.listener) {
             "verdict: announcements arrive".to_string()
@@ -421,7 +422,10 @@ mod tests {
             "{report}"
         );
         assert!(
-            report.contains("verdict: hosts answer direct questions"),
+            report.contains(
+                "verdict: hosts answer direct questions but their announcements never reached \
+                 the listener (multicast to port 5353 does not arrive)"
+            ),
             "{report}"
         );
         assert!(report.contains("mDNS listener: not running"), "{report}");
