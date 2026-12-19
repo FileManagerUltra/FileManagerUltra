@@ -1,18 +1,18 @@
 ## ADDED Requirements
 
 ### Requirement: Discovery behind a firewall
-Besides listening for mDNS announcements, the app SHALL ask for `_smb._tcp` and `_sftp-ssh._tcp` with mDNS questions sent from an ordinary (non-5353) port on each local IPv4 interface (RFC 6762 §6.7 legacy unicast), when a Network pane becomes visible and then every 30 seconds while one is visible, and SHALL list the hosts named in the direct answers with their instance names and ports. A host seen by both the listener and the direct questions SHALL be listed once. This SHALL work the same on Windows, macOS and Linux and SHALL never block the UI.
+Besides listening for mDNS announcements, the app SHALL ask for `_smb._tcp` and `_sftp-ssh._tcp` with mDNS questions sent from an ordinary (non-5353) port on each local IPv4 interface (RFC 6762 §6.7 legacy unicast), when a Network pane or an SFTP pane's Servers list becomes visible and then every 30 seconds while one is visible, and SHALL list the hosts named in the direct answers with their instance names and ports: SMB hosts in the Network folder, SFTP hosts in the SFTP pane's Servers list (`pane-types`). A host seen by both the listener and the direct questions SHALL be listed once. This SHALL work the same on Windows, macOS and Linux and SHALL never block the UI.
 
 #### Scenario: Home network marked Public on Windows
 - **WHEN** the Wi-Fi is marked Public, the app is not allowed on Public networks, and a NAS advertises `_smb._tcp` and `_sftp-ssh._tcp` over mDNS
-- **THEN** the NAS appears in the Network folder by its mDNS name, as File Sharing and as Remote Login
+- **THEN** the NAS appears by its mDNS name in the Network folder (File Sharing) and in the SFTP pane's Servers list (found on network)
 
 #### Scenario: Listed once
 - **WHEN** the same NAS is reported by the mDNS listener and by a direct answer
 - **THEN** it is listed once per service
 
 #### Scenario: New device while the pane is open
-- **WHEN** a device starts advertising while a Network pane is visible and announcements are blocked
+- **WHEN** a device starts advertising while a Network pane or the Servers list is visible and announcements are blocked
 - **THEN** it appears within about 30 seconds without any input
 
 ### Requirement: Firewall notice (Windows)
