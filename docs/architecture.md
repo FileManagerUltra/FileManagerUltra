@@ -610,6 +610,8 @@ the text. `Session::poll` pumps it; the UI takes the text with `take_announcemen
 publishes it for one frame. `term.read_output` repeats the last announcement on demand and
 `prefs.terminal_announce_output` turns announcing off. The shell's exit is always announced.
 
+Both themes start from one built-in accent, `theme::DEFAULT_ACCENT` (`#5cb2ff`), applied through `Tokens::with_accent` exactly like a user-chosen accent, so every accent-derived token (readable accent text, selection tint, terminal cursor) is computed one way. Text drawn on an accent fill (the Activity cards' main button, PDF Fill & Sign tiles) takes `Tokens::ink_on(fill)`, which keeps the theme's action text when it reaches 4.5:1 on that fill and otherwise takes whichever of text, background, black or white contrasts most.
+
 Accent text uses a separate `Tokens::accent_text` colour: custom accents are blended
 toward the theme foreground only as needed for WCAG 4.5:1 contrast against normal,
 panel and hover surfaces. Sidebar headings instead retain the original accent and
