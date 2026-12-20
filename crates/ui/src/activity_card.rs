@@ -129,11 +129,12 @@ pub fn detail(ui: &mut Ui, tokens: &Tokens, text: &str, color: Option<Color32>) 
 
 /// The card's main action: filled with the accent colour.
 pub fn primary(ui: &mut Ui, tokens: &Tokens, label: &str, enabled: bool) -> Response {
-    // The page background on the accent fill: dark on light blue (dark theme), white on
-    // deep blue (light theme). Set on the text itself, as strong text ignores overrides.
+    // Text that stays readable on whatever accent is set (the light theme's light blue
+    // needs dark text). Set on the text itself, as strong text ignores overrides.
+    let ink = tokens.ink_on(tokens.accent);
     ui.add_enabled(
         enabled,
-        egui::Button::new(RichText::new(label).strong().color(tokens.bg)).fill(tokens.accent),
+        egui::Button::new(RichText::new(label).strong().color(ink)).fill(tokens.accent),
     )
 }
 
