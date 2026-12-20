@@ -178,12 +178,6 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
                 crate::remote::stale_banner(ui, s, pane, tokens);
                 crate::archive_bar::show(ui, s, pane, tokens);
             }
-            if s.layout
-                .state(pane)
-                .is_some_and(|st| st.location == VfsUri::network())
-            {
-                crate::firewall_banner::show(ui, s, tokens);
-            }
             if kind == PaneKind::Terminal {
                 crate::terminal::show(ui, s, pane, tokens, focused);
                 return;

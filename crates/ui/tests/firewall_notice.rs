@@ -1,5 +1,5 @@
-//! The Windows firewall notice in the Network pane: what screen readers get and what the
-//! buttons dispatch. A fake Windows side stands in, so this runs on every platform and
+//! The Windows firewall suggestion in the Activity panel: what screen readers get and what
+//! the buttons dispatch. A fake Windows side stands in, so this runs on every platform and
 //! never asks for administrator rights.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
@@ -84,12 +84,13 @@ fn notice(profile: Profile) -> (Harness<'static, Session>, Arc<Fake>) {
     }
     let tokens = Tokens::dark();
     let mut harness = Harness::builder()
-        .with_size(egui::vec2(720.0, 360.0))
+        .with_size(egui::vec2(900.0, 520.0))
         .build_ui_state(
             move |ui, s: &mut Session| {
                 fm_ui::theme::apply_to(ui.ctx(), &tokens);
                 let _ = fm_ui::pane::show(ui, s, 1, &tokens);
-                fm_ui::firewall_banner::confirm_dialog(ui.ctx(), s, &tokens);
+                fm_ui::jobs::show(ui.ctx(), s, &tokens);
+                fm_ui::firewall_card::confirm_dialog(ui.ctx(), s, &tokens);
             },
             session,
         );
@@ -115,7 +116,10 @@ fn settle(h: &mut Harness<'static, Session>, mut done: impl FnMut(&Session) -> b
 #[test]
 fn the_notice_is_a_named_polite_live_group_with_named_buttons() {
     let (harness, _) = notice(Profile::Public);
-    let text = fm_ui::firewall_banner::message(harness.state().firewall.shown().unwrap());
+    let text = fm_ui::firewall_card::message(
+        harness.state().firewall.shown().unwrap(),
+        harness.state().firewall.coverage(),
+    );
     assert!(
         text.contains("“SecuDrome 2”") && text.contains("every 30 seconds"),
         "{text}"
@@ -123,10 +127,26 @@ fn the_notice_is_a_named_polite_live_group_with_named_buttons() {
     let group = harness
         .get_all_by_role(Role::Group)
         .find(|n| n.accesskit_node().label().as_deref() == Some(text.as_str()))
-        .expect("banner group named by its text");
+        .expect("suggestion group named by its text");
     assert_eq!(group.accesskit_node().live(), Live::Polite);
     harness.get_by_label("Make this network private…");
     harness.get_by_label("Not now");
+    // In the Activity panel, which opened by itself; the status bar says so too.
+    harness.get_by_label("Suggestion");
+    assert_eq!(fm_ui::jobs::indicator_text(harness.state()), "Suggestion");
+}
+
+#[test]
+fn closing_the_panel_keeps_the_suggestion_for_later() {
+    let (mut h, _) = notice(Profile::Public);
+    h.get_by_label("Close window").click();
+    h.run_steps(3);
+    assert!(
+        h.query_by_label("Make this network private…").is_none(),
+        "panel closed"
+    );
+    assert!(h.state().firewall.shown().is_some(), "still suggested");
+    assert_eq!(fm_ui::jobs::indicator_text(h.state()), "Suggestion");
 }
 
 #[test]
@@ -199,7 +219,10 @@ fn a_private_network_offers_allow_and_not_now_hides_the_notice() {
     h.get_by_label("Not now").click();
     h.run_steps(3);
     assert_eq!(h.state().firewall.state(), &FirewallState::Dismissed);
-    assert!(h.query_by_label("Not now").is_none(), "the banner is gone");
+    assert!(
+        h.query_by_label("Not now").is_none(),
+        "the suggestion is gone"
+    );
 }
 
 #[test]

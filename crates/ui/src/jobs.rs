@@ -33,6 +33,11 @@ fn seen_id() -> Id {
     Id::NULL.with("fm-jobs-seen-pushes")
 }
 
+/// Whether a suggestion was shown last frame: a new one reopens the panel once.
+fn suggestion_id() -> Id {
+    Id::NULL.with("fm-jobs-suggestion")
+}
+
 fn message_deadline(ctx: &Context) -> Option<std::time::Instant> {
     ctx.data(|d| d.get_temp::<std::time::Instant>(until_id()))
 }
@@ -44,6 +49,7 @@ pub fn panel_visible(ctx: &Context, s: &Session) -> bool {
         .unwrap_or_else(|| {
             message_deadline(ctx).is_some_and(|t| std::time::Instant::now() < t)
                 || crate::updates::available(s)
+                || crate::firewall_card::available(s)
                 || s.search
                     .as_ref()
                     .is_some_and(|x| x.minimized && x.status().running)
@@ -135,6 +141,7 @@ pub fn indicator_text(s: &Session) -> String {
                 })
                 .count();
             match failed {
+                0 if crate::firewall_card::available(s) => "Suggestion".into(),
                 0 => String::new(),
                 1 => "1 job needs attention".into(),
                 n => format!("{n} jobs need attention"),
@@ -186,7 +193,9 @@ pub fn icon_button(ui: &mut Ui, s: &Session, tokens: &Tokens) {
         });
     let syncs = crate::sync::activity(s);
     let attention = attention || syncs.iter().any(|x| x.attention);
-    let busy = s.fileops.running() > 0 || syncs.iter().any(|x| x.running || x.confirming);
+    let busy = s.fileops.running() > 0
+        || syncs.iter().any(|x| x.running || x.confirming)
+        || crate::firewall_card::available(s);
     let color = if open || response.hovered() {
         tokens.accent_text
     } else {
@@ -234,6 +243,15 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
                 d.insert_temp(until_id(), std::time::Instant::now() + shown_for(s));
             });
         }
+    }
+    let suggesting = crate::firewall_card::available(s);
+    if ctx.data(|d| d.get_temp::<bool>(suggestion_id())) != Some(suggesting) {
+        ctx.data_mut(|d| {
+            d.insert_temp(suggestion_id(), suggesting);
+            if suggesting {
+                d.remove_temp::<bool>(open_id());
+            }
+        });
     }
     if let Some(left) = message_deadline(ctx)
         .map(|t| t.saturating_duration_since(std::time::Instant::now()))
@@ -406,11 +424,13 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
             if crate::updates::available(s) {
                 crate::updates::show(ui, s, tokens);
             }
+            crate::firewall_card::show(ui, s, tokens);
             if rows.is_empty()
                 && search_row.is_none()
                 && sync_lines.is_empty()
                 && messages.is_empty()
                 && !crate::updates::available(s)
+                && !crate::firewall_card::available(s)
             {
                 crate::dialog_style::hint(ui, tokens, "No jobs or messages");
             }

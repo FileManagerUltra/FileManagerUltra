@@ -14,4 +14,4 @@
 
 ## 3. Check on Windows
 
-- [ ] 3.1 Install the CI build on the Windows PC, open Network, run Probe Network, and read which path found the NAS (user)
+- [x] 3.1 Install the CI build on the Windows PC, open Network, run Probe Network, and read which path found the NAS (user)
