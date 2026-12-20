@@ -27,6 +27,10 @@ pub enum Query {
     PrimaryAttributes,
     /// `CSI > c` / `CSI > 0 c`: secondary device attributes.
     SecondaryAttributes,
+    /// `CSI 3 J`: erase the scrollback. Not a query; spotted for diagnostics only.
+    ClearScrollback,
+    /// `ESC c`: full reset (also erases the scrollback). Spotted for diagnostics only.
+    Reset,
 }
 
 const ESC: u8 = 0x1b;
@@ -57,7 +61,7 @@ impl Queries {
                     ESC => State::Esc,
                     _ => State::Ground,
                 };
-                None
+                (b == b'c').then_some(Query::Reset)
             }
             State::Csi | State::CsiSkip => {
                 if b == ESC {
@@ -84,6 +88,7 @@ impl Queries {
                     (b"5", b'n') => Some(Query::Status),
                     (b"" | b"0", b'c') => Some(Query::PrimaryAttributes),
                     (b">" | b">0", b'c') => Some(Query::SecondaryAttributes),
+                    (b"3", b'J') => Some(Query::ClearScrollback),
                     _ => None,
                 }
             }
@@ -123,6 +128,8 @@ mod tests {
     fn ignores_other_sequences_and_survives_chunks() {
         let mut q = Queries::default();
         assert!(scan(&mut q, b"\x1b[2J\x1b[1;1H\x1b[16n\x1b[?6n[6n").is_empty());
+        assert_eq!(scan(&mut q, b"\x1b[3J"), vec![(3, Query::ClearScrollback)]);
+        assert_eq!(scan(&mut q, b"x\x1bc"), vec![(2, Query::Reset)]);
         assert!(scan(&mut q, b"\x1b[").is_empty());
         assert_eq!(scan(&mut q, b"6n"), vec![(1, Query::CursorPosition)]);
         // Overlong parameters never match and never grow without bound.

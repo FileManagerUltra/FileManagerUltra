@@ -54,7 +54,7 @@
 - [x] 8.1 Wheel classification by whole vs fractional steps; unit tests for 1.0, 3.0, 0.25, −0.1 and mixed sequences (fractional input never accelerates)
 - [x] 8.2 Snapshot/geometry tests at `pixels_per_point` 1.25 and 1.5: half-line offset without seams, crisp handle
 - [ ] 8.3 Run clippy and the `fm-ui`/`fm-term`/`fm-engine` tests on Windows (Windows desktop session when reachable, otherwise CI)
-- [ ] 8.4 Manual check on Windows 11: notched mouse wheel, precision touchpad, high-resolution wheel if available, 125 %/150 % scaling, selection past the window edge, PowerShell and cmd with long output; add the steps to `docs/development.md`
+- [x] 8.4 Manual check on Windows 11: notched mouse wheel, precision touchpad, high-resolution wheel if available, 125 %/150 % scaling, selection past the window edge, PowerShell and cmd with long output; add the steps to `docs/development.md` Checked 2026-12-20 on Windows 10 22H2 at 200 % display scaling (terminal zoom up to 400 % also fine), build 4: all passed; not on Windows 11 or at 100/125/150 %, no oh-my-posh, WSL mc/btop not installed (user accepted).
 
 ## 9. Docs and wrap-up
 

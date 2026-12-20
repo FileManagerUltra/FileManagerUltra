@@ -264,6 +264,11 @@ impl TermSession {
         self.emulator.take_clipboard()
     }
 
+    /// Scrollback erases and resets since the last call (Console diagnostics).
+    pub fn take_erases(&mut self) -> Vec<crate::Erase> {
+        self.emulator.take_erases()
+    }
+
     /// The command language of the running shell, for quoting paths sent to it.
     pub fn dialect(&self) -> Dialect {
         self.dialect

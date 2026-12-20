@@ -154,7 +154,21 @@ pub struct Emulator {
     queries: Queries,
     /// Answers to terminal queries, for the session to send back to the program.
     replies: Vec<u8>,
+    last_resize: Option<std::time::Instant>,
+    /// Scrollback erases and resets since the last [`Emulator::take_erases`] (capped).
+    erases: Vec<Erase>,
 }
+
+/// A program erased the scrollback or reset the terminal (Console diagnostics).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Erase {
+    /// `true`: a full reset (`ESC c`); `false`: `CSI 3 J`.
+    pub reset: bool,
+    /// How long after the last resize the app made, if there was one.
+    pub after_resize: Option<std::time::Duration>,
+}
+
+const MAX_ERASES: usize = 32;
 
 /// Cap on unsent replies, so a program flooding queries cannot grow memory.
 const MAX_REPLIES: usize = 4096;
@@ -182,6 +196,22 @@ impl Emulator {
             queries: Queries::default(),
             replies: Vec::new(),
             scratch: Vec::new(),
+            last_resize: None,
+            erases: Vec::new(),
+        }
+    }
+
+    /// Scrollback erases and resets since the last call.
+    pub fn take_erases(&mut self) -> Vec<Erase> {
+        std::mem::take(&mut self.erases)
+    }
+
+    fn note_erase(&mut self, reset: bool) {
+        if self.erases.len() < MAX_ERASES {
+            self.erases.push(Erase {
+                reset,
+                after_resize: self.last_resize.map(|t| t.elapsed()),
+            });
         }
     }
 
@@ -193,6 +223,10 @@ impl Emulator {
             let Some(query) = self.scratch.get(i).and_then(|b| self.queries.step(*b)) else {
                 continue;
             };
+            if matches!(query, Query::ClearScrollback | Query::Reset) {
+                self.note_erase(query == Query::Reset);
+                continue;
+            }
             if let Some(part) = self.scratch.get(start..=i) {
                 self.parser.process(part);
             }
@@ -213,6 +247,7 @@ impl Emulator {
             Query::Status => "\x1b[0n".to_string(),
             Query::PrimaryAttributes => "\x1b[?62;22c".to_string(),
             Query::SecondaryAttributes => "\x1b[>0;10;1c".to_string(),
+            Query::ClearScrollback | Query::Reset => return,
         };
         if self.replies.len() + reply.len() <= MAX_REPLIES {
             self.replies.extend_from_slice(reply.as_bytes());
@@ -237,6 +272,7 @@ impl Emulator {
     pub fn resize(&mut self, rows: u16, cols: u16) {
         self.parser
             .set_size(dim(rows, MAX_ROWS), dim(cols, MAX_COLS));
+        self.last_resize = Some(std::time::Instant::now());
     }
 
     pub(crate) fn screen(&self) -> &vt100::Screen {
@@ -566,6 +602,30 @@ mod tests {
         for n in 0..30 {
             assert!(all.contains(&format!("row-{n:02}-abcdefgh")), "{n}");
         }
+    }
+
+    #[test]
+    fn history_erases_and_resets_are_reported_with_the_time_since_a_resize() {
+        let mut e = Emulator::new(10, 40);
+        for n in 0..60 {
+            e.feed(format!("line-{n:02}\r\n").as_bytes());
+        }
+        e.feed(b"\x1b[3J");
+        e.resize(6, 30);
+        // Split across two reads, as a pipe may deliver it.
+        e.feed(b"\x1b[");
+        e.feed(b"3J\x1bc");
+        let erases = e.take_erases();
+        assert_eq!(erases.len(), 3);
+        assert!(!erases[0].reset && erases[0].after_resize.is_none());
+        assert!(!erases[1].reset && erases[1].after_resize.is_some());
+        assert!(erases[2].reset);
+        assert_eq!(e.snapshot().scrollback_len, 0, "erases still apply");
+        assert!(e.take_erases().is_empty());
+        for _ in 0..100 {
+            e.feed(b"\x1b[3J");
+        }
+        assert_eq!(e.take_erases().len(), MAX_ERASES, "capped");
     }
 
     #[test]
