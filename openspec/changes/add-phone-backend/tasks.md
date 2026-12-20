@@ -22,7 +22,7 @@
 ## 3. Platforms
 
 - [x] 3.1 Linux: GVFS-held detection and take-over action (the holder is named from /proc; opening a phone gvfsd-mtp holds asks GNOME to unmount it and claims it, except while gvfsd-mtp is copying (more than 1 MB moved in 0.4 s); Release mounts it in GNOME again. Checked on the Pixel 7 2026-12-16)
-- [ ] 3.2 macOS: discovery and transport checks
+- [x] 3.2 macOS: discovery and transport checks (CI only: builds, clippy and the fake-phone tests pass on the macos-15 runner; same nusb path as Linux without the GVFS holder detection. No real-phone check: no Mac available (user decision 2026-12-20, ship marked untested on macOS). Known risk: `ptpcamerad` (Image Capture/Photos) may claim the phone first; the app then reports it as held by another program, without naming it or offering a take-over)
 - [x] 3.3 Windows transport per D1, with bulk-property listings and optimal buffer sizes (`fm-winmtp` with `unsafe` only in `com.rs`, the `wpd` adapter behind the new `device::Device` trait, device-suggested buffer sizes; compiles and passes clippy for Windows. listings read every child's properties in one queued bulk request, falling back to one read per object when the phone lacks bulk support; a reader or unfinished writer dropped mid-transfer interrupts the phone's pending call (`IPortableDevice::Cancel`), aimed only at its own transfer; a watchdog stops transfers whose phone moves no data for a minute (time waiting on our side excluded), and a per-phone watchdog does the same for listings, small reads, spooled writes and every other call, fed by progress reported from inside WPD calls. Run against the Pixel 7 2026-12-15/16: see 5.2 for the numbers)
 
 ## 4. Engine and UI
