@@ -74,8 +74,11 @@ wrong; the grid already has the final text.
 
 An announcement is published as a live region: a child node of the terminal (`Role::Status`,
 `Live::Polite`) whose label is set to the announcement text; the platform adapters turn the label
-change into an announcement. Only the focused terminal publishes; the text is cleared after it has
-been exposed for a frame so the same text can be announced again (`term.read_output`). The exit
+change into an announcement. Only the focused terminal publishes. Two such children take turns: a new
+announcement goes into the one not used last and the other is emptied, so each announcement is a
+change from empty and the same text can be announced again (`term.read_output`). The text stays
+until the next announcement: Narrator and NVDA read the name after the UIA event arrives, so a text
+shown for one frame (the first version) was gone before they looked; Orca gets it in the event. The exit
 banner uses the same mechanism with "Process exited (code N)".
 
 **Spike first** (task 1.3): confirm with Orca, Narrator and VoiceOver that AccessKit 0.25 live-region

@@ -27,7 +27,7 @@
 - [x] 4.1 Terminal node: `Role::Terminal`, label "Terminal, <folder>", focus follows egui focus
 - [x] 4.2 Text runs per visible row (value, character lengths/positions/widths, word starts, bounds), wrapped rows joined, wide chars as one character; built only when the tree is active
 - [x] 4.3 Caret at the cursor; visible selection as the text selection
-- [x] 4.4 Live-region child (`Role::Status`, `Live::Polite`) fed from the engine's pending announcement, focused terminal only; cleared after exposure
+- [x] 4.4 Live-region child (`Role::Status`, `Live::Polite`) fed from the engine's pending announcement, focused terminal only; two regions taking turns, text kept until the next announcement (Windows readers fetch it after the event)
 - [x] 4.5 Exit banner: Restart button reachable by Tab with its name
 - [x] 4.6 Preferences › Terminal: "Announce new output" checkbox (labelled, keyboard operable); not in the pane header or context menu
 - [x] 4.7 `egui_kittest` tests: terminal role/label; run text per row incl. wrapped and wide characters; caret position; selection; live-region text after output; nothing on the alternate screen; exit announcement; Preferences checkbox by label

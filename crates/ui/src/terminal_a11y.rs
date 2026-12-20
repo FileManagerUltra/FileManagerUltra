@@ -8,7 +8,7 @@
 //! are the app's own.
 
 use egui::accesskit::{self, Live, Role, TextDirection, TextPosition, TextSelection};
-use egui::{Context, Id, Rect, Ui, UiBuilder};
+use egui::{Id, Rect, Ui, UiBuilder};
 use fm_engine::Session;
 use fm_layout::PaneId;
 use fm_term::{Snapshot, sanitize};
@@ -343,34 +343,49 @@ pub(crate) fn expose(
             node.set_text_selection(selection);
         }
     });
-    let live = child(ui, id, "live", rect.min);
-    live_region(&ctx, id, live, rect, focused.then_some(fresh).flatten());
+    live_regions(ui, id, rect, focused.then_some(fresh).flatten());
     if s.announcement_due_soon() {
         ctx.request_repaint_after(std::time::Duration::from_millis(160));
     }
 }
 
-/// The live region: a status child whose label is the announcement. It holds the text for
-/// one frame and is emptied the next, so the same text can be announced again.
-fn live_region(ctx: &Context, id: Id, live: Id, rect: Rect, text: Option<String>) {
-    let key = id.with("live-exposed");
-    let was = ctx.data(|d| d.get_temp::<bool>(key)).unwrap_or(false);
-    let showing = text.is_some();
-    ctx.data_mut(|d| d.insert_temp(key, showing));
-    if showing || was {
-        ctx.request_repaint();
+/// The live regions: two status children taking turns. A new announcement goes into the one
+/// not used last time and the other is emptied, so every announcement is a change from empty
+/// (the same text can be announced twice in a row) and the text stays until the next one.
+/// It must stay: Narrator and NVDA read the region's name after the change event arrives,
+/// so a text shown for a single frame is gone before they look (Orca gets it in the event).
+fn live_regions(ui: &mut Ui, id: Id, rect: Rect, text: Option<String>) {
+    let key = id.with("live-texts");
+    let (mut texts, mut last) = ui
+        .ctx()
+        .data(|d| d.get_temp::<([String; 2], usize)>(key))
+        .unwrap_or_default();
+    if let Some(text) = text {
+        let next = 1 - last.min(1);
+        if let Some(old) = texts.get_mut(last.min(1)) {
+            old.clear();
+        }
+        if let Some(slot) = texts.get_mut(next) {
+            *slot = text;
+        }
+        last = next;
+        ui.ctx().request_repaint();
     }
-    ctx.accesskit_node_builder(live, |node| {
-        node.set_role(Role::Status);
-        node.set_live(Live::Polite);
-        node.set_label(text.unwrap_or_default());
-        node.set_bounds(accesskit::Rect {
-            x0: rect.min.x.into(),
-            y0: rect.min.y.into(),
-            x1: (rect.min.x + 1.0).into(),
-            y1: (rect.min.y + 1.0).into(),
+    for (n, text) in texts.iter().enumerate() {
+        let live = child(ui, id, ("live", n), rect.min);
+        ui.ctx().accesskit_node_builder(live, |node| {
+            node.set_role(Role::Status);
+            node.set_live(Live::Polite);
+            node.set_label(text.as_str());
+            node.set_bounds(accesskit::Rect {
+                x0: rect.min.x.into(),
+                y0: rect.min.y.into(),
+                x1: (rect.min.x + 1.0).into(),
+                y1: (rect.min.y + 1.0).into(),
+            });
         });
-    });
+    }
+    ui.ctx().data_mut(|d| d.insert_temp(key, (texts, last)));
 }
 
 #[cfg(test)]
