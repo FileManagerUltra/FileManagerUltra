@@ -216,6 +216,23 @@ impl Session {
             if p.changed {
                 self.announcers.entry(pane).or_default().note_activity();
             }
+            for erase in t.take_erases() {
+                let what = if erase.reset {
+                    "reset the terminal (its history goes too)"
+                } else {
+                    "erased the history"
+                };
+                let when = match erase.after_resize {
+                    Some(d) => format!(", {} ms after the last resize", d.as_millis()),
+                    None => String::new(),
+                };
+                self.console.push(
+                    crate::console::Source::App,
+                    crate::console::Level::Debug,
+                    &format!("Terminal in pane {pane}: the program {what}{when}"),
+                    None,
+                );
+            }
             // Only the focused pane may write the host clipboard; others are dropped.
             if let Some(text) = t.take_clipboard()
                 && pane == self.layout.focused()
