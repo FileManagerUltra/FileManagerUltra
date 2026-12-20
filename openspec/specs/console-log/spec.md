@@ -4,7 +4,7 @@
 TBD - created by archiving change add-console-log. Update Purpose after archive.
 ## Requirements
 ### Requirement: Console entries
-The engine SHALL keep a Console log of entries, each with a monotonically increasing id, a timestamp, a source (`job`, `sync`, `sftp`, `smb`, `local`, `git`, `app`), a level (`info`, `warn`, `error`), a one-line text and optional detail text. Entries SHALL be appended only by the engine (from job events, sync reports, backend results and commands), never by the UI, and appending SHALL never block.
+The engine SHALL keep a Console log of entries, each with a monotonically increasing id, a timestamp, a source (`job`, `sync`, `sftp`, `smb`, `local`, `git`, `phone`, `network`, `app`), a level (`info`, `warn`, `error`), a one-line text and optional detail text. Entries SHALL be appended only by the engine (from job events, sync reports, backend results and commands), never by the UI, and appending SHALL never block.
 
 #### Scenario: A copy job is logged
 - **WHEN** a copy of three files finishes with one skipped on conflict
