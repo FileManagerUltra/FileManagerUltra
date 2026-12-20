@@ -15,7 +15,7 @@ A pane's file listing SHALL render a fixed row height and instantiate widgets on
 - **THEN** the listing starts with a `..` row that navigates to the parent
 
 ### Requirement: Columns show identity, size, time and kind, and are sortable
-The listing SHALL show name, size, modified time and entry kind; clicking a column header SHALL sort by that column, toggling ascending/descending on repeat, with directories-first as a toggleable option — sorting is a command, executed over the cached entries.
+In Regular view the listing SHALL show name, size, modified time and entry kind; in Details view it SHALL show name and the pane's chosen columns (capability `listing-columns`); in List view it SHALL show names only, sorted through the header's sort dropdown (capability `listing-view-modes`). Clicking a column header SHALL sort by that column, toggling ascending/descending on repeat, with directories-first as a toggleable option — sorting is a command, executed over the cached entries.
 
 #### Scenario: File times use the operating system timezone
 - **WHEN** a file timestamp is displayed in a listing, Properties or a conflict dialog
@@ -74,7 +74,7 @@ The listing SHALL support click-to-select, Shift-range selection, Ctrl-toggle, C
 - **THEN** it drops out of the selection without error
 
 ### Requirement: Keyboard navigation moves the focus row
-Arrow keys and Home/End SHALL move the focused row within the listing, including the `.` and `..` rows; with Shift held the movement extends the selection over entry rows; plain movement clears a multi-selection to the focused row. Home SHALL land on `.`, and Up from `..` SHALL reach `.`.
+Arrow keys and Home/End SHALL move the focused row within the listing, including the `.` and `..` rows; with Shift held the movement extends the selection over entry rows; plain movement clears a multi-selection to the focused row. Home SHALL land on `.`, and Up from `..` SHALL reach `.`. In List view Left and Right SHALL move by one column as specified in `listing-view-modes`; in Regular and Details they keep their current behaviour.
 
 #### Scenario: Arrow down with a multi-selection
 - **WHEN** three rows are selected and the user presses Down without a modifier
@@ -87,6 +87,10 @@ Arrow keys and Home/End SHALL move the focused row within the listing, including
 #### Scenario: Up walks through the special rows
 - **WHEN** the cursor is on the first entry and the user presses Up twice
 - **THEN** the first press moves to `..` and the second to `.`
+
+#### Scenario: Left and Right in List view
+- **WHEN** the pane is in List view and the user presses Right
+- **THEN** the cursor moves one column to the right, not into another pane or the tree
 
 ### Requirement: The listing renders empty, loading and error states
 A pane whose cache has no revision yet SHALL show a loading state; a directory with no entries SHALL show an empty state; a failed read SHALL show the error message with retry — never a blank panel.
@@ -107,7 +111,7 @@ A pane whose cache has no revision yet SHALL show a loading state; a directory w
 - **THEN** the pane's stored scroll offset is not overwritten by the collapsed content height
 
 ### Requirement: Page keys move a screenful
-PageUp and PageDown SHALL move the focused row by one visible screenful (minus one row so a row of context survives), with Shift extending the selection exactly like the arrow keys; the list SHALL scroll to keep the focused row visible on the same frame.
+PageUp and PageDown SHALL move the focused row by one visible screenful (minus one row so a row of context survives; in List view minus one column), with Shift extending the selection exactly like the arrow keys; the list SHALL scroll to keep the focused row visible on the same frame.
 
 #### Scenario: Page down
 - **WHEN** the user presses PageDown in the listing
@@ -116,6 +120,10 @@ PageUp and PageDown SHALL move the focused row by one visible screenful (minus o
 #### Scenario: Shift page down
 - **WHEN** the user holds Shift and presses PageDown
 - **THEN** the selection grows from the anchor through the new focused row
+
+#### Scenario: Page down in List view
+- **WHEN** four columns of 28 rows are fully visible in List view and the user presses PageDown
+- **THEN** the cursor advances by 3 × 28 entries and its column is scrolled into view
 
 ### Requirement: Items have a shared context menu
 Right-clicking a listing row or a thumbnail SHALL open one menu (Open, Open in Preview Panel, Copy, Move, Rename, New Folder, New File, Move to Trash, Delete Permanently) built from the command registry (label, shortcut, `enabled`). Choosing an entry SHALL dispatch its command through the same path as the menu bar, so input dialogs appear as for shortcuts. A right-click focuses the pane and selects the item unless it is already selected. Open in Preview Panel SHALL retain the pointed URI until dispatch and preview only that item, reusing an existing Preview or creating one if absent. `Delete` SHALL behave like `F8`.

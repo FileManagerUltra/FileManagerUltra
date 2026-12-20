@@ -30,9 +30,9 @@ The menu bar SHALL render its items from the command registry, and selecting an 
 - **THEN** its menu item renders greyed out and activating it does nothing
 
 ### Requirement: Topic-based preferences
-Preferences SHALL present a simplified two-pane dialog with a flat topic list on the left and only the selected topic's settings on the right. Topics SHALL be General, Appearance, Files, Copy and move, Preview, Terminal, Connections, Workspaces, Keyboard shortcuts and Advanced. Appearance SHALL offer theme, accent colour (presets or `#rrggbb`), density and text size; Files SHALL offer hidden-files default, single-click open, size units, date format and confirmation prompts; Terminal SHALL offer shell and font size; Advanced SHALL offer the thumbnail cache location (shown, changeable to a parent folder that receives a `thumbs` subfolder, resettable), a Clear thumbnail cache button, the cache size limits and the preview time limit. Every such setting SHALL change through the validated `prefs.set` command (bad values return an error and change nothing) and be clamped when read from a hand-edited prefs file. Connections SHALL contain SMB encryption, remote timing and trusted-host management.
+Preferences SHALL present a simplified two-pane dialog with a flat topic list on the left and only the selected topic's settings on the right. Topics SHALL be General, Appearance, Files, Copy and move, Preview, Terminal, Connections, Workspaces, Keyboard shortcuts and Advanced. Appearance SHALL offer theme, accent colour (presets or `#rrggbb`), density and text size; Files SHALL offer hidden-files default, default view (List, Regular or Details for new Files panes, capability `listing-view-modes`), single-click open, size units, date format and confirmation prompts; Terminal SHALL offer shell and font size; Advanced SHALL offer the thumbnail cache location (shown, changeable to a parent folder that receives a `thumbs` subfolder, resettable), a Clear thumbnail cache button, the cache size limits and the preview time limit. Every such setting SHALL change through the validated `prefs.set` command (bad values return an error and change nothing) and be clamped when read from a hand-edited prefs file. Connections SHALL contain SMB encryption, remote timing and trusted-host management.
 
-Preferences SHALL use proportional typography, left-aligned topic labels and neutral page headings without changing typography elsewhere in the application. Settings groups SHALL use flat sections with thin dividers, consistent spacing and aligned controls rather than nested cards. Trusted hosts SHALL appear in a bordered list with readable rows and aligned Forget actions. Mutually exclusive choices (theme, density, size units, date format, shell, media opening, accent and subtitle colours, subtitle font and edge) SHALL use choice rows that behave as radio groups; there SHALL be no dropdowns in Preferences.
+Preferences SHALL use proportional typography, left-aligned topic labels and neutral page headings without changing typography elsewhere in the application. Settings groups SHALL use flat sections with thin dividers, consistent spacing and aligned controls rather than nested cards. Trusted hosts SHALL appear in a bordered list with readable rows and aligned Forget actions. Mutually exclusive choices (theme, density, default view, size units, date format, shell, media opening, accent and subtitle colours, subtitle font and edge) SHALL use choice rows that behave as radio groups; there SHALL be no dropdowns in Preferences.
 
 The dialog SHALL initially select General, remember the selected topic while the application runs, and retain a consistent size when switching topics. Settings and navigation SHALL scroll when needed so the footer and Close remain accessible in small windows. Both dark and light themes SHALL use semantic theme tokens.
 
@@ -70,6 +70,10 @@ Preferences SHALL be fully usable with the keyboard. Tab and Shift+Tab SHALL cyc
 - **WHEN** Close or Escape dismisses Preferences and it is reopened
 - **THEN** the last topic is selected and previous edits remain applied
 - **AND** the existing preference persistence policy is unchanged
+
+#### Scenario: Set the default view
+- **WHEN** Files is selected and the user picks Details in the Default view row
+- **THEN** `prefs.listing.view {mode: "details"}` is dispatched immediately and Files panes created afterwards open in Details
 
 ### Requirement: Consistent draggable dialogs
 All floating dialogs SHALL follow `docs/style-guide.md`. They include About, Preferences,
