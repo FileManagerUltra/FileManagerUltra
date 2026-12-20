@@ -33,7 +33,7 @@
 - **Trash with undo** and **live directory updates**.
 - **Commander-style shortcuts.** F5–F8 for copy, move, new folder and delete; Tab swaps panes. Every action is a command with a searchable shortcut reference in Preferences.
 - **Workspaces.** Keep different layouts in tabs, save them and reopen them later.
-- **Dark and light themes** with a custom accent colour. Local file times follow your operating system's timezone.
+- **Dark and light themes** with a blue accent you can change to any colour. Local file times follow your operating system's timezone.
 
 ## Content
 
@@ -93,7 +93,7 @@ That makes it a good place for a terminal coding agent: run it in one pane, keep
 
 ## SFTP, SMB and the network
 
-Point any pane at `sftp://user@host/…` or `smb://server/share`. Remote folders behave like local ones: split, drag & drop, and copy or move as background jobs. Connect with a password or key file, and save the server. SFTP host keys are confirmed on first use and a changed key is refused. The Network pane lists file-sharing and remote-login hosts found on your LAN.
+Point any pane at `sftp://user@host/…` or `smb://server/share`. Remote folders behave like local ones: split, drag & drop, and copy or move as background jobs. Connect with a password or key file, and save the server. SFTP host keys are confirmed on first use and a changed key is refused. The Network pane lists the file shares found on your LAN, by mDNS and WS-Discovery, and also asks devices directly so they show up when a firewall or a Wi-Fi driver drops their announcements; SFTP servers it finds appear in the SFTP pane. View › Probe Network writes a report to the Console of how each device was found.
 
 <table>
   <tr>

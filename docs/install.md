@@ -57,7 +57,7 @@ address and app version), but does not delay opening your folders or interrupt
 file transfers. Disable **Check for updates at startup** in Preferences to opt out.
 **Help → Check for Updates…** always lets you check manually.
 
-A newer version opens the **Jobs** panel with a dismissible update entry.
+A newer version opens the **Activity** panel with a dismissible update entry.
 **Download update…** opens the
 GitHub release page in your browser; download the package for your OS and
 architecture and follow the installation steps above. Installation is manual:
@@ -74,3 +74,23 @@ rate-limited check reports an error in the status bar; retry through
 Windows packages built with the icon-resource fix embed the application icon in
 the executable. Reinstall the updated package to recreate shortcuts; an old
 pinned taskbar shortcut may need to be unpinned and pinned again.
+
+## Troubleshooting: a device is missing from the Network folder
+
+The Network folder finds devices three ways: their own announcements (mDNS), WS-Discovery,
+and by asking them directly every 30 seconds while the folder is open. Choose
+**View › Probe Network** to see in the Console how each device was found and whether
+announcements reach this computer.
+
+- **Windows, network set to Public:** Windows Firewall blocks announcements there. If the
+  app's firewall rules do not cover the network, the Activity panel suggests a fix (make the
+  network private, or allow the app on private networks). It asks for administrator approval
+  first and changes nothing without it.
+- **Announcements missing although the firewall allows them:** the Console says so. The
+  cause is then the network adapter, its driver or the router. Some Wi-Fi drivers (seen with
+  the Killer 1535 / Qualcomm QCA6174) stop passing these announcements after a restart or a
+  router change; disabling and enabling the Wi-Fi adapter in Windows brings them back until
+  the next time, and a newer driver may fix it for good. On some routers a "multicast to
+  unicast" option (TP-Link: Wireless Multicast Forwarding) without IGMP snooping also holds
+  them back. Devices still show up, because the app asks them directly; only the names they
+  announce may take up to 30 seconds to appear.
