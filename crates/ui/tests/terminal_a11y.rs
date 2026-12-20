@@ -36,17 +36,24 @@ fn harness() -> Harness<'static, Session> {
         )
 }
 
-/// What the live region said, collected frame by frame (it holds each text for one frame).
+/// What the live regions said: each change of a region to a non-empty text, as a screen
+/// reader hears it (a region keeps its text until the next announcement).
 #[derive(Default)]
-struct Heard(String);
+struct Heard(String, std::collections::HashMap<String, String>);
 
 impl Heard {
     fn collect(&mut self, h: &Harness<'_, Session>) {
         for node in h.query_all_by_role(Role::Status) {
-            if let Some(label) = node.accesskit_node().label().filter(|l| !l.is_empty()) {
+            let label = node.accesskit_node().label().unwrap_or_default();
+            let id = format!("{:?}", node.accesskit_node().id());
+            if self.1.get(&id) == Some(&label) {
+                continue;
+            }
+            if !label.is_empty() {
                 self.0.push_str(&label);
                 self.0.push('\n');
             }
+            self.1.insert(id, label);
         }
     }
 }
@@ -248,16 +255,19 @@ fn new_output_is_announced_without_the_typed_command() {
 }
 
 #[test]
-fn the_live_region_is_emptied_after_a_frame_so_text_can_repeat() {
+fn an_announcement_stays_readable_and_the_same_text_can_repeat() {
     let (mut h, mut heard) = terminal("printf 'once\\n'");
     run_for(&mut h, &mut heard, 3.0, |_, heard| heard.0.contains("once"));
     assert!(heard.0.contains("once"));
+    // Windows screen readers fetch the text after the change event: it must still be there.
     h.run_steps(3);
     let now: Vec<_> = h
         .query_all_by_role(Role::Status)
         .filter_map(|n| n.accesskit_node().label())
+        .filter(|l| !l.is_empty())
         .collect();
-    assert!(now.iter().all(String::is_empty), "{now:?}");
+    assert_eq!(now.len(), 1, "{now:?}");
+    assert!(now[0].contains("once"), "{now:?}");
     let before = heard.0.matches("once").count();
     h.state_mut()
         .dispatch("term.read_output", &serde_json::Value::Null)

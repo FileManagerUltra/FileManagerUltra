@@ -607,7 +607,8 @@ say: it waits for a quiet period, reads the rows between `announced_through` and
 row via `fm-term`'s absolute row numbers (`a11y.rs`), skips the lines the user typed,
 rows it already announced (ConPTY repaints) and anything on the alternate screen, and caps
 the text. `Session::poll` pumps it; the UI takes the text with `take_announcement` and
-publishes it for one frame. `term.read_output` repeats the last announcement on demand and
+publishes it in one of two live regions that take turns (the text stays until the next
+announcement, as Narrator and NVDA read it after the change event). `term.read_output` repeats the last announcement on demand and
 `prefs.terminal_announce_output` turns announcing off. The shell's exit is always announced.
 
 Both themes start from one built-in accent, `theme::DEFAULT_ACCENT` (`#5cb2ff`), applied through `Tokens::with_accent` exactly like a user-chosen accent, so every accent-derived token (readable accent text, selection tint, terminal cursor) is computed one way. Text drawn on an accent fill (the Activity cards' main button, PDF Fill & Sign tiles) takes `Tokens::ink_on(fill)`, which keeps the theme's action text when it reaches 4.5:1 on that fill and otherwise takes whichever of text, background, black or white contrasts most.
