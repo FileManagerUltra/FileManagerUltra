@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-20
+
 ### Added
 
 - Console: a new "network" source shows how the Network folder finds devices: which network connections it listens on, which way each device was found (its own announcement, a direct question or WS-Discovery), and who answered each round. View › Probe Network (or the magnifier in the Console) asks the network right away and writes one report with every device, how it was found, and whether announcements get through. While a probe runs, the Console also shows what the network library itself receives.
@@ -629,7 +631,8 @@ First public release (beta).
 
 - macOS install notes: clear the quarantine flag on the downloaded `.dmg` (`xattr -d com.apple.quarantine`), as the app is not yet signed or notarized.
 
-[Unreleased]: https://github.com/FileManagerUltra/FileManagerUltra/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/FileManagerUltra/FileManagerUltra/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/FileManagerUltra/FileManagerUltra/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/FileManagerUltra/FileManagerUltra/compare/v0.4.6...v0.5.0
 [0.4.6]: https://github.com/FileManagerUltra/FileManagerUltra/compare/v0.4.5...v0.4.6
 [0.4.5]: https://github.com/FileManagerUltra/FileManagerUltra/compare/v0.4.4...v0.4.5
