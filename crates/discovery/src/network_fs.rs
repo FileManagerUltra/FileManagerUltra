@@ -234,7 +234,9 @@ fn report(hosts: &HostList, daemon: Option<&ServiceDaemon>, asked: bool) {
         }
         lines.push(if blocked {
             "verdict: hosts answer direct questions but their announcements never reached the \
-             listener (multicast to port 5353 does not arrive)"
+             listener: multicast to port 5353 does not arrive. A firewall, the network adapter \
+             or its driver, or the router may be dropping it; the app still finds these hosts \
+             by asking them directly"
                 .to_string()
         } else if found.iter().any(|h| h.seen.listener) {
             "verdict: announcements arrive".to_string()
@@ -424,7 +426,8 @@ mod tests {
         assert!(
             report.contains(
                 "verdict: hosts answer direct questions but their announcements never reached \
-                 the listener (multicast to port 5353 does not arrive)"
+                 the listener: multicast to port 5353 does not arrive. A firewall, the network \
+                 adapter or its driver, or the router may be dropping it"
             ),
             "{report}"
         );

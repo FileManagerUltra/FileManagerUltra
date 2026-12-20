@@ -509,7 +509,27 @@ fn sink_check(sink: &impl Fn(crate::console::Level, String), check: &Result<Chec
     sink(level, line);
     if let Ok(check) = check {
         sink(crate::console::Level::Info, rules_line(check));
+        if let Some(line) = not_the_firewall_line(check) {
+            sink(crate::console::Level::Info, line);
+        }
     }
+}
+
+/// When the firewall lets mDNS in on every connected network, the line that says missing
+/// announcements have another cause (a probe's report otherwise reads like a firewall
+/// problem).
+fn not_the_firewall_line(check: &Check) -> Option<String> {
+    let rules = check.rules.as_ref()?;
+    let all_let_in = !check.networks.is_empty()
+        && check
+            .networks
+            .iter()
+            .all(|n| !coverage(Some(rules), n.profile).suggests_fix());
+    all_let_in.then(|| {
+        "Windows Firewall lets announcements in, so if they are missing, the network \
+         adapter, its driver or the router is dropping them"
+            .to_string()
+    })
 }
 
 fn coverage_text(c: Coverage) -> &'static str {
@@ -1475,6 +1495,41 @@ mod tests {
         );
         let rules = parse_check(out.as_bytes()).unwrap().rules.unwrap();
         assert_eq!(coverage(Some(&rules), Profile::Private), Coverage::Blocked);
+    }
+
+    #[test]
+    fn a_probe_says_when_the_firewall_is_not_to_blame() {
+        let network = |profile| NetProfile {
+            if_index: 16,
+            network: "SecuDrome 2".into(),
+            profile,
+        };
+        let lines = |check: Check| {
+            let out = Mutex::new(Vec::new());
+            sink_check(&|_, l: String| out.lock().unwrap().push(l), &Ok(check));
+            out.into_inner().unwrap()
+        };
+        let allowed = Check {
+            networks: vec![network(Profile::Private)],
+            rules: Some(all_on(vec![rule(true, 17, "*", 6)])),
+        };
+        let said = lines(allowed);
+        assert_eq!(said.len(), 3, "{said:?}");
+        assert!(
+            said[2].contains("adapter, its driver or the router"),
+            "{said:?}"
+        );
+        // Blocked somewhere, or rules unknown: no such line.
+        let blocked = Check {
+            networks: vec![network(Profile::Private), network(Profile::Public)],
+            rules: Some(all_on(vec![rule(true, 17, "*", 2)])),
+        };
+        assert_eq!(lines(blocked).len(), 2);
+        let unknown = Check {
+            networks: vec![network(Profile::Private)],
+            rules: None,
+        };
+        assert_eq!(lines(unknown).len(), 2);
     }
 
     #[test]
