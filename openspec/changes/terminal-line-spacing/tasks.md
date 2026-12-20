@@ -30,7 +30,7 @@
 - [x] 5.1 Settle-then-resize: preview the spacing while the slider moves, send the pty resize once stable ~150 ms or on release; test that intermediate values do not resize the session
 - [x] 5.2 Geometry/snapshot tests at `pixels_per_point` 1.25 and 1.5: whole-pixel rows, seam-free double box and blocks
 - [ ] 5.3 Clippy and tests on Windows (Windows desktop session when reachable, otherwise CI)
-- [x] 5.4 Manual check on Windows 11 at 100/125/150 % scaling: PowerShell with oh-my-posh, cmd, WSL with mc and btop, slider drag with PowerShell open; add the steps to `docs/development.md` Checked 2026-12-20 on Windows 10 22H2 at 200 % (and up to 400 %), build 4: all passed; not on Windows 11 or at 100/125/150 %, no oh-my-posh, WSL mc/btop not installed (user accepted).
+- [x] 5.4 Manual check on Windows 11 at 100/125/150 % scaling: PowerShell with oh-my-posh, cmd, WSL with mc and btop, slider drag with PowerShell open; add the steps to `docs/development.md` Checked 2026-12-20 on Windows 10 22H2 at 200 % display scaling (terminal zoom up to 400 % also fine), build 4: all passed; not on Windows 11 or at 100/125/150 %, no oh-my-posh, WSL mc/btop not installed (user accepted).
 
 ## 6a. Tighter than the font (user request, 2026-12-17)
 
