@@ -675,7 +675,7 @@ impl eframe::App for App {
         fm_ui::compare_with::show(&ctx, &mut self.session, &tokens);
         fm_ui::remote::host_key_dialog(&ctx, &mut self.session, &tokens);
         fm_ui::remote::login_dialog(&ctx, &mut self.session, &tokens);
-        fm_ui::firewall_banner::confirm_dialog(&ctx, &mut self.session, &tokens);
+        fm_ui::firewall_card::confirm_dialog(&ctx, &mut self.session, &tokens);
         fm_ui::sftp_popup::sftp_prompt_dialog(&ctx, &mut self.session, &tokens);
         // After the dialogs that open it, so a nested chooser sits on top and gets Esc first.
         fm_ui::picker::show(&ctx, &mut self.session, &tokens);

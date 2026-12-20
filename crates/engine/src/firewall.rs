@@ -1,15 +1,19 @@
 //! The Windows firewall notice (`discovery-behind-firewall`, `network-browsing` spec).
 //!
 //! Discovery reports when mDNS announcements seem blocked: a host answered direct
-//! questions but the listener on 5353 never heard it. On Windows the engine then reads
-//! the connected network's profile (no administrator rights needed) and the Network pane
-//! shows a banner offering the fix for that profile: make a Public network Private, or
-//! allow this program on Private networks. Both fixes run a fixed PowerShell script
-//! through Windows' administrator prompt, from a worker thread; the UI never waits.
+//! questions but the listener on 5353 never heard it. On Windows the engine then reads,
+//! without administrator rights, the connected network's profile, the firewall's state
+//! for it and this program's inbound rules (`firewall-suggestion`). Only when the firewall
+//! can be the cause does the Activity panel suggest the fix for that profile: make a
+//! Public network Private, or allow this program on Private networks. When the rules
+//! already let the app in, the Console says announcements are missing for another reason
+//! (adapter, driver, router). Both fixes run a fixed PowerShell script through Windows'
+//! administrator prompt, from a worker thread; the UI never waits.
 //!
 //! Only two values ever reach an elevated script: the interface index (a number) or this
-//! program's own path (a single-quoted literal). Network names are untrusted (anyone can
-//! name a Wi-Fi network) and are only shown, sanitised.
+//! program's own path (a single-quoted literal). The rule read gets the path through its
+//! environment. Network names are untrusted (anyone can name a Wi-Fi network) and are
+//! only shown, sanitised.
 
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -23,6 +27,13 @@ use crate::session::Session;
 pub const SETTLE: Duration = Duration::from_secs(45);
 /// After a failed or empty profile read, how long before detection may ask again.
 const RECHECK: Duration = Duration::from_secs(300);
+/// After a check found the firewall not to blame, how long before checking again.
+const NOT_FIREWALL_RECHECK: Duration = Duration::from_secs(900);
+/// At most this many rules are read from the check's output.
+const MAX_RULES: usize = 64;
+/// The environment variable the rule read takes this program's path from.
+const PROGRAM_ENV: &str = "FMU_PROGRAM";
+const MDNS_PORT: u16 = 5353;
 const MAX_PROFILE_OUTPUT: usize = 64 * 1024;
 const MAX_PROFILES: usize = 32;
 const MAX_NETWORK_NAME: usize = 64;
@@ -50,6 +61,125 @@ pub struct NetProfile {
     /// Display only, sanitised.
     pub network: String,
     pub profile: Profile,
+}
+
+/// The firewall's settings for one profile (`INetFwPolicy2`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ProfileFirewall {
+    pub profile: Profile,
+    pub enabled: bool,
+    pub block_all: bool,
+    /// Inbound traffic no rule matches is allowed.
+    pub default_allow: bool,
+}
+
+/// An inbound rule of this program, or a block rule for every program.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Rule {
+    pub enabled: bool,
+    pub allow: bool,
+    /// For this program (`false`: a rule for every program).
+    pub own: bool,
+    /// IANA protocol number; 256 is any.
+    pub protocol: u16,
+    /// `LocalPorts` as Windows shows it ("*", "5353", "5000-6000,7000").
+    pub ports: String,
+    /// `NET_FW_PROFILE2` bits: Domain 1, Private 2, Public 4.
+    pub profiles: u32,
+}
+
+/// What the firewall says about this program; `None` parts could not be read.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Rules {
+    pub profiles: Vec<ProfileFirewall>,
+    pub rules: Vec<Rule>,
+}
+
+/// One check: the connected networks, and the firewall's view when it could be read.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Check {
+    pub networks: Vec<NetProfile>,
+    pub rules: Option<Rules>,
+}
+
+/// Whether the firewall can be why announcements are missing on a network.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Coverage {
+    /// The firewall is off for the profile, or lets unmatched traffic in.
+    Off,
+    /// This program's rules let mDNS in.
+    Allowed,
+    /// No rule lets it in, or one blocks it.
+    Blocked,
+    /// The rules could not be read.
+    Unknown,
+}
+
+impl Coverage {
+    /// Whether the firewall can be the cause, so a fix is worth suggesting.
+    pub fn suggests_fix(self) -> bool {
+        matches!(self, Self::Blocked | Self::Unknown)
+    }
+}
+
+fn profile_bit(p: Profile) -> u32 {
+    match p {
+        Profile::Domain => 1,
+        Profile::Private => 2,
+        Profile::Public => 4,
+    }
+}
+
+/// Whether a `LocalPorts` value includes the mDNS port. Unknown keywords ("RPC", "Teredo")
+/// do not.
+fn ports_include(ports: &str, port: u16) -> bool {
+    ports.split(',').take(256).map(str::trim).any(|part| {
+        if part == "*" || part.eq_ignore_ascii_case("any") {
+            return true;
+        }
+        match part.split_once('-') {
+            Some((lo, hi)) => matches!(
+                (lo.trim().parse::<u16>(), hi.trim().parse::<u16>()),
+                (Ok(lo), Ok(hi)) if lo <= port && port <= hi
+            ),
+            None => part.parse::<u16>() == Ok(port),
+        }
+    })
+}
+
+impl Rule {
+    /// Whether the rule applies to inbound mDNS on `profile`.
+    fn applies(&self, profile: Profile) -> bool {
+        self.enabled
+            && self.profiles & profile_bit(profile) != 0
+            && matches!(self.protocol, 17 | 256)
+            && ports_include(&self.ports, MDNS_PORT)
+    }
+}
+
+/// The verdict for `profile`. A block rule beats an allow rule, as in Windows.
+pub fn coverage(rules: Option<&Rules>, profile: Profile) -> Coverage {
+    let Some(rules) = rules else {
+        return Coverage::Unknown;
+    };
+    let Some(fw) = rules.profiles.iter().find(|f| f.profile == profile) else {
+        return Coverage::Unknown;
+    };
+    if !fw.enabled {
+        return Coverage::Off;
+    }
+    if fw.block_all {
+        return Coverage::Blocked;
+    }
+    let applying = || rules.rules.iter().filter(|r| r.applies(profile));
+    if applying().any(|r| !r.allow) {
+        return Coverage::Blocked;
+    }
+    if fw.default_allow || applying().any(|r| r.allow && r.own) {
+        Coverage::Allowed
+    } else {
+        Coverage::Blocked
+    }
 }
 
 /// How an elevated change ended.
@@ -82,13 +212,21 @@ pub enum FirewallState {
 /// The Windows side, injectable for tests.
 pub trait FirewallRunner: Send + Sync + std::fmt::Debug {
     fn profiles(&self) -> Result<Vec<NetProfile>, String>;
+    /// The networks plus the firewall's state and this program's rules. By default only
+    /// the networks (rules unknown).
+    fn check(&self) -> Result<Check, String> {
+        Ok(Check {
+            networks: self.profiles()?,
+            rules: None,
+        })
+    }
     fn make_private(&self, if_index: u32) -> Outcome;
     fn allow_private(&self, program: &Path) -> Outcome;
 }
 
 #[derive(Debug)]
 enum Msg {
-    Profiles(Result<Vec<NetProfile>, String>),
+    Checked(Result<Check, String>),
     Changed(Outcome),
 }
 
@@ -99,6 +237,10 @@ pub struct Firewall {
     /// The notice exists only on Windows (tests switch it on).
     active: bool,
     inbox: Arc<Mutex<Vec<Msg>>>,
+    /// The last check's verdict for the shown network.
+    coverage: Option<Coverage>,
+    /// The last "not the firewall" Console line, so a recheck repeats nothing.
+    last_line: Option<String>,
 }
 
 impl Default for Firewall {
@@ -108,6 +250,8 @@ impl Default for Firewall {
             runner: Arc::new(PowerShell),
             active: cfg!(windows),
             inbox: Arc::default(),
+            coverage: None,
+            last_line: None,
         }
     }
 }
@@ -131,6 +275,11 @@ impl Firewall {
             | FirewallState::Failed(p, _) => Some(p),
             _ => None,
         }
+    }
+
+    /// The verdict of the last check (`Unknown`: the suggestion says "may be blocking").
+    pub fn coverage(&self) -> Option<Coverage> {
+        self.coverage
     }
 
     pub fn is_busy(&self) -> bool {
@@ -187,7 +336,7 @@ impl Firewall {
         let runner = Arc::clone(&self.runner);
         let spawned = std::thread::Builder::new()
             .name("fm-firewall-log".into())
-            .spawn(move || sink_profiles(&sink, &runner.profiles()));
+            .spawn(move || sink_check(&sink, &runner.check()));
         if let Err(e) = spawned {
             log::debug!("firewall log thread: {e}");
         }
@@ -351,12 +500,76 @@ fn profiles_line(rows: &Result<Vec<NetProfile>, String>) -> (crate::console::Lev
     }
 }
 
-fn sink_profiles(
-    sink: &impl Fn(crate::console::Level, String),
-    rows: &Result<Vec<NetProfile>, String>,
-) {
-    let (level, line) = profiles_line(rows);
+fn sink_check(sink: &impl Fn(crate::console::Level, String), check: &Result<Check, String>) {
+    let rows = check
+        .as_ref()
+        .map(|c| c.networks.clone())
+        .map_err(Clone::clone);
+    let (level, line) = profiles_line(&rows);
     sink(level, line);
+    if let Ok(check) = check {
+        sink(crate::console::Level::Info, rules_line(check));
+    }
+}
+
+fn coverage_text(c: Coverage) -> &'static str {
+    match c {
+        Coverage::Off => "the firewall is off or lets unmatched traffic in",
+        Coverage::Allowed => "this program's rules let mDNS in",
+        Coverage::Blocked => "no rule of this program lets mDNS in, or one blocks it",
+        Coverage::Unknown => "the firewall rules could not be read",
+    }
+}
+
+/// One Console line: the firewall's verdict per connected network, and the rule count.
+fn rules_line(check: &Check) -> String {
+    let Some(rules) = &check.rules else {
+        return "Windows Firewall rules could not be read".into();
+    };
+    let own = rules.rules.iter().filter(|r| r.own).count();
+    let verdicts: Vec<String> = check
+        .networks
+        .iter()
+        .map(|n| {
+            format!(
+                "“{}” ({}): {}",
+                n.network,
+                profile_name(n.profile),
+                coverage_text(coverage(Some(rules), n.profile))
+            )
+        })
+        .collect();
+    format!(
+        "Windows Firewall: {own} inbound rule(s) for this program; {}",
+        if verdicts.is_empty() {
+            "no connected network".to_string()
+        } else {
+            verdicts.join("; ")
+        }
+    )
+}
+
+impl Session {
+    fn log_check(&mut self, check: &Result<Check, String>) {
+        use crate::console::{Level, Source};
+        self.console.push(
+            Source::Network,
+            Level::Info,
+            "Announcements seem blocked: a host answered direct questions but the mDNS \
+             listener never heard it; reading the Windows network profile and firewall rules",
+            None,
+        );
+        let rows = check
+            .as_ref()
+            .map(|c| c.networks.clone())
+            .map_err(Clone::clone);
+        let (level, line) = profiles_line(&rows);
+        self.console.push(Source::Network, level, &line, None);
+        if let Ok(check) = check {
+            self.console
+                .push(Source::Network, Level::Info, &rules_line(check), None);
+        }
+    }
 }
 
 fn nothing_to_change() -> FmError {
@@ -370,6 +583,31 @@ fn pick(rows: &[NetProfile]) -> Option<NetProfile> {
         .iter()
         .find_map(|want| rows.iter().find(|r| r.profile == *want))
         .cloned()
+}
+
+/// The network a suggestion would be about, with its verdict: the first network whose
+/// firewall can be the cause (Public first), else the first network the firewall lets in.
+fn pick_for(check: &Check) -> Option<(NetProfile, Coverage)> {
+    let rated: Vec<(NetProfile, Coverage)> = check
+        .networks
+        .iter()
+        .map(|n| (n.clone(), coverage(check.rules.as_ref(), n.profile)))
+        .collect();
+    let suggest: Vec<NetProfile> = rated
+        .iter()
+        .filter(|(_, c)| c.suggests_fix())
+        .map(|(n, _)| n.clone())
+        .collect();
+    match pick(&suggest) {
+        Some(p) => {
+            let c = rated
+                .iter()
+                .find(|(n, _)| *n == p)
+                .map_or(Coverage::Unknown, |(_, c)| *c);
+            Some((p, c))
+        }
+        None => rated.into_iter().next(),
+    }
 }
 
 impl Session {
@@ -400,7 +638,7 @@ impl Session {
             if blocked && self.shows_network() {
                 self.firewall.state = FirewallState::Checking;
                 self.firewall
-                    .spawn("fm-firewall-check", |r| Msg::Profiles(r.profiles()));
+                    .spawn("fm-firewall-check", |r| Msg::Checked(r.check()));
                 changed = true;
             } else if matches!(self.firewall.state, FirewallState::Quiet(_)) && !blocked {
                 self.firewall.state = FirewallState::Idle;
@@ -410,29 +648,44 @@ impl Session {
     }
 
     fn apply_firewall(&mut self, msg: Msg, now: Instant) {
-        if let Msg::Profiles(rows) = &msg
+        if let Msg::Checked(check) = &msg
             && self.firewall.state == FirewallState::Checking
         {
-            use crate::console::{Level, Source};
-            self.console.push(
-                Source::Network,
-                Level::Info,
-                "Announcements seem blocked: a host answered direct questions but the mDNS \
-                 listener never heard it; reading the Windows network profile",
-                None,
-            );
-            let (level, line) = profiles_line(rows);
-            self.console.push(Source::Network, level, &line, None);
+            self.log_check(check);
         }
         let fw = &mut self.firewall;
         match (msg, fw.state.clone()) {
-            (Msg::Profiles(Ok(rows)), FirewallState::Checking) => {
-                fw.state = match pick(&rows) {
-                    Some(p) => FirewallState::Blocked(p),
+            (Msg::Checked(Ok(check)), FirewallState::Checking) => {
+                let picked = pick_for(&check);
+                fw.coverage = picked.as_ref().map(|(_, c)| *c);
+                fw.state = match picked {
+                    Some((p, c)) if c.suggests_fix() => {
+                        fw.last_line = None;
+                        FirewallState::Blocked(p)
+                    }
+                    Some((p, _)) => {
+                        let line = format!(
+                            "Announcements are missing for another reason: Windows Firewall \
+                             lets them in on “{}”. The network adapter, its driver or the \
+                             router may be dropping multicast; the app still finds devices \
+                             by asking them directly",
+                            p.network
+                        );
+                        if fw.last_line.as_deref() != Some(line.as_str()) {
+                            fw.last_line = Some(line.clone());
+                            self.console.push(
+                                crate::console::Source::Network,
+                                crate::console::Level::Info,
+                                &line,
+                                None,
+                            );
+                        }
+                        FirewallState::Quiet(now + NOT_FIREWALL_RECHECK)
+                    }
                     None => FirewallState::Quiet(now + RECHECK),
                 };
             }
-            (Msg::Profiles(Err(why)), FirewallState::Checking) => {
+            (Msg::Checked(Err(why)), FirewallState::Checking) => {
                 log::debug!("firewall profile read: {why}");
                 fw.state = FirewallState::Quiet(now + RECHECK);
             }
@@ -468,6 +721,22 @@ impl Session {
 const PROFILES_SCRIPT: &str = "$ErrorActionPreference='Stop'; \
 Get-NetConnectionProfile | Select-Object InterfaceIndex, Name, \
 @{n='Category';e={[string]$_.NetworkCategory}} | ConvertTo-Json -Compress";
+
+/// Reads the connected networks, the firewall's state per profile and the inbound rules of
+/// the program named in `$env:FMU_PROGRAM` (plus block rules for every program); needs no
+/// administrator rights (`HNetCfg.FwPolicy2`, unlike the NetSecurity cmdlets). Nothing is
+/// inserted into this text. A rule read failure leaves `rules` out.
+const CHECK_SCRIPT: &str = "$ErrorActionPreference='Stop'
+$out = [ordered]@{}
+$out.profiles = @(Get-NetConnectionProfile | Select-Object InterfaceIndex, Name, @{n='Category';e={[string]$_.NetworkCategory}})
+try {
+  $fw = New-Object -ComObject HNetCfg.FwPolicy2
+  $exe = $env:FMU_PROGRAM
+  $out.firewall = @(1,2,4 | ForEach-Object { [ordered]@{ type=$_; enabled=[bool]$fw.FirewallEnabled($_); blockAll=[bool]$fw.BlockAllInboundTraffic($_); defaultIn=[int]$fw.DefaultInboundAction($_) } })
+  $out.rules = @($fw.Rules | Where-Object { $_.Direction -eq 1 -and (($_.ApplicationName -and $exe -and ([Environment]::ExpandEnvironmentVariables($_.ApplicationName) -ieq $exe)) -or (-not $_.ApplicationName -and -not $_.ServiceName -and $_.Action -eq 0)) } | Select-Object -First 64 | ForEach-Object { [ordered]@{ enabled=[bool]$_.Enabled; action=[int]$_.Action; own=[bool]$_.ApplicationName; protocol=[int]$_.Protocol; ports=[string]$_.LocalPorts; profiles=[int]$_.Profiles } })
+} catch { $out.rulesError = 'unreadable' }
+$out | ConvertTo-Json -Compress -Depth 4
+";
 
 /// `{INDEX}` is replaced by digits only.
 const MAKE_PRIVATE_SCRIPT: &str = "$ErrorActionPreference='Stop'
@@ -632,6 +901,87 @@ pub fn parse_profiles(bytes: &[u8]) -> Result<Vec<NetProfile>, String> {
         .collect())
 }
 
+fn as_list(v: Option<&serde_json::Value>) -> Vec<&serde_json::Value> {
+    match v {
+        Some(serde_json::Value::Array(rows)) => rows.iter().collect(),
+        Some(serde_json::Value::Null) | None => Vec::new(),
+        Some(other) => vec![other],
+    }
+}
+
+fn parse_rule(row: &serde_json::Value) -> Option<Rule> {
+    let ports = row.get("ports").and_then(|p| p.as_str()).unwrap_or("*");
+    Some(Rule {
+        enabled: row.get("enabled")?.as_bool()?,
+        allow: match row.get("action")?.as_u64()? {
+            0 => false,
+            1 => true,
+            _ => return None,
+        },
+        own: row.get("own")?.as_bool()?,
+        protocol: u16::try_from(row.get("protocol")?.as_u64()?).ok()?,
+        // A port list longer than any real one is not trusted to include 5353.
+        ports: if ports.len() > 1024 {
+            String::new()
+        } else {
+            ports.to_string()
+        },
+        profiles: u32::try_from(row.get("profiles")?.as_i64()? & 0x7FFF_FFFF).ok()?,
+    })
+}
+
+fn parse_profile_firewall(row: &serde_json::Value) -> Option<ProfileFirewall> {
+    let profile = match row.get("type")?.as_u64()? {
+        1 => Profile::Domain,
+        2 => Profile::Private,
+        4 => Profile::Public,
+        _ => return None,
+    };
+    Some(ProfileFirewall {
+        profile,
+        enabled: row.get("enabled")?.as_bool()?,
+        block_all: row.get("blockAll")?.as_bool()?,
+        default_allow: row.get("defaultIn")?.as_u64()? == 1,
+    })
+}
+
+/// Parse [`CHECK_SCRIPT`]'s output. The networks part is required; the firewall part is
+/// `None` when it is missing, reported unreadable, or any profile's state is malformed.
+pub fn parse_check(bytes: &[u8]) -> Result<Check, String> {
+    if bytes.len() > MAX_PROFILE_OUTPUT {
+        return Err("firewall check output too large".into());
+    }
+    let text = String::from_utf8_lossy(bytes);
+    let value: serde_json::Value =
+        serde_json::from_str(text.trim()).map_err(|e| format!("firewall check: {e}"))?;
+    let networks_json = serde_json::to_vec(
+        &as_list(value.get("profiles"))
+            .into_iter()
+            .cloned()
+            .collect::<Vec<_>>(),
+    )
+    .map_err(|e| format!("firewall check: {e}"))?;
+    let networks = parse_profiles(&networks_json)?;
+    let rules = if value.get("rulesError").is_some() {
+        None
+    } else {
+        let profiles: Option<Vec<ProfileFirewall>> = as_list(value.get("firewall"))
+            .into_iter()
+            .take(3)
+            .map(parse_profile_firewall)
+            .collect();
+        profiles.filter(|p| !p.is_empty()).map(|profiles| Rules {
+            profiles,
+            rules: as_list(value.get("rules"))
+                .into_iter()
+                .take(MAX_RULES)
+                .filter_map(parse_rule)
+                .collect(),
+        })
+    };
+    Ok(Check { networks, rules })
+}
+
 fn make_private_failed() -> String {
     "Windows could not make the network private. Open Settings › Network & internet, choose \
      the Wi-Fi or Ethernet network and set Network profile type to Private."
@@ -656,11 +1006,27 @@ impl FirewallRunner for PowerShell {
         if !cfg!(windows) {
             return Err("only available on Windows".into());
         }
-        let (code, out) = run_powershell(PROFILES_SCRIPT, READ_TIMEOUT)?;
+        let (code, out) = run_powershell(PROFILES_SCRIPT, READ_TIMEOUT, None)?;
         if code != 0 {
             return Err(format!("Get-NetConnectionProfile exited with {code}"));
         }
         parse_profiles(&out)
+    }
+
+    fn check(&self) -> Result<Check, String> {
+        if !cfg!(windows) {
+            return Err("only available on Windows".into());
+        }
+        let program = std::env::current_exe().map_err(|e| format!("this program's path: {e}"))?;
+        let (code, out) = run_powershell(
+            CHECK_SCRIPT,
+            READ_TIMEOUT,
+            Some((PROGRAM_ENV, program.as_os_str())),
+        )?;
+        if code != 0 {
+            return Err(format!("the firewall check exited with {code}"));
+        }
+        parse_check(&out)
     }
 
     fn make_private(&self, if_index: u32) -> Outcome {
@@ -679,7 +1045,7 @@ fn elevated(inner: &str, failed: fn() -> String) -> Outcome {
     if !cfg!(windows) {
         return Outcome::Failed("only available on Windows".into());
     }
-    match run_powershell(&elevate_script(inner), CHANGE_TIMEOUT) {
+    match run_powershell(&elevate_script(inner), CHANGE_TIMEOUT, None) {
         Ok((0, _)) => Outcome::Done,
         Ok((EXIT_CANCELLED, _)) => Outcome::Cancelled,
         Ok((EXIT_NOT_PUBLIC, _)) => {
@@ -698,7 +1064,11 @@ fn elevated(inner: &str, failed: fn() -> String) -> Outcome {
 
 /// Run `script` in a hidden, non-interactive PowerShell; returns its exit code and up to
 /// [`MAX_PROFILE_OUTPUT`] bytes of output. Killed after `timeout`.
-fn run_powershell(script: &str, timeout: Duration) -> Result<(i32, Vec<u8>), String> {
+fn run_powershell(
+    script: &str,
+    timeout: Duration,
+    env: Option<(&str, &std::ffi::OsStr)>,
+) -> Result<(i32, Vec<u8>), String> {
     use std::io::Read;
     use std::process::{Command, Stdio};
     let mut cmd = Command::new("powershell.exe");
@@ -706,6 +1076,9 @@ fn run_powershell(script: &str, timeout: Duration) -> Result<(i32, Vec<u8>), Str
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
+    if let Some((key, value)) = env {
+        cmd.env(key, value);
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -917,5 +1290,197 @@ mod tests {
         assert_eq!(pick(&rows).map(|p| p.if_index), Some(3));
         assert_eq!(pick(&rows[..2]).map(|p| p.if_index), Some(2));
         assert_eq!(pick(&[]), None);
+    }
+    fn fw(profile: Profile, enabled: bool) -> ProfileFirewall {
+        ProfileFirewall {
+            profile,
+            enabled,
+            block_all: false,
+            default_allow: false,
+        }
+    }
+
+    fn rule(allow: bool, protocol: u16, ports: &str, profiles: u32) -> Rule {
+        Rule {
+            enabled: true,
+            allow,
+            own: true,
+            protocol,
+            ports: ports.into(),
+            profiles,
+        }
+    }
+
+    fn all_on(rules: Vec<Rule>) -> Rules {
+        Rules {
+            profiles: vec![
+                fw(Profile::Domain, true),
+                fw(Profile::Private, true),
+                fw(Profile::Public, true),
+            ],
+            rules,
+        }
+    }
+
+    #[test]
+    fn mdns_ports_are_found_in_windows_port_lists() {
+        for yes in [
+            "*",
+            "Any",
+            "5353",
+            "80,5353",
+            "5000-6000",
+            " 5353 ",
+            "1-65535",
+        ] {
+            assert!(ports_include(yes, 5353), "{yes}");
+        }
+        for no in [
+            "",
+            "80",
+            "5354",
+            "6000-5000",
+            "RPC",
+            "Teredo",
+            "x-y",
+            "5353-",
+        ] {
+            assert!(!ports_include(no, 5353), "{no}");
+        }
+    }
+
+    #[test]
+    fn the_verdict_follows_windows_rule_order() {
+        use Coverage::*;
+        let private = Profile::Private;
+        // The user's PC: UDP and TCP allow rules on Private|Public.
+        let pc = all_on(vec![rule(true, 17, "*", 6), rule(true, 6, "*", 6)]);
+        assert_eq!(coverage(Some(&pc), private), Allowed);
+        assert_eq!(coverage(Some(&pc), Profile::Public), Allowed);
+        assert_eq!(
+            coverage(Some(&pc), Profile::Domain),
+            Blocked,
+            "no Domain rule"
+        );
+        // TCP only, another port, another profile, disabled: none lets mDNS in.
+        for r in [
+            rule(true, 6, "*", 2),
+            rule(true, 17, "80", 2),
+            rule(true, 17, "*", 4),
+            Rule {
+                enabled: false,
+                ..rule(true, 17, "*", 2)
+            },
+        ] {
+            assert_eq!(
+                coverage(Some(&all_on(vec![r.clone()])), private),
+                Blocked,
+                "{r:?}"
+            );
+        }
+        assert_eq!(
+            coverage(Some(&all_on(vec![rule(true, 256, "*", 2)])), private),
+            Allowed
+        );
+        // A block rule wins, also one for every program.
+        let blocked = all_on(vec![rule(true, 17, "*", 2), rule(false, 17, "5353", 2)]);
+        assert_eq!(coverage(Some(&blocked), private), Blocked);
+        let everyone = all_on(vec![
+            rule(true, 17, "*", 2),
+            Rule {
+                own: false,
+                ..rule(false, 256, "*", 2)
+            },
+        ]);
+        assert_eq!(coverage(Some(&everyone), private), Blocked);
+        // An allow rule for every program does not count as this program's.
+        let others = all_on(vec![Rule {
+            own: false,
+            ..rule(true, 17, "*", 2)
+        }]);
+        assert_eq!(coverage(Some(&others), private), Blocked);
+        // Firewall off, block-all, default allow, unreadable.
+        let mut off = all_on(vec![]);
+        off.profiles[1].enabled = false;
+        assert_eq!(coverage(Some(&off), private), Off);
+        let mut all = pc;
+        all.profiles[1].block_all = true;
+        assert_eq!(coverage(Some(&all), private), Blocked);
+        let mut open = all_on(vec![]);
+        open.profiles[1].default_allow = true;
+        assert_eq!(coverage(Some(&open), private), Allowed);
+        assert_eq!(coverage(None, private), Unknown);
+        let missing = Rules {
+            profiles: vec![fw(Profile::Public, true)],
+            rules: vec![],
+        };
+        assert_eq!(coverage(Some(&missing), private), Unknown);
+        assert!(Blocked.suggests_fix() && Unknown.suggests_fix());
+        assert!(!Allowed.suggests_fix() && !Off.suggests_fix());
+    }
+
+    #[test]
+    fn the_check_output_parses_as_on_the_users_pc() {
+        let out = br#"{"profiles":{"InterfaceIndex":16,"Name":"SecuDrome 2","Category":"Private"},
+            "firewall":[{"type":1,"enabled":true,"blockAll":false,"defaultIn":0},
+                        {"type":2,"enabled":true,"blockAll":false,"defaultIn":0},
+                        {"type":4,"enabled":true,"blockAll":false,"defaultIn":0}],
+            "rules":[{"enabled":true,"action":1,"own":true,"protocol":17,"ports":"*","profiles":6},
+                     {"enabled":true,"action":1,"own":true,"protocol":6,"ports":"*","profiles":6}]}"#;
+        let check = parse_check(out).unwrap();
+        assert_eq!(check.networks.len(), 1);
+        let rules = check.rules.as_ref().unwrap();
+        assert_eq!(rules.profiles.len(), 3);
+        assert_eq!(rules.rules.len(), 2);
+        assert_eq!(pick_for(&check).map(|(_, c)| c), Some(Coverage::Allowed));
+        // One rule comes back as an object, none as null or missing.
+        let one = br#"{"profiles":[],"firewall":[{"type":2,"enabled":false,"blockAll":false,"defaultIn":0}],
+            "rules":{"enabled":true,"action":0,"own":true,"protocol":17,"ports":"*","profiles":2}}"#;
+        let check = parse_check(one).unwrap();
+        assert_eq!(check.rules.unwrap().rules.len(), 1);
+        let none = br#"{"profiles":[],"firewall":[{"type":2,"enabled":true,"blockAll":false,"defaultIn":0}],"rules":null}"#;
+        assert_eq!(parse_check(none).unwrap().rules.unwrap().rules, vec![]);
+    }
+
+    #[test]
+    fn hostile_check_output_falls_back_to_unknown_or_is_refused() {
+        assert!(parse_check(b"nope").is_err());
+        assert!(parse_check(&vec![b' '; MAX_PROFILE_OUTPUT + 1]).is_err());
+        // Unreadable rules, a malformed profile state, or no state at all: rules unknown.
+        for out in [
+            &br#"{"profiles":[],"rulesError":"unreadable"}"#[..],
+            br#"{"profiles":[],"firewall":[{"type":2,"enabled":"yes","blockAll":false,"defaultIn":0}]}"#,
+            br#"{"profiles":[],"firewall":[{"type":9,"enabled":true,"blockAll":false,"defaultIn":0}]}"#,
+            br#"{"profiles":[]}"#,
+        ] {
+            assert_eq!(parse_check(out).unwrap().rules, None, "{}", String::from_utf8_lossy(out));
+        }
+        // Bad rules are skipped, the list is capped, huge port lists do not match.
+        let many = vec![
+            r#"{"enabled":true,"action":1,"own":true,"protocol":17,"ports":"*","profiles":2}"#;
+            500
+        ]
+        .join(",");
+        let bad = r#"{"enabled":true,"action":7,"own":true,"protocol":17,"ports":"*","profiles":2},
+            {"enabled":true,"action":1,"own":true,"protocol":99999,"ports":"*","profiles":2},
+            {"enabled":1,"action":1,"own":true,"protocol":17,"ports":"*","profiles":2}"#;
+        let out = format!(
+            r#"{{"profiles":[],"firewall":[{{"type":2,"enabled":true,"blockAll":false,"defaultIn":0}}],"rules":[{bad},{many}]}}"#
+        );
+        let rules = parse_check(out.as_bytes()).unwrap().rules.unwrap();
+        assert_eq!(rules.rules.len(), MAX_RULES - 3);
+        let long = format!("{}5353", "1,".repeat(600));
+        let out = format!(
+            r#"{{"profiles":[],"firewall":[{{"type":2,"enabled":true,"blockAll":false,"defaultIn":0}}],"rules":[{{"enabled":true,"action":1,"own":true,"protocol":17,"ports":"{long}","profiles":2}}]}}"#
+        );
+        let rules = parse_check(out.as_bytes()).unwrap().rules.unwrap();
+        assert_eq!(coverage(Some(&rules), Profile::Private), Coverage::Blocked);
+    }
+
+    #[test]
+    fn the_check_script_inserts_nothing() {
+        assert!(CHECK_SCRIPT.contains("$env:FMU_PROGRAM"));
+        assert!(!CHECK_SCRIPT.contains('{') || !CHECK_SCRIPT.contains("{PROGRAM}"));
+        assert_eq!(PROGRAM_ENV, "FMU_PROGRAM");
     }
 }

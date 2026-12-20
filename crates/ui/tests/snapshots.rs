@@ -9138,7 +9138,8 @@ fn content_table_source_is_searchable() {
     assert_eq!(slot.find.total(), 50);
 }
 
-/// The Windows firewall notice, through the real engine flow with a fake Windows side.
+/// The Windows firewall suggestion in the Activity panel, through the real engine flow with
+/// a fake Windows side.
 mod firewall_notice {
     use super::*;
     use fm_discovery::{HostList, NetworkFs, Service};
@@ -9270,11 +9271,12 @@ mod firewall_notice {
                 let mut harness = Harness::builder().renderer(renderer).build_ui(move |ui| {
                     theme::apply_to(ui.ctx(), &tokens);
                     let _ = pane::show(ui, &mut session, 1, &tokens);
-                    fm_ui::firewall_banner::confirm_dialog(ui.ctx(), &mut session, &tokens);
+                    fm_ui::jobs::show(ui.ctx(), &mut session, &tokens);
+                    fm_ui::firewall_card::confirm_dialog(ui.ctx(), &mut session, &tokens);
                 });
-                harness.set_size(egui::vec2(720.0, 360.0));
+                harness.set_size(egui::vec2(900.0, 520.0));
                 harness.run_steps(4);
-                harness.snapshot(format!("pane_network_firewall_{name}_{theme}"));
+                harness.snapshot(format!("activity_firewall_{name}_{theme}"));
                 results.extend_harness(&mut harness);
                 drop(hold);
             }

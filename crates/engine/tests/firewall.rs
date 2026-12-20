@@ -8,12 +8,17 @@ use std::time::{Duration, Instant};
 
 use fm_discovery::{HostList, NetworkFs, Service};
 use fm_engine::Session;
-use fm_engine::firewall::{FirewallRunner, FirewallState, NetProfile, Outcome, Profile};
+use fm_engine::firewall::{
+    Check, Coverage, FirewallRunner, FirewallState, NetProfile, Outcome, Profile, ProfileFirewall,
+    Rule, Rules,
+};
 use serde_json::json;
 
 #[derive(Debug, Default)]
 struct Fake {
     profiles: Mutex<Vec<NetProfile>>,
+    /// The firewall's view; `None`: unreadable.
+    rules: Mutex<Option<Rules>>,
     outcome: Mutex<Option<Outcome>>,
     calls: Mutex<Vec<String>>,
 }
@@ -22,6 +27,12 @@ impl FirewallRunner for Fake {
     fn profiles(&self) -> Result<Vec<NetProfile>, String> {
         self.calls.lock().unwrap().push("profiles".into());
         Ok(self.profiles.lock().unwrap().clone())
+    }
+    fn check(&self) -> Result<Check, String> {
+        Ok(Check {
+            networks: self.profiles()?,
+            rules: self.rules.lock().unwrap().clone(),
+        })
     }
     fn make_private(&self, if_index: u32) -> Outcome {
         self.calls
@@ -303,4 +314,90 @@ fn parameters_are_refused_and_change_nothing() {
     }
     assert!(matches!(s.firewall.state(), FirewallState::Blocked(_)));
     assert_eq!(calls(&fake), ["profiles"]);
+}
+
+/// The firewall on for every profile, with this program's rules `rules`.
+fn firewall(rules: Vec<Rule>) -> Rules {
+    Rules {
+        profiles: [Profile::Domain, Profile::Private, Profile::Public]
+            .into_iter()
+            .map(|profile| ProfileFirewall {
+                profile,
+                enabled: true,
+                block_all: false,
+                default_allow: false,
+            })
+            .collect(),
+        rules,
+    }
+}
+
+fn udp_allow(profiles: u32) -> Rule {
+    Rule {
+        enabled: true,
+        allow: true,
+        own: true,
+        protocol: 17,
+        ports: "*".into(),
+        profiles,
+    }
+}
+
+fn console_text(s: &Session) -> String {
+    s.console
+        .entries()
+        .map(|e| e.text.to_string())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[test]
+fn rules_that_let_the_app_in_suggest_nothing_and_the_console_says_why() {
+    let fake = Arc::new(Fake::default());
+    *fake.profiles.lock().unwrap() = vec![profile(Profile::Private)];
+    *fake.rules.lock().unwrap() = Some(firewall(vec![udp_allow(6)]));
+    let (mut s, _) = blocked_session(&fake, true);
+    s.dispatch("network.open", &json!(null)).unwrap();
+    pump(&mut s, "the check", |s| {
+        matches!(s.firewall.state(), FirewallState::Quiet(_))
+    });
+    assert!(s.firewall.shown().is_none(), "no suggestion");
+    assert_eq!(s.firewall.coverage(), Some(Coverage::Allowed));
+    let log = console_text(&s);
+    assert!(log.contains("missing for another reason"), "{log}");
+    assert!(log.contains("1 inbound rule(s) for this program"), "{log}");
+    assert_eq!(calls(&fake), ["profiles"]);
+}
+
+#[test]
+fn a_network_the_rules_miss_gets_the_suggestion() {
+    let fake = Arc::new(Fake::default());
+    // Allowed on Private only, but the network is Public.
+    *fake.profiles.lock().unwrap() = vec![profile(Profile::Public)];
+    *fake.rules.lock().unwrap() = Some(firewall(vec![udp_allow(2)]));
+    let (mut s, _) = blocked_session(&fake, true);
+    s.dispatch("network.open", &json!(null)).unwrap();
+    pump(&mut s, "the suggestion", |s| {
+        matches!(s.firewall.state(), FirewallState::Blocked(_))
+    });
+    assert_eq!(s.firewall.coverage(), Some(Coverage::Blocked));
+    assert!(s.firewall.shown().is_some());
+}
+
+#[test]
+fn a_firewall_that_is_off_suggests_nothing() {
+    let fake = Arc::new(Fake::default());
+    *fake.profiles.lock().unwrap() = vec![profile(Profile::Public)];
+    let mut rules = firewall(vec![]);
+    for p in &mut rules.profiles {
+        p.enabled = false;
+    }
+    *fake.rules.lock().unwrap() = Some(rules);
+    let (mut s, _) = blocked_session(&fake, true);
+    s.dispatch("network.open", &json!(null)).unwrap();
+    pump(&mut s, "the check", |s| {
+        matches!(s.firewall.state(), FirewallState::Quiet(_))
+    });
+    assert_eq!(s.firewall.coverage(), Some(Coverage::Off));
+    assert!(s.firewall.shown().is_none());
 }
