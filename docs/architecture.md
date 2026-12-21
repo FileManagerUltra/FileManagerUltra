@@ -912,7 +912,9 @@ Content pane before creating a right split. The Content pane is connected to tha
 pane; maximized-pane mode is cleared so it is visible. Thumbnail targets navigate
 the connected Files pane to their parent when needed. Reads and rendering use
 the existing asynchronous preview pipeline. The separate `view.content.toggle`
-command keeps its open/close semantics.
+command (Ctrl+Shift+P, "New Content Pane"; the id predates the change) always splits
+the focused pane into a new Content pane and never closes one: from an Edit-mode
+Content pane the new pane follows that editor live, otherwise it follows focus.
 
 `engine::content_find_cmds` owns transient per-slot Find options, navigation and
 bounded match indices for loaded text, structured raw/pretty text and Markdown.

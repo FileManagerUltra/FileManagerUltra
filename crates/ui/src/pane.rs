@@ -754,6 +754,8 @@ fn border_grip(ui: &mut Ui, tokens: &Tokens, pane: PaneId, rect: egui::Rect) {
 
 /// Outline of the pane a hovered Content pin shows (capability `content-pane`), drawn above
 /// the panes so it is seen whatever the pane holds.
+/// The pane a hovered Content pin shows (and pins): an accent outline and a large pin in
+/// its middle.
 fn source_outline(ui: &Ui, rect: egui::Rect, tokens: &Tokens) {
     let painter = ui.ctx().layer_painter(egui::LayerId::new(
         egui::Order::Foreground,
@@ -764,6 +766,17 @@ fn source_outline(ui: &Ui, rect: egui::Rect, tokens: &Tokens) {
         tokens.corner_radius,
         egui::Stroke::new(tokens.border_width.max(3.0), tokens.accent),
         egui::StrokeKind::Inside,
+    );
+    let size = (rect.width().min(rect.height()) * 0.4).clamp(40.0, 140.0);
+    let badge = egui::Rect::from_center_size(rect.center(), egui::vec2(size, size));
+    // `accent_text` keeps 4.5:1 against the surface colour the pin is drawn in.
+    painter.rect_filled(badge, size * 0.2, tokens.accent_text);
+    crate::kit::paint(
+        &painter,
+        crate::kit::Glyph::Pin,
+        badge.center(),
+        size * 0.7,
+        tokens.bg,
     );
 }
 

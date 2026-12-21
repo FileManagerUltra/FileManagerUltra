@@ -5925,6 +5925,46 @@ fn the_content_pin_names_what_it_shows_and_pins_it() {
     ));
 }
 
+/// Hovering a Content pane's pin marks the pane it shows (and would pin) with an accent
+/// outline and a large pin in its middle.
+#[test]
+fn hovering_the_content_pin_marks_its_pane_with_a_large_pin_dark_light() {
+    let _gpu = lock_gpu();
+    let mut results = SnapshotResults::new();
+    for (name, tokens) in [("dark", Tokens::dark()), ("light", Tokens::light())] {
+        let (s, content) = content_fixture("a.md", b"# Title", false);
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(900.0, 420.0))
+            .build_ui_state(
+                move |ui, s: &mut Session| {
+                    theme::apply_to(ui.ctx(), &tokens);
+                    ui.ctx().set_theme(if tokens.dark {
+                        egui::Theme::Dark
+                    } else {
+                        egui::Theme::Light
+                    });
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        ui.columns(2, |cols| {
+                            if let [left, right] = cols {
+                                let _ = pane::show(left, s, 1, &tokens);
+                                let _ = pane::show(right, s, content, &tokens);
+                            }
+                        });
+                    });
+                },
+                s,
+            );
+        harness.run();
+        harness
+            .get_by_label_contains("Follows focus, now Files:")
+            .hover();
+        harness.run();
+        harness.run();
+        harness.snapshot(format!("content_pin_hover_{name}"));
+        results.extend_harness(&mut harness);
+    }
+}
+
 #[test]
 fn markdown_images_load_and_replace_their_placeholders() {
     use egui_kittest::kittest::Queryable;

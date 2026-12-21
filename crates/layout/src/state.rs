@@ -1321,6 +1321,10 @@ pub struct Focus {
     /// its selected row instead.
     #[serde(default)]
     pub last_git: Option<PaneId>,
+    /// The Content pane in Edit mode focused after the latest Files or Git pane, if any:
+    /// a following Content pane shows its unsaved text live instead.
+    #[serde(default)]
+    pub last_editor: Option<PaneId>,
 }
 
 #[cfg(test)]

@@ -1152,7 +1152,11 @@ pub(crate) fn pin_toggle(ui: &mut Ui, s: &Session, pane: PaneId, actions: &mut V
                 (true, true, name, tip)
             }
             (ContentSource::Follow, Some(label)) => {
-                let name = format!("Follows focus, now {label}");
+                let name = if s.layout.content_editor_source(pane).is_some() {
+                    format!("Follows focus, now live preview of {label}")
+                } else {
+                    format!("Follows focus, now {label}")
+                };
                 let tip = format!("{name}. Click to pin it");
                 (true, false, name, tip)
             }
@@ -1191,7 +1195,9 @@ pub(crate) fn pinned_by(s: &Session, source: PaneId) -> Vec<PaneId> {
         .filter(|p| {
             *p != source
                 && s.layout.state(*p).is_some_and(|st| {
-                    st.kind == PaneKind::Content && st.content_source == ContentSource::Pane(source)
+                    st.kind == PaneKind::Content
+                        && matches!(st.content_source,
+                            ContentSource::Pane(p) | ContentSource::Editor(p) if p == source)
                 })
         })
         .collect()

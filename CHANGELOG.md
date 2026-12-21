@@ -12,6 +12,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Content pane: a pin replaces the source list. Unpinned, the Content pane shows whatever Files or Git pane you last focused; click the pin to keep it on that pane, click again to follow focus. A Content pane can now be pinned to a Git pane: it then keeps showing the diff of the change selected there. Hovering the pin outlines the pane it shows, and a pane something is pinned to has a small pin in its header. The numbers over the panes are gone.
 - Editing in a Content pane: when the file shown beside it changes and your edits are saved, the pane goes back to the preview of the new file instead of opening it for editing. While edits are unsaved, the pane stays on the file without asking, and its pin shows it is held until you save or discard.
 - The Git pane's lock is now a pin, like the Content pane's.
+- Ctrl+Shift+P (View › New Content Pane) now always opens another Content pane next to the one you are in, and no longer closes one; close a pane with Ctrl+Shift+W. Pressed while editing a file, the new pane shows a live preview of what you type.
+- Content panes that follow focus now also follow the editor: click into a file you are editing and unpinned Content panes show what you type, live; click their pin to keep them on that editor. An unpinned live preview can now be pinned back to its editor.
+- Hovering a Content pane's pin shows a large pin on the pane it will be pinned to.
+- With *Autosave on focus loss* off, clicking another pane or file no longer asks to save: the editor keeps your unsaved edits. You are still asked when you close the pane, leave Edit mode or quit.
+
+### Fixed
+
+- Undoing every change in the editor now clears the unsaved-changes marker, so you are no longer asked to save a file that is back as it was.
 
 ## [0.6.0] - 2026-12-20
 

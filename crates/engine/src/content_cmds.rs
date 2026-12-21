@@ -510,11 +510,16 @@ impl Session {
         changed |= before != self.contents.slots.len();
         let now = Instant::now();
         for pane in contents {
-            if let Some(ContentSource::Editor(src)) =
-                self.layout.state(pane).map(|st| st.content_source)
-            {
+            if let Some(src) = self.layout.content_editor_source(pane) {
                 changed |= self.live_preview_tick(pane, src, now);
                 continue;
+            }
+            // Back from a live preview (focus left the editor): render from disk again.
+            if let Some(slot) = self.contents.slots.get_mut(&pane)
+                && slot.live.take().is_some()
+            {
+                slot.key = None;
+                changed = true;
             }
             if let Some(git) = self.layout.content_git_source(pane) {
                 let desired: Vec<Entry> = self
@@ -1556,35 +1561,29 @@ fn bool_param(params: &Params, key: &str) -> Option<bool> {
         .and_then(Params::as_bool)
 }
 
-/// `view.content.toggle` — open a Content pane to the right of the focused pane, or close it.
+/// `view.content.toggle` — open a new Content pane to the right of the focused pane.
+/// It never closes one (the id predates that; shortcut overrides refer to it). Pressed
+/// in an editor, the new pane is a live preview of it; elsewhere it follows focus.
 pub fn toggle() -> CommandSpec {
     CommandSpec {
         id: "view.content.toggle",
-        label: "Content",
-        menu: &["View", "Content"],
+        label: "New Content Pane",
+        menu: &["View", "New Content Pane"],
         shortcut: Some("Ctrl+Shift+P"),
         params: "none",
         enabled: |_s| true,
         run: |s, _p: &Params| {
-            let existing = s.layout.panes().into_iter().find(|p| {
-                s.layout
-                    .state(*p)
-                    .is_some_and(|st| st.kind == PaneKind::Content)
-            });
-            if let Some(p) = existing {
-                if s.layout.panes().len() > 1 {
-                    return s.layout.close(p);
-                }
-                if let Some(st) = s.layout.state_mut(p) {
-                    st.kind = PaneKind::Files;
-                }
-                return Ok(());
-            }
             let origin = s.layout.focused();
+            s.layout.maximized = None;
             let new_id = s.layout.split(origin, Axis::Horizontal, 0.55)?;
             if let Some(st) = s.layout.state_mut(new_id) {
                 st.kind = PaneKind::Content;
+                st.edit = None;
                 st.content_source = ContentSource::Follow;
+            }
+            let live = s.editor(origin).is_some_and(|d| d.blocked.is_none());
+            if live && s.live_source_ok(new_id, origin) {
+                s.follow_editor(new_id, origin)?;
             }
             s.layout.focus_pane(origin)
         },

@@ -59,7 +59,7 @@ fn debounce(bytes: usize) -> Duration {
 impl Session {
     /// Whether `src` can be followed live by `follower`: another Content pane, in Edit
     /// mode, that is not itself a live follower (no chains).
-    fn live_source_ok(&self, follower: PaneId, src: PaneId) -> bool {
+    pub(crate) fn live_source_ok(&self, follower: PaneId, src: PaneId) -> bool {
         src != follower
             && self.layout.state(src).is_some_and(|st| {
                 st.kind == PaneKind::Content
@@ -72,7 +72,9 @@ impl Session {
     /// typing pause is over. An editor that left Edit mode shows its file from disk.
     pub(crate) fn live_preview_tick(&mut self, pane: PaneId, src: PaneId, now: Instant) -> bool {
         if !self.live_source_ok(pane, src) {
-            if let Some(st) = self.layout.state_mut(pane) {
+            if let Some(st) = self.layout.state_mut(pane)
+                && st.content_source == ContentSource::Editor(src)
+            {
                 st.content_source = ContentSource::Follow;
             }
             if let Some(slot) = self.contents.slots.get_mut(&pane) {
@@ -227,6 +229,13 @@ impl Session {
                 p
             }
         };
+        self.follow_editor(follower, src)?;
+        self.layout.focus_pane(src)?;
+        Ok(follower)
+    }
+
+    /// Makes Content pane `follower` a live preview of editor `src`.
+    pub(crate) fn follow_editor(&mut self, follower: PaneId, src: PaneId) -> Result<(), FmError> {
         if !self.live_source_ok(follower, src) {
             return Err(FmError::InvalidParams(
                 "this pane cannot show a live preview of that editor".into(),
@@ -238,8 +247,7 @@ impl Session {
         if let Some(slot) = self.contents.slots.get_mut(&follower) {
             slot.live = None;
         }
-        self.layout.focus_pane(src)?;
-        Ok(follower)
+        Ok(())
     }
 }
 
@@ -342,6 +350,91 @@ mod tests {
         assert_eq!(
             s.layout.state(follower).expect("follower").content_source,
             ContentSource::Follow
+        );
+    }
+
+    #[test]
+    fn the_new_content_pane_shortcut_opens_another_live_preview_from_an_editor() {
+        let mem = MemFs::new();
+        let file = VfsUri::parse("/w/README.md").expect("uri");
+        mem.put_file(&file, b"# Title\n").expect("put");
+        let mut s = Session::new().expect("session");
+        s.backends.register(Arc::new(mem));
+        s.dispatch("editor.open", &json!({ "uri": file.to_string() }))
+            .expect("open");
+        let editor = s.layout.focused();
+        settle(&mut s, "load", |s| {
+            s.editor(editor).is_some_and(|d| d.phase == Phase::Ready)
+        });
+        let followers = |s: &Session| {
+            s.layout
+                .panes()
+                .into_iter()
+                .filter(|p| {
+                    s.layout.state(*p).map(|st| st.content_source)
+                        == Some(ContentSource::Editor(editor))
+                })
+                .count()
+        };
+        s.dispatch("editor.open_live_preview", &json!(null))
+            .expect("live");
+        assert_eq!(followers(&s), 1);
+        let before = s.layout.panes().len();
+        s.dispatch("view.content.toggle", &json!(null))
+            .expect("new pane");
+        assert_eq!(s.layout.panes().len(), before + 1, "always a new pane");
+        assert_eq!(followers(&s), 2, "the new pane is a live preview too");
+        assert_eq!(s.layout.focused(), editor, "the editor keeps focus");
+        assert!(s.editor(editor).is_some(), "still editing");
+    }
+
+    #[test]
+    fn an_unpinned_live_preview_keeps_following_the_editor_and_pins_to_it_again() {
+        let mem = MemFs::new();
+        let file = VfsUri::parse("/w/a.md").expect("uri");
+        mem.put_file(&file, b"# Saved\n").expect("put");
+        let mut s = Session::new().expect("session");
+        s.backends.register(Arc::new(mem));
+        s.dispatch("editor.open", &json!({ "uri": file.to_string() }))
+            .expect("open");
+        let editor = s.layout.focused();
+        settle(&mut s, "load", |s| {
+            s.editor(editor).is_some_and(|d| d.phase == Phase::Ready)
+        });
+        let follower = s.open_live_preview(editor).expect("live");
+        s.poll();
+        s.dispatch(
+            "pane.content.source",
+            &json!({"source": "focus", "pane": follower}),
+        )
+        .expect("unpin");
+        assert_eq!(
+            s.layout.state(follower).expect("st").content_source,
+            ContentSource::Follow
+        );
+        assert_eq!(
+            s.layout.content_editor_source(follower),
+            Some(editor),
+            "the editor had focus last: the follower still shows it"
+        );
+        s.dispatch(
+            "editor.input",
+            &json!({"op": "insert", "text": "# Draft\n", "pane": editor}),
+        )
+        .expect("type");
+        settle(&mut s, "live render while unpinned", |s| {
+            markdown_heading(s, follower).is_some_and(|d| d.contains("Draft"))
+        });
+        let shown = s.layout.content_shown(follower).expect("shown");
+        assert_eq!(shown, editor);
+        s.dispatch(
+            "pane.content.source",
+            &json!({"source": shown, "pane": follower}),
+        )
+        .expect("pin again");
+        assert_eq!(
+            s.layout.state(follower).expect("st").content_source,
+            ContentSource::Editor(editor)
         );
     }
 

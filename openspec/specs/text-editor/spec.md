@@ -4,7 +4,7 @@
 TBD - created by archiving change add-text-editor. Update Purpose after archive.
 ## Requirements
 ### Requirement: Editing is a mode of the Content pane
-A Content pane SHALL have an Edit mode in which the previewed text file is shown in an editable view. The pane kind SHALL remain `Content`; no pane type is added. `editor.toggle` (F4, View menu, and a pencil button in the pane's toolbar) SHALL switch the focused pane between the rendered preview and Edit mode for the same file, keeping the scroll position as close as possible. Leaving Edit mode SHALL first save a dirty buffer (autosave on) or show the unsaved-changes warning (autosave off), then show the preview of the saved file. Toolbar and header SHALL show the mode and an unsaved-changes marker while the buffer is dirty. Edit mode SHALL look unmistakably different from the read-only preview: while the editor takes typing, the pane SHALL be framed in a dedicated editing colour (distinct from the focus accent and from warnings, in dark, light and high-contrast schemes), the header's mode label SHALL be a filled *Editing* chip with a pencil in that colour (requirement "Mode label in the header" of the Content pane capability), and the status bar SHALL carry an edge in it. A read-only or blocked editor SHALL show the mode label *Read-only* without the frame. Files that cannot be edited (images, media, PDFs, archives, directories) SHALL NOT offer Edit mode.
+A Content pane SHALL have an Edit mode in which the previewed text file is shown in an editable view. The pane kind SHALL remain `Content`; no pane type is added. `editor.toggle` (F4, View menu, and a pencil button in the pane's toolbar) SHALL switch the focused pane between the rendered preview and Edit mode for the same file, keeping the scroll position as close as possible. Leaving Edit mode SHALL first save a dirty buffer (autosave on) or show the unsaved-changes warning (autosave off), then show the preview of the saved file. Toolbar and header SHALL show the mode and an unsaved-changes marker while the buffer is dirty. The buffer SHALL count as dirty only while its text differs from the last load or save as far as the undo history can tell: undoing or redoing back to that text SHALL clear the marker (and with it any reason to save or warn), and the first edit after a save SHALL start a new undo step so one undo returns to the saved text. Edit mode SHALL look unmistakably different from the read-only preview: while the editor takes typing, the pane SHALL be framed in a dedicated editing colour (distinct from the focus accent and from warnings, in dark, light and high-contrast schemes), the header's mode label SHALL be a filled *Editing* chip with a pencil in that colour (requirement "Mode label in the header" of the Content pane capability), and the status bar SHALL carry an edge in it. A read-only or blocked editor SHALL show the mode label *Read-only* without the frame. Files that cannot be edited (images, media, PDFs, archives, directories) SHALL NOT offer Edit mode.
 
 #### Scenario: Toggle into edit
 - **WHEN** a Content pane shows `notes.md` and the user presses F4
@@ -173,7 +173,7 @@ The editor SHALL remember the file's modification time and size from load or las
 - **THEN** the buffer reloads silently and the caret stays on the same line
 
 ### Requirement: Autosave on focus loss
-By default the editor SHALL save a dirty buffer automatically when it loses focus: when focus moves to another pane, when the application window loses focus, when the pane's file changes (navigation, opening another file in the pane), when the pane closes, and when the application exits. `prefs.editor_autosave {enabled}` and Preferences → Editor SHALL turn this off. When it is off, any of those triggers with a dirty buffer SHALL show a warning with Save, Discard and Cancel, whose text mentions that *Autosave on focus loss* can be enabled in Preferences; switching to another application is the exception (no warning: it is not leaving the editor). A move of the pane's source to another file is not a trigger: it saves nothing and warns about nothing, and a dirty buffer holds the pane on its file as specified in `content-pane` ("Content panes can edit"). A failed autosave SHALL leave the buffer dirty and report the error, and SHALL NOT retry in a tight loop.
+By default the editor SHALL save a dirty buffer automatically when it loses focus: when focus moves to another pane, when the application window loses focus, when the pane's file changes (navigation, opening another file in the pane), when the pane closes, and when the application exits. `prefs.editor_autosave {enabled}` and Preferences → Editor SHALL turn this off. When it is off, the triggers that leave the file (the pane's file changes, Edit mode is left, the pane closes, the application exits) SHALL show a warning with Save, Discard and Cancel when the buffer is dirty, whose text mentions that *Autosave on focus loss* can be enabled in Preferences. Focus moving to another pane or application is not leaving the file: with autosave off it saves nothing and warns about nothing, and the edits stay in the pane. A move of the pane's source to another file is not a trigger: it saves nothing and warns about nothing, and a dirty buffer holds the pane on its file as specified in `content-pane` ("Content panes can edit"). A failed autosave SHALL leave the buffer dirty and report the error, and SHALL NOT retry in a tight loop.
 
 #### Scenario: Focus moves to the Files pane
 - **WHEN** autosave is on, the buffer is dirty and the user clicks a Files pane
@@ -182,6 +182,14 @@ By default the editor SHALL save a dirty buffer automatically when it loses focu
 #### Scenario: Autosave off
 - **WHEN** autosave is off, the buffer is dirty and the user closes the pane
 - **THEN** a warning offers Save, Discard and Cancel and mentions the autosave preference; Cancel keeps the pane open
+
+#### Scenario: Focus moves with autosave off
+- **WHEN** autosave is off, the buffer is dirty and the user clicks a file in a Files pane
+- **THEN** no warning is shown, nothing is saved, and the editor keeps its file and its unsaved edits
+
+#### Scenario: Undo back to the saved text
+- **WHEN** the user types in a clean buffer and undoes every step
+- **THEN** the unsaved-changes marker clears and leaving the file neither saves nor warns
 
 #### Scenario: Window blur
 - **WHEN** autosave is on, the buffer is dirty and the user switches to another application
@@ -257,7 +265,7 @@ Edit mode SHALL colour matching bracket pairs `()`, `[]`, `{}` (and `<>` where t
 - **THEN** it returns `Err(InvalidParams)` and the preference is unchanged
 
 ### Requirement: Live preview source
-`editor.open_live_preview` (File › Editor menu and the editor toolbar's Live button) SHALL open or reuse a second Content pane beside the editor whose source is the editor pane, and return focus to the editor. The follower's pin SHALL read as pinned to the editor; unpinning it returns the follower to following focus (see `content-pane`). The follower SHALL render the editor's current buffer, including unsaved text, through the Content pane's normal renderers: the first render of a file at once, later ones after a typing pause of 250 ms plus 100 ms per MiB, re-rendering only when the buffer version changed and never blocking typing. Relative links and images SHALL resolve against the edited file's folder. Buffers over 8 MiB SHALL show "Live preview is off for files over 8 MiB" instead. When the editor leaves Edit mode the follower SHALL show the file as the editor pane previews it.
+`editor.open_live_preview` (File › Editor menu and the editor toolbar's Live button) SHALL open or reuse a second Content pane beside the editor whose source is the editor pane, and return focus to the editor. Ctrl+Shift+P (`view.content.toggle`, see `pane-types`) pressed in the editor SHALL always open a new follower of that editor instead of reusing one. The follower's pin SHALL read as pinned to the editor; unpinning it returns the follower to following focus (see `content-pane`). The follower SHALL render the editor's current buffer, including unsaved text, through the Content pane's normal renderers: the first render of a file at once, later ones after a typing pause of 250 ms plus 100 ms per MiB, re-rendering only when the buffer version changed and never blocking typing. Relative links and images SHALL resolve against the edited file's folder. Buffers over 8 MiB SHALL show "Live preview is off for files over 8 MiB" instead. When the editor leaves Edit mode the follower SHALL show the file as the editor pane previews it.
 
 #### Scenario: Live Markdown
 - **WHEN** the user opens a live preview of `README.md` and types a new heading
@@ -278,6 +286,10 @@ Edit mode SHALL colour matching bracket pairs `()`, `[]`, `{}` (and `<>` where t
 #### Scenario: Reuse the follower
 - **WHEN** a Content pane already follows this editor and the command runs again
 - **THEN** that pane is focused or refreshed and no new pane is created
+
+#### Scenario: Shortcut opens another follower
+- **WHEN** a Content pane already follows this editor and the user presses Ctrl+Shift+P in the editor
+- **THEN** a second follower opens beside the editor and the first one stays
 
 #### Scenario: Editor closes
 - **WHEN** the editor pane closes while a follower exists

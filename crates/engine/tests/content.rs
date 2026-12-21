@@ -238,7 +238,7 @@ impl Rig {
 }
 
 #[test]
-fn toggle_opens_a_following_content_and_keeps_focus() {
+fn new_content_pane_follows_focus_keeps_focus_and_never_closes() {
     let mut r = rig(&[("a.txt", b"hello")]);
     assert_eq!(r.s.layout.focused(), r.files);
     assert_eq!(
@@ -246,8 +246,26 @@ fn toggle_opens_a_following_content_and_keeps_focus() {
         ContentSource::Follow
     );
     r.s.dispatch("view.content.toggle", &json!({}))
-        .expect("close");
-    assert_eq!(r.s.layout.panes().len(), 1);
+        .expect("again");
+    let panes = r.s.layout.panes();
+    assert_eq!(panes.len(), 3, "a second Content pane, none closed");
+    assert!(panes.contains(&r.content));
+    assert_eq!(r.s.layout.focused(), r.files, "focus stays");
+    let second = panes
+        .into_iter()
+        .find(|p| *p != r.files && *p != r.content)
+        .expect("new pane");
+    let st = r.s.layout.state(second).expect("st");
+    assert_eq!(st.kind, PaneKind::Content);
+    assert_eq!(st.content_source, ContentSource::Follow);
+    assert!(st.edit.is_none());
+
+    // A maximized pane is restored so the new pane shows.
+    r.s.layout.maximized = Some(r.files);
+    r.s.dispatch("view.content.toggle", &json!({}))
+        .expect("from maximized");
+    assert_eq!(r.s.layout.maximized, None);
+    assert_eq!(r.s.layout.panes().len(), 4);
 }
 
 #[test]
