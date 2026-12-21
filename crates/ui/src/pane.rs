@@ -13,11 +13,6 @@ const BORDER_GRIP: f32 = 5.0;
 const MIN_TREE: f32 = 120.0;
 const MAX_TREE: f32 = 420.0;
 
-/// Set (to the pass number) while a Content pane's source list is open; Files panes then show their number.
-pub(crate) fn source_open_id() -> egui::Id {
-    egui::Id::NULL.with("pv-source-open")
-}
-
 /// Render one pane. Returns the uri to open (`nav.open`), if any.
 pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Option<VfsUri> {
     let area = ui.available_rect_before_wrap();
@@ -118,6 +113,7 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
                                 if kind.is_files() {
                                     crate::remote::badge(ui, s, pane, tokens, focused);
                                 }
+                                pinned_mark(ui, s, pane, tokens);
                                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                                     if kind.is_files() {
                                         if full {
@@ -259,8 +255,8 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
     s.layout.state(pane)?;
     paint_focus(ui, tokens, frame.response.rect, focused);
     border_grip(ui, tokens, pane, frame.response.rect);
-    if kind.is_files() {
-        number_overlay(ui, s, pane, frame.response.rect, tokens);
+    if crate::content::hovered_source(ui.ctx()) == Some(pane) {
+        source_outline(ui, frame.response.rect, tokens);
     }
 
     if pressed_inside {
@@ -756,42 +752,47 @@ fn border_grip(ui: &mut Ui, tokens: &Tokens, pane: PaneId, rect: egui::Rect) {
     }
 }
 
-/// Big number over a Files pane while a Content pane's source list is open, like a monitor picker.
-fn number_overlay(ui: &Ui, s: &Session, pane: PaneId, rect: egui::Rect, tokens: &Tokens) {
-    let ctx = ui.ctx();
-    let open = ctx
-        .data(|d| d.get_temp::<u64>(source_open_id()))
-        .is_some_and(|at| ctx.cumulative_pass_nr().saturating_sub(at) <= 1);
-    if !open {
+/// Outline of the pane a hovered Content pin shows (capability `content-pane`), drawn above
+/// the panes so it is seen whatever the pane holds.
+fn source_outline(ui: &Ui, rect: egui::Rect, tokens: &Tokens) {
+    let painter = ui.ctx().layer_painter(egui::LayerId::new(
+        egui::Order::Foreground,
+        egui::Id::NULL.with("pv-source-outline"),
+    ));
+    painter.rect_stroke(
+        rect,
+        tokens.corner_radius,
+        egui::Stroke::new(tokens.border_width.max(3.0), tokens.accent),
+        egui::StrokeKind::Inside,
+    );
+}
+
+/// A small pin in the header of a pane that Content panes are pinned to, naming them.
+fn pinned_mark(ui: &mut Ui, s: &Session, pane: PaneId, tokens: &Tokens) {
+    let by = crate::content::pinned_by(s, pane);
+    if by.is_empty() {
         return;
     }
-    let Some(n) = s
-        .layout
-        .panes()
-        .into_iter()
-        .filter(|p| s.layout.state(*p).is_some_and(|st| st.kind.is_files()))
-        .position(|p| p == pane)
-    else {
-        return;
-    };
-    let painter = ctx.layer_painter(egui::LayerId::new(
-        egui::Order::Foreground,
-        egui::Id::NULL.with(("pv-source-number", pane)),
-    ));
-    let size = rect
-        .width()
-        .min(rect.height())
-        .mul_add(0.5, 0.0)
-        .clamp(40.0, 160.0);
-    let badge = egui::Rect::from_center_size(rect.center(), egui::vec2(size, size));
-    painter.rect_filled(badge, size * 0.2, tokens.accent);
-    painter.text(
-        badge.center(),
-        egui::Align2::CENTER_CENTER,
-        (n + 1).to_string(),
-        egui::FontId::proportional(size * 0.7),
-        tokens.bg,
+    let names: Vec<String> = by
+        .iter()
+        .map(|p| {
+            crate::content::header_subject(s, *p)
+                .map_or_else(|| "a Content pane".to_string(), |(name, _)| name)
+        })
+        .collect();
+    let text = format!("Pinned by Content pane: {}", names.join(", "));
+    let size = tokens.font_size.max(12.0);
+    let (rect, response) =
+        ui.allocate_exact_size(egui::vec2(size + 4.0, size + 4.0), Sense::hover());
+    crate::kit::paint(
+        ui.painter(),
+        crate::kit::Glyph::Pin,
+        rect.center(),
+        size,
+        tokens.accent,
     );
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, &text));
+    response.on_hover_text(&text);
 }
 
 /// The active pane carries a bold ink stripe along its top edge and a fine accent outline;

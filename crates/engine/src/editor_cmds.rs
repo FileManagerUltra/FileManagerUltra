@@ -166,17 +166,14 @@ impl Session {
         if let Some(p) = panes.iter().find(|p| is_content(self, p)) {
             return Ok(*p);
         }
-        let from_files = self.layout.state(origin).is_some_and(|o| o.kind.is_files());
         let new_id = self.layout.split(origin, Axis::Horizontal, 0.55)?;
         if let Some(st) = self.layout.state_mut(new_id) {
             st.kind = PaneKind::Content;
-            st.content_source = if from_files {
-                ContentSource::Pane(origin)
-            } else {
-                ContentSource::Follow
-            };
+            // Pinning is the user's: the new pane follows focus, starting at `origin`.
+            st.content_source = ContentSource::Follow;
             st.edit = None;
         }
+        self.layout.note_files_focus(origin);
         Ok(new_id)
     }
 

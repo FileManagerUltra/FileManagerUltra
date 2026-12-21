@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Content pane: a pin replaces the source list. Unpinned, the Content pane shows whatever Files or Git pane you last focused; click the pin to keep it on that pane, click again to follow focus. A Content pane can now be pinned to a Git pane: it then keeps showing the diff of the change selected there. Hovering the pin outlines the pane it shows, and a pane something is pinned to has a small pin in its header. The numbers over the panes are gone.
+- Editing in a Content pane: when the file shown beside it changes and your edits are saved, the pane goes back to the preview of the new file instead of opening it for editing. While edits are unsaved, the pane stays on the file without asking, and its pin shows it is held until you save or discard.
+- The Git pane's lock is now a pin, like the Content pane's.
+
 ## [0.6.0] - 2026-12-20
 
 ### Added

@@ -1222,6 +1222,16 @@ fn source_pinning_and_missing_files_pane() {
         r.s.layout.state(r.content).expect("st").content_source,
         ContentSource::Follow
     );
+    r.s.layout.state_mut(other).expect("st").kind = PaneKind::Git;
+    r.s.dispatch("pane.content.source", &json!({"source": other}))
+        .expect("pin a Git pane");
+    assert_eq!(r.s.layout.content_git_source(r.content), Some(other));
+    r.s.layout.state_mut(other).expect("st").kind = PaneKind::Terminal;
+    assert!(
+        r.s.dispatch("pane.content.source", &json!({"source": other}))
+            .is_err(),
+        "a Terminal pane is no source"
+    );
 }
 
 #[test]

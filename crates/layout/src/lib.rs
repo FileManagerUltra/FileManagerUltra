@@ -309,16 +309,35 @@ impl Layout {
         }
     }
 
-    /// The Git pane a following Content pane shows (the selected change), when a Git pane was
-    /// focused more recently than any Files pane and the Content pane is not pinned elsewhere.
+    /// Makes Files pane `pane` the one a Content pane following focus shows, as if it had
+    /// just been focused. Ignored for any other pane kind.
+    pub fn note_files_focus(&mut self, pane: PaneId) {
+        if self.states.get(&pane).is_some_and(|s| s.kind.is_files()) {
+            self.focus.last_files = Some(pane);
+            self.focus.last_git = None;
+        }
+    }
+
+    /// The Git pane a Content pane shows (the selected change): the one it is pinned to, or,
+    /// while it follows focus, a Git pane focused more recently than any Files pane.
     pub fn content_git_source(&self, content: PaneId) -> Option<PaneId> {
-        let follows = matches!(
-            self.states.get(&content).map(|s| s.content_source),
-            Some(ContentSource::Follow)
-        );
-        self.focus
-            .last_git
-            .filter(|id| follows && self.states.get(id).is_some_and(|s| s.kind == PaneKind::Git))
+        let is_git = |id: &PaneId| self.states.get(id).is_some_and(|s| s.kind == PaneKind::Git);
+        match self.states.get(&content).map(|s| s.content_source) {
+            Some(ContentSource::Follow) => self.focus.last_git.filter(is_git),
+            Some(ContentSource::Pane(id)) => Some(id).filter(is_git),
+            _ => None,
+        }
+    }
+
+    /// The pane a Content pane shows right now: the editor it previews live, else its Git
+    /// source, else its Files target. This is what its pin pins.
+    pub fn content_shown(&self, content: PaneId) -> Option<PaneId> {
+        match self.states.get(&content).map(|s| s.content_source) {
+            Some(ContentSource::Editor(id)) => Some(id),
+            _ => self
+                .content_git_source(content)
+                .or_else(|| self.content_target(content)),
+        }
     }
 
     /// The Files pane focused most recently (or the first one), whose folder a Git pane
@@ -331,7 +350,8 @@ impl Layout {
             .or_else(|| self.panes().into_iter().find(is_files))
     }
 
-    /// The Files pane a Content pane shows, or `None` when the layout has no Files pane.
+    /// The Files pane a Content pane shows, or `None` when the layout has no Files pane or the
+    /// Content pane is pinned to a Git pane.
     pub fn content_target(&self, content: PaneId) -> Option<PaneId> {
         let is_files =
             |id: &PaneId| *id != content && self.states.get(id).is_some_and(|s| s.kind.is_files());
@@ -339,6 +359,13 @@ impl Layout {
             Some(ContentSource::Pane(id)) => Some(id),
             _ => None,
         };
+        if pinned.is_some_and(|id| {
+            self.states
+                .get(&id)
+                .is_some_and(|s| s.kind == PaneKind::Git)
+        }) {
+            return None;
+        }
         pinned
             .filter(is_files)
             .or_else(|| self.focus.last_files.filter(is_files))
@@ -956,6 +983,18 @@ mod tests {
         assert_eq!(l.content_git_source(p), Some(g), "the preview keeps it");
         l.state_mut(p).expect("state").content_source = ContentSource::Pane(1);
         assert_eq!(l.content_git_source(p), None, "a pinned preview ignores it");
+        l.state_mut(p).expect("state").content_source = ContentSource::Pane(g);
+        l.focus_pane(1).expect("focus");
+        l.touch_files_focus();
+        assert_eq!(
+            l.content_git_source(p),
+            Some(g),
+            "a preview pinned to the Git pane keeps it whatever has focus"
+        );
+        assert_eq!(l.content_target(p), None, "and shows no Files pane");
+        assert_eq!(l.content_shown(p), Some(g));
+        l.focus_pane(g).expect("focus");
+        l.touch_files_focus();
         l.state_mut(p).expect("state").content_source = ContentSource::Follow;
         l.focus_pane(1).expect("focus");
         l.touch_files_focus();

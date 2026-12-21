@@ -35,6 +35,8 @@ pub enum Glyph {
     Download,
     Lock,
     Unlock,
+    Pin,
+    Unpin,
     Search,
     Warning,
     External,
@@ -108,6 +110,30 @@ pub fn icon_toggle(ui: &mut Ui, on: bool, glyph: Glyph, tip: &str) -> Response {
             StrokeKind::Inside,
         );
     }
+    response
+}
+
+/// A pin toggle (capability `content-pane`): an upright pin with an accent outline when `on`,
+/// a tilted one when not. `name` is what assistive technology reads, with `on` as its
+/// pressed state; `tip` is the tooltip, shown also while disabled.
+pub fn pin(ui: &mut Ui, enabled: bool, on: bool, name: &str, tip: &str) -> Response {
+    let glyph = if on { Glyph::Pin } else { Glyph::Unpin };
+    let response = styled(ui, glyph, None, tip, Tone::Neutral, enabled);
+    if on {
+        let accent = ui.visuals().hyperlink_color;
+        let accent = if enabled {
+            accent
+        } else {
+            accent.gamma_multiply(0.5)
+        };
+        ui.painter().rect_stroke(
+            response.rect,
+            ui.visuals().widgets.inactive.corner_radius,
+            Stroke::new(1.5, accent),
+            StrokeKind::Inside,
+        );
+    }
+    response.widget_info(|| WidgetInfo::selected(Role::Button, enabled, on, name));
     response
 }
 
@@ -395,6 +421,27 @@ pub fn paint(p: &Painter, glyph: Glyph, c: Pos2, size: f32, color: Color32) {
             line(&[(-3.5, -4.5), (-3.5, -1.0)]);
             p.circle_filled(at(0.0, 3.0), 1.1 * k, color);
         }
+        Glyph::Pin | Glyph::Unpin => {
+            // A push pin: upright when pinned, tilted over when it is not.
+            let turn: f32 = if glyph == Glyph::Pin { 0.0 } else { PI / 4.0 };
+            let (sin, cos) = turn.sin_cos();
+            let rot = |points: &[(f32, f32)]| -> Vec<(f32, f32)> {
+                points
+                    .iter()
+                    .map(|&(x, y)| (x * cos - y * sin, x * sin + y * cos))
+                    .collect()
+            };
+            line(&rot(&[(-4.5, -7.0), (4.5, -7.0)]));
+            closed(&rot(&[
+                (-2.5, -7.0),
+                (-2.5, -2.5),
+                (-5.5, 1.0),
+                (5.5, 1.0),
+                (2.5, -2.5),
+                (2.5, -7.0),
+            ]));
+            line(&rot(&[(0.0, 1.0), (0.0, 7.5)]));
+        }
         Glyph::Search => {
             p.circle_stroke(at(-1.5, -1.5), 4.8 * k, st);
             p.line_segment([at(2.0, 2.0), at(6.5, 6.5)], Stroke::new(2.0 * k, color));
@@ -520,7 +567,7 @@ mod tests {
     use super::*;
     use egui_kittest::kittest::Queryable;
 
-    const ALL: [Glyph; 39] = [
+    const ALL: [Glyph; 41] = [
         Glyph::Check,
         Glyph::Cross,
         Glyph::Save,
@@ -543,6 +590,8 @@ mod tests {
         Glyph::Download,
         Glyph::Lock,
         Glyph::Unlock,
+        Glyph::Pin,
+        Glyph::Unpin,
         Glyph::Search,
         Glyph::Warning,
         Glyph::External,

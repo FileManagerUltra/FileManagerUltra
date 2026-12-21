@@ -1622,9 +1622,9 @@ pub fn source() -> CommandSpec {
                             )));
                         }
                         ContentSource::Editor(id)
-                    } else if kind.is_none_or(|k| !k.is_files()) {
+                    } else if kind.is_none_or(|k| !k.is_files() && k != PaneKind::Git) {
                         return Err(FmError::InvalidParams(format!(
-                            "pane {id} is not a Files pane or an editor"
+                            "pane {id} is not a Files or Git pane or an editor"
                         )));
                     } else {
                         ContentSource::Pane(id)

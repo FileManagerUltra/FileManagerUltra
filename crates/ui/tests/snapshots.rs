@@ -4030,7 +4030,7 @@ fn content_toolbar_keeps_controls_on_one_row_and_logs_search_through_find() {
                         s,
                     );
                 harness.run();
-                let source = harness.get_by_label("Content source").rect();
+                let source = harness.get_by_label_contains("Follows focus").rect();
                 // Wrap, Find and Edit are always on the bar, at the same spots.
                 for name in ["Wrap", "Find", "Edit"] {
                     let r = harness.get_by_label(name).rect();
@@ -5893,7 +5893,7 @@ fn git_markers_in_listing_dark_light() {
 }
 
 #[test]
-fn opening_the_content_source_list_does_not_panic_and_lists_numbered_panes() {
+fn the_content_pin_names_what_it_shows_and_pins_it() {
     use egui_kittest::kittest::Queryable;
     let tokens = Tokens::dark();
     let (s, pane) = content_fixture("a.md", b"# Title", false);
@@ -5908,9 +5908,21 @@ fn opening_the_content_source_list_does_not_panic_and_lists_numbered_panes() {
             s,
         );
     harness.run();
-    harness.get_by_label("Content source").click();
+    harness
+        .get_by_label_contains("Follows focus, now Files:")
+        .click();
     harness.run();
-    harness.get_by_label_contains("Pane 1");
+    harness.run();
+    harness.get_by_label_contains("Pinned to Files:");
+    assert!(matches!(
+        harness
+            .state()
+            .layout
+            .state(pane)
+            .expect("state")
+            .content_source,
+        fm_layout::ContentSource::Pane(_)
+    ));
 }
 
 #[test]

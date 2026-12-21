@@ -350,7 +350,10 @@ fn toolbar(ui: &mut Ui, s: &Session, pane: PaneId, tokens: &Tokens, actions: &mu
             .clicked();
         }
     };
+    let mut pin_actions = Vec::new();
     let mut context = |ui: &mut Ui| {
+        // The pin sits where it does in the preview; unsaved edits show it held.
+        crate::content::pin_toggle(ui, s, pane, &mut pin_actions);
         // The mode (Editing / Read-only) is the chip in the pane header.
         ui.add_space(4.0);
         if doc.dirty() {
@@ -362,6 +365,7 @@ fn toolbar(ui: &mut Ui, s: &Session, pane: PaneId, tokens: &Tokens, actions: &mu
         }
     };
     let clicks = pane_bar::show(ui, tokens, &mut context, &common, &mut pinned, &mut tools);
+    actions.extend(pin_actions);
     actions.extend(tool_actions);
     if save {
         actions.push(("editor.save", p.clone()));

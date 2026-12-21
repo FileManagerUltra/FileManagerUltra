@@ -12,7 +12,7 @@ use fm_engine::Session;
 use fm_engine::content_cmds::{Body, LogView, PreviewTop, Zoom};
 use fm_engine::content_mode::ContentMode;
 use fm_engine::prefs::SvgBackground;
-use fm_layout::{ContentSource, PaneId};
+use fm_layout::{ContentSource, PaneId, PaneKind};
 use serde_json::{Value, json};
 
 use crate::kit::{self, Glyph};
@@ -959,7 +959,7 @@ fn toolbar(ui: &mut Ui, s: &Session, pane: PaneId, tokens: &Tokens, actions: &mu
     let clicks = pane_bar::show(
         ui,
         tokens,
-        &mut |ui| source_picker(ui, s, pane, &mut picker_actions),
+        &mut |ui| pin_toggle(ui, s, pane, &mut picker_actions),
         &common,
         &mut pinned,
         &mut tools,
@@ -1075,7 +1075,7 @@ pub fn mode_chip(ui: &mut Ui, tokens: &Tokens, mode: ContentMode) {
 
 /// The header's subject and its tooltip: the edited file, the selected names, or the shown
 /// entry (a folder with a trailing `/`).
-fn header_subject(s: &Session, pane: PaneId) -> Option<(String, String)> {
+pub(crate) fn header_subject(s: &Session, pane: PaneId) -> Option<(String, String)> {
     if let Some(doc) = s.editor(pane) {
         return Some((
             doc.name.clone(),
@@ -1108,89 +1108,93 @@ fn header_subject(s: &Session, pane: PaneId) -> Option<(String, String)> {
 /// Paths listed in the header tooltip of a multiple selection.
 const MAX_TIP_PATHS: usize = 20;
 
-fn source_picker(ui: &mut Ui, s: &Session, pane: PaneId, actions: &mut Vec<Action>) {
+/// The id under which the Content pane whose pin is hovered stores the pane it shows, so that
+/// pane draws an outline (capability `content-pane`).
+pub(crate) fn source_hover_id() -> Id {
+    Id::NULL.with("pv-source-hover")
+}
+
+/// The pane `ctx` was told to outline this frame or the last (see [`source_hover_id`]).
+pub(crate) fn hovered_source(ctx: &egui::Context) -> Option<PaneId> {
+    ctx.data(|d| d.get_temp::<(PaneId, u64)>(source_hover_id()))
+        .filter(|(_, at)| ctx.cumulative_pass_nr().saturating_sub(*at) <= 1)
+        .map(|(id, _)| id)
+}
+
+/// The pin that keeps a Content pane on what it shows (capability `content-pane`): unpinned it
+/// follows focus; pinned it stays on its Files or Git pane, or its editor for a live preview.
+/// Unsaved edits hold the pane on its file: the pin then shows pinned but cannot be clicked,
+/// and the real pin state is left alone.
+pub(crate) fn pin_toggle(ui: &mut Ui, s: &Session, pane: PaneId, actions: &mut Vec<Action>) {
     let Some(state) = s.layout.state(pane) else {
         return;
     };
-    let files: Vec<PaneId> = s
-        .layout
-        .panes()
-        .into_iter()
-        .filter(|p| s.layout.state(*p).is_some_and(|st| st.kind.is_files()))
-        .collect();
-    // Pane ids mean nothing to users: number the file panes; while the list is open each pane
-    // shows the same number as an overlay.
-    let number = |id: PaneId| files.iter().position(|p| *p == id).map_or(0, |i| i + 1);
-    // Content panes in Edit mode can be followed live (their unsaved text).
-    let editors: Vec<(PaneId, String)> = s
-        .layout
+    let shown = s.layout.content_shown(pane);
+    let label = shown.and_then(|id| s.content_source_label(id));
+    let held = s
+        .editor(pane)
+        .is_some_and(fm_engine::editor_doc::EditorDoc::holds);
+    let pinned = state.content_source != ContentSource::Follow;
+    let (enabled, on, name, tip) = if held {
+        let name = "Held on this file: unsaved changes".to_string();
+        let tip = format!("{name}. Save or discard to follow again");
+        (false, true, name, tip)
+    } else {
+        match (state.content_source, label) {
+            (ContentSource::Editor(_), Some(file)) => {
+                let name = format!("Live preview of {file}");
+                let tip = format!("{name}. Click to follow focus again");
+                (true, true, name, tip)
+            }
+            (ContentSource::Pane(_) | ContentSource::Editor(_), label) => {
+                let name = label.map_or_else(|| "Pinned".to_string(), |l| format!("Pinned to {l}"));
+                let tip = format!("{name}. Click to follow focus again");
+                (true, true, name, tip)
+            }
+            (ContentSource::Follow, Some(label)) => {
+                let name = format!("Follows focus, now {label}");
+                let tip = format!("{name}. Click to pin it");
+                (true, false, name, tip)
+            }
+            (ContentSource::Follow, None) => {
+                let name = "Nothing to pin: open a Files or Git pane".to_string();
+                (false, false, name.clone(), name)
+            }
+        }
+    };
+    let response = kit::pin(ui, enabled, on, &name, &tip);
+    if response.hovered()
+        && let Some(id) = shown
+    {
+        let ctx = ui.ctx();
+        let pass = ctx.cumulative_pass_nr();
+        ctx.data_mut(|d| d.insert_temp(source_hover_id(), (id, pass)));
+    }
+    if response.clicked() {
+        let source = match (pinned, shown) {
+            (true, _) => json!("focus"),
+            (false, Some(id)) => json!(id),
+            (false, None) => return,
+        };
+        actions.push((
+            "pane.content.source",
+            json!({ "source": source, "pane": pane }),
+        ));
+    }
+}
+
+/// The Content panes pinned to `source` (their pin mark in `source`'s header).
+pub(crate) fn pinned_by(s: &Session, source: PaneId) -> Vec<PaneId> {
+    s.layout
         .panes()
         .into_iter()
         .filter(|p| {
-            *p != pane
-                && !matches!(
-                    s.layout.state(*p).map(|st| st.content_source),
-                    Some(ContentSource::Editor(_))
-                )
+            *p != source
+                && s.layout.state(*p).is_some_and(|st| {
+                    st.kind == PaneKind::Content && st.content_source == ContentSource::Pane(source)
+                })
         })
-        .filter_map(|p| s.editor(p).map(|d| (p, d.name.clone())))
-        .collect();
-    let current = match state.content_source {
-        ContentSource::Follow => "Active pane".to_string(),
-        ContentSource::Pane(id) => format!("Pane {}", number(id)),
-        ContentSource::Editor(id) => s
-            .editor(id)
-            .map_or_else(|| "Editor".to_string(), |d| format!("Live: {}", d.name)),
-    };
-    let response = egui::ComboBox::from_id_salt(("pv-source", pane))
-        .selected_text(current)
-        .width(100.0)
-        .show_ui(ui, |ui| {
-            let ctx = ui.ctx();
-            let pass = ctx.cumulative_pass_nr();
-            ctx.data_mut(|d| d.insert_temp(crate::pane::source_open_id(), pass));
-            if ui
-                .selectable_label(
-                    state.content_source == ContentSource::Follow,
-                    "Active pane (follows focus)",
-                )
-                .on_hover_text("Show whichever file pane has focus")
-                .clicked()
-            {
-                actions.push(("pane.content.source", json!({ "source": "focus" })));
-            }
-            for id in files.iter().copied() {
-                let on = state.content_source == ContentSource::Pane(id);
-                let label = if s.layout.focused() == id {
-                    format!("Pane {} (focused)", number(id))
-                } else {
-                    format!("Pane {}", number(id))
-                };
-                if ui
-                    .selectable_label(on, label)
-                    .on_hover_text("Always show the selected file of this pane")
-                    .clicked()
-                {
-                    actions.push(("pane.content.source", json!({ "source": id })));
-                }
-            }
-            if s.editor(pane).is_none() {
-                for (id, name) in &editors {
-                    let on = state.content_source == ContentSource::Editor(*id);
-                    if ui
-                        .selectable_label(on, format!("Live: {name}"))
-                        .on_hover_text("Show this editor's unsaved text, updated as you type")
-                        .clicked()
-                    {
-                        actions.push(("pane.content.source", json!({ "source": id })));
-                    }
-                }
-            }
-        })
-        .response;
-    response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::Role::ComboBox, response.enabled(), "Content source")
-    });
+        .collect()
 }
 
 fn svg_toggle_hint(source: bool) -> &'static str {
@@ -4338,10 +4342,9 @@ mod tests {
         }
     }
 
-    /// Regression: picking a numbered pane in the source list must dispatch
-    /// `pane.content.source` with that pane (the click handler was once left empty).
+    /// The pin dispatches `pane.content.source` with the pane it shows, then "focus".
     #[test]
-    fn source_picker_dispatches_the_chosen_pane() {
+    fn the_pin_pins_what_is_shown_and_unpins_again() {
         use egui_kittest::{Harness, kittest::Queryable};
         let mut s = Session::new().expect("session");
         let files = s.layout.focused();
@@ -4356,19 +4359,37 @@ mod tests {
             .with_size(vec2(400.0, 300.0))
             .build_ui_state(
                 move |ui, (s, actions): &mut (Session, Vec<Action>)| {
-                    source_picker(ui, s, pane, actions);
+                    pin_toggle(ui, s, pane, actions);
                 },
                 (s, Vec::new()),
             );
         harness.run();
-        harness.get_by_label("Content source").click();
+        harness
+            .query_by_label_contains("Follows focus, now Files:")
+            .expect("named after what it shows")
+            .click();
         harness.run();
-        harness.get_by_label("Pane 1").click();
+        let pin = (
+            "pane.content.source",
+            json!({ "source": files, "pane": pane }),
+        );
+        assert!(harness.state().1.contains(&pin), "{:?}", harness.state().1);
+        let state = harness.state_mut();
+        state.0.dispatch(pin.0, &pin.1).expect("pin");
+        state.1.clear();
         harness.run();
-        let actions = &harness.state().1;
+        harness
+            .query_by_label_contains("Pinned to Files:")
+            .expect("pinned")
+            .click();
+        harness.run();
         assert!(
-            actions.contains(&("pane.content.source", json!({ "source": files }))),
-            "{actions:?}"
+            harness.state().1.contains(&(
+                "pane.content.source",
+                json!({ "source": "focus", "pane": pane })
+            )),
+            "{:?}",
+            harness.state().1
         );
     }
 

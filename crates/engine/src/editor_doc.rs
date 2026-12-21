@@ -190,8 +190,6 @@ pub struct EditorDoc {
     pub made_for: Option<fm_layout::PaneId>,
     /// What to do once the buffer is saved or its edits are discarded.
     pub pending: Option<Pending>,
-    /// A file the user chose to stay away from (Cancel in the leave warning).
-    pub(crate) declined: Option<VfsUri>,
     /// Buffer version whose autosave failed: no new attempt until the text changes.
     pub(crate) autosave_failed: Option<u64>,
     /// The file may have changed on disk: look at it on the next poll.
@@ -281,7 +279,6 @@ impl EditorDoc {
             activated: false,
             made_for: None,
             pending: None,
-            declined: None,
             autosave_failed: None,
             check_due: false,
             disk: None,

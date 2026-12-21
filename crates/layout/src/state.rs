@@ -741,13 +741,13 @@ impl PaneKind {
     }
 }
 
-/// Which Files pane a Content pane shows the selection of.
+/// Which Files (or Git) pane a Content pane shows the selection of.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ContentSource {
-    /// The most recently focused Files pane.
+    /// The most recently focused Files or Git pane.
     #[default]
     Follow,
-    /// A pinned Files pane (falls back to `Follow` when it closes).
+    /// A pinned Files or Git pane (falls back to `Follow` when it closes).
     Pane(PaneId),
     /// Live preview of a Content pane in Edit mode: its unsaved text (falls back to
     /// `Follow` when that pane closes).
