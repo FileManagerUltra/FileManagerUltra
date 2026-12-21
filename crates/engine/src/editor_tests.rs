@@ -127,7 +127,7 @@ fn a_changed_file_is_never_overwritten_silently() {
 }
 
 #[test]
-fn focus_loss_autosaves_and_warns_when_autosave_is_off() {
+fn focus_loss_autosaves_and_only_leaving_the_file_warns_when_autosave_is_off() {
     let mem = Arc::new(MemFs::new());
     let file = uri("/w/a.rs");
     mem.put_file(&file, b"fn main() {}\n").expect("put");
@@ -143,20 +143,35 @@ fn focus_loss_autosaves_and_warns_when_autosave_is_off() {
     s.layout.focus_pane(pane).expect("back");
     s.poll();
     type_text(&mut s, pane, "x");
-    s.layout.focus_pane(files).expect("leave");
+    s.layout.focus_pane(files).expect("focus elsewhere");
     s.poll();
+    {
+        let doc = s.editor(pane).expect("doc");
+        assert!(
+            !doc.leave_prompt,
+            "focus moving away is not leaving the file"
+        );
+        assert!(doc.dirty(), "nothing saved, nothing lost");
+    }
+    assert_eq!(mem.get_file(&file).expect("get"), b"// fn main() {}\n");
+    s.layout.focus_pane(pane).expect("back");
+    s.poll();
+    s.dispatch("editor.toggle", &json!(null))
+        .expect("leave Edit mode");
     assert!(s.editor(pane).expect("doc").leave_prompt, "warning shown");
     assert!(s.command_enabled("editor.resolve"));
     s.dispatch("editor.resolve", &json!({"choice": "cancel"}))
         .expect("cancel");
-    assert_eq!(s.layout.focused(), pane, "Cancel goes back to the editor");
     assert!(s.editor(pane).expect("doc").dirty(), "nothing lost");
-    s.layout.focus_pane(files).expect("leave again");
-    s.poll();
+    s.dispatch("editor.toggle", &json!(null))
+        .expect("leave again");
     s.dispatch("editor.resolve", &json!({"choice": "save"}))
         .expect("save");
-    settle(&mut s, "save", |s| saved(s, pane));
-    assert_eq!(mem.get_file(&file).expect("get"), b"// xfn main() {}\n");
+    let want: &[u8] = b"// xfn main() {}\n";
+    settle(&mut s, "save", |_| {
+        mem.get_file(&file).is_ok_and(|b| b == want)
+    });
+    settle(&mut s, "back to the preview", |s| s.editor(pane).is_none());
 }
 
 #[test]
@@ -768,4 +783,34 @@ fn a_twenty_megabyte_paste_arrives_and_saves_whole() {
         let on_disk = mem.get_file(&file).expect("get");
         assert_eq!(on_disk.len(), text.len(), "on disk");
     }
+}
+
+#[test]
+fn undoing_back_to_the_saved_text_clears_the_modified_marker() {
+    let mem = Arc::new(MemFs::new());
+    let file = uri("/w/a.rs");
+    mem.put_file(&file, b"fn main() {}\n").expect("put");
+    let (mut s, _files, _) = session(mem, &uri("/w"));
+    s.prefs.editor.autosave = false;
+    let pane = open(&mut s, &file);
+    let dirty = |s: &Session| s.editor(pane).expect("doc").dirty();
+    type_text(&mut s, pane, "abc");
+    assert!(dirty(&s));
+    while s.editor(pane).expect("doc").undo.can_undo() {
+        s.dispatch("editor.undo", &json!(null)).expect("undo");
+    }
+    assert!(!dirty(&s), "back at the file on disk");
+    s.dispatch("editor.redo", &json!(null)).expect("redo");
+    assert!(dirty(&s), "redo changes it again");
+
+    // After a save, the saved text is the clean one: undo past it is a change.
+    s.dispatch("editor.save", &json!(null)).expect("save");
+    settle(&mut s, "save", |s| saved(s, pane));
+    assert!(!dirty(&s));
+    type_text(&mut s, pane, "d");
+    s.dispatch("editor.undo", &json!(null)).expect("undo d");
+    assert!(!dirty(&s), "one undo returns to the saved text");
+    s.dispatch("editor.undo", &json!(null))
+        .expect("undo past the save");
+    assert!(dirty(&s), "older than the saved text");
 }

@@ -256,7 +256,7 @@ mod tests {
     fn doc(text: &str) -> EditorDoc {
         let mut d = EditorDoc::new(VfsUri::parse("/tmp/a.py").expect("uri"), 100);
         d.buffer.append(text);
-        d.clean_version = d.buffer.version();
+        d.mark_clean();
         d.phase = Phase::Ready;
         d
     }

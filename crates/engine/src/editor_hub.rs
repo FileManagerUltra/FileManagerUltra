@@ -350,6 +350,9 @@ impl Session {
         };
         doc.phase = Phase::Saving;
         doc.save_gen = token;
+        // Typing during the save starts a new step, so undo can return to this text.
+        doc.undo.break_run();
+        doc.saving_state = Some(doc.undo.state());
         doc.conflict = None;
         doc.save_error = None;
         let inbox = self.editors.inbox.clone();
@@ -362,9 +365,11 @@ impl Session {
     }
 
     /// Autosave, or the leave warning when autosave is off. `pending` runs once the
-    /// buffer is clean; `None` only saves (focus moved away).
+    /// buffer is clean; `None` only autosaves (focus moved away): with autosave off the
+    /// edits stay in the pane without a warning, since nothing is leaving the file.
     pub(crate) fn editor_leave(&mut self, pane: PaneId, pending: Option<Pending>) {
         let autosave = self.prefs.editor.autosave;
+        let leaving = pending.is_some();
         enum Next {
             Run,
             Save,
@@ -383,7 +388,7 @@ impl Session {
                 // Already saving or waiting for the user.
                 Next::Wait
             } else if !autosave {
-                doc.leave_prompt = true;
+                doc.leave_prompt = leaving;
                 Next::Wait
             } else if doc.autosave_failed == Some(doc.buffer.version()) {
                 // The last autosave of this text failed and its error is on screen: ask
@@ -474,7 +479,7 @@ impl Session {
                 doc.leave_prompt = false;
                 if doc.pending.is_some() {
                     // The edits go; what waited runs on the file as it is on disk.
-                    doc.clean_version = doc.buffer.version();
+                    doc.mark_clean();
                     self.editor_run_pending(pane);
                     Ok(())
                 } else {
@@ -1096,6 +1101,7 @@ impl Session {
                 }
                 doc.baseline = Some(baseline);
                 doc.clean_version = version;
+                doc.clean_state = doc.saving_state.take();
                 doc.conflict = None;
                 doc.changed_on_disk = false;
                 doc.disk = None;
@@ -1149,7 +1155,7 @@ fn finish_load(doc: &mut EditorDoc, syntax_on: bool, syntax_max: usize) {
     let first = head.lines().next().unwrap_or("");
     doc.lang = fm_editor::detect_lang(&doc.name.to_ascii_lowercase(), first);
     doc.undo.clear();
-    doc.clean_version = doc.buffer.version();
+    doc.mark_clean();
     set_syntax(doc, syntax_on, syntax_max);
     if let Some(fraction) = doc.restore_fraction.take() {
         let last = doc.buffer.len_lines().saturating_sub(1);

@@ -962,6 +962,7 @@ pub fn specs() -> Vec<CommandSpec> {
                         doc.encoding = enc;
                         // The bytes on disk will differ: the buffer counts as changed.
                         doc.clean_version = doc.clean_version.wrapping_sub(1);
+                        doc.clean_state = None;
                     }
                     Ok(())
                 })
