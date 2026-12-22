@@ -2,7 +2,7 @@ use fm_layout::PaneKind;
 use fm_vfs::{Entry, EntryKind, VfsUri};
 use serde_json::json;
 
-use crate::content_cmds::{Body, ContentSlot};
+use crate::content_cmds::Body;
 use crate::content_table::tests::{open_table, wait};
 use crate::content_table::{TableView, ViewStatus};
 use crate::{Session, content_table};
@@ -12,19 +12,14 @@ fn session(csv: &[u8]) -> (Session, PaneId) {
     let mut s = Session::new().expect("session");
     let pane = s.layout.focused();
     s.layout.state_mut(pane).expect("pane").kind = PaneKind::Content;
-    let slot = s
-        .contents
-        .slots
-        .entry(pane)
-        .or_insert_with(ContentSlot::new);
-    slot.subject = Some(Entry::new(
-        VfsUri::parse("/t/data.csv").expect("uri"),
-        EntryKind::File,
-    ));
-    slot.body = Body::Table(Box::new(open_table(
-        csv,
-        content_table::CACHE_ROWS as u64 * 1024,
-    )));
+    let entry = Entry::new(VfsUri::parse("/t/data.csv").expect("uri"), EntryKind::File);
+    s.slot_fixture(pane).show(
+        entry,
+        Body::Table(Box::new(open_table(
+            csv,
+            content_table::CACHE_ROWS as u64 * 1024,
+        ))),
+    );
     (s, pane)
 }
 
@@ -137,7 +132,7 @@ fn dialect_reads_the_table_again() {
     )
     .expect("dialect");
     assert!(matches!(
-        s.content_slot(pane).map(|slot| &slot.body),
+        s.content_slot(pane).map(|slot| slot.body()),
         Some(Body::Loading)
     ));
 }

@@ -10,6 +10,10 @@ publish = false
 [lints]
 workspace = true
 
+[features]
+# Tests of other crates build Content panes without rendering a file; never on in the app.
+slot-fixture = []
+
 [dependencies]
 fm-brand.workspace = true
 fm-vfs.workspace = true

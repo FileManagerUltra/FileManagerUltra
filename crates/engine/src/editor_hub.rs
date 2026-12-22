@@ -282,7 +282,7 @@ impl Session {
                 && let Some(slot) = self.contents.slots.get_mut(&pane)
             {
                 let lines = doc.buffer.len_lines().max(1);
-                slot.reveal = Some((doc.uri.clone(), doc.scroll_line.min(lines - 1), lines));
+                slot.set_reveal(doc.uri.clone(), doc.scroll_line.min(lines - 1), lines);
             }
         }
         if let Some(state) = self.layout.state_mut(pane) {

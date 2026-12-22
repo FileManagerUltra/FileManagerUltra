@@ -228,7 +228,7 @@ fn edit(s: &mut Session, params: &Params) -> Result<(), FmError> {
         .ok_or_else(|| FmError::InvalidParams("unlock the PDF first".into()))?;
     let uri = s
         .content_slot(pane)
-        .and_then(|slot| slot.subject.as_ref())
+        .and_then(|slot| slot.subject())
         .map(|e| e.uri.clone())
         .ok_or_else(|| FmError::InvalidParams("the PDF has no file".into()))?;
     if doc.bytes.len() as u64 > fm_pdf::MAX_EDIT_BYTES {
@@ -736,8 +736,7 @@ impl Session {
         created: &[VfsUri],
     ) {
         let pane = self.contents.slots.iter().find_map(|(p, slot)| {
-            slot.pdf
-                .as_ref()
+            slot.pdf()
                 .and_then(|v| v.fill.as_ref())
                 .filter(|f| f.save == SaveState::Writing(id))
                 .map(|_| *p)
@@ -809,7 +808,7 @@ impl Session {
             .slots
             .iter()
             .filter_map(|(p, slot)| {
-                let f = slot.pdf.as_ref()?.fill.as_ref()?;
+                let f = slot.pdf()?.fill.as_ref()?;
                 f.is_dirty()
                     .then(|| (*p, f.uri.file_name().unwrap_or("PDF").to_string()))
             })
@@ -940,9 +939,7 @@ pub(crate) mod tests {
         std::fs::write(&path, &bytes).expect("write");
         let (mut s, pane) = pdf_session(bytes);
         let uri = VfsUri::parse(&path.to_string_lossy()).expect("uri");
-        if let Some(slot) = s.contents.slots.get_mut(&pane) {
-            slot.subject = Some(Entry::new(uri, EntryKind::File));
-        }
+        s.slot_fixture(pane).entry(Entry::new(uri, EntryKind::File));
         s.dispatch("pdf.form.edit", &json!({"pane": pane}))
             .expect("edit");
         wait(&mut s, |s| {
@@ -1016,7 +1013,7 @@ pub(crate) mod tests {
         // The pane now shows the saved file.
         assert_eq!(
             s.content_slot(pane)
-                .and_then(|sl| sl.subject.as_ref())
+                .and_then(|sl| sl.subject())
                 .and_then(|e| e.uri.file_name().map(str::to_string)),
             Some("form (filled).pdf".to_string())
         );

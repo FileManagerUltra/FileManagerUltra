@@ -120,7 +120,7 @@ impl crate::Session {
             .get(&pane)
             .ok_or(FmError::Unsupported("no loaded content"))?;
         // What the part is shown as: the same kind of preview as now.
-        let shape = match &slot.body {
+        let shape = match slot.body() {
             Body::Static(p) => match p.as_ref() {
                 Content::Text(doc) => Some((doc.lang.clone(), None)),
                 Content::Structured(doc) => Some((doc.raw.lang.clone(), Some(doc.format))),

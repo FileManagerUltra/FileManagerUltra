@@ -43,7 +43,7 @@ fn frame_id() -> Id {
 }
 
 pub(super) fn begin(ui: &Ui, s: &Session, pane: PaneId) {
-    let find = s.content_slot(pane).map(|slot| &slot.find);
+    let find = s.content_slot(pane).map(|slot| slot.find());
     ui.data_mut(|d| {
         d.remove::<Frame>(frame_id());
         if let Some(find) = find.filter(|find| find.open)
@@ -73,7 +73,7 @@ pub(super) fn end(ui: &Ui, s: &Session, pane: PaneId) {
             .is_some_and(|frame| frame.revealed)
             && let Some(slot) = s.content_slot(pane)
         {
-            d.insert_temp(Id::NULL.with(("pv-find-reveal", pane)), slot.find.reveal);
+            d.insert_temp(Id::NULL.with(("pv-find-reveal", pane)), slot.find().reveal);
         }
         d.remove::<Frame>(frame_id());
     });
@@ -92,7 +92,7 @@ pub(super) fn bar(
     if !slot_searchable(slot) {
         return false;
     }
-    let find = &slot.find;
+    let find = slot.find();
     if !find.open {
         return false;
     }

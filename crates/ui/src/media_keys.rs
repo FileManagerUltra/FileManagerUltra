@@ -220,8 +220,8 @@ fn view(s: &Session) -> Option<View> {
             })
         }
         PaneKind::Content => {
-            let slot = s.contents.slots.get(&s.layout.focused())?;
-            if let Some(video) = &slot.video {
+            let slot = s.content_slot(s.layout.focused())?;
+            if let Some(video) = slot.video() {
                 Some(View {
                     target: Target::ContentVideo,
                     position: video.pos,
@@ -231,7 +231,7 @@ fn view(s: &Session) -> Option<View> {
                     fullscreen: false,
                 })
             } else {
-                let audio = slot.audio.as_ref()?;
+                let audio = slot.audio()?;
                 Some(View {
                     target: Target::ContentAudio,
                     position: audio.position,

@@ -141,8 +141,8 @@ fn fit(s: &mut Session, params: &Params) -> Result<(), FmError> {
     };
     if let Some(slot) = s.contents.slots.get_mut(&pane) {
         // Like images: choosing a fit mode drops extra magnification.
-        slot.pane.scale = 1.0;
-        if let Some(v) = slot.pdf.as_mut() {
+        slot.pane_mut().scale = 1.0;
+        if let Some(v) = slot.pdf_mut() {
             v.fit = mode;
             let page = v.page;
             v.go(page, None);
@@ -559,8 +559,8 @@ fn floor_char(s: &str, mut i: usize) -> usize {
 pub(crate) fn replace_body(s: &mut Session, pane: PaneId, doc: fm_content::pdf_prev::PdfDoc) {
     if let Some(slot) = s.contents.slots.get_mut(&pane) {
         let id = doc.id;
-        slot.body = Body::Static(Arc::new(Content::Pdf(doc)));
-        if let Some(v) = slot.pdf.as_mut() {
+        slot.show(Body::Static(Arc::new(Content::Pdf(doc))));
+        if let Some(v) = slot.pdf_mut() {
             v.source_id = id;
         }
     }
@@ -710,12 +710,11 @@ pub(crate) mod tests {
         let mut s = Session::new().expect("session");
         let pane = s.layout.focused();
         s.layout.state_mut(pane).expect("pane").kind = fm_layout::PaneKind::Content;
-        let mut slot = crate::content_cmds::ContentSlot::new();
-        slot.body = Body::Static(Arc::new(fm_content::pdf_prev::open_bytes(
-            Vec::new(),
-            bytes.into(),
-        )));
-        s.contents.slots.insert(pane, slot);
+        s.slot_fixture(pane)
+            .body(Body::Static(Arc::new(fm_content::pdf_prev::open_bytes(
+                Vec::new(),
+                bytes.into(),
+            ))));
         s.sync_pdf_views();
         (s, pane)
     }
@@ -772,13 +771,13 @@ pub(crate) mod tests {
     fn fit_and_colours_are_remembered() {
         let (mut s, pane) = pdf_session(fm_pdf::fixtures::text_pages(1));
         if let Some(slot) = s.contents.slots.get_mut(&pane) {
-            slot.pane.scale = 2.0;
+            slot.pane_mut().scale = 2.0;
         }
         s.dispatch("content.pdf.fit", &json!({"mode": "page", "pane": pane}))
             .expect("fit");
         assert_eq!(s.prefs.pdf_fit, PdfFit::Page);
         assert_eq!(
-            s.content_slot(pane).map(|sl| sl.pane.scale),
+            s.content_slot(pane).map(|sl| sl.pane().scale),
             Some(1.0),
             "zoom reset"
         );
@@ -875,12 +874,11 @@ pub(crate) mod tests {
         );
         assert!(s.pdf_view(pane).is_some_and(|v| v.password.is_some()));
         // Another file in the pane: the password is gone with the old view.
-        if let Some(slot) = s.contents.slots.get_mut(&pane) {
-            slot.body = Body::Static(Arc::new(fm_content::pdf_prev::open_bytes(
+        s.slot_fixture(pane)
+            .body(Body::Static(Arc::new(fm_content::pdf_prev::open_bytes(
                 Vec::new(),
                 fm_pdf::fixtures::encrypted("pw").into(),
-            )));
-        }
+            ))));
         s.sync_pdf_views();
         assert!(s.pdf_view(pane).is_some_and(|v| v.password.is_none()));
         assert!(s.pdf_shown(pane).is_none(), "the new file asks again");

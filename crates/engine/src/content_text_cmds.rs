@@ -21,14 +21,14 @@ fn document(s: &Session) -> Option<(PaneId, &Arc<Content>, bool)> {
         return None;
     }
     let slot = s.content_slot(pane)?;
-    let Body::Static(p) = &slot.body else {
+    let Body::Static(p) = slot.body() else {
         return None;
     };
     matches!(
         &**p,
         Content::Text(_) | Content::Structured(_) | Content::Markdown(_)
     )
-    .then_some((pane, p, slot.file.pretty || slot.file.source))
+    .then_some((pane, p, slot.file().pretty || slot.file().source))
 }
 
 pub fn selected(s: &Session, pane: PaneId) -> bool {
@@ -131,7 +131,6 @@ pub fn specs() -> Vec<CommandSpec> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::content_cmds::ContentSlot;
     use fm_content::{Class, Span};
 
     fn text(lines: &[&str]) -> Content {
@@ -160,23 +159,32 @@ mod tests {
         );
         let pane = s.layout.focused();
         s.layout.state_mut(pane).expect("pane").kind = PaneKind::Content;
-        let mut slot = ContentSlot::new();
         let lines: Vec<String> = (0..100).map(|n| format!("row-{n:03} 漢")).collect();
         let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
-        slot.body = Body::Static(Arc::new(text(&refs)));
-        s.contents.slots.insert(pane, slot);
+        s.slot_fixture(pane)
+            .body(Body::Static(Arc::new(text(&refs))));
         assert!(s.dispatch("content.text.copy", &Params::Null).is_err());
         s.dispatch("content.text.select_all", &Params::Null)
             .expect("select");
         s.dispatch("content.text.copy", &Params::Null)
             .expect("copy");
         assert_eq!(s.clipboard_out.take().expect("clipboard"), lines.join("\n"));
-        s.contents.slots.get_mut(&pane).expect("slot").file.pretty = true;
+        s.contents
+            .slots
+            .get_mut(&pane)
+            .expect("slot")
+            .file_mut()
+            .pretty = true;
         assert!(!selected(&s, pane));
         assert!(s.dispatch("content.text.copy", &Params::Null).is_err());
-        s.contents.slots.get_mut(&pane).expect("slot").file.pretty = false;
-        s.contents.slots.get_mut(&pane).expect("slot").body =
-            Body::Static(Arc::new(text(&["new"])));
+        s.contents
+            .slots
+            .get_mut(&pane)
+            .expect("slot")
+            .file_mut()
+            .pretty = false;
+        s.slot_fixture(pane)
+            .body(Body::Static(Arc::new(text(&["new"]))));
         assert!(!selected(&s, pane));
         assert!(s.dispatch("content.text.copy", &Params::Null).is_err());
         for id in ["content.text.select_all", "content.text.copy"] {
@@ -244,16 +252,14 @@ mod tests {
         let mut s = Session::new().expect("session");
         let pane = s.layout.focused();
         s.layout.state_mut(pane).expect("pane").kind = PaneKind::Content;
-        let mut slot = ContentSlot::new();
-        slot.body = Body::Static(Arc::new(Content::Markdown(fm_content::markdown::MdDoc {
+        s.slot_fixture(pane).body(Body::Static(Arc::new(Content::Markdown(fm_content::markdown::MdDoc {
             blocks: fm_content::markdown::parse(
                 "- [x] **done**\n  - nested\n- [ ] pending\n\n> quoted\n\n| A | B |\n| - | - |\n| `one` | ~~two~~ |\n\n```rs\nlet x = 1;\n```",
             ),
             source: Default::default(),
             truncated: false,
             total_bytes: 0,
-        })));
-        s.contents.slots.insert(pane, slot);
+        }))));
         s.dispatch("content.text.select_all", &Params::Null)
             .expect("select");
         s.dispatch("content.scale.in", &Params::Null)

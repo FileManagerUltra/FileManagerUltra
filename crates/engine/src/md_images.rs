@@ -624,7 +624,7 @@ pub fn specs() -> Vec<CommandSpec> {
             let pane = s.content_pane(params)?;
             let document = s
                 .content_slot(pane)
-                .and_then(|slot| slot.subject.clone())
+                .and_then(|slot| slot.subject().cloned())
                 .ok_or_else(|| FmError::InvalidParams("Nothing is shown".into()))?;
             let vfs = s.backends.require(&document.uri)?;
             s.md_images.want(

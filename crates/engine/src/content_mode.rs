@@ -84,11 +84,11 @@ impl Session {
         let facts = ModeFacts {
             editor,
             compare: self.pane_diff(pane).is_some_and(|d| d.active),
-            live_log: slot.is_some_and(|s| matches!(&s.body, Body::Log(v) if v.follow)),
-            subjects: slot.map_or(0, |s| s.subjects.len()),
-            has_subject: slot.is_some_and(|s| s.subject.is_some()),
+            live_log: slot.is_some_and(|s| matches!(s.body(), Body::Log(v) if v.follow)),
+            subjects: slot.map_or(0, |s| s.subjects().len()),
+            has_subject: slot.is_some_and(|s| s.subject().is_some()),
             folder: slot
-                .and_then(|s| s.subject.as_ref())
+                .and_then(|s| s.subject())
                 .is_some_and(|e| e.is_dir_like()),
         };
         derive(facts)

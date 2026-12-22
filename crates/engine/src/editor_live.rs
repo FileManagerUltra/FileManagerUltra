@@ -51,7 +51,7 @@ impl Session {
             .slots
             .entry(pane)
             .or_insert_with(ContentSlot::new);
-        slot.target = None;
+        slot.set_target(None);
         let cx = self.render_context(now);
         let Some(doc) = self.editors.docs.get(&src) else {
             // The source pane shows its file as a preview: so does the follower.
@@ -185,7 +185,7 @@ mod tests {
     }
 
     fn markdown_heading(s: &Session, pane: PaneId) -> Option<String> {
-        match &s.contents.slot(pane)?.body {
+        match s.contents.slot(pane)?.body() {
             Body::Static(p) => match &**p {
                 Content::Markdown(doc) => Some(format!("{doc:?}")),
                 _ => None,

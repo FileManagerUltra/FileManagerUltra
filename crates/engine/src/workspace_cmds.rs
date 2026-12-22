@@ -769,10 +769,10 @@ mod tests {
             st.kind = fm_layout::PaneKind::Content;
         }
         let mut slot = crate::content_cmds::ContentSlot::new();
-        slot.pane.scale = 1.4;
-        slot.pane.zoom = crate::content_cmds::Zoom::Actual;
-        slot.pane.thumbs = true;
-        slot.pane.thumb_size = 2;
+        slot.pane_mut().scale = 1.4;
+        slot.pane_mut().zoom = crate::content_cmds::Zoom::Actual;
+        slot.pane_mut().thumbs = true;
+        slot.pane_mut().thumb_size = 2;
         s.contents.slots.insert(pane, slot);
         run(&mut s, "workspace.save", json!({"name": "P"})).expect("save");
         run(&mut s, "workspace.startup", Params::Null).expect("startup");
@@ -788,9 +788,9 @@ mod tests {
             .map(|(id, _)| *id)
             .expect("Content pane");
         let slot = t.contents.slots.get(&restored).expect("slot");
-        assert!(slot.pane.thumbs && slot.pane.thumb_size == 2);
-        assert_eq!(slot.pane.zoom, crate::content_cmds::Zoom::Actual);
-        assert_eq!(slot.pane.scale, 1.0, "magnification is not stored");
+        assert!(slot.pane().thumbs && slot.pane().thumb_size == 2);
+        assert_eq!(slot.pane().zoom, crate::content_cmds::Zoom::Actual);
+        assert_eq!(slot.pane().scale, 1.0, "magnification is not stored");
     }
 
     #[test]

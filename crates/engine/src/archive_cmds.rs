@@ -85,7 +85,7 @@ fn handles_in_use(s: &Session) -> std::collections::HashSet<String> {
         s.contents
             .slots
             .values()
-            .flat_map(|slot| slot.subjects.iter().map(|e| e.uri.clone())),
+            .flat_map(|slot| slot.subjects().iter().map(|e| e.uri.clone())),
     );
     uris.extend(
         s.fileops
@@ -1081,7 +1081,7 @@ fn reload(s: &mut Session, mount: &LazyArchive) {
     // Previews of files inside it render again (in place, no spinner).
     for slot in s.contents.slots.values_mut() {
         let inside = slot
-            .subjects
+            .subjects()
             .iter()
             .any(|e| e.uri.archive_handle().map(str::to_string) == handle);
         if inside {

@@ -41,7 +41,7 @@ pub fn specs() -> Vec<CommandSpec> {
                 })
             } else {
                 s.content_slot(focused)
-                    .is_some_and(|slot| match &slot.body {
+                    .is_some_and(|slot| match slot.body() {
                         Body::Static(doc) => match &**doc {
                             fm_content::Content::Dir(dir) => dir.items.iter().any(|e| e.uri == uri),
                             _ => false,

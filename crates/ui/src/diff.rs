@@ -199,9 +199,7 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) {
                 );
                 let find = s.diffs_find(pane).filter(|f| f.open && !f.hits.is_empty());
                 let wrap = s
-                    .contents
-                    .slots
-                    .get(&pane)
+                    .content_slot(pane)
                     .is_some_and(|slot| slot.wraps(s.prefs.content_wrap));
                 let (swap, overview) = ui
                     .scope_builder(egui::UiBuilder::new().max_rect(body), |ui| {
@@ -2805,7 +2803,7 @@ mod folder_tests {
         assert!(s.pane_diff(pane).is_none());
         assert!(
             s.content_slot(pane)
-                .is_some_and(|sl| matches!(sl.body, fm_engine::content_cmds::Body::Static(_))),
+                .is_some_and(|sl| matches!(sl.body(), fm_engine::content_cmds::Body::Static(_))),
             "folder preview stuck"
         );
     }

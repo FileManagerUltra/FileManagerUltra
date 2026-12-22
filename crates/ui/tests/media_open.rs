@@ -258,33 +258,34 @@ fn a_short_content_keeps_the_whole_player_in_view() {
         let pane = s.layout.focused();
         s.poll();
         let (w, h) = (160u32, 90u32);
-        s.contents.slots.get_mut(&pane).expect("slot").body = fm_engine::content_cmds::Body::Static(
-            std::sync::Arc::new(fm_content::Content::Meta(fm_content::MetaDoc {
-                rows: vec![("Duration".into(), "3:35".into())],
-                hint: None,
-                poster: poster.then(|| {
-                    Box::new(fm_content::ImageDoc {
-                        width: w,
-                        height: h,
-                        frames: vec![(vec![128; (w * h * 4) as usize], 0)],
-                        original: (w, h),
-                        format: "JPEG",
-                    })
-                }),
-                video: Some(fm_content::VideoInfo {
-                    path: "/sample/movie.mkv".into(),
-                    range: None,
-                    width: 1280,
-                    height: 720,
-                    fps: 25.0,
-                    duration: 215.0,
+        s.slot_fixture(pane)
+            .body(fm_engine::content_cmds::Body::Static(std::sync::Arc::new(
+                fm_content::Content::Meta(fm_content::MetaDoc {
+                    rows: vec![("Duration".into(), "3:35".into())],
+                    hint: None,
+                    poster: poster.then(|| {
+                        Box::new(fm_content::ImageDoc {
+                            width: w,
+                            height: h,
+                            frames: vec![(vec![128; (w * h * 4) as usize], 0)],
+                            original: (w, h),
+                            format: "JPEG",
+                        })
+                    }),
+                    video: Some(fm_content::VideoInfo {
+                        path: "/sample/movie.mkv".into(),
+                        range: None,
+                        width: 1280,
+                        height: 720,
+                        fps: 25.0,
+                        duration: 215.0,
+                        audio: None,
+                        audio_delay: 0.0,
+                        tracks: Default::default(),
+                    }),
                     audio: None,
-                    audio_delay: 0.0,
-                    tracks: Default::default(),
                 }),
-                audio: None,
-            })),
-        );
+            )));
         s.poll();
         let tokens = Tokens::dark();
         let height = 380.0;
@@ -354,7 +355,7 @@ fn switching_videos_in_content_does_not_move_the_player() {
         .expect("content");
     let pane = s.layout.focused();
     s.poll();
-    s.contents.slots.get_mut(&pane).expect("slot").body = video_meta("/a.mkv", true, 1);
+    s.slot_fixture(pane).body(video_meta("/a.mkv", true, 1));
     let tokens = Tokens::dark();
     // The engine ticks only when the test says so, like a new preview arriving mid-frame.
     let mut h = Harness::builder()
@@ -385,20 +386,17 @@ fn switching_videos_in_content_does_not_move_the_player() {
         ("/d.mkv", true, 1),
     ] {
         {
-            let slot = h.state_mut().contents.slots.get_mut(&pane).expect("slot");
             let uri = fm_vfs::VfsUri::parse(path).expect("uri");
-            slot.subject = Some(fm_vfs::Entry::new(uri, fm_vfs::EntryKind::File));
-            slot.body = fm_engine::content_cmds::Body::Loading;
+            let entry = fm_vfs::Entry::new(uri, fm_vfs::EntryKind::File);
+            let loading = fm_engine::content_cmds::Body::Loading;
+            h.state_mut().slot_fixture(pane).show(entry, loading);
         }
         h.state_mut().poll();
         h.step();
         // The preview arrives and is drawn once before the engine creates its player.
         h.state_mut()
-            .contents
-            .slots
-            .get_mut(&pane)
-            .expect("slot")
-            .body = video_meta(path, poster, tracks);
+            .slot_fixture(pane)
+            .body(video_meta(path, poster, tracks));
         h.step();
         let before = card_top(&h);
         assert!(
@@ -428,7 +426,7 @@ fn the_poster_shows_only_for_a_paused_video() {
             .expect("content");
         let pane = s.layout.focused();
         s.poll();
-        s.contents.slots.get_mut(&pane).expect("slot").body = video_meta("/a.mkv", true, 1);
+        s.slot_fixture(pane).body(video_meta("/a.mkv", true, 1));
         let tokens = Tokens::dark();
         let mut h = Harness::builder()
             .with_size(egui::vec2(900.0, 600.0))
@@ -448,10 +446,8 @@ fn the_poster_shows_only_for_a_paused_video() {
         }
         let playing = h
             .state()
-            .contents
-            .slots
-            .get(&pane)
-            .and_then(|slot| slot.video.as_ref())
+            .content_slot(pane)
+            .and_then(|slot| slot.video())
             .is_some_and(|v| v.playing);
         assert_eq!(playing, autoplay);
         let poster_loaded = h
@@ -505,7 +501,7 @@ fn selecting_another_image_shows_the_new_image() {
         .expect("content");
     let pane = s.layout.focused();
     s.poll();
-    s.contents.slots.get_mut(&pane).expect("slot").body = image_body(40, 30, 50);
+    s.slot_fixture(pane).body(image_body(40, 30, 50));
     let tokens = Tokens::dark();
     let mut h = Harness::builder()
         .with_size(egui::vec2(900.0, 600.0))
@@ -523,17 +519,11 @@ fn selecting_another_image_shows_the_new_image() {
     for (n, (w, height)) in [(30, 40), (40, 30), (64, 64)].into_iter().enumerate() {
         // Dropping the old body first makes its memory free for the new one.
         h.state_mut()
-            .contents
-            .slots
-            .get_mut(&pane)
-            .expect("slot")
-            .body = fm_engine::content_cmds::Body::Empty;
+            .slot_fixture(pane)
+            .body(fm_engine::content_cmds::Body::Empty);
         h.state_mut()
-            .contents
-            .slots
-            .get_mut(&pane)
-            .expect("slot")
-            .body = image_body(w, height, 60 + n as u8 * 40);
+            .slot_fixture(pane)
+            .body(image_body(w, height, 60 + n as u8 * 40));
         h.run();
         let now = image_textures(&h);
         assert!(!now.is_empty());
@@ -596,12 +586,11 @@ fn the_rotate_buttons_turn_the_shown_picture() {
         .expect("content");
     let pane = s.layout.focused();
     s.poll();
-    let slot = s.contents.slots.get_mut(&pane).expect("slot");
-    slot.subject = Some(fm_vfs::Entry::new(
+    let entry = fm_vfs::Entry::new(
         fm_vfs::VfsUri::parse("/photos/wide.png").expect("uri"),
         fm_vfs::EntryKind::File,
-    ));
-    slot.body = image_body(40, 30, 90);
+    );
+    s.slot_fixture(pane).show(entry, image_body(40, 30, 90));
     let tokens = Tokens::dark();
     let mut h = Harness::builder()
         .with_size(egui::vec2(900.0, 600.0))
@@ -643,7 +632,7 @@ fn textures_of_panes_that_are_no_longer_drawn_are_released() {
         .expect("content");
     let pane = s.layout.focused();
     s.poll();
-    s.contents.slots.get_mut(&pane).expect("slot").body = image_body(400, 300, 70);
+    s.slot_fixture(pane).body(image_body(400, 300, 70));
     let tokens = Tokens::dark();
     let shown = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
     let draw = shown.clone();

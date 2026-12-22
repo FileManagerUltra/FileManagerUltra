@@ -52,8 +52,8 @@ fn open_in_content_creates_once_then_reuses_and_retargets_existing_content() {
         vec!["b.txt"],
     );
     assert!(pump(&mut r.s, |s| s.content_slot(content).is_some_and(
-        |slot| slot.subject.as_ref().is_some_and(|e| e.uri == uri)
-            && matches!(slot.body, Body::Static(_))
+        |slot| slot.subject().is_some_and(|e| e.uri == uri)
+            && matches!(slot.body(), Body::Static(_))
     )));
     r.s.layout.maximized = Some(r.files);
     r.s.dispatch("content.open", &json!({"uri": uri.to_string()}))
@@ -76,8 +76,8 @@ fn open_in_content_creates_once_then_reuses_and_retargets_existing_content() {
     assert_eq!(r.s.layout.panes().len(), 3);
     assert_eq!(r.s.layout.content_target(content), Some(r.files));
     assert!(pump(&mut r.s, |s| s.content_slot(content).is_some_and(
-        |slot| slot.subject.as_ref().is_some_and(|e| e.uri == first)
-            && matches!(slot.body, Body::Static(_))
+        |slot| slot.subject().is_some_and(|e| e.uri == first)
+            && matches!(slot.body(), Body::Static(_))
     )));
 }
 
@@ -132,14 +132,16 @@ fn open_in_content_from_thumbnails_selects_the_item_and_reuses_the_panel() {
     assert_eq!(r.s.layout.state(r.files).expect("files").location, sub);
     assert_eq!(r.s.layout.focused(), r.files);
     assert!(pump(&mut r.s, |s| s.content_slot(r.content).is_some_and(
-        |slot| slot.subject.as_ref().is_some_and(|e| e.uri == uri)
-            && matches!(slot.body, Body::Static(_))
+        |slot| slot.subject().is_some_and(|e| e.uri == uri)
+            && matches!(slot.body(), Body::Static(_))
     )));
     assert!(matches!(&*r.wait_static(), Content::Text(_)));
 }
 
 fn pump(s: &mut Session, mut until: impl FnMut(&mut Session) -> bool) -> bool {
-    let deadline = Instant::now() + Duration::from_secs(10);
+    // Only a failure takes this long. Drawing an SVG first reads every system font, which took
+    // over 10 s from a cold disk.
+    let deadline = Instant::now() + Duration::from_secs(60);
     while Instant::now() < deadline {
         s.poll();
         if until(s) {
@@ -221,13 +223,13 @@ impl Rig {
     }
 
     fn body(&self) -> &Body {
-        &self.s.content_slot(self.content).expect("slot").body
+        self.s.content_slot(self.content).expect("slot").body()
     }
 
     fn wait_static(&mut self) -> std::sync::Arc<Content> {
         let p = self.content;
         assert!(pump(&mut self.s, |s| matches!(
-            s.content_slot(p).map(|x| &x.body),
+            s.content_slot(p).map(|x| x.body()),
             Some(Body::Static(_))
         )));
         match self.body() {
@@ -291,7 +293,7 @@ fn filename_filters_reclassify_loaded_single_and_multi_contents() {
     )
     .expect("change");
     assert!(pump(&mut r.s, |s| matches!(
-        s.content_slot(pane).map(|slot| &slot.body),
+        s.content_slot(pane).map(|slot| slot.body()),
         Some(Body::Grid(_))
     )));
     r.s.dispatch(
@@ -303,14 +305,14 @@ fn filename_filters_reclassify_loaded_single_and_multi_contents() {
     r.cursor("a.trace");
     assert!(pump(
         &mut r.s,
-        |s| matches!(s.content_slot(pane).map(|slot| &slot.body),
+        |s| matches!(s.content_slot(pane).map(|slot| slot.body()),
         Some(Body::Static(content)) if matches!(&**content, Content::Markdown(_)))
     ));
     r.s.dispatch("prefs.content.filters", &json!({"reset": true}))
         .expect("reset");
     assert!(pump(
         &mut r.s,
-        |s| matches!(s.content_slot(pane).map(|slot| &slot.body),
+        |s| matches!(s.content_slot(pane).map(|slot| slot.body()),
         Some(Body::Static(content)) if matches!(&**content, Content::Text(_)))
     ));
 }
@@ -340,7 +342,7 @@ fn custom_structured_text_and_media_filters_reach_workers() {
     let pane = r.content;
     assert!(pump(
         &mut r.s,
-        |s| matches!(s.content_slot(pane).map(|slot| &slot.body),
+        |s| matches!(s.content_slot(pane).map(|slot| slot.body()),
         Some(Body::Static(content)) if matches!(&**content, Content::Text(doc) if doc.lang == "html"))
     ));
     // CSV associations open the table view.
@@ -353,7 +355,7 @@ fn custom_structured_text_and_media_filters_reach_workers() {
     let pane = r.content;
     assert!(pump(
         &mut r.s,
-        |s| matches!(s.content_slot(pane).map(|slot| &slot.body),
+        |s| matches!(s.content_slot(pane).map(|slot| slot.body()),
         Some(Body::Static(content)) if matches!(&**content, Content::Meta(doc) if doc.hint.as_deref().is_some_and(|hint| hint.contains("PDF"))))
     ));
 }
@@ -471,7 +473,7 @@ fn selected_logs_share_filters_and_both_orders_without_losing_sources() {
     );
     r.select(&["c.log"]);
     assert!(pump(&mut r.s, |s| s.content_slot(pane).is_some_and(
-        |slot| slot.subjects.len() == 1 && slot.log().is_some_and(|v| v.sources.is_empty())
+        |slot| slot.subjects().len() == 1 && slot.log().is_some_and(|v| v.sources.is_empty())
     )));
 }
 
@@ -600,7 +602,7 @@ fn selected_files_stay_loaded_until_explicit_reload_after_changes() {
     r.select(&["b.log"]);
     assert!(pump(&mut r.s, |s| s
         .content_slot(pane)
-        .is_some_and(|slot| slot.subjects.len() == 1)));
+        .is_some_and(|slot| slot.subjects().len() == 1)));
     assert!(
         r.s.dispatch("content.reload", &json!({"pane": pane}))
             .is_err()
@@ -652,7 +654,7 @@ fn selection_changes_even_with_an_unchanged_cursor_and_sort_order() {
         .clear_selection();
     r.cursor("a.txt");
     assert!(pump(&mut r.s, |s| s.content_slot(pane).is_some_and(
-        |slot| slot.subjects.len() == 1 && matches!(slot.body, Body::Static(_))
+        |slot| slot.subjects().len() == 1 && matches!(slot.body(), Body::Static(_))
     )));
 }
 
@@ -695,7 +697,7 @@ fn images_and_mixed_formats_use_cards_and_source_count_is_bounded() {
     let pane = r.content;
     assert!(pump(
         &mut r.s,
-        |s| matches!(s.content_slot(pane).map(|s| &s.body), Some(Body::Grid(items)) if items.len() == 2)
+        |s| matches!(s.content_slot(pane).map(|s| s.body()), Some(Body::Grid(items)) if items.len() == 2)
     ));
     assert!(!r.s.command_enabled("content.log.order"));
     let files: Vec<_> = (0..=fm_engine::content_multi::MAX_SOURCES)
@@ -711,7 +713,7 @@ fn images_and_mixed_formats_use_cards_and_source_count_is_bounded() {
     let pane = r.content;
     assert!(pump(
         &mut r.s,
-        |s| matches!(s.content_slot(pane).map(|s| &s.body), Some(Body::Static(p)) if matches!(&**p, Content::Error(e) if e.contains("at most 64")))
+        |s| matches!(s.content_slot(pane).map(|s| s.body()), Some(Body::Static(p)) if matches!(&**p, Content::Error(e) if e.contains("at most 64")))
     ));
 }
 
@@ -726,7 +728,7 @@ fn text_selection_renders_and_follows_the_cursor() {
     r.cursor("b.rs");
     assert!(pump(&mut r.s, |s| matches!(
         s.content_slot(r.content)
-            .and_then(|x| x.subject.as_ref())
+            .and_then(|x| x.subject())
             .map(|e| e.name.as_str()),
         Some("b.rs")
     )));
@@ -745,7 +747,7 @@ fn a_large_text_file_arrives_whole_after_its_start() {
     r.cursor("big.txt");
     let p = r.content;
     assert!(pump(&mut r.s, |s| matches!(
-        s.content_slot(p).map(|x| &x.body),
+        s.content_slot(p).map(|x| x.body()),
         Some(Body::Static(c)) if matches!(&**c, Content::Text(d) if !d.loading)
     )));
     let Content::Text(t) = &*r.wait_static() else {
@@ -754,13 +756,6 @@ fn a_large_text_file_arrives_whole_after_its_start() {
     assert_eq!(t.line_count(), 300_000);
     assert!(!t.truncated);
     assert!(!r.s.content_slot(p).expect("slot").loading_rest());
-    // The start alone keeps the pane busy.
-    let mut start = t.clone();
-    start.loading = true;
-    r.s.contents.slots.get_mut(&p).expect("slot").body =
-        Body::Static(std::sync::Arc::new(Content::Text(start)));
-    assert!(r.s.content_slot(p).expect("slot").loading_rest());
-    assert!(r.s.contents.is_busy());
 }
 
 /// A file larger than the preview holds (shrunk to 2 000 bytes here) shows the part around
@@ -793,11 +788,11 @@ fn find_reaches_matches_outside_the_part_of_a_large_file() {
     let settle = |s: &mut Session| -> (usize, usize, u64) {
         assert!(pump(s, |s| {
             prepare(s, p);
-            !s.content_slot(p).expect("slot").find.busy
+            !s.content_slot(p).expect("slot").find().busy
         }));
         let slot = s.content_slot(p).expect("slot");
-        let find = &slot.find;
-        let Body::Static(c) = &slot.body else {
+        let find = slot.find();
+        let Body::Static(c) = slot.body() else {
             panic!("static")
         };
         let Content::Text(doc) = &**c else {
@@ -869,7 +864,7 @@ fn the_current_folder_row_shows_the_folder_itself() {
     let location = r.s.layout.state(r.files).expect("pane").location.clone();
     let subject =
         r.s.content_slot(r.content)
-            .and_then(|x| x.subject.as_ref().map(|e| (e.name.clone(), e.uri.clone())));
+            .and_then(|x| x.subject().map(|e| (e.name.clone(), e.uri.clone())));
     assert_eq!(subject, Some((".".to_string(), location)));
 }
 
@@ -885,10 +880,10 @@ fn pretty_is_opt_in_and_resets_on_file_change() {
         panic!("structured")
     };
     assert_eq!(d.raw.len(), 1, "raw by default");
-    assert!(!r.s.content_slot(r.content).expect("slot").file.pretty);
+    assert!(!r.s.content_slot(r.content).expect("slot").file().pretty);
     r.s.dispatch("content.toggle_pretty", &json!({}))
         .expect("pretty");
-    assert!(r.s.content_slot(r.content).expect("slot").file.pretty);
+    assert!(r.s.content_slot(r.content).expect("slot").file().pretty);
     r.s.dispatch("content.toggle_pretty", &json!({}))
         .expect("raw again");
     r.s.dispatch("content.toggle_pretty", &json!({}))
@@ -896,17 +891,17 @@ fn pretty_is_opt_in_and_resets_on_file_change() {
     r.cursor("c.json");
     assert!(pump(&mut r.s, |s| {
         s.content_slot(r.content)
-            .and_then(|x| x.subject.as_ref())
+            .and_then(|x| x.subject())
             .is_some_and(|e| e.name == "c.json")
     }));
     assert!(
-        !r.s.content_slot(r.content).expect("slot").file.pretty,
+        !r.s.content_slot(r.content).expect("slot").file().pretty,
         "reset to raw"
     );
     r.cursor("bad.json");
     assert!(pump(&mut r.s, |s| {
         s.content_slot(r.content)
-            .and_then(|x| x.subject.as_ref())
+            .and_then(|x| x.subject())
             .is_some_and(|e| e.name == "bad.json")
     }));
     r.wait_static();
@@ -939,19 +934,19 @@ fn svg_renders_and_toggles_to_its_source() {
     r.s.dispatch("content.toggle_pretty", &json!({}))
         .expect("pretty source");
     let slot = r.s.content_slot(r.content).expect("slot");
-    assert!(slot.file.source && slot.file.pretty);
+    assert!(slot.file().source && slot.file().pretty);
     r.s.dispatch("content.toggle_source", &json!({}))
         .expect("picture");
     let slot = r.s.content_slot(r.content).expect("slot");
     assert!(
-        !slot.file.source && !slot.file.pretty,
+        !slot.file().source && !slot.file().pretty,
         "back to the picture"
     );
 
     r.cursor("broken.svg");
     assert!(pump(&mut r.s, |s| {
         s.content_slot(r.content)
-            .and_then(|x| x.subject.as_ref())
+            .and_then(|x| x.subject())
             .is_some_and(|e| e.name == "broken.svg")
     }));
     let Content::Svg(d) = &*r.wait_static() else {
@@ -972,10 +967,10 @@ fn markdown_source_view_toggles_and_resets() {
         panic!("markdown")
     };
     assert_eq!(d.source.len(), 3);
-    assert!(!r.s.content_slot(r.content).expect("slot").file.source);
+    assert!(!r.s.content_slot(r.content).expect("slot").file().source);
     r.s.dispatch("content.toggle_source", &json!({}))
         .expect("source");
-    assert!(r.s.content_slot(r.content).expect("slot").file.source);
+    assert!(r.s.content_slot(r.content).expect("slot").file().source);
     r.s.dispatch("content.toggle_source", &json!({}))
         .expect("rendered again");
     r.s.dispatch("content.toggle_source", &json!({}))
@@ -983,11 +978,11 @@ fn markdown_source_view_toggles_and_resets() {
     r.cursor("b.txt");
     assert!(pump(&mut r.s, |s| {
         s.content_slot(r.content)
-            .and_then(|x| x.subject.as_ref())
+            .and_then(|x| x.subject())
             .is_some_and(|e| e.name == "b.txt")
     }));
     assert!(
-        !r.s.content_slot(r.content).expect("slot").file.source,
+        !r.s.content_slot(r.content).expect("slot").file().source,
         "reset"
     );
     r.wait_static();
@@ -1289,7 +1284,7 @@ fn hostile_files_become_cards_not_crashes() {
         r.cursor(name);
         assert!(pump(&mut r.s, |s| {
             s.content_slot(r.content)
-                .and_then(|x| x.subject.as_ref())
+                .and_then(|x| x.subject())
                 .is_some_and(|e| e.name == name)
         }));
         r.wait_static();
@@ -1404,13 +1399,13 @@ fn a_video_plays_pauses_and_seeks_in_the_content_pane() {
 
     let state = |r: &Rig| {
         r.s.content_slot(r.content)
-            .and_then(|sl| sl.video.as_ref())
+            .and_then(|sl| sl.video())
             .map(|v| (v.playing, v.pos, v.frame.is_some()))
     };
     // Nothing starts before the UI reports a width.
     assert!(pump(&mut r.s, |s| s
         .content_slot(r.content)
-        .is_some_and(|sl| sl.video.is_some())));
+        .is_some_and(|sl| sl.video().is_some())));
     assert_eq!(state(&r).map(|t| t.2), Some(false));
     r.s.dispatch(
         "content.video.fit",
@@ -1419,10 +1414,10 @@ fn a_video_plays_pauses_and_seeks_in_the_content_pane() {
     .expect("fit");
     assert!(pump(&mut r.s, |s| {
         s.content_slot(r.content)
-            .and_then(|sl| sl.video.as_ref())
+            .and_then(|sl| sl.video())
             .is_some_and(|v| v.frame.is_some())
     }));
-    let width = r.s.content_slot(r.content).and_then(|sl| sl.video.as_ref());
+    let width = r.s.content_slot(r.content).and_then(|sl| sl.video());
     assert_eq!(
         width.and_then(|v| v.frame.as_ref()).map(|f| f.width),
         Some(300_u32.div_ceil(64) * 64).map(|w| w.min(320))
@@ -1437,7 +1432,7 @@ fn a_video_plays_pauses_and_seeks_in_the_content_pane() {
     // A paused seek decodes one frame at the new position and stays paused.
     assert!(pump(&mut r.s, |s| {
         s.content_slot(r.content)
-            .and_then(|sl| sl.video.as_ref())
+            .and_then(|sl| sl.video())
             .is_some_and(|v| v.player_is_idle() && v.frame.is_some() && (v.pos - 2.0).abs() < 0.01)
     }));
     assert!(!state(&r).expect("state").0);
@@ -1460,7 +1455,7 @@ fn a_video_plays_pauses_and_seeks_in_the_content_pane() {
     assert!(
         pump(&mut r.s, |s| {
             s.content_slot(r.content)
-                .and_then(|sl| sl.video.as_ref())
+                .and_then(|sl| sl.video())
                 .is_some_and(|v| !v.playing)
         }),
         "playback ends at the last frame"
@@ -1491,7 +1486,7 @@ fn a_folder_content_refreshes_after_a_file_action_inside_it() {
     .expect("mkdir");
     let p = r.content;
     assert!(pump(&mut r.s, |s| matches!(
-        s.content_slot(p).map(|x| &x.body),
+        s.content_slot(p).map(|x| x.body()),
         Some(Body::Static(a)) if items(a) == 2
     )));
 }
@@ -1535,7 +1530,7 @@ fn new_images_in_a_shown_grid_get_thumbnails_without_a_window_change() {
     r.s.refresh_read(sub_uri).expect("refresh");
     let p = r.content;
     let found = pump(&mut r.s, |s| {
-        let Some(Body::Static(a)) = s.content_slot(p).map(|x| &x.body) else {
+        let Some(Body::Static(a)) = s.content_slot(p).map(|x| x.body()) else {
             return false;
         };
         let Content::Dir(d) = &**a else { return false };
@@ -1625,7 +1620,7 @@ fn raw_photos_show_and_thumbnail_without_a_configured_pattern() {
     let content = r.content;
     let shown = pump(
         &mut r.s,
-        |s| matches!(s.content_slot(content).map(|x| &x.body), Some(Body::Static(p)) if matches!(&**p, Content::Image(_))),
+        |s| matches!(s.content_slot(content).map(|x| x.body()), Some(Body::Static(p)) if matches!(&**p, Content::Image(_))),
     );
     let Body::Static(p) = r.body() else {
         panic!("not loaded")
@@ -1720,7 +1715,7 @@ fn csv_files_open_as_a_live_table_that_sorts() {
     r.cursor("notes.txt");
     assert!(pump(&mut r.s, |s| s
         .content_slot(content)
-        .is_some_and(|slot| matches!(slot.body, Body::Static(_)))));
+        .is_some_and(|slot| matches!(slot.body(), Body::Static(_)))));
 }
 
 fn png(w: u32, h: u32) -> Vec<u8> {
@@ -1733,7 +1728,7 @@ fn png(w: u32, h: u32) -> Vec<u8> {
 
 /// `(texture width, texture height, original)` of the picture the Content pane shows.
 fn shown_picture(s: &Session, pane: PaneId) -> Option<(u32, u32, (u32, u32))> {
-    match &s.content_slot(pane)?.body {
+    match s.content_slot(pane)?.body() {
         Body::Static(p) => match &**p {
             Content::Image(i) => Some((i.width, i.height, i.original)),
             _ => None,
@@ -1785,7 +1780,7 @@ fn a_picture_that_fits_is_not_decoded_again() {
     r.cursor("small.png");
     let content = r.content;
     assert!(pump(&mut r.s, |s| shown_picture(s, content).is_some()));
-    let before = r.s.content_slot(content).map(|x| match &x.body {
+    let before = r.s.content_slot(content).map(|x| match x.body() {
         Body::Static(p) => std::sync::Arc::as_ptr(p),
         _ => std::ptr::null(),
     });
@@ -1798,7 +1793,7 @@ fn a_picture_that_fits_is_not_decoded_again() {
         r.s.poll();
         std::thread::sleep(Duration::from_millis(10));
     }
-    let after = r.s.content_slot(content).map(|x| match &x.body {
+    let after = r.s.content_slot(content).map(|x| match x.body() {
         Body::Static(p) => std::sync::Arc::as_ptr(p),
         _ => std::ptr::null(),
     });
@@ -1847,7 +1842,7 @@ fn an_archive_shows_as_a_card_without_mounting_it() {
     r.cursor("broken.zip");
     assert!(pump(&mut r.s, |s| matches!(
         s.content_slot(r.content)
-            .and_then(|x| x.subject.as_ref())
+            .and_then(|x| x.subject())
             .map(|e| e.name.as_str()),
         Some("broken.zip")
     )));
@@ -1874,7 +1869,7 @@ fn a_gzipped_log_shows_as_a_log_not_an_archive() {
     let p = r.content;
     assert!(
         pump(&mut r.s, |s| matches!(
-            s.content_slot(p).map(|x| &x.body),
+            s.content_slot(p).map(|x| x.body()),
             Some(Body::Log(_))
         )),
         "the log viewer shows it"
@@ -1882,7 +1877,7 @@ fn a_gzipped_log_shows_as_a_log_not_an_archive() {
     r.cursor("data.json.gz");
     assert!(pump(&mut r.s, |s| matches!(
         s.content_slot(p)
-            .and_then(|x| x.subject.as_ref())
+            .and_then(|x| x.subject())
             .map(|e| e.name.as_str()),
         Some("data.json.gz")
     )));
@@ -1930,7 +1925,7 @@ fn long_text_preview() -> (Rig, VfsUri) {
     r.wait_static();
     let file =
         r.s.content_slot(r.content)
-            .and_then(|slot| slot.subject.as_ref())
+            .and_then(|slot| slot.subject())
             .map(|e| e.uri.clone())
             .expect("subject");
     (r, file)
@@ -1957,52 +1952,59 @@ fn leave_edit(r: &mut Rig) {
     assert!(pump(&mut r.s, |s| s.editor(pane).is_none()));
 }
 
-fn set_view_top(r: &mut Rig, uri: &VfsUri, top: PreviewTop) {
-    let pane = r.content;
-    r.s.contents.slots.get_mut(&pane).expect("slot").view_top = Some((uri.clone(), top));
+fn set_view_top(r: &mut Rig, top: PreviewTop) {
+    let slot = r.s.content_slot_mut(r.content).expect("slot");
+    slot.set_view_top(Some(top));
 }
 
 /// Capability `text-editor`: F4 keeps the scroll position, caret on the first visible line.
 #[test]
 fn edit_mode_opens_where_the_preview_was_scrolled() {
-    let (mut r, file) = long_text_preview();
-    set_view_top(&mut r, &file, PreviewTop::Line(120));
+    let (mut r, _) = long_text_preview();
+    set_view_top(&mut r, PreviewTop::Line(120));
     assert_eq!(edit_and_report(&mut r), (120, 120));
 }
 
 #[test]
 fn a_rendered_preview_opens_at_the_same_fraction_and_a_stale_position_is_ignored() {
-    let (mut r, file) = long_text_preview();
-    set_view_top(&mut r, &file, PreviewTop::Fraction(0.5));
+    let (mut r, _) = long_text_preview();
+    set_view_top(&mut r, PreviewTop::Fraction(0.5));
     // 201 lines (the last is empty after the final newline): half way is line 100.
     assert_eq!(edit_and_report(&mut r), (100, 100));
     leave_edit(&mut r);
-    let other = file
-        .parent()
-        .expect("dir")
-        .join("other.txt")
-        .expect("other");
-    set_view_top(&mut r, &other, PreviewTop::Line(150));
+    // The position of one file does not hold for the next.
+    let shows = |r: &mut Rig, name: &str| {
+        let pane = r.content;
+        r.cursor(name);
+        assert!(pump(&mut r.s, |s| s
+            .content_slot(pane)
+            .and_then(|slot| slot.subject())
+            .is_some_and(|e| e.name == name)));
+        r.wait_static();
+    };
+    shows(&mut r, "other.txt");
+    set_view_top(&mut r, PreviewTop::Line(150));
+    shows(&mut r, "long.txt");
     assert_eq!(edit_and_report(&mut r), (0, 0));
 }
 
 #[test]
 fn leaving_edit_mode_asks_the_preview_to_show_the_editors_top_line() {
-    let (mut r, file) = long_text_preview();
-    set_view_top(&mut r, &file, PreviewTop::Line(80));
+    let (mut r, _) = long_text_preview();
+    set_view_top(&mut r, PreviewTop::Line(80));
     edit_and_report(&mut r);
     leave_edit(&mut r);
-    let reveal =
-        r.s.content_slot(r.content)
-            .and_then(|slot| slot.reveal.clone());
-    assert_eq!(reveal, Some((file, 80, 201)));
+    r.wait_static();
+    let slot = r.s.content_slot_mut(r.content).expect("slot");
+    assert_eq!(slot.take_reveal(), Some((80, 201)));
+    assert_eq!(slot.take_reveal(), None, "once");
 }
 
 /// Double-clicking the previewed file (`editor.open` without a line) also keeps the place.
 #[test]
 fn opening_the_previewed_file_in_the_editor_keeps_the_preview_position() {
     let (mut r, file) = long_text_preview();
-    set_view_top(&mut r, &file, PreviewTop::Line(90));
+    set_view_top(&mut r, PreviewTop::Line(90));
     let pane = r.content;
     r.s.dispatch(
         "editor.open",

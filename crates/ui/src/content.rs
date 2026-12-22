@@ -89,7 +89,7 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
         && !ui.any_popup_open();
     if find_keyboard {
         if s.content_slot(pane)
-            .is_some_and(|slot| slot.table().is_some() && !slot.file.source)
+            .is_some_and(|slot| slot.table().is_some() && !slot.file().source)
             && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::F))
         {
             table::focus_filter(ui, pane);
@@ -107,14 +107,14 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
                 s.dispatch_or_notice(id, &json!({"pane": pane}));
             }
         }
-        if (s.content_slot(pane).is_some_and(|slot| slot.find.open)
+        if (s.content_slot(pane).is_some_and(|slot| slot.find().open)
             || s.diffs_find(pane)
                 .is_some_and(|f| f.open && s.pane_diff(pane).is_some_and(|d| d.active)))
             && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
         {
             s.dispatch_or_notice("content.find.close", &json!({"pane": pane}));
             if s.content_slot(pane)
-                .is_some_and(|slot| matches!(slot.body, Body::Log(_)))
+                .is_some_and(|slot| matches!(slot.body(), Body::Log(_)))
             {
                 ui.data_mut(|d| {
                     let id = Id::NULL.with(("pv-logui", pane));
@@ -221,7 +221,7 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
         d.insert_temp(Id::NULL.with("pv-can-page"), can_page);
         d.insert_temp(Id::NULL.with("pv-page-used"), false);
     });
-    let scale = s.content_slot(pane).map_or(1.0, |slot| slot.pane.scale);
+    let scale = s.content_slot(pane).map_or(1.0, |slot| slot.pane().scale);
     let original_style = ui.style().clone();
     {
         let mut content_tokens = *tokens;
@@ -244,8 +244,8 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
         ui.data_mut(|d| d.insert_temp(Id::NULL.with("pv-content-scale"), scale));
         ui.data_mut(|d| d.insert_temp(svg_background_id(), s.prefs.svg_background));
         // A file inside an encrypted archive asks for its password right here.
-        let password_for = s.content_slot(pane).and_then(|slot| match &slot.body {
-            Body::Static(p) => match (&**p, slot.subject.as_ref()) {
+        let password_for = s.content_slot(pane).and_then(|slot| match slot.body() {
+            Body::Static(p) => match (&**p, slot.subject()) {
                 (Content::Error(e), Some(subject))
                     if subject.uri.archive_handle().is_some()
                         && fm_engine::archive_cmds::is_password_message(e) =>
@@ -262,13 +262,13 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
             ui.add_space(4.0);
             crate::archive_password::prompt(ui, s, &uri, &message, tokens);
         } else if let Some(slot) = s.content_slot(pane) {
-            match &slot.body {
+            match slot.body() {
                 Body::Empty => centered(ui, tokens, "Select a file to show it here"),
                 Body::Loading => {
                     // Switching from a video keeps its layout, so the pane does not blink.
                     // A video gets its box (its size depends only on the pane) with the
                     // spinner inside, so the player does not blink while the file loads.
-                    if slot.subject.as_ref().is_some_and(is_video_entry) {
+                    if slot.subject().is_some_and(is_video_entry) {
                         let avail = ui.available_size();
                         let boxed = vec2(avail.x, video_box_height(ui, avail));
                         let (rect, _) = ui.allocate_exact_size(boxed, Sense::hover());
@@ -291,13 +291,13 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
                     if let Content::Dir(d) = &**p {
                         // Inside a listed device: that device. Otherwise only a folder that is
                         // itself a volume root (a drive, `/`, a mount point) gets the card.
-                        let volume = slot.subject.as_ref().and_then(|entry| {
+                        let volume = slot.subject().and_then(|entry| {
                             match s.volumes.device_for(&entry.uri) {
                                 Some(device) => Some((device.volume(), removal_hint(device))),
                                 None => s.volumes.volume_root(&entry.uri).map(|v| (v, None)),
                             }
                         });
-                        if slot.pane.thumbs {
+                        if slot.pane().thumbs {
                             if let Some(volume) = volume {
                                 ui.push_id(("pv-volume", pane), |ui| {
                                     ui.collapsing("Volume information", |ui| {
@@ -311,14 +311,14 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
                                 pane,
                                 tokens,
                                 d,
-                                slot.pane.thumb_size,
-                                slot.pane.thumb_sort,
-                                slot.pane.thumb_group,
+                                slot.pane().thumb_size,
+                                slot.pane().thumb_sort,
+                                slot.pane().thumb_group,
                                 !s.prefs.compact_thumb_names,
-                                slot.thumb_window,
+                                slot.thumb_window(),
                                 &mut actions,
                                 &mut open,
-                                slot.subject.as_ref().map(|e| e.uri.clone()),
+                                slot.subject().map(|e| e.uri.clone()),
                                 &mut published,
                             );
                         } else {
@@ -333,13 +333,13 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
                         }
                     }
                 }
-                Body::Static(p) if slot.audio.is_some() => {
-                    if let (Content::Meta(meta), Some(audio)) = (&**p, &slot.audio) {
+                Body::Static(p) if slot.audio().is_some() => {
+                    if let (Content::Meta(meta), Some(audio)) = (&**p, slot.audio()) {
                         audio_body(ui, pane, tokens, p, meta, audio, &mut actions);
                     }
                 }
                 Body::Static(p)
-                    if slot.video.is_none()
+                    if slot.video().is_none()
                         && matches!(&**p, Content::Meta(m) if m.video.is_some()) =>
                 {
                     if let Content::Meta(m) = &**p
@@ -348,8 +348,8 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
                         pending_video_body(ui, pane, tokens, m, info);
                     }
                 }
-                Body::Static(p) if slot.video.is_some() => {
-                    if let (Content::Meta(m), Some(v)) = (&**p, &slot.video) {
+                Body::Static(p) if slot.video().is_some() => {
+                    if let (Content::Meta(m), Some(v)) = (&**p, slot.video()) {
                         video_body(ui, pane, tokens, p, m, v, &mut actions);
                     }
                 }
@@ -357,14 +357,14 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
                     let p = p.clone();
                     let mut link = None;
                     let view = View {
-                        pretty: slot.file.pretty,
-                        subject: slot.subject.as_ref().map(|e| &e.uri),
-                        source: slot.file.source,
+                        pretty: slot.file().pretty,
+                        subject: slot.subject().map(|e| &e.uri),
+                        source: slot.file().source,
                         wrap: slot.wraps(s.prefs.content_wrap),
-                        zoom: slot.pane.zoom,
+                        zoom: slot.pane().zoom,
                         turns: slot.image_turns(),
                     };
-                    let images = match (&*p, slot.file.source, slot.subject.as_ref()) {
+                    let images = match (&*p, slot.file().source, slot.subject()) {
                         (Content::Markdown(m), false, Some(document)) => Some(
                             markdown::image_urls(m, tokens.dark)
                                 .into_iter()
@@ -385,7 +385,7 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
                     let diagram_palette = tokens.mermaid_palette();
                     let diagram_scale =
                         (content_scale(ui) * ui.ctx().pixels_per_point()).clamp(0.25, 8.0);
-                    let diagrams = match (&*p, slot.file.source, s.prefs.content_mermaid) {
+                    let diagrams = match (&*p, slot.file().source, s.prefs.content_mermaid) {
                         (Content::Markdown(m), false, true) => Some(
                             fm_engine::md_diagrams::mermaid_blocks(&m.blocks)
                                 .into_iter()
@@ -409,9 +409,9 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
                         diagram_sources: slot.diagram_sources().to_vec(),
                     };
                     // While Find has matches, an overview strip beside the body shows where.
-                    let strip = slot.find.open
+                    let strip = slot.find().open
                         && slot
-                            .find
+                            .find()
                             .matches
                             .as_ref()
                             .is_some_and(|m| !m.hits.is_empty())
@@ -464,10 +464,10 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
                     }
                 }
                 Body::Grid(items) => multi_grid(ui, pane, tokens, items, &mut actions),
-                Body::Table(v) if slot.file.source => {
-                    let strip = slot.find.open
+                Body::Table(v) if slot.file().source => {
+                    let strip = slot.find().open
                         && slot
-                            .find
+                            .find()
                             .matches
                             .as_ref()
                             .is_some_and(|m| !m.hits.is_empty());
@@ -494,7 +494,7 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
     }
     ui.set_style(original_style);
     find::end(ui, s, pane);
-    if s.content_slot(pane).is_some_and(|slot| slot.find.busy) {
+    if s.content_slot(pane).is_some_and(|slot| slot.find().busy) {
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_millis(30));
     }
@@ -532,35 +532,17 @@ pub(super) fn reveal_id(pane: PaneId) -> Id {
 /// once that file's text is on screen (capability `text-editor`).
 fn take_reveal(ui: &Ui, s: &mut Session, pane: PaneId) {
     ui.data_mut(|d| d.remove::<PreviewTop>(top_id(pane)));
-    let Some(slot) = s.contents.slots.get_mut(&pane) else {
-        return;
-    };
-    let Some((uri, _, _)) = &slot.reveal else {
-        return;
-    };
-    if slot.single_subject().map(|e| &e.uri) != Some(uri) {
-        slot.reveal = None;
-        return;
-    }
-    let shown = match &slot.body {
-        Body::Static(p) => matches!(
-            &**p,
-            Content::Text(_) | Content::Structured(_) | Content::Markdown(_) | Content::Table(_)
-        ),
-        Body::Table(_) => slot.file.source,
-        _ => false,
-    };
-    if shown && let Some((_, line, lines)) = slot.reveal.take() {
-        ui.data_mut(|d| d.insert_temp(reveal_id(pane), (line, lines)));
+    let reveal = s.content_slot_mut(pane).and_then(|slot| slot.take_reveal());
+    if let Some(at) = reveal {
+        ui.data_mut(|d| d.insert_temp(reveal_id(pane), at));
     }
 }
 
 /// Tell the engine where this frame's text view is scrolled to, so Edit mode opens there.
 fn publish_top(ui: &Ui, s: &mut Session, pane: PaneId) {
     let top = ui.data(|d| d.get_temp::<PreviewTop>(top_id(pane)));
-    if let Some(slot) = s.contents.slots.get_mut(&pane) {
-        let uri = slot.single_subject().map(|e| e.uri.clone());
-        slot.view_top = uri.zip(top);
+    if let Some(slot) = s.content_slot_mut(pane) {
+        slot.set_view_top(top);
     }
 }
 
@@ -764,13 +746,12 @@ const FIND_STRIP_TIP: &str =
 
 /// The preview shows one text-like file that Edit mode can open (the toolbar's Edit button).
 fn editable_body(slot: &fm_engine::content_cmds::ContentSlot) -> bool {
-    let single = slot.subjects.len() <= 1
+    let single = slot.subjects().len() <= 1
         && slot
-            .subject
-            .as_ref()
+            .subject()
             .is_some_and(|e| fm_engine::editor_hub::check_editable(e).is_ok());
     single
-        && match &slot.body {
+        && match slot.body() {
             Body::Static(p) => matches!(
                 &**p,
                 Content::Text(_) | Content::Structured(_) | Content::Markdown(_) | Content::Svg(_)
@@ -789,21 +770,24 @@ fn toolbar(ui: &mut Ui, s: &Session, pane: PaneId, tokens: &Tokens, actions: &mu
     };
     let diff = s.pane_diff(pane);
     let diff_active = diff.is_some_and(|d| d.active);
-    let static_content = match &slot.body {
+    let static_content = match slot.body() {
         Body::Static(p) => Some(&**p),
         _ => None,
     };
-    let log = matches!(slot.body, Body::Log(_));
-    let table = matches!(slot.body, Body::Table(_));
+    let log = matches!(slot.body(), Body::Log(_));
+    let table = matches!(slot.body(), Body::Table(_));
     let pdf = matches!(static_content, Some(Content::Pdf(_)));
     // Log filters (and their search) open from Find too.
     let log_id = Id::NULL.with(("pv-logui", pane));
     let mut log_ui: LogUi = ui.data_mut(|d| d.get_temp(log_id)).unwrap_or_default();
     let focus_id = Id::NULL.with(("pv-log-find-focus", pane));
-    if log && slot.find.open && ui.data(|d| d.get_temp::<u64>(focus_id)) != Some(slot.find.focus) {
+    if log
+        && slot.find().open
+        && ui.data(|d| d.get_temp::<u64>(focus_id)) != Some(slot.find().focus)
+    {
         log_ui.filters_open = true;
         ui.data_mut(|d| {
-            d.insert_temp(focus_id, slot.find.focus);
+            d.insert_temp(focus_id, slot.find().focus);
             d.insert_temp(Id::NULL.with(("pv-log-request-focus", pane)), true);
         });
     }
@@ -813,15 +797,15 @@ fn toolbar(ui: &mut Ui, s: &Session, pane: PaneId, tokens: &Tokens, actions: &mu
     let editable = editable_body(slot);
     let searchable = fm_engine::content_find_cmds::slot_searchable(slot);
     // The rows of a table filter; its Source view is text, searched with Find.
-    let table_grid = table && !slot.file.source;
+    let table_grid = table && !slot.file().source;
     let find_enabled = diff_active || log || table || searchable;
     let wraps = if diff_active {
         s.diff_shows_text(pane)
     } else {
         match static_content {
             Some(Content::Text(_) | Content::Structured(_) | Content::Markdown(_)) => true,
-            Some(Content::Svg(_)) => slot.file.source,
-            _ => table && slot.file.source,
+            Some(Content::Svg(_)) => slot.file().source,
+            _ => table && slot.file().source,
         }
     };
     let common = Common {
@@ -833,12 +817,12 @@ fn toolbar(ui: &mut Ui, s: &Session, pane: PaneId, tokens: &Tokens, actions: &mu
             "Only a single text file can be edited"
         },
         find_enabled,
-        find_active: slot.find.open || (log && log_ui.filters_open),
+        find_active: slot.find().open || (log && log_ui.filters_open),
         find_tip: if log {
             "Show or hide log search and filters (Ctrl+F). Applied filters stay active when hidden."
         } else if table_grid {
             "Filter the rows (Ctrl+F)"
-        } else if slot.find.open {
+        } else if slot.find().open {
             "Close Find (Esc)"
         } else if find_enabled {
             "Find in loaded text (Ctrl+F)"
@@ -866,7 +850,7 @@ fn toolbar(ui: &mut Ui, s: &Session, pane: PaneId, tokens: &Tokens, actions: &mu
                     zoom_buttons(ui, actions);
                     rotate_buttons(ui, tokens, actions);
                 }
-                Some(Content::Svg(d)) if !slot.file.source && d.image.is_ok() => {
+                Some(Content::Svg(d)) if !slot.file().source && d.image.is_ok() => {
                     zoom_buttons(ui, actions);
                     svg_background_picker(ui, pane, s.prefs.svg_background, actions);
                 }
@@ -874,17 +858,17 @@ fn toolbar(ui: &mut Ui, s: &Session, pane: PaneId, tokens: &Tokens, actions: &mu
                 Some(Content::Dir(_)) => thumb_toolbar(
                     ui,
                     pane,
-                    slot.pane.thumbs,
-                    slot.pane.thumb_size,
-                    slot.pane.thumb_sort,
-                    slot.pane.thumb_group,
+                    slot.pane().thumbs,
+                    slot.pane().thumb_size,
+                    slot.pane().thumb_sort,
+                    slot.pane().thumb_group,
                     s.prefs.recursive_content,
                     actions,
                 ),
                 _ => {}
             }
-            if let Body::Table(v) = &slot.body {
-                table::toolbar_options(ui, v, slot.file.source, actions);
+            if let Body::Table(v) = slot.body() {
+                table::toolbar_options(ui, v, slot.file().source, actions);
             }
             if slot.updates_available()
                 && tool(
@@ -903,17 +887,17 @@ fn toolbar(ui: &mut Ui, s: &Session, pane: PaneId, tokens: &Tokens, actions: &mu
             }
             match static_content {
                 Some(Content::Structured(d)) => {
-                    pretty_button(ui, tokens, d, slot.file.pretty, menu, actions);
+                    pretty_button(ui, tokens, d, slot.file().pretty, menu, actions);
                 }
-                Some(Content::Svg(d)) if slot.file.source => {
-                    pretty_button(ui, tokens, &d.source, slot.file.pretty, menu, actions);
+                Some(Content::Svg(d)) if slot.file().source => {
+                    pretty_button(ui, tokens, &d.source, slot.file().pretty, menu, actions);
                 }
                 _ => {}
             }
             let source_tip = match static_content {
-                Some(Content::Svg(_)) => Some(svg_toggle_hint(slot.file.source)),
-                Some(Content::Markdown(_)) => Some(markdown_toggle_hint(slot.file.source)),
-                _ if table && slot.file.source => {
+                Some(Content::Svg(_)) => Some(svg_toggle_hint(slot.file().source)),
+                Some(Content::Markdown(_)) => Some(markdown_toggle_hint(slot.file().source)),
+                _ if table && slot.file().source => {
                     Some("Showing the file's text. Click to show the table.")
                 }
                 _ if table => Some("Show the file's text"),
@@ -927,7 +911,7 @@ fn toolbar(ui: &mut Ui, s: &Session, pane: PaneId, tokens: &Tokens, actions: &mu
                     "Source",
                     tip,
                     true,
-                    slot.file.source,
+                    slot.file().source,
                     menu,
                 )
                 .clicked()
@@ -982,7 +966,7 @@ fn toolbar(ui: &mut Ui, s: &Session, pane: PaneId, tokens: &Tokens, actions: &mu
             if log_ui.filters_open {
                 ui.data_mut(|d| d.insert_temp(Id::NULL.with(("pv-log-request-focus", pane)), true));
             }
-        } else if slot.find.open {
+        } else if slot.find().open {
             // The lit Find button closes Find again, like Esc.
             actions.push(("content.find.close", json!({})));
         } else {
@@ -990,14 +974,14 @@ fn toolbar(ui: &mut Ui, s: &Session, pane: PaneId, tokens: &Tokens, actions: &mu
         }
     }
     ui.data_mut(|d| d.insert_temp(log_id, log_ui));
-    if let Body::Table(v) = &slot.body
-        && !slot.file.source
+    if let Body::Table(v) = slot.body()
+        && !slot.file().source
         && !diff.is_some_and(|d| d.active)
     {
         ui.separator();
         table::filter_bar(ui, pane, tokens, v, actions);
     }
-    if let Body::Log(v) = &slot.body
+    if let Body::Log(v) = slot.body()
         && !diff_active
         && ui
             .data(|d| d.get_temp::<LogUi>(Id::NULL.with(("pv-logui", pane))))
@@ -1085,11 +1069,11 @@ pub(crate) fn header_subject(s: &Session, pane: PaneId) -> Option<(String, Strin
         ));
     }
     let slot = s.content_slot(pane)?;
-    if slot.subjects.len() > 1 {
-        let n = slot.subjects.len();
-        let names: Vec<&str> = slot.subjects.iter().map(|e| e.display_name()).collect();
+    if slot.subjects().len() > 1 {
+        let n = slot.subjects().len();
+        let names: Vec<&str> = slot.subjects().iter().map(|e| e.display_name()).collect();
         let mut tip: Vec<String> = slot
-            .subjects
+            .subjects()
             .iter()
             .take(MAX_TIP_PATHS)
             .map(|e| fm_engine::item_cmds::display_path(&e.uri))
@@ -1099,7 +1083,7 @@ pub(crate) fn header_subject(s: &Session, pane: PaneId) -> Option<(String, Strin
         }
         return Some((names.join(", "), tip.join("\n")));
     }
-    let entry = slot.subject.as_ref()?;
+    let entry = slot.subject()?;
     let (name, path) = subject_label(entry);
     if entry.is_dir_like() && !name.ends_with('/') {
         return Some((format!("{name}/"), path));
@@ -4400,8 +4384,8 @@ mod tests {
                 .expect("content");
             let pane = s.layout.focused();
             s.poll();
-            s.contents.slots.get_mut(&pane).expect("slot").body =
-                Body::Static(Arc::new(Content::Meta(MetaDoc {
+            s.slot_fixture(pane)
+                .body(Body::Static(Arc::new(Content::Meta(MetaDoc {
                     rows: Vec::new(),
                     hint: None,
                     poster: None,
@@ -4420,17 +4404,9 @@ mod tests {
                         path: "/music/content.mp3".into(),
                         duration: Some(120.0),
                     }),
-                })));
+                }))));
             s.poll();
-            let slot = s.contents.slots.get_mut(&pane).expect("slot");
-            if let Some(video) = &mut slot.video {
-                video.pos = 42.0;
-                video.playing = true;
-            } else {
-                let audio = slot.audio.as_mut().expect("audio");
-                audio.position = 42.0;
-                audio.playing = true;
-            }
+            s.slot_fixture(pane).playing_at(42.0);
             let mut harness = Harness::builder()
                 .with_size(vec2(640.0, 360.0))
                 .build_ui_state(
@@ -4447,12 +4423,12 @@ mod tests {
                 harness.state().media.queue.items()[0].file_name(),
                 Some(if video { "content.mkv" } else { "content.mp3" })
             );
-            let slot = &harness.state().contents.slots[&pane];
-            if let Some(video) = &slot.video {
+            let slot = harness.state().content_slot(pane).expect("slot");
+            if let Some(video) = slot.video() {
                 assert!(video.playing);
                 assert_eq!(video.pos, 42.0);
             } else {
-                let audio = slot.audio.as_ref().expect("audio");
+                let audio = slot.audio().expect("audio");
                 assert!(audio.playing);
                 assert_eq!(audio.position, 42.0);
             }
@@ -4647,8 +4623,8 @@ mod tests {
             loop {
                 s.poll();
                 let slot = s.content_slot(pane).expect("slot");
-                let done = slot.subject.as_ref().is_some_and(|e| e.name == name)
-                    && matches!(slot.body, Body::Static(_) | Body::Log(_));
+                let done = slot.subject().is_some_and(|e| e.name == name)
+                    && matches!(slot.body(), Body::Static(_) | Body::Log(_));
                 if done {
                     break;
                 }
@@ -4660,7 +4636,7 @@ mod tests {
                 if name == "f.log" {
                     use egui_kittest::{Harness, kittest::Queryable};
 
-                    let Body::Log(view) = &s.content_slot(pane).expect("slot").body else {
+                    let Body::Log(view) = s.content_slot(pane).expect("slot").body() else {
                         panic!("expected log preview");
                     };
                     let mut harness =
@@ -4759,7 +4735,7 @@ mod tests {
         let items = loop {
             s.poll();
             let slot = s.content_slot(pane).expect("slot");
-            if let Body::Static(p) = &slot.body
+            if let Body::Static(p) = slot.body()
                 && let Content::Dir(d) = &**p
             {
                 break d.items.clone();
@@ -4784,7 +4760,7 @@ mod tests {
         frame(&mut s, pane, &Tokens::dark());
         assert!(
             s.content_slot(pane)
-                .is_some_and(|sl| sl.thumb_window.is_some())
+                .is_some_and(|sl| sl.thumb_window().is_some())
         );
 
         // A focused grid moves its cursor with the keys and tells the listing to stand down.
@@ -4892,7 +4868,7 @@ mod tests {
                 frame(&mut s, pane, &tokens);
                 s.poll();
                 if s.content_slot(pane)
-                    .and_then(|sl| sl.video.as_ref())
+                    .and_then(|sl| sl.video())
                     .is_some_and(|v| v.frame.is_some())
                 {
                     break;

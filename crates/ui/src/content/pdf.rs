@@ -664,7 +664,7 @@ fn pages(
         ui.label("This PDF has no pages.");
         return;
     }
-    let zoom = s.content_slot(pane).map_or(1.0, |sl| sl.pane.scale);
+    let zoom = s.content_slot(pane).map_or(1.0, |sl| sl.pane().scale);
     let scale = fit_scale(view.fit, ui.available_size(), &sizes) * zoom;
     let ppp = ui.ctx().pixels_per_point();
     let step = RenderKey::step_for(scale * ppp);
@@ -698,7 +698,7 @@ fn pages(
         let off = top_of(page) - GAP + goto.top.unwrap_or(0.0).max(0.0) * scale;
         area = area.vertical_scroll_offset(off.max(0.0));
     }
-    let find = s.content_slot(pane).map(|sl| &sl.find);
+    let find = s.content_slot(pane).map(|sl| sl.find());
     let reveal_key = id(pane, "reveal");
     let source_text = s.pdf_doc(pane).map(|d| d.text.clone());
     if let Some(f) = find

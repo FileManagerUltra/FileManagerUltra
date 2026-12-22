@@ -189,7 +189,7 @@ impl Session {
                 self.contents
                     .slots
                     .values()
-                    .filter_map(|slot| slot.subject.as_ref())
+                    .filter_map(|slot| slot.subject())
                     .find(|e| e.uri == *uri)
                     .cloned()
             })
@@ -277,7 +277,7 @@ impl Session {
             .contents
             .slots
             .get(&pane)
-            .and_then(|slot| slot.view_top.as_ref())
+            .and_then(|slot| slot.view_top())
             .filter(|(shown, _)| *shown == uri)
             .map(|(_, top)| *top);
         match top {
@@ -611,7 +611,7 @@ pub fn specs() -> Vec<CommandSpec> {
                             .ok_or_else(|| bad("the Content pane shows no single file to edit"))?;
                         check_editable(&entry)?;
                         if let Some(crate::content_cmds::Body::Static(doc)) =
-                            s.contents.slot(pane).map(|sl| &sl.body)
+                            s.contents.slot(pane).map(|sl| sl.body())
                             && (matches!(
                                 &**doc,
                                 fm_content::Content::Image(_)

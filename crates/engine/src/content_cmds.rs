@@ -157,7 +157,7 @@ pub(crate) enum Msg {
 
 #[derive(Debug, Default)]
 pub struct ContentHub {
-    pub slots: HashMap<PaneId, ContentSlot>,
+    pub(crate) slots: HashMap<PaneId, ContentSlot>,
     pub(crate) inbox: Arc<Mutex<Vec<Msg>>>,
     next_token: u64,
     /// Most bytes of a text file a preview holds, if not the default 1 GiB (tests shrink it
@@ -298,7 +298,7 @@ impl Session {
                     .slots
                     .entry(pane)
                     .or_insert_with(ContentSlot::new);
-                slot.target = Some(git);
+                slot.set_target(Some(git));
                 changed |= self.advance_slot(pane, desired, now);
                 continue;
             }
@@ -308,7 +308,7 @@ impl Session {
                     .contents
                     .slots
                     .get(&pane)
-                    .is_some_and(|slot| slot.subjects.len() > 1 && slot.target == target)
+                    .is_some_and(|slot| slot.subjects().len() > 1 && slot.target() == target)
             {
                 continue;
             }
@@ -318,7 +318,7 @@ impl Session {
                 .slots
                 .entry(pane)
                 .or_insert_with(ContentSlot::new);
-            slot.target = target;
+            slot.set_target(target);
             changed |= self.advance_slot(pane, desired, now);
         }
         changed |= self.drain_contents();
@@ -337,7 +337,7 @@ impl Session {
             scans.changed(dir);
         }
         for slot in self.contents.slots.values_mut() {
-            let Some(subject) = slot.subject.as_ref().filter(|e| e.is_dir_like()) else {
+            let Some(subject) = slot.subject().filter(|e| e.is_dir_like()) else {
                 continue;
             };
             let mut at = Some(dir.clone());
@@ -354,7 +354,7 @@ impl Session {
     /// The editor saved `uri`: Content panes showing it render it again in place.
     pub(crate) fn invalidate_content_of(&mut self, uri: &VfsUri) {
         for slot in self.contents.slots.values_mut() {
-            if slot.subjects.iter().any(|e| e.uri == *uri) {
+            if slot.subjects().iter().any(|e| e.uri == *uri) {
                 slot.file_saved();
             }
         }
@@ -372,7 +372,7 @@ impl Session {
 
     /// The order of the pane that Content pane `pane` shows the selection of.
     fn source_sort(&self, pane: PaneId) -> Option<fm_layout::SortSpec> {
-        let target = self.contents.slot(pane)?.target?;
+        let target = self.contents.slot(pane)?.target()?;
         Some(self.layout.state(target)?.listing.sort.clone())
     }
 
@@ -490,7 +490,7 @@ impl Session {
             return None;
         }
         if recursive && entry.is_dir_like() && entry.uri.scheme() == fm_vfs::Scheme::File {
-            let thumbs = self.contents.slot(pane).is_some_and(|s| s.pane.thumbs);
+            let thumbs = self.contents.slot(pane).is_some_and(|s| s.pane().thumbs);
             let kept = self
                 .contents
                 .scans
@@ -663,7 +663,7 @@ impl Session {
     /// Ask for the chunk before the loaded window.
     fn start_earlier(&mut self, pane: PaneId) -> Result<(), FmError> {
         let slot = self.contents.slots.get_mut(&pane).ok_or_else(no_content)?;
-        if slot.subjects.len() > 1 {
+        if slot.subjects().len() > 1 {
             return slot.grow_window();
         }
         let token = slot.token();
@@ -785,7 +785,7 @@ impl Session {
                             new.columns = old.columns;
                         }
                     }
-                    slot.body = body;
+                    slot.show(body);
                     refilter.push(pane);
                     changed = true;
                 }
@@ -812,7 +812,7 @@ impl Session {
                     let Some(slot) = self.contents.slots.get_mut(&pane) else {
                         continue;
                     };
-                    slot.body = match *content {
+                    let body = match *content {
                         Content::Table(doc) => match table_file {
                             Some(ShownFile { vfs, entry, .. }) => Body::Table(Box::new(
                                 crate::content_table::TableView::open(vfs, entry, *doc, waker),
@@ -833,8 +833,9 @@ impl Session {
                         }
                         other => Body::Static(Arc::new(other)),
                     };
+                    slot.show(body);
                     // New items (after a paste, say) need thumbnails even if the window is unchanged.
-                    if let Some(w) = slot.thumb_window {
+                    if let Some(w) = slot.thumb_window() {
                         rewant.push((pane, w));
                     }
                     changed = true;
@@ -902,6 +903,11 @@ impl Session {
         self.contents.slot(pane)
     }
 
+    /// For what the UI reports back: where the preview is scrolled to.
+    pub fn content_slot_mut(&mut self, pane: PaneId) -> Option<&mut ContentSlot> {
+        self.contents.slots.get_mut(&pane)
+    }
+
     /// Decode the shown picture again with its longest side up to `edge` pixels, because it
     /// was downscaled for Fit and is now shown larger (100% or zoomed in). The result
     /// replaces the picture in place; the request is made once per picture and only for a
@@ -909,7 +915,7 @@ impl Session {
     pub(crate) fn content_full_image(&mut self, pane: PaneId, edge: u32) -> Result<bool, FmError> {
         let file = self.shown_file(pane);
         let slot = self.contents.slots.get_mut(&pane).ok_or_else(no_content)?;
-        let Body::Static(p) = &slot.body else {
+        let Body::Static(p) = slot.body() else {
             return Ok(false);
         };
         let Content::Image(img) = &**p else {
@@ -1007,13 +1013,13 @@ impl Session {
     pub(crate) fn reload_content(&mut self, params: &Params) -> Result<(), FmError> {
         let pane = self.content_pane(params)?;
         let slot = self.contents.slots.get(&pane).ok_or_else(no_content)?;
-        if slot.subjects.len() < 2 || !matches!(slot.body, Body::Log(_) | Body::Grid(_)) {
+        if slot.subjects().len() < 2 || !matches!(slot.body(), Body::Log(_) | Body::Grid(_)) {
             return Err(FmError::InvalidParams(
                 "A loaded multi-file preview is required.".into(),
             ));
         }
-        let target = slot.target.ok_or_else(no_content)?;
-        let subjects: Vec<_> = slot.subjects.iter().map(|e| e.uri.clone()).collect();
+        let target = slot.target().ok_or_else(no_content)?;
+        let subjects: Vec<_> = slot.subjects().iter().map(|e| e.uri.clone()).collect();
         let entries = self.content_entries(target);
         if subjects.len() != entries.len()
             || subjects
@@ -1033,7 +1039,7 @@ impl Session {
     pub(crate) fn rescan_content(&mut self, params: &Params) -> Result<(), FmError> {
         let pane = self.content_pane(params)?;
         let slot = self.contents.slots.get(&pane).ok_or_else(no_content)?;
-        let subject = match (&slot.subject, slot.subjects.as_slice()) {
+        let subject = match (slot.subject(), slot.subjects()) {
             (Some(subject), [] | [_]) if slot.shows_finished_folder_scan() => subject.clone(),
             _ => {
                 return Err(FmError::InvalidParams(
@@ -1054,12 +1060,12 @@ impl Session {
         let Some(slot) = self.contents.slots.get(&pane) else {
             return;
         };
-        let lean = matches!(&slot.body, Body::Static(c) if matches!(c.as_ref(),
+        let lean = matches!(slot.body(), Body::Static(c) if matches!(c.as_ref(),
             Content::Dir(d) if d.scanned_at.is_some() && d.items.is_empty()
                 && d.files + d.dirs + d.other > 0));
-        if slot.pane.thumbs
+        if slot.pane().thumbs
             && lean
-            && let Some(subject) = slot.subject.clone()
+            && let Some(subject) = slot.subject().cloned()
         {
             self.render_entries(pane, vec![subject]);
         }
@@ -1246,7 +1252,7 @@ pub(crate) fn has_content(s: &Session) -> bool {
 
 fn has_structured(s: &Session) -> bool {
     s.contents.slots.values().any(|sl| {
-        matches!(&sl.body, Body::Static(p) if structured_doc(p, sl.file.source).is_some_and(|d| d.pretty.is_ok()))
+        matches!(sl.body(), Body::Static(p) if structured_doc(p, sl.file().source).is_some_and(|d| d.pretty.is_ok()))
     })
 }
 
@@ -1266,8 +1272,8 @@ fn has_source_view(p: &Content) -> bool {
 
 fn has_markdown(s: &Session) -> bool {
     s.contents.slots.values().any(|sl| {
-        matches!(&sl.body, Body::Static(p) if has_source_view(p))
-            || matches!(sl.body, Body::Table(_))
+        matches!(sl.body(), Body::Static(p) if has_source_view(p))
+            || matches!(sl.body(), Body::Table(_))
     })
 }
 
@@ -1394,11 +1400,11 @@ pub fn zoom() -> CommandSpec {
                 .slots
                 .entry(pane)
                 .or_insert_with(ContentSlot::new);
-            let cur = match slot.pane.zoom {
+            let cur = match slot.pane().zoom {
                 Zoom::Scale(v) => v,
                 _ => 1.0,
             };
-            slot.pane.zoom = match mode {
+            slot.pane_mut().zoom = match mode {
                 "fit" => Zoom::Fit,
                 "actual" => Zoom::Actual,
                 "in" => Zoom::Scale((cur * 1.25).min(16.0)),
@@ -1410,7 +1416,7 @@ pub fn zoom() -> CommandSpec {
                 }
             };
             if matches!(mode, "fit" | "actual") {
-                slot.pane.scale = 1.0;
+                slot.pane_mut().scale = 1.0;
             }
             Ok(())
         },
@@ -1434,7 +1440,7 @@ pub fn toggle_wrap() -> CommandSpec {
                 .slots
                 .entry(pane)
                 .or_insert_with(ContentSlot::new);
-            slot.file.wrap = Some(!slot.wraps(default));
+            slot.file_mut().wrap = Some(!slot.wraps(default));
             Ok(())
         },
     }
@@ -1456,10 +1462,10 @@ pub fn toggle_pretty() -> CommandSpec {
                 .slots
                 .entry(pane)
                 .or_insert_with(ContentSlot::new);
-            let Body::Static(prev) = &slot.body else {
+            let Body::Static(prev) = slot.body() else {
                 return Err(FmError::InvalidParams("nothing to pretty-print".into()));
             };
-            let Some(doc) = structured_doc(prev, slot.file.source) else {
+            let Some(doc) = structured_doc(prev, slot.file().source) else {
                 return Err(FmError::InvalidParams(
                     "only JSON, YAML, TOML, XML and SVG source can be pretty-printed".into(),
                 ));
@@ -1467,7 +1473,7 @@ pub fn toggle_pretty() -> CommandSpec {
             if let Err(why) = &doc.pretty {
                 return Err(FmError::InvalidParams(why.clone()));
             }
-            slot.file.pretty = !slot.file.pretty;
+            slot.file_mut().pretty = !slot.file().pretty;
             Ok(())
         },
     }
@@ -1489,11 +1495,11 @@ pub fn toggle_source() -> CommandSpec {
                 .slots
                 .entry(pane)
                 .or_insert_with(ContentSlot::new);
-            if matches!(slot.body, Body::Table(_)) {
-                slot.file.source = !slot.file.source;
+            if matches!(slot.body(), Body::Table(_)) {
+                slot.file_mut().source = !slot.file().source;
                 return Ok(());
             }
-            let Body::Static(prev) = &slot.body else {
+            let Body::Static(prev) = slot.body() else {
                 return Err(FmError::InvalidParams(
                     "nothing to show the source of".into(),
                 ));
@@ -1503,10 +1509,12 @@ pub fn toggle_source() -> CommandSpec {
                     "only Markdown and SVG previews have a source view".into(),
                 ));
             }
-            slot.file.source = !slot.file.source;
-            if matches!(&**prev, Content::Svg(_)) && !slot.file.source {
+            let picture = matches!(&**prev, Content::Svg(_));
+            let file = slot.file_mut();
+            file.source = !file.source;
+            if picture && !file.source {
                 // Pretty belongs to the source view; the picture has no such mode.
-                slot.file.pretty = false;
+                file.pretty = false;
             }
             Ok(())
         },
@@ -1806,14 +1814,14 @@ mod tests {
                 0,
             ))
         };
-        slot.body = Body::Static(Arc::new(doc(4_000)));
+        slot.fixture().body(Body::Static(Arc::new(doc(4_000))));
         assert!(
             !slot.wraps(false),
             "a line that fits one row keeps the preference"
         );
-        slot.body = Body::Static(Arc::new(doc(4_001)));
+        slot.fixture().body(Body::Static(Arc::new(doc(4_001))));
         assert!(slot.wraps(false), "a longer line is shown whole, wrapped");
-        slot.file.wrap = Some(false);
+        slot.file_mut().wrap = Some(false);
         assert!(!slot.wraps(false), "the choice made by hand wins");
     }
 
@@ -1830,9 +1838,10 @@ mod tests {
         );
         assert!(doc.pretty.is_ok(), "{:?}", doc.pretty.as_ref().err());
         let mut slot = ContentSlot::new();
-        slot.body = Body::Static(Arc::new(Content::Structured(doc)));
+        slot.fixture()
+            .body(Body::Static(Arc::new(Content::Structured(doc))));
         assert!(slot.wraps(false), "the one long raw line wraps by itself");
-        slot.file.pretty = true;
+        slot.file_mut().pretty = true;
         assert!(
             !slot.wraps(false),
             "re-indented into short lines, Pretty follows the preference"
@@ -1862,8 +1871,8 @@ mod tests {
         let mut s = Session::new().expect("session");
         s.backends.register(Arc::new(fs));
         let mut slot = ContentSlot::new();
-        slot.subject = Some(entry);
-        slot.body = Body::Log(Box::new(LogView::new(doc)));
+        let body = Body::Log(Box::new(LogView::new(doc)));
+        slot.fixture().show(entry, body);
         slot.log_mut().expect("log").follow = true;
         s.contents.slots.insert(1, slot);
         s.dispatch("prefs.content.log", &serde_json::json!({"poll_ms": 2500}))

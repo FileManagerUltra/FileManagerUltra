@@ -333,6 +333,21 @@ fn a_text_too_large_for_a_live_preview_says_so_and_drops_late_results() {
     assert!(!step.changed && !b.slot.busy());
 }
 
+/// The first part of a large file is there while the rest is read.
+#[test]
+fn a_file_whose_rest_is_still_read_keeps_the_pane_busy() {
+    let a = [file("a", 1)];
+    let mut b = Bench::showing(&a, text("a1"));
+    let mut start = TextDoc::from_lines(Vec::new(), "text", false, 0);
+    start.loading = true;
+    let token = b.slot.token();
+    b.slot
+        .finish(token, Body::Static(Arc::new(Content::Text(start))));
+    assert!(b.slot.loading_rest() && b.slot.busy());
+    b.slot.finish(token, text("all"));
+    b.settled(&a);
+}
+
 #[test]
 fn a_superseded_render_is_dropped() {
     let mut b = Bench::new();
@@ -468,40 +483,23 @@ fn selection_change_stops_players_before_the_debounce_and_does_not_restart_them(
     }
 }
 
+/// The rules above, for the message several files answer with.
 #[test]
-fn stale_renders_cannot_replace_cleared_or_reselected_contents() {
-    let a = Entry::new(VfsUri::parse("/a.log").expect("uri"), EntryKind::File);
-    let b = Entry::new(VfsUri::parse("/b.log").expect("uri"), EntryKind::File);
+fn a_late_result_for_several_files_does_not_fill_a_cleared_pane() {
     let mut s = Session::default();
     let mut slot = ContentSlot::new();
-    let token = slot
-        .render_now(vec![a.clone()], None, &s.render_context(Instant::now()))
-        .token;
+    let files = vec![file("a", 1), file("b", 1)];
+    let cx = s.render_context(Instant::now());
+    let token = slot.render_now(files, None, &cx).token;
     s.contents.slots.insert(1, slot);
-    let now = Instant::now();
-    s.advance_slot(1, vec![b], now);
-    s.advance_slot(1, vec![a], now + Duration::from_millis(1));
-    assert!(s.contents.slot(1).expect("slot").waiting());
-    ContentHub::push(
-        &s.contents.inbox,
-        Msg::Rendered {
-            pane: 1,
-            token,
-            content: Box::new(Content::Error("stale".into())),
-        },
-    );
-    s.drain_contents();
-    assert!(matches!(
-        s.contents.slot(1).expect("slot").body,
-        Body::Loading
-    ));
-    s.advance_slot(1, Vec::new(), now);
+    s.advance_slot(1, Vec::new(), cx.now);
+    let body = Body::Grid(Vec::new());
     ContentHub::push(
         &s.contents.inbox,
         Msg::BatchRendered {
             pane: 1,
             token,
-            body: Body::Grid(Vec::new()),
+            body,
         },
     );
     s.drain_contents();

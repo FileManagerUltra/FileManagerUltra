@@ -243,7 +243,7 @@ pub fn recursive_content() -> CommandSpec {
                 let panes: Vec<_> = session.contents.slots.keys().copied().collect();
                 for pane in panes {
                     if let Some(slot) = session.contents.slots.get_mut(&pane) {
-                        slot.thumb_window = None;
+                        slot.set_thumb_window(None);
                     }
                     session.thumbs.cancel(pane);
                 }

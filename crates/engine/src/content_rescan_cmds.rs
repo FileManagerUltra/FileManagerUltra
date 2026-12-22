@@ -69,11 +69,14 @@ mod tests {
     fn only_a_finished_recursive_summary_can_be_scanned_again() {
         let mut slot = ContentSlot::new();
         assert!(!slot.shows_finished_folder_scan());
-        slot.body = Body::Static(Arc::new(folder_doc(false, false)));
+        slot.fixture()
+            .body(Body::Static(Arc::new(folder_doc(false, false))));
         assert!(!slot.shows_finished_folder_scan(), "not recursive");
-        slot.body = Body::Static(Arc::new(folder_doc(true, true)));
+        slot.fixture()
+            .body(Body::Static(Arc::new(folder_doc(true, true))));
         assert!(!slot.shows_finished_folder_scan(), "still scanning");
-        slot.body = Body::Static(Arc::new(folder_doc(true, false)));
+        slot.fixture()
+            .body(Body::Static(Arc::new(folder_doc(true, false))));
         assert!(slot.shows_finished_folder_scan());
     }
 }

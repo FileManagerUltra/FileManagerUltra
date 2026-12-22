@@ -250,7 +250,7 @@ fn live_preview_split_dark_light() {
             .expect("follower");
         let deadline = Instant::now() + Duration::from_secs(10);
         while !s.contents.slot(follower).is_some_and(|slot| {
-            matches!(&slot.body, fm_engine::content_cmds::Body::Static(p) if format!("{p:?}").contains("unsaved bullet"))
+            matches!(slot.body(), fm_engine::content_cmds::Body::Static(p) if format!("{p:?}").contains("unsaved bullet"))
         }) {
             assert!(Instant::now() < deadline, "live preview never rendered");
             s.poll();
@@ -352,7 +352,7 @@ fn pane_zoom_scales_the_text_snapshot() {
         s.dispatch("content.scale.in", &json!({ "pane": pane }))
             .expect("zoom in");
     }
-    let scale = s.content_slot(pane).map_or(1.0, |slot| slot.pane.scale);
+    let scale = s.content_slot(pane).map_or(1.0, |slot| slot.pane().scale);
     assert!(scale > 1.2, "zoomed to {scale}");
     snapshot("editor_zoomed_dark", s, pane, Tokens::dark(), &mut results);
 }
@@ -639,7 +639,7 @@ fn edit_mode_opens_where_the_preview_was_scrolled() {
         .find(|p| s.pane_kind(*p) == Some(fm_layout::PaneKind::Content))
         .expect("Content pane");
     while !matches!(
-        s.content_slot(pane).map(|slot| &slot.body),
+        s.content_slot(pane).map(|slot| slot.body()),
         Some(fm_engine::content_cmds::Body::Static(c)) if matches!(&**c, fm_content::Content::Text(_))
     ) {
         s.poll();
@@ -672,7 +672,7 @@ fn edit_mode_opens_where_the_preview_was_scrolled() {
     let top = match session
         .borrow()
         .content_slot(pane)
-        .and_then(|slot| slot.view_top.clone())
+        .and_then(|slot| slot.view_top().cloned())
     {
         Some((_, fm_engine::content_cmds::PreviewTop::Line(line))) => line,
         other => panic!("preview recorded no top line: {other:?}"),
@@ -712,7 +712,7 @@ fn edit_mode_opens_where_the_preview_was_scrolled() {
     let back = session
         .borrow()
         .content_slot(pane)
-        .and_then(|slot| slot.view_top.clone());
+        .and_then(|slot| slot.view_top().cloned());
     assert!(
         matches!(back, Some((_, fm_engine::content_cmds::PreviewTop::Line(l))) if l.abs_diff(shown) <= 1),
         "preview came back at {back:?}, the editor showed {shown}"

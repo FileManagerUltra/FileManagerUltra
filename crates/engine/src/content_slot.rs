@@ -19,38 +19,33 @@ use crate::backends::lane_for;
 use crate::content_cmds::{Body, LogView, PreviewTop, Zoom};
 use crate::jobs::JobLane;
 
+mod access;
+#[cfg(any(test, feature = "slot-fixture"))]
+mod fixture;
 pub(crate) mod render;
 
 #[derive(Debug)]
 pub struct ContentSlot {
-    /// What the body is about.
-    pub subject: Option<Entry>,
-    pub subjects: Vec<Entry>,
-    pub body: Body,
-    /// View settings that stay when another file is shown.
-    pub pane: PaneSettings,
-    /// View settings of the shown file; another file starts with its own.
-    pub file: FileSettings,
+    subject: Option<Entry>,
+    subjects: Vec<Entry>,
+    body: Body,
+    pane: PaneSettings,
+    file: FileSettings,
     /// Quarter turns clockwise the user gave the shown picture, with the file it is for.
-    pub(crate) turn: Option<(VfsUri, u8)>,
+    turn: Option<(VfsUri, u8)>,
     /// Mermaid blocks (code-block indices) the user switched to their source, with the file
     /// they are for.
-    pub(crate) diagram_source: Option<(VfsUri, Vec<usize>)>,
-    pub find: crate::content_find_cmds::Find,
-    /// Entries the grid last asked for: `(first, count)`.
-    pub thumb_window: Option<(usize, usize)>,
-    /// Playback of a video shown by this pane.
-    pub video: Option<crate::video_cmds::VideoState>,
-    pub audio: Option<crate::content_audio_cmds::AudioState>,
-    /// View state of a shown PDF (pages, fit, colours, Fill & Sign).
-    pub pdf: Option<crate::pdf_view::PdfView>,
-    /// The Files pane being previewed (for the header).
-    pub target: Option<PaneId>,
-    /// Where the preview of which file is scrolled to; the UI writes it every frame.
-    pub view_top: Option<(VfsUri, PreviewTop)>,
+    diagram_source: Option<(VfsUri, Vec<usize>)>,
+    find: crate::content_find_cmds::Find,
+    thumb_window: Option<(usize, usize)>,
+    video: Option<crate::video_cmds::VideoState>,
+    audio: Option<crate::content_audio_cmds::AudioState>,
+    pdf: Option<crate::pdf_view::PdfView>,
+    target: Option<PaneId>,
+    view_top: Option<(VfsUri, PreviewTop)>,
     /// A line (0-based) out of a number of lines the preview of the file should scroll to
     /// once; set when Edit mode closes so the preview opens where the editor was.
-    pub reveal: Option<(VfsUri, usize, usize)>,
+    reveal: Option<(VfsUri, usize, usize)>,
     render: render::RenderState,
 }
 

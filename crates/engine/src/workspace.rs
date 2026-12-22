@@ -491,10 +491,10 @@ impl Session {
                 Some((
                     *id,
                     ContentSettings {
-                        file: slot.file.to_save(),
-                        thumbs: slot.pane.thumbs,
-                        thumb_size: slot.pane.thumb_size,
-                        zoom: slot.pane.zoom,
+                        file: slot.file().to_save(),
+                        thumbs: slot.pane().thumbs,
+                        thumb_size: slot.pane().thumb_size,
+                        zoom: slot.pane().zoom,
                     },
                 ))
             })
@@ -610,7 +610,7 @@ impl Session {
         }
         // No thumbnail grid left anywhere: give back the in-memory thumbnails (the disk
         // cache still serves them when a grid opens again).
-        if !self.contents.slots.values().any(|slot| slot.pane.thumbs) {
+        if !self.contents.slots.values().any(|slot| slot.pane().thumbs) {
             self.thumbs.clear_memory();
         }
     }
@@ -676,12 +676,12 @@ impl Session {
                 continue;
             }
             let mut slot = ContentSlot::new();
-            slot.file = settings.file.unwrap_or_default();
-            slot.pane.thumbs = settings.thumbs;
-            slot.pane.thumb_size = settings
+            *slot.file_mut() = settings.file.unwrap_or_default();
+            slot.pane_mut().thumbs = settings.thumbs;
+            slot.pane_mut().thumb_size = settings
                 .thumb_size
                 .min(fm_content::thumbs::EDGES.len().saturating_sub(1));
-            slot.pane.zoom = settings.zoom;
+            slot.pane_mut().zoom = settings.zoom;
             self.contents.slots.insert(*new, slot);
         }
         Ok(layout)

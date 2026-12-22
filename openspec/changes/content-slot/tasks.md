@@ -28,9 +28,9 @@
 
 ## 5. Close it off
 
-- [ ] 5.1 Test helper that builds a slot from content and its entry; move the hand-built slots in `fm-engine` and `fm-ui` tests to it
-- [ ] 5.2 Make the slot's fields private; `fm-ui` and the command modules use accessors
-- [ ] 5.3 Remove tests the table in 4.4 makes redundant, keeping an end-to-end test per kind of source
+- [x] 5.1 Test helper that builds a slot from content and its entry; move the hand-built slots in `fm-engine` and `fm-ui` tests to it
+- [x] 5.2 Make the slot's fields private; `fm-ui` and the command modules use accessors
+- [x] 5.3 Remove tests the table in 4.4 makes redundant, keeping an end-to-end test per kind of source
 
 ## 6. Finish
 

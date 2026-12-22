@@ -147,7 +147,7 @@ mod tests {
         s.layout.focus_pane(pane).expect("focus");
         wait(&mut s, |s| {
             s.content_slot(pane)
-                .is_some_and(|slot| matches!(slot.body, Body::Static(_)))
+                .is_some_and(|slot| matches!(slot.body(), Body::Static(_)))
         });
         (s, pane)
     }

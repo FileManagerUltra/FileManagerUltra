@@ -67,15 +67,15 @@ impl Session {
             .contents
             .slots
             .iter()
-            .filter(|(_, slot)| slot.subject.as_ref().is_some_and(|e| e.uri == *uri))
+            .filter(|(_, slot)| slot.subject().is_some_and(|e| e.uri == *uri))
             .map(|(pane, _)| *pane)
             .collect();
         for pane in panes {
             if let Some(slot) = self.contents.slots.get_mut(&pane) {
-                if let Some(video) = slot.video.as_mut().filter(|v| v.playing) {
+                if let Some(video) = slot.video_mut().filter(|v| v.playing) {
                     video.pause();
                 }
-                if let Some(audio) = slot.audio.as_mut().filter(|a| a.playing) {
+                if let Some(audio) = slot.audio_mut().filter(|a| a.playing) {
                     audio.pause();
                 }
             }

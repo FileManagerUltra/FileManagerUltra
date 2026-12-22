@@ -277,7 +277,7 @@ fn select(s: &mut Session, files: PaneId, name: &str) {
 
 fn shows(s: &Session, pane: PaneId, file: &VfsUri) -> bool {
     s.content_slot(pane)
-        .and_then(|slot| slot.subject.as_ref())
+        .and_then(|slot| slot.subject())
         .is_some_and(|e| e.uri == *file)
 }
 

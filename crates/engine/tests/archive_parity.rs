@@ -269,10 +269,11 @@ fn a_compressed_tar_shows_progress_and_stops_when_the_pane_leaves_it() {
                     .map(|st| st.location.to_string())
                     .collect();
                 let subjects: Vec<String> = s
-                    .contents
-                    .slots
-                    .values()
-                    .flat_map(|slot| slot.subjects.iter().map(|e| e.uri.to_string()))
+                    .layout
+                    .states
+                    .keys()
+                    .filter_map(|pane| s.content_slot(*pane))
+                    .flat_map(|slot| slot.subjects().iter().map(|e| e.uri.to_string()))
                     .collect();
                 let jobs = s
                     .fileops
