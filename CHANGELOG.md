@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Content pane: moving away from a folder that is still being scanned and quickly back no longer leaves its summary unfinished.
 - Opening a saved workspace on the same file keeps Pretty, the source view and Wrap turned off; they were lost. Settings saved by earlier versions are not carried over.
+- Live preview: changing the file type patterns in Preferences now updates it at once, like other previews.
 - Live preview: copying all text now copies the unsaved text you see, not the saved file.
 - Live preview of a CSV file: choosing another delimiter or header no longer switches the table to the saved file.
 - A pinned live preview goes back to the saved file when you leave the editor without saving, instead of keeping the discarded text, and no longer misses edits made after the editor read the file again.
