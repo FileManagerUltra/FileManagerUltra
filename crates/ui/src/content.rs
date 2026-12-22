@@ -886,7 +886,7 @@ fn toolbar(ui: &mut Ui, s: &Session, pane: PaneId, tokens: &Tokens, actions: &mu
             if let Body::Table(v) = &slot.body {
                 table::toolbar_options(ui, v, slot.file.source, actions);
             }
-            if slot.updates_available
+            if slot.updates_available()
                 && tool(
                     ui,
                     tokens,

@@ -131,7 +131,7 @@ impl crate::Session {
         let (lang, format) = shape.ok_or(FmError::Unsupported(
             "only a text preview holds part of a file",
         ))?;
-        let token = slot.token;
+        let token = slot.token();
         let ShownFile { vfs, entry, lane } = self.shown_file(pane)?;
         let inbox = self.contents.inbox.clone();
         let limits = self.contents.limits();

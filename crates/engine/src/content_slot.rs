@@ -8,6 +8,7 @@
 use std::sync::Arc;
 use std::time::SystemTime;
 
+use fm_content::Content;
 use fm_content::snapshot::SnapshotVfs;
 use fm_layout::PaneId;
 use fm_vfs::{Entry, FmError, Vfs, VfsUri};
@@ -15,8 +16,164 @@ use serde::{Deserialize, Serialize};
 
 use crate::Session;
 use crate::backends::lane_for;
-use crate::content_cmds::{ContentSlot, Zoom};
+use crate::content_cmds::{Body, LogView, PreviewTop, Zoom};
 use crate::jobs::JobLane;
+
+pub(crate) mod render;
+
+#[derive(Debug)]
+pub struct ContentSlot {
+    /// What the body is about.
+    pub subject: Option<Entry>,
+    pub subjects: Vec<Entry>,
+    pub body: Body,
+    /// View settings that stay when another file is shown.
+    pub pane: PaneSettings,
+    /// View settings of the shown file; another file starts with its own.
+    pub file: FileSettings,
+    /// Quarter turns clockwise the user gave the shown picture, with the file it is for.
+    pub(crate) turn: Option<(VfsUri, u8)>,
+    /// Mermaid blocks (code-block indices) the user switched to their source, with the file
+    /// they are for.
+    pub(crate) diagram_source: Option<(VfsUri, Vec<usize>)>,
+    pub find: crate::content_find_cmds::Find,
+    /// Entries the grid last asked for: `(first, count)`.
+    pub thumb_window: Option<(usize, usize)>,
+    /// Playback of a video shown by this pane.
+    pub video: Option<crate::video_cmds::VideoState>,
+    pub audio: Option<crate::content_audio_cmds::AudioState>,
+    /// View state of a shown PDF (pages, fit, colours, Fill & Sign).
+    pub pdf: Option<crate::pdf_view::PdfView>,
+    /// The Files pane being previewed (for the header).
+    pub target: Option<PaneId>,
+    /// Where the preview of which file is scrolled to; the UI writes it every frame.
+    pub view_top: Option<(VfsUri, PreviewTop)>,
+    /// A line (0-based) out of a number of lines the preview of the file should scroll to
+    /// once; set when Edit mode closes so the preview opens where the editor was.
+    pub reveal: Option<(VfsUri, usize, usize)>,
+    render: render::RenderState,
+}
+
+impl ContentSlot {
+    /// The pane shows a finished recursive folder summary (what `content.rescan` renews).
+    pub fn shows_finished_folder_scan(&self) -> bool {
+        matches!(&self.body, Body::Static(c)
+            if matches!(c.as_ref(), Content::Dir(d) if d.recursive && !d.scanning))
+    }
+
+    /// The one file this pane shows: the only selected item, else the subject. `None`
+    /// for several files at once.
+    pub fn single_subject(&self) -> Option<&Entry> {
+        match self.subjects.as_slice() {
+            [one] => Some(one),
+            [] => self.subject.as_ref(),
+            _ => None,
+        }
+    }
+
+    /// Whether long lines wrap: the choice made for this file, else on for text with a line longer
+    /// than 4 000 characters (shown whole only when wrapped), else the preference `default`.
+    pub fn wraps(&self, default: bool) -> bool {
+        self.file
+            .wrap
+            .unwrap_or_else(|| default || self.has_long_lines())
+    }
+
+    /// The shown text is the first part of a large file whose rest is still being read.
+    pub fn loading_rest(&self) -> bool {
+        match &self.body {
+            Body::Static(content) => match content.as_ref() {
+                Content::Text(doc) => doc.loading,
+                Content::Structured(doc) => doc.raw.loading,
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
+    /// The shown text has a line split over several rows.
+    fn has_long_lines(&self) -> bool {
+        let Body::Static(content) = &self.body else {
+            return false;
+        };
+        match content.as_ref() {
+            Content::Text(doc) => doc.has_long_lines(),
+            // Pretty re-indents a one-line file into short lines: those decide, not the file's.
+            Content::Structured(doc) => match (&doc.pretty, self.file.pretty) {
+                (Ok(pretty), true) => pretty.has_long_lines(),
+                _ => doc.raw.has_long_lines(),
+            },
+            _ => false,
+        }
+    }
+
+    pub(crate) fn new() -> Self {
+        Self {
+            subject: None,
+            subjects: Vec::new(),
+            view_top: None,
+            reveal: None,
+            body: Body::Empty,
+            pane: PaneSettings::default(),
+            file: FileSettings::default(),
+            turn: None,
+            diagram_source: None,
+            find: Default::default(),
+            thumb_window: None,
+            video: None,
+            audio: None,
+            pdf: None,
+            target: None,
+            render: render::RenderState::default(),
+        }
+    }
+
+    /// Mermaid blocks of the current document shown as source instead of a diagram; another
+    /// file starts with every diagram drawn.
+    pub fn diagram_sources(&self) -> &[usize] {
+        match (&self.diagram_source, &self.subject) {
+            (Some((uri, blocks)), Some(subject)) if *uri == subject.uri => blocks,
+            _ => &[],
+        }
+    }
+
+    /// Quarter turns clockwise (0-3) to show the current picture with; another file starts
+    /// upright again.
+    pub fn image_turns(&self) -> u8 {
+        match (&self.turn, &self.subject) {
+            (Some((uri, turns)), Some(subject)) if *uri == subject.uri => *turns,
+            _ => 0,
+        }
+    }
+
+    pub fn log(&self) -> Option<&LogView> {
+        match &self.body {
+            Body::Log(l) => Some(l),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn log_mut(&mut self) -> Option<&mut LogView> {
+        match &mut self.body {
+            Body::Log(l) => Some(l),
+            _ => None,
+        }
+    }
+
+    pub fn table(&self) -> Option<&crate::content_table::TableView> {
+        match &self.body {
+            Body::Table(t) => Some(t),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn table_mut(&mut self) -> Option<&mut crate::content_table::TableView> {
+        match &mut self.body {
+            Body::Table(t) => Some(t),
+            _ => None,
+        }
+    }
+}
 
 /// View settings of a Content pane that stay when it shows another file.
 #[derive(Clone, Debug, PartialEq)]
@@ -138,6 +295,10 @@ impl ShownSource {
         matches!(self, Self::Disk(shown) if shown == keys)
     }
 
+    pub(crate) fn is_snapshot(&self) -> bool {
+        self.snapshot_id().is_some()
+    }
+
     pub(crate) fn snapshot_id(&self) -> Option<&SnapshotId> {
         match self {
             Self::Snapshot { id, .. } => Some(id),
@@ -154,37 +315,6 @@ pub(crate) struct ShownFile {
     pub(crate) lane: JobLane,
 }
 
-impl ContentSlot {
-    pub(crate) fn shows_snapshot(&self) -> bool {
-        self.shown
-            .as_ref()
-            .is_some_and(|s| s.snapshot_id().is_some())
-    }
-
-    /// The slot now shows the text `id` of an editor; `token` is the render that brings it.
-    /// Reads and folder scans for what it showed before are given up.
-    pub(crate) fn show_snapshot(
-        &mut self,
-        id: SnapshotId,
-        text: Option<Arc<SnapshotVfs>>,
-        token: u64,
-    ) {
-        self.file.keep_for(&id.uri);
-        self.shown = Some(ShownSource::Snapshot { id, text });
-        self.live = None;
-        self.cancel_disk_render();
-        self.token = token;
-    }
-
-    /// Render files from disk again even if they look unchanged. A snapshot is kept: it is
-    /// what is on screen, and never equals the file on disk.
-    pub(crate) fn forget_disk_source(&mut self) {
-        if !self.shows_snapshot() {
-            self.shown = None;
-        }
-    }
-}
-
 impl Session {
     /// The file on screen in Content pane `pane` and the backend to read it from: the
     /// editor's text for a live preview, else the file on disk.
@@ -193,7 +323,7 @@ impl Session {
             .contents
             .slot(pane)
             .ok_or(FmError::Unsupported("no loaded content"))?;
-        if let Some(ShownSource::Snapshot { text, .. }) = &slot.shown {
+        if let Some(ShownSource::Snapshot { text, .. }) = slot.source() {
             let text = text
                 .clone()
                 .ok_or(FmError::Unsupported("the text is too large to preview"))?;

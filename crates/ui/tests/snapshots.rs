@@ -3828,7 +3828,12 @@ fn selected_contents_offer_reload_only_after_source_changes() {
                 ("a.log", b"2024-05-01 11:00:00 ERROR original\n"),
                 second,
             ]);
-            assert!(!session.content_slot(pane).expect("slot").updates_available);
+            assert!(
+                !session
+                    .content_slot(pane)
+                    .expect("slot")
+                    .updates_available()
+            );
             let fs = MemFs::new();
             fs.mkdirs_str("/logs").expect("mkdir");
             fs.put_str(
@@ -3870,7 +3875,7 @@ fn selected_contents_offer_reload_only_after_source_changes() {
                 .state()
                 .content_slot(pane)
                 .expect("slot")
-                .updates_available
+                .updates_available()
             {
                 harness.run();
                 assert!(Instant::now() < deadline, "change notification");
@@ -3962,7 +3967,7 @@ fn selected_logs_refresh_without_notification_preserves_options() {
         !h.state()
             .content_slot(pane)
             .expect("slot")
-            .updates_available
+            .updates_available()
     );
     assert!(h.query_by_label("Live tail").is_none());
     h.get_by_label("Refresh").click();

@@ -77,7 +77,7 @@ fn filters() -> CommandSpec {
                 s.prefs.content_filters = next;
                 s.thumbs.invalidate_associations();
                 for slot in s.contents.slots.values_mut() {
-                    slot.stale = true;
+                    slot.mark_changed();
                 }
             }
             Ok(())

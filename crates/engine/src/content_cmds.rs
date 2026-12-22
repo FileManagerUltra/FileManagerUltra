@@ -16,26 +16,17 @@ use fm_layout::{Axis, ContentSource, PaneId, PaneKind};
 use fm_vfs::{Entry, EntryKind, FmError, Vfs, VfsUri};
 
 use crate::backends::lane_for;
-use crate::content_slot::{DiskKey, FileSettings, PaneSettings, ShownFile, ShownSource};
+pub use crate::content_slot::ContentSlot;
+use crate::content_slot::ShownFile;
+pub use crate::content_slot::render::DEBOUNCE;
+use crate::content_slot::render::{Context, Request, Step, Wanted};
 use crate::file_cmds::object;
 use crate::registry::{CommandSpec, Params};
 use crate::session::Session;
 
-/// Selection changes settle this long before a preview is rendered.
-pub const DEBOUNCE: Duration = Duration::from_millis(120);
 /// Follow re-checks the file this often.
 /// A render that takes longer is abandoned with an error card.
 pub const RENDER_BUDGET: Duration = Duration::from_secs(15);
-
-/// Sets its flag on drop, so a replaced or removed slot stops its scan thread.
-#[derive(Debug, Default)]
-pub(crate) struct ScanCancel(Arc<std::sync::atomic::AtomicBool>);
-
-impl Drop for ScanCancel {
-    fn drop(&mut self) {
-        self.0.store(true, std::sync::atomic::Ordering::Relaxed);
-    }
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Zoom {
@@ -136,216 +127,6 @@ pub enum PreviewTop {
     /// How far down the view is, 0.0–1.0, when lines do not match the file (rendered
     /// Markdown, pretty-printed data).
     Fraction(f32),
-}
-
-#[derive(Debug)]
-pub struct ContentSlot {
-    /// What the body is about.
-    pub subject: Option<Entry>,
-    pub subjects: Vec<Entry>,
-    pub body: Body,
-    /// View settings that stay when another file is shown.
-    pub pane: PaneSettings,
-    /// View settings of the shown file; another file starts with its own.
-    pub file: FileSettings,
-    /// Quarter turns clockwise the user gave the shown picture, with the file it is for.
-    pub(crate) turn: Option<(VfsUri, u8)>,
-    /// Mermaid blocks (code-block indices) the user switched to their source, with the file
-    /// they are for.
-    pub(crate) diagram_source: Option<(VfsUri, Vec<usize>)>,
-    pub find: crate::content_find_cmds::Find,
-    /// Entries the grid last asked for: `(first, count)`.
-    pub thumb_window: Option<(usize, usize)>,
-    /// Playback of a video shown by this pane.
-    pub video: Option<crate::video_cmds::VideoState>,
-    pub audio: Option<crate::content_audio_cmds::AudioState>,
-    /// View state of a shown PDF (pages, fit, colours, Fill & Sign).
-    pub pdf: Option<crate::pdf_view::PdfView>,
-    /// The Files pane being previewed (for the header).
-    pub target: Option<PaneId>,
-    /// Something changed inside the previewed folder; re-render it in place.
-    pub stale: bool,
-    /// Multi-file content changed; keep the loaded view until the user reloads.
-    pub updates_available: bool,
-    /// Where the preview of which file is scrolled to; the UI writes it every frame.
-    pub view_top: Option<(VfsUri, PreviewTop)>,
-    /// A line (0-based) out of a number of lines the preview of the file should scroll to
-    /// once; set when Edit mode closes so the preview opens where the editor was.
-    pub reveal: Option<(VfsUri, usize, usize)>,
-    pub(crate) token: u64,
-    /// The render (token) a sharper decode of its downscaled picture was asked for; one
-    /// request per picture.
-    full_image: Option<u64>,
-    /// Where what is shown (or being rendered) comes from; `None` renders again.
-    pub(crate) shown: Option<ShownSource>,
-    /// Stops a running recursive folder scan when the slot moves on or is dropped.
-    scan: Option<ScanCancel>,
-    pending: Option<(Vec<Entry>, Instant)>,
-    multi_window: u64,
-    saved_log: Option<(LogFilter, bool, bool, bool)>,
-    source_sort: Option<fm_layout::SortSpec>,
-    /// The next render of a live preview (capability `text-editor`).
-    pub(crate) live: Option<crate::editor_live::LiveState>,
-}
-
-impl ContentSlot {
-    /// The pane shows a finished recursive folder summary (what `content.rescan` renews).
-    pub fn shows_finished_folder_scan(&self) -> bool {
-        matches!(&self.body, Body::Static(c)
-            if matches!(c.as_ref(), Content::Dir(d) if d.recursive && !d.scanning))
-    }
-
-    /// The one file this pane shows: the only selected item, else the subject. `None`
-    /// for several files at once.
-    pub fn single_subject(&self) -> Option<&Entry> {
-        match self.subjects.as_slice() {
-            [one] => Some(one),
-            [] => self.subject.as_ref(),
-            _ => None,
-        }
-    }
-
-    /// Whether long lines wrap: the choice made for this file, else on for text with a line longer
-    /// than 4 000 characters (shown whole only when wrapped), else the preference `default`.
-    pub fn wraps(&self, default: bool) -> bool {
-        self.file
-            .wrap
-            .unwrap_or_else(|| default || self.has_long_lines())
-    }
-
-    /// The shown text is the first part of a large file whose rest is still being read.
-    pub fn loading_rest(&self) -> bool {
-        match &self.body {
-            Body::Static(content) => match content.as_ref() {
-                Content::Text(doc) => doc.loading,
-                Content::Structured(doc) => doc.raw.loading,
-                _ => false,
-            },
-            _ => false,
-        }
-    }
-
-    /// The shown text has a line split over several rows.
-    fn has_long_lines(&self) -> bool {
-        let Body::Static(content) = &self.body else {
-            return false;
-        };
-        match content.as_ref() {
-            Content::Text(doc) => doc.has_long_lines(),
-            // Pretty re-indents a one-line file into short lines: those decide, not the file's.
-            Content::Structured(doc) => match (&doc.pretty, self.file.pretty) {
-                (Ok(pretty), true) => pretty.has_long_lines(),
-                _ => doc.raw.has_long_lines(),
-            },
-            _ => false,
-        }
-    }
-
-    pub(crate) fn playback_ready(&self) -> bool {
-        self.pending.is_none()
-    }
-
-    /// Drops a pending render and stops a running scan of files on disk.
-    pub(crate) fn cancel_disk_render(&mut self) {
-        self.pending = None;
-        self.scan = None;
-    }
-
-    pub(crate) fn new() -> Self {
-        Self {
-            subject: None,
-            subjects: Vec::new(),
-            view_top: None,
-            reveal: None,
-            body: Body::Empty,
-            pane: PaneSettings::default(),
-            file: FileSettings::default(),
-            turn: None,
-            diagram_source: None,
-            find: Default::default(),
-            thumb_window: None,
-            video: None,
-            audio: None,
-            pdf: None,
-            target: None,
-            stale: false,
-            updates_available: false,
-            token: 0,
-            full_image: None,
-            shown: None,
-            scan: None,
-            pending: None,
-            multi_window: LogLimits::default().initial_tail,
-            saved_log: None,
-            source_sort: None,
-            live: None,
-        }
-    }
-
-    /// Quarter turns clockwise (0-3) to show the current picture with; another file starts
-    /// upright again.
-    /// Mermaid blocks of the current document shown as source instead of a diagram; another
-    /// file starts with every diagram drawn.
-    pub fn diagram_sources(&self) -> &[usize] {
-        match (&self.diagram_source, &self.subject) {
-            (Some((uri, blocks)), Some(subject)) if *uri == subject.uri => blocks,
-            _ => &[],
-        }
-    }
-
-    pub fn image_turns(&self) -> u8 {
-        match (&self.turn, &self.subject) {
-            (Some((uri, turns)), Some(subject)) if *uri == subject.uri => *turns,
-            _ => 0,
-        }
-    }
-
-    pub fn log(&self) -> Option<&LogView> {
-        match &self.body {
-            Body::Log(l) => Some(l),
-            _ => None,
-        }
-    }
-
-    pub(crate) fn log_mut(&mut self) -> Option<&mut LogView> {
-        match &mut self.body {
-            Body::Log(l) => Some(l),
-            _ => None,
-        }
-    }
-
-    pub fn table(&self) -> Option<&crate::content_table::TableView> {
-        match &self.body {
-            Body::Table(t) => Some(t),
-            _ => None,
-        }
-    }
-
-    pub(crate) fn table_mut(&mut self) -> Option<&mut crate::content_table::TableView> {
-        match &mut self.body {
-            Body::Table(t) => Some(t),
-            _ => None,
-        }
-    }
-
-    /// Show a file the app just wrote (a saved PDF) in place of the cursor's file; the
-    /// render key stays the cursor's, so the next cursor move replaces it as usual.
-    pub(crate) fn show_saved(&mut self, entry: Entry, body: Body) {
-        self.pending = None;
-        self.token = 0;
-        self.subjects = vec![entry.clone()];
-        self.subject = Some(entry);
-        self.body = body;
-    }
-
-    fn busy(&self) -> bool {
-        self.pending.is_some()
-            || self.live.as_ref().is_some_and(|l| l.due.is_some())
-            || matches!(self.body, Body::Loading)
-            || self.loading_rest()
-            || self.log().is_some_and(|l| l.busy || l.follow)
-            || self.table().is_some_and(|t| t.is_busy())
-    }
 }
 
 #[derive(Debug)]
@@ -506,11 +287,6 @@ impl Session {
                 changed |= self.live_preview_tick(pane, src, now);
                 continue;
             }
-            // Back from a live preview (focus left the editor): the snapshot is not the file
-            // on disk, so that is rendered.
-            if let Some(slot) = self.contents.slots.get_mut(&pane) {
-                changed |= slot.live.take().is_some();
-            }
             if let Some(git) = self.layout.content_git_source(pane) {
                 let desired: Vec<Entry> = self
                     .git_selected_entry(git)
@@ -567,7 +343,7 @@ impl Session {
             let mut at = Some(dir.clone());
             while let Some(d) = at {
                 if d == subject.uri {
-                    slot.stale = true;
+                    slot.mark_changed();
                     break;
                 }
                 at = d.parent();
@@ -579,226 +355,124 @@ impl Session {
     pub(crate) fn invalidate_content_of(&mut self, uri: &VfsUri) {
         for slot in self.contents.slots.values_mut() {
             if slot.subjects.iter().any(|e| e.uri == *uri) {
-                slot.stale = true;
-                slot.forget_disk_source();
+                slot.file_saved();
             }
         }
     }
 
+    /// The time and settings Content panes render with.
+    pub(crate) fn render_context(&self, now: Instant) -> Context {
+        Context {
+            now,
+            recursive: self.prefs.recursive_content,
+            show_hidden: self.show_hidden,
+            log_tail: self.prefs.log_limits().initial_tail,
+        }
+    }
+
+    /// The order of the pane that Content pane `pane` shows the selection of.
+    fn source_sort(&self, pane: PaneId) -> Option<fm_layout::SortSpec> {
+        let target = self.contents.slot(pane)?.target?;
+        Some(self.layout.state(target)?.listing.sort.clone())
+    }
+
+    /// Content pane `pane` shows `desired` from disk.
     pub(crate) fn advance_slot(&mut self, pane: PaneId, desired: Vec<Entry>, now: Instant) -> bool {
         if self.editor_holds(pane, &desired) {
             // Unsaved edits keep the pane on its file (capability `text-editor`).
             if let Some(slot) = self.contents.slots.get_mut(&pane) {
-                slot.pending = None;
+                slot.hold();
             }
             return false;
         }
-        let mut changed = false;
-        let recursive = self.prefs.recursive_content;
-        let show_hidden = self.show_hidden;
+        let cx = self.render_context(now);
+        let sort = self.source_sort(pane);
         let Some(slot) = self.contents.slots.get_mut(&pane) else {
             return false;
         };
-        if slot
-            .pdf
-            .as_ref()
-            .is_some_and(crate::pdf_view::PdfView::holds)
-        {
-            // Unsaved PDF changes keep the pane on its document (design D12).
-            slot.pending = None;
-            return false;
-        }
-        match desired.as_slice() {
-            [] => {
-                if slot.shown.is_some() || slot.pending.is_some() {
-                    // Restored settings go on waiting for the first file.
-                    if slot.subject.is_some() {
-                        slot.file = FileSettings::default();
-                    }
-                    slot.shown = None;
-                    slot.scan = None;
-                    slot.pending = None;
-                    slot.subject = None;
-                    slot.subjects.clear();
-                    slot.body = Body::Empty;
-                    slot.thumb_window = None;
-                    slot.token = 0;
-                    slot.saved_log = None;
-                    slot.updates_available = false;
-                    changed = true;
-                }
-            }
-            entries => {
-                let keys: Vec<_> = entries
-                    .iter()
-                    .map(|e| DiskKey::new(e, recursive, show_hidden))
-                    .collect();
-                let same_subject = slot
-                    .subjects
-                    .iter()
-                    .map(|e| &e.uri)
-                    .eq(entries.iter().map(|e| &e.uri));
-                let same_log = entries.len() == 1
-                    && slot.log().is_some()
-                    && same_subject
-                    && !slot.shows_snapshot();
-                let current = slot.shown.as_ref().is_some_and(|s| s.is_disk(&keys));
-                let source_sort = slot
-                    .target
-                    .and_then(|target| self.layout.state(target))
-                    .map(|state| state.listing.sort.clone());
-                let same_selection = slot.subjects.len() == entries.len()
-                    && slot
-                        .subjects
-                        .iter()
-                        .all(|source| entries.iter().any(|entry| entry.uri == source.uri));
-                let keep_multi = entries.len() > 1
-                    && same_selection
-                    && source_sort == slot.source_sort
-                    && (matches!(slot.body, Body::Log(_) | Body::Grid(_))
-                        || (matches!(slot.body, Body::Loading) && slot.token != 0));
-                if slot.stale && same_subject {
-                    if slot.pending.is_none() {
-                        slot.pending = Some((desired, now));
-                    }
-                } else if keep_multi {
-                    if !current && !slot.updates_available {
-                        slot.updates_available = true;
-                        changed = true;
-                    }
-                    slot.pending = None;
-                } else if (current && (slot.token != 0 || !matches!(slot.body, Body::Loading)))
-                    || same_log
-                {
-                    slot.pending = None;
-                } else if slot.pending.as_ref().map(|(p, _)| {
-                    p.iter()
-                        .map(|e| DiskKey::new(e, recursive, show_hidden))
-                        .collect::<Vec<_>>()
-                }) != Some(keys)
-                {
-                    slot.pending = Some((desired, now + DEBOUNCE));
-                    // The cursor moved on: stop the old folder scan right away.
-                    slot.scan = None;
-                    slot.audio = None;
-                    slot.video = None;
-                    if matches!(slot.body, Body::Loading) {
-                        slot.token = 0;
-                    }
-                }
-            }
-        }
-        let due = self
-            .contents
-            .slots
-            .get(&pane)
-            .and_then(|s| s.pending.as_ref())
-            .is_some_and(|(_, at)| *at <= now);
-        if due {
-            changed |= self.start_render(pane);
-        }
+        let step = slot.follow(
+            Wanted::Disk {
+                entries: desired,
+                sort,
+            },
+            &cx,
+        );
+        let mut changed = self.take_step(pane, step);
         changed |= self.tick_log(pane, now);
         changed
     }
 
-    fn start_render(&mut self, pane: PaneId) -> bool {
-        let token = self.contents.token();
-        let recursive = self.prefs.recursive_content;
-        let show_hidden = self.show_hidden;
-        let log_limits = self.prefs.log_limits();
-        let filters = self.prefs.content_filters.clone();
-        let Some(slot) = self.contents.slots.get_mut(&pane) else {
-            return false;
-        };
-        let Some((entries, _)) = slot.pending.take() else {
-            return false;
-        };
-        let Some(entry) = entries.first().cloned() else {
-            return false;
-        };
-        crate::diag::count(crate::diag::Counter::ContentRenders);
-        let refresh = slot.stale
-            && slot.subjects.len() == entries.len()
-            && slot
-                .subjects
-                .iter()
-                .all(|source| entries.iter().any(|entry| entry.uri == source.uri));
-        if let Some(view) = slot.log() {
-            slot.saved_log = Some((
-                view.filter.clone(),
-                view.chronological,
-                view.expand_all,
-                view.columns,
-            ));
+    pub(crate) fn take_step(&mut self, pane: PaneId, step: Step) -> bool {
+        if let Some(request) = step.request {
+            self.run_render(pane, request);
         }
-        slot.stale = false;
-        slot.updates_available = false;
-        slot.source_sort = slot
-            .target
-            .and_then(|target| self.layout.state(target))
-            .map(|state| state.listing.sort.clone());
-        if slot.subject.as_ref().is_none_or(|s| s.uri != entry.uri) {
-            slot.thumb_window = None;
+        step.changed
+    }
+
+    /// Render `entries` in Content pane `pane` now, in place when it shows them already.
+    fn render_entries(&mut self, pane: PaneId, entries: Vec<Entry>) {
+        let cx = self.render_context(Instant::now());
+        let sort = self.source_sort(pane);
+        if let Some(slot) = self.contents.slots.get_mut(&pane) {
+            let request = slot.render_now(entries, sort, &cx);
+            self.run_render(pane, request);
+        }
+    }
+
+    /// Carry out a render a slot asked for; what is known at once is shown at once.
+    fn run_render(&mut self, pane: PaneId, request: Request) {
+        crate::diag::count(crate::diag::Counter::ContentRenders);
+        if request.other_file {
             self.thumbs.cancel(pane);
         }
-        slot.token = token;
-        slot.scan = None;
-        if slot
-            .subjects
-            .iter()
-            .map(|e| &e.uri)
-            .ne(entries.iter().map(|e| &e.uri))
+        let token = request.token;
+        if let Some(body) = self.submit_render(pane, request)
+            && let Some(slot) = self.contents.slots.get_mut(&pane)
         {
-            slot.multi_window = log_limits
-                .initial_tail
-                .min(crate::content_multi::MAX_WINDOW);
+            slot.finish(token, body);
         }
-        slot.shown = Some(ShownSource::Disk(
-            entries
-                .iter()
-                .map(|e| DiskKey::new(e, recursive, show_hidden))
-                .collect(),
-        ));
-        slot.file.keep_for(&entry.uri);
-        slot.subjects = entries.clone();
-        slot.subject = Some(entry.clone());
-        if !refresh {
-            slot.body = Body::Loading;
-        }
+    }
+
+    /// Starts the work of `request` off the UI thread, or returns what to show without it.
+    fn submit_render(&mut self, pane: PaneId, request: Request) -> Option<Body> {
+        let failed = |why: String| Some(Body::Static(Arc::new(Content::Error(why))));
+        let Request {
+            token,
+            entries,
+            snapshot,
+            recursive,
+            show_hidden,
+            window,
+            other_file: _,
+            cancelled: flag,
+        } = request;
+        let entry = entries.first().cloned()?;
         if entries.iter().any(|source| {
             source.uri.scheme() != entry.uri.scheme()
                 || source.uri.authority() != entry.uri.authority()
         }) {
-            slot.body = Body::Static(Arc::new(Content::Error(
+            return failed(
                 "Select files from a single filesystem or server for a combined preview.".into(),
-            )));
-            return true;
+            );
         }
-        let vfs = match self.backends.require(&entry.uri) {
-            Ok(v) => v,
-            Err(e) => {
-                slot.body = Body::Static(Arc::new(Content::Error(e.to_string())));
-                return true;
-            }
+        let live = snapshot.is_some();
+        let vfs: Arc<dyn Vfs> = match snapshot {
+            Some(text) => text,
+            None => match self.backends.require(&entry.uri) {
+                Ok(vfs) => vfs,
+                Err(e) => return failed(e.to_string()),
+            },
         };
         let inbox = self.contents.inbox.clone();
-        let mut limits = Limits::default();
-        if let Some(bytes) = self.contents.text_part_bytes {
-            limits.text_view_bytes = bytes;
-        }
         let budget = self.prefs.content_budget();
+        let filters = self.prefs.content_filters.clone();
         if entries.len() > 1 {
-            let window = slot.multi_window;
             if entries.len() > crate::content_multi::MAX_SOURCES {
-                slot.body = Body::Static(Arc::new(Content::Error(format!(
+                return failed(format!(
                     "Select at most {} files for a combined preview.",
                     crate::content_multi::MAX_SOURCES
-                ))));
-                return true;
+                ));
             }
-            let cancel = ScanCancel::default();
-            let flag = cancel.0.clone();
-            slot.scan = Some(cancel);
             self.jobs.submit(lane_for(entry.uri.scheme()), move |_ctx| {
                 let body = crate::content_multi::render(
                     vfs,
@@ -813,25 +487,22 @@ impl Session {
                 }
                 Ok(())
             });
-            return true;
+            return None;
         }
         if recursive && entry.is_dir_like() && entry.uri.scheme() == fm_vfs::Scheme::File {
+            let thumbs = self.contents.slot(pane).is_some_and(|s| s.pane.thumbs);
             let kept = self
                 .contents
                 .scans
                 .lock()
                 .ok()
-                .filter(|_| !slot.pane.thumbs)
+                .filter(|_| !thumbs)
                 .and_then(|mut scans| scans.get(&entry, show_hidden));
             if let Some(content) = kept {
-                slot.body = Body::Static(content);
-                return true;
+                return Some(Body::Static(content));
             }
             let scans = self.contents.scans.clone();
             // A full scan has no time budget, so it gets its own thread instead of holding a job lane.
-            let cancel = ScanCancel::default();
-            let flag = cancel.0.clone();
-            slot.scan = Some(cancel);
             let spawned = std::thread::Builder::new()
                 .name("fm-dirscan".into())
                 .spawn(move || {
@@ -886,24 +557,22 @@ impl Session {
                         );
                     }
                 });
-            if spawned.is_err() {
-                slot.scan = None;
-                slot.body = Body::Static(Arc::new(Content::Error(
-                    "could not start the folder scan".into(),
-                )));
-            }
-            return true;
-        }
-        self.jobs.submit(lane_for(entry.uri.scheme()), move |_ctx| {
-            let job = RenderJob {
-                vfs,
-                entry,
-                limits,
-                recursive,
-                show_hidden,
-                logs: log_limits,
-                filters,
+            return match spawned {
+                Ok(_) => None,
+                Err(_) => failed("could not start the folder scan".into()),
             };
+        }
+        let lane = lane_for(entry.uri.scheme());
+        let job = RenderJob {
+            vfs,
+            entry,
+            limits: self.contents.limits(),
+            recursive,
+            show_hidden,
+            logs: self.prefs.log_limits(),
+            filters,
+        };
+        let work = move || {
             render_progressive(job, budget, move |content| {
                 ContentHub::push(
                     &inbox,
@@ -914,9 +583,20 @@ impl Session {
                     },
                 );
             });
-            Ok(())
-        });
-        true
+        };
+        if live {
+            // In memory already: never behind a slow remote on a lane.
+            let thread = std::thread::Builder::new().name("fm-live-preview".into());
+            if thread.spawn(work).is_err() {
+                return failed("could not start the live preview".into());
+            }
+        } else {
+            self.jobs.submit(lane, move |_ctx| {
+                work();
+                Ok(())
+            });
+        }
+        None
     }
 
     /// Start a follow poll when due.
@@ -924,10 +604,10 @@ impl Session {
         let Some(slot) = self.contents.slots.get_mut(&pane) else {
             return false;
         };
-        if slot.pending.is_some() {
+        if slot.waiting() {
             return false;
         }
-        let token = slot.token;
+        let token = slot.token();
         let Some(view) = slot.log_mut() else {
             return false;
         };
@@ -984,16 +664,9 @@ impl Session {
     fn start_earlier(&mut self, pane: PaneId) -> Result<(), FmError> {
         let slot = self.contents.slots.get_mut(&pane).ok_or_else(no_content)?;
         if slot.subjects.len() > 1 {
-            if slot.multi_window >= crate::content_multi::MAX_WINDOW {
-                return Err(FmError::InvalidParams("The combined preview window is full; select fewer files to search a larger window per file.".into()));
-            }
-            slot.multi_window = (slot.multi_window + LogLimits::default().chunk)
-                .min(crate::content_multi::MAX_WINDOW);
-            slot.pending = Some((slot.subjects.clone(), Instant::now()));
-            slot.stale = true;
-            return Ok(());
+            return slot.grow_window();
         }
-        let token = slot.token;
+        let token = slot.token();
         let file = self.shown_file(pane);
         let slot = self.contents.slots.get_mut(&pane).ok_or_else(no_content)?;
         let view = slot.log_mut().ok_or_else(no_log)?;
@@ -1036,7 +709,7 @@ impl Session {
         let Some(slot) = self.contents.slots.get_mut(&pane) else {
             return;
         };
-        let slot_token = slot.token;
+        let slot_token = slot.token();
         let Some(view) = slot.log_mut() else {
             return;
         };
@@ -1078,7 +751,7 @@ impl Session {
         });
     }
 
-    fn drain_contents(&mut self) -> bool {
+    pub(crate) fn drain_contents(&mut self) -> bool {
         let msgs: Vec<Msg> = match self.contents.inbox.lock() {
             Ok(mut g) => std::mem::take(&mut *g),
             Err(_) => return false,
@@ -1096,27 +769,21 @@ impl Session {
                     let Some(slot) = self.contents.slots.get_mut(&pane) else {
                         continue;
                     };
-                    if slot.token != token {
+                    if !slot.accept(token) {
                         continue;
                     }
-                    let settings = slot
-                        .log()
-                        .map(|view| {
-                            (
-                                view.filter.clone(),
-                                view.chronological,
-                                view.expand_all,
-                                view.columns,
-                            )
-                        })
-                        .or_else(|| slot.saved_log.clone());
-                    if let (Some((filter, chronological, expand, columns)), Body::Log(new)) =
-                        (&settings, &mut body)
-                    {
-                        new.filter = filter.clone();
-                        new.chronological = *chronological;
-                        new.expand_all = *expand;
-                        new.columns = *columns;
+                    if let Body::Log(new) = &mut body {
+                        if let Some(old) = slot.log() {
+                            new.filter = old.filter.clone();
+                            new.chronological = old.chronological;
+                            new.expand_all = old.expand_all;
+                            new.columns = old.columns;
+                        } else if let Some(old) = slot.log_settings() {
+                            new.filter = old.filter.clone();
+                            new.chronological = old.chronological;
+                            new.expand_all = old.expand_all;
+                            new.columns = old.columns;
+                        }
                     }
                     slot.body = body;
                     refilter.push(pane);
@@ -1127,6 +794,14 @@ impl Session {
                     token,
                     content,
                 } => {
+                    let accepted = self
+                        .contents
+                        .slots
+                        .get_mut(&pane)
+                        .is_some_and(|slot| slot.accept(token));
+                    if !accepted {
+                        continue;
+                    }
                     // A table opens the whole file in the background: what it reads is looked
                     // up before the slot is borrowed.
                     let table_file = match &*content {
@@ -1137,9 +812,6 @@ impl Session {
                     let Some(slot) = self.contents.slots.get_mut(&pane) else {
                         continue;
                     };
-                    if slot.token != token {
-                        continue;
-                    }
                     slot.body = match *content {
                         Content::Table(doc) => match table_file {
                             Some(ShownFile { vfs, entry, .. }) => Body::Table(Box::new(
@@ -1151,10 +823,10 @@ impl Session {
                         },
                         Content::Log(doc) => {
                             let mut view = LogView::new(doc);
-                            if let Some((filter, _, expand, columns)) = &slot.saved_log {
-                                view.filter = filter.clone();
-                                view.expand_all = *expand;
-                                view.columns = *columns;
+                            if let Some(old) = slot.log_settings() {
+                                view.filter = old.filter.clone();
+                                view.expand_all = old.expand_all;
+                                view.columns = old.columns;
                                 refilter.push(pane);
                             }
                             Body::Log(Box::new(view))
@@ -1175,7 +847,7 @@ impl Session {
                     let Some(slot) = self.contents.slots.get_mut(&pane) else {
                         continue;
                     };
-                    if slot.token != token {
+                    if !slot.is_current(token) {
                         continue;
                     }
                     if let Some(v) = slot.log_mut() {
@@ -1198,7 +870,7 @@ impl Session {
                     let Some(slot) = self.contents.slots.get_mut(&pane) else {
                         continue;
                     };
-                    if slot.token != token {
+                    if !slot.is_current(token) {
                         continue;
                     }
                     if let Some(v) = slot.log_mut()
@@ -1248,12 +920,11 @@ impl Session {
         if img.frames.len() != 1 || img.format == "svg" || longest >= original || edge <= longest {
             return Ok(false);
         }
-        if slot.full_image == Some(slot.token) || slot.pending.is_some() {
+        let ShownFile { vfs, entry, lane } = file?;
+        if !slot.ask_full_image() {
             return Ok(false);
         }
-        let ShownFile { vfs, entry, lane } = file?;
-        slot.full_image = Some(slot.token);
-        let token = slot.token;
+        let token = slot.token();
         let limits = Limits {
             image_edge: edge.min(original),
             ..Limits::default()
@@ -1297,16 +968,22 @@ impl Session {
         pane: PaneId,
         options: fm_content::table::TableOptions,
     ) -> Result<(), FmError> {
-        let file = self.shown_file(pane);
         let slot = self.contents.slots.get_mut(&pane).ok_or_else(no_content)?;
         if slot.table().is_none() {
             return Err(FmError::InvalidParams(
                 "the Content pane is not showing a table".into(),
             ));
         }
-        let ShownFile { vfs, entry, lane } = file?;
-        let token = slot.token;
-        slot.body = Body::Loading;
+        let token = slot.read_again();
+        let ShownFile { vfs, entry, lane } = match self.shown_file(pane) {
+            Ok(file) => file,
+            Err(e) => {
+                if let Some(slot) = self.contents.slots.get_mut(&pane) {
+                    slot.finish(token, Body::Static(Arc::new(Content::Error(e.to_string()))));
+                }
+                return Err(e);
+            }
+        };
         let inbox = self.contents.inbox.clone();
         self.jobs.submit(lane, move |_ctx| {
             let content =
@@ -1347,10 +1024,7 @@ impl Session {
                 "The selected files changed; wait for their preview to load.".into(),
             ));
         }
-        let slot = self.contents.slots.get_mut(&pane).ok_or_else(no_content)?;
-        slot.pending = Some((entries, Instant::now()));
-        slot.stale = true;
-        self.start_render(pane);
+        self.render_entries(pane, entries);
         Ok(())
     }
 
@@ -1370,18 +1044,8 @@ impl Session {
         if let Ok(mut scans) = self.contents.scans.lock() {
             scans.forget(&subject.uri);
         }
-        self.render_folder_again(pane, subject);
+        self.render_entries(pane, vec![subject]);
         Ok(())
-    }
-
-    /// Render the folder pane `pane` shows again in place (from a kept scan when it has
-    /// what the view needs, else by scanning).
-    fn render_folder_again(&mut self, pane: PaneId, subject: Entry) {
-        if let Some(slot) = self.contents.slots.get_mut(&pane) {
-            slot.pending = Some((vec![subject], Instant::now()));
-            slot.stale = true;
-            self.start_render(pane);
-        }
     }
 
     /// Thumbnails were turned on over a kept folder summary that holds no entry list:
@@ -1397,7 +1061,7 @@ impl Session {
             && lean
             && let Some(subject) = slot.subject.clone()
         {
-            self.render_folder_again(pane, subject);
+            self.render_entries(pane, vec![subject]);
         }
     }
 
@@ -1705,8 +1369,7 @@ pub fn source() -> CommandSpec {
                 st.content_source = src;
             }
             if let Some(slot) = s.contents.slots.get_mut(&content) {
-                slot.forget_disk_source();
-                slot.live = None;
+                slot.source_changed();
             }
             Ok(())
         },
@@ -2175,134 +1838,6 @@ mod tests {
             "re-indented into short lines, Pretty follows the preference"
         );
         assert!(slot.wraps(true), "and wraps when the preference says so");
-    }
-
-    #[test]
-    #[allow(clippy::expect_used)]
-    fn selection_change_stops_players_before_the_debounce_and_does_not_restart_them() {
-        for video in [false, true] {
-            let a = Entry::new(VfsUri::parse("/a.mp3").expect("uri"), EntryKind::File);
-            let b = Entry::new(VfsUri::parse("/b.mp3").expect("uri"), EntryKind::File);
-            let mut s = Session::default();
-            let mut slot = ContentSlot::new();
-            slot.subject = Some(a.clone());
-            slot.subjects = vec![a.clone()];
-            slot.shown = Some(ShownSource::Disk(vec![DiskKey::new(&a, false, false)]));
-            slot.body = Body::Static(Arc::new(Content::Meta(fm_content::MetaDoc {
-                rows: vec![],
-                hint: None,
-                poster: None,
-                video: video.then(|| fm_content::VideoInfo {
-                    path: "/a.mp4".into(),
-                    range: None,
-                    width: 640,
-                    height: 360,
-                    fps: 25.0,
-                    duration: 60.0,
-                    audio: None,
-                    audio_delay: 0.0,
-                    tracks: Default::default(),
-                }),
-                audio: (!video).then(|| fm_content::audio::AudioDoc {
-                    path: "/a.mp3".into(),
-                    duration: Some(60.0),
-                }),
-            })));
-            s.contents.slots.insert(1, slot);
-            s.audio_content_tick();
-            s.video_tick();
-            let slot = s.contents.slot(1).expect("slot");
-            assert_eq!(slot.audio.is_some(), !video);
-            assert_eq!(slot.video.is_some(), video);
-
-            s.advance_slot(1, vec![b], Instant::now());
-            assert!(s.contents.slot(1).expect("slot").audio.is_none());
-            s.prefs.content_audio_autoplay = true;
-            s.audio_content_tick();
-            s.video_tick();
-            let slot = s.contents.slot(1).expect("slot");
-            assert!(slot.pending.is_some());
-            assert!(
-                slot.audio.is_none(),
-                "old audio must not restart while settling"
-            );
-            assert!(
-                slot.video.is_none(),
-                "old video must not restart while settling"
-            );
-        }
-    }
-
-    #[test]
-    #[allow(clippy::expect_used)]
-    fn stale_renders_cannot_replace_cleared_or_reselected_contents() {
-        let a = Entry::new(VfsUri::parse("/a.log").expect("uri"), EntryKind::File);
-        let b = Entry::new(VfsUri::parse("/b.log").expect("uri"), EntryKind::File);
-        let mut s = Session::default();
-        let mut slot = ContentSlot::new();
-        slot.token = 7;
-        slot.subject = Some(a.clone());
-        slot.subjects = vec![a.clone()];
-        slot.shown = Some(ShownSource::Disk(vec![DiskKey::new(&a, false, false)]));
-        slot.body = Body::Loading;
-        s.contents.slots.insert(1, slot);
-        let now = Instant::now();
-        s.advance_slot(1, vec![b], now);
-        s.advance_slot(1, vec![a.clone()], now + Duration::from_millis(1));
-        let slot = s.contents.slot(1).expect("slot");
-        assert_eq!(slot.pending.as_ref().expect("pending").0[0].uri, a.uri);
-        ContentHub::push(
-            &s.contents.inbox,
-            Msg::Rendered {
-                pane: 1,
-                token: 7,
-                content: Box::new(Content::Error("stale".into())),
-            },
-        );
-        s.drain_contents();
-        assert!(matches!(
-            s.contents.slot(1).expect("slot").body,
-            Body::Loading
-        ));
-        s.advance_slot(1, Vec::new(), now);
-        ContentHub::push(
-            &s.contents.inbox,
-            Msg::BatchRendered {
-                pane: 1,
-                token: 7,
-                body: Body::Grid(Vec::new()),
-            },
-        );
-        s.drain_contents();
-        assert!(matches!(
-            s.contents.slot(1).expect("slot").body,
-            Body::Empty
-        ));
-    }
-
-    #[test]
-    #[allow(clippy::expect_used)]
-    fn mixed_servers_do_not_use_the_first_servers_backend() {
-        let mut s = Session::default();
-        let mut slot = ContentSlot::new();
-        slot.pending = Some((
-            vec![
-                Entry::new(
-                    VfsUri::parse("sftp://alice@first/a.log").expect("uri"),
-                    EntryKind::File,
-                ),
-                Entry::new(
-                    VfsUri::parse("sftp://alice@second/b.log").expect("uri"),
-                    EntryKind::File,
-                ),
-            ],
-            Instant::now(),
-        ));
-        s.contents.slots.insert(1, slot);
-        s.start_render(1);
-        assert!(matches!(&s.contents.slot(1).expect("slot").body,
-            Body::Static(p) if matches!(&**p, Content::Error(e) if e.contains("single filesystem"))
-        ));
     }
 
     #[test]

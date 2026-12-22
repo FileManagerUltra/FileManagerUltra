@@ -20,11 +20,11 @@
 
 ## 4. One render path
 
-- [ ] 4.1 The slot takes events and the current time and returns nothing or one render request; debounce, tokens, staleness, scan cancellation and "updates available" move inside
-- [ ] 4.2 Live previews go through it; remove `LiveState` bookkeeping and `start_live_render`
-- [ ] 4.3 Folder changes, content preferences, archive passwords, `content.reload`, `content.rescan`, table options and `pane.content.source` report what happened instead of setting `stale`, `key` or `pending`
-- [ ] 4.4 Table-driven tests without threads or sleeps: new selection, quick moves within the debounce, change on disk, disk to snapshot and back, results of superseded requests, several files with updates, empty selection, a kept folder scan
-- [ ] 4.5 Test: a settled slot is not busy, for a disk file and for a live preview
+- [x] 4.1 The slot takes events and the current time and returns nothing or one render request; debounce, tokens, staleness, scan cancellation and "updates available" move inside
+- [x] 4.2 Live previews go through it; remove `LiveState` bookkeeping and `start_live_render`
+- [x] 4.3 Folder changes, content preferences, archive passwords, `content.reload`, `content.rescan`, table options and `pane.content.source` report what happened instead of setting `stale`, `key` or `pending`
+- [x] 4.4 Table-driven tests without threads or sleeps: new selection, quick moves within the debounce, change on disk, disk to snapshot and back, results of superseded requests, several files with updates, empty selection, a kept folder scan
+- [x] 4.5 Test: a settled slot is not busy, for a disk file and for a live preview
 
 ## 5. Close it off
 

@@ -565,7 +565,7 @@ fn selected_files_stay_loaded_until_explicit_reload_after_changes() {
     r.s.refresh_read(location).expect("refresh listing");
     assert!(pump(&mut r.s, |s| s
         .content_slot(pane)
-        .is_some_and(|slot| slot.updates_available)));
+        .is_some_and(|slot| slot.updates_available())));
     let view = r.s.content_slot(pane).expect("slot").log().expect("log");
     assert_eq!(
         view.sources[0].entry.name, "a.log",
@@ -588,7 +588,7 @@ fn selected_files_stay_loaded_until_explicit_reload_after_changes() {
         .expect("reload");
     assert!(pump(&mut r.s, |s| visible_text(s, pane).len() == 2));
     let slot = r.s.content_slot(pane).expect("slot");
-    assert!(!slot.updates_available);
+    assert!(!slot.updates_available());
     let view = slot.log().expect("log");
     assert_eq!(
         view.sources[0].entry.name, "b.log",

@@ -4,35 +4,16 @@
 //! the usual preview pipeline off the UI thread; links and images resolve against the
 //! file's folder because the snapshot keeps the file's uri.
 
-use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
-use fm_content::snapshot::SnapshotVfs;
-use fm_content::{Content, Limits};
 use fm_layout::{Axis, ContentSource, PaneId, PaneKind};
-use fm_vfs::{Entry, FmError, Vfs};
+use fm_vfs::{Entry, FmError};
 
-use crate::content_cmds::{Body, ContentHub, ContentSlot, Msg};
-use crate::content_slot::{ShownSource, SnapshotId};
+use crate::content_slot::render::Wanted;
+use crate::content_slot::{ContentSlot, SnapshotId};
 use crate::editor_doc::{EditorDoc, Phase};
 use crate::registry::{CommandSpec, Params};
 use crate::session::Session;
-
-/// Buffers above this size are not live-previewed (rendering would lag typing).
-pub const LIVE_MAX_BYTES: usize = 8 << 20;
-const BASE_DEBOUNCE: Duration = Duration::from_millis(250);
-
-/// The next render of a live preview: which text, and when the typing pause is over.
-#[derive(Debug, Default)]
-pub(crate) struct LiveState {
-    wanted: Option<SnapshotId>,
-    pub(crate) due: Option<Instant>,
-}
-
-/// The pause after the last keystroke before a re-render: longer for bigger texts.
-fn debounce(bytes: usize) -> Duration {
-    BASE_DEBOUNCE + Duration::from_millis(((bytes >> 20) as u64).saturating_mul(100))
-}
 
 fn snapshot_id(doc: &EditorDoc) -> SnapshotId {
     SnapshotId {
@@ -63,9 +44,6 @@ impl Session {
             {
                 st.content_source = ContentSource::Follow;
             }
-            if let Some(slot) = self.contents.slots.get_mut(&pane) {
-                slot.live = None;
-            }
             return true;
         }
         let slot = self
@@ -74,106 +52,27 @@ impl Session {
             .entry(pane)
             .or_insert_with(ContentSlot::new);
         slot.target = None;
-        let snapshot = self.editors.docs.get(&src).map(|doc| {
-            (
-                doc.phase != Phase::Loading && doc.blocked.is_none() && doc.load_error.is_none(),
-                snapshot_id(doc),
-                doc.buffer.len_bytes(),
-            )
-        });
-        let Some((ready, id, bytes)) = snapshot else {
+        let cx = self.render_context(now);
+        let Some(doc) = self.editors.docs.get(&src) else {
             // The source pane shows its file as a preview: so does the follower.
-            if let Some(slot) = self.contents.slots.get_mut(&pane) {
-                slot.live = None;
-            }
             let desired: Vec<Entry> = self.content_subject(src).into_iter().collect();
             return self.advance_slot(pane, desired, now);
         };
-        if !ready {
+        if doc.phase == Phase::Loading || doc.blocked.is_some() || doc.load_error.is_some() {
             return false;
         }
-        let shown = slot.shown.as_ref().and_then(ShownSource::snapshot_id);
-        if shown == Some(&id) {
-            slot.live = None;
-            return false;
-        }
-        if bytes > LIVE_MAX_BYTES {
-            slot.show_snapshot(id, None, 0);
-            slot.body = Body::Static(Arc::new(Content::Error(format!(
-                "Live preview is off for files over {} MiB",
-                LIVE_MAX_BYTES >> 20
-            ))));
-            return true;
-        }
-        // The first render of a file comes at once; later ones wait for a pause.
-        let first = shown.is_none_or(|s| s.uri != id.uri);
-        let live = slot.live.get_or_insert_with(LiveState::default);
-        if live.wanted.as_ref() != Some(&id) {
-            live.wanted = Some(id);
-            live.due = Some(if first { now } else { now + debounce(bytes) });
-        }
-        if live.due.is_some_and(|due| due > now) {
-            return false;
-        }
-        self.start_live_render(pane, src)
-    }
-
-    fn start_live_render(&mut self, pane: PaneId, src: PaneId) -> bool {
-        let Some(doc) = self.editors.docs.get(&src) else {
-            return false;
-        };
-        let text = doc.buffer.to_text();
-        let id = snapshot_id(doc);
-        let vfs = Arc::new(SnapshotVfs::new(id.uri.clone(), &text));
-        drop(text);
-        let entry = vfs.entry();
-        let token = self.contents.token();
-        let (log_limits, filters, budget) = (
-            self.prefs.log_limits(),
-            self.prefs.content_filters.clone(),
-            self.prefs.content_budget(),
-        );
         let Some(slot) = self.contents.slots.get_mut(&pane) else {
             return false;
         };
-        slot.show_snapshot(id, Some(vfs.clone()), token);
-        slot.subject = Some(entry.clone());
-        slot.subjects = vec![entry.clone()];
-        if matches!(slot.body, Body::Empty) {
-            slot.body = Body::Loading;
-        }
-        let inbox = self.contents.inbox.clone();
-        let spawned = std::thread::Builder::new()
-            .name("fm-live-preview".into())
-            .spawn(move || {
-                let vfs: Arc<dyn Vfs> = vfs;
-                let content = crate::content_cmds::render_budgeted(
-                    vfs,
-                    entry,
-                    Limits::default(),
-                    false,
-                    false,
-                    log_limits,
-                    filters,
-                    budget,
-                );
-                ContentHub::push(
-                    &inbox,
-                    Msg::Rendered {
-                        pane,
-                        token,
-                        content: Box::new(content),
-                    },
-                );
-            });
-        if spawned.is_err()
-            && let Some(slot) = self.contents.slots.get_mut(&pane)
-        {
-            slot.body = Body::Static(Arc::new(Content::Error(
-                "could not start the live preview".into(),
-            )));
-        }
-        true
+        let step = slot.follow(
+            Wanted::Editor {
+                id: snapshot_id(doc),
+                bytes: doc.buffer.len_bytes(),
+                text: &|| doc.buffer.to_text(),
+            },
+            &cx,
+        );
+        self.take_step(pane, step)
     }
 
     /// Opens (or reuses) a Content pane that follows editor `src` live; focus stays in
@@ -225,7 +124,7 @@ impl Session {
             st.content_source = ContentSource::Editor(src);
         }
         if let Some(slot) = self.contents.slots.get_mut(&follower) {
-            slot.live = None;
+            slot.source_changed();
         }
         Ok(())
     }
@@ -266,7 +165,12 @@ pub fn specs() -> Vec<CommandSpec> {
 #[cfg(test)]
 mod tests {
     #![allow(clippy::expect_used, clippy::unwrap_used)]
+    use std::sync::Arc;
+    use std::time::Duration;
+
     use super::*;
+    use crate::content_cmds::Body;
+    use fm_content::Content;
     use fm_testkit::MemFs;
     use fm_vfs::VfsUri;
     use serde_json::json;
@@ -430,7 +334,5 @@ mod tests {
             s.dispatch("editor.open_live_preview", &json!({"bogus": 1})),
             Err(FmError::InvalidParams(_))
         ));
-        assert_eq!(debounce(0), BASE_DEBOUNCE);
-        assert!(debounce(4 << 20) > debounce(1 << 20));
     }
 }

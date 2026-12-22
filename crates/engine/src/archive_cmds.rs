@@ -1085,7 +1085,7 @@ fn reload(s: &mut Session, mount: &LazyArchive) {
             .iter()
             .any(|e| e.uri.archive_handle().map(str::to_string) == handle);
         if inside {
-            slot.stale = true;
+            slot.mark_changed();
         }
     }
 }

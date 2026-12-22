@@ -257,17 +257,14 @@ fn a_late_result_from_disk_does_not_replace_a_live_preview() {
     let editor = open_editor(&mut s, &uri);
     retype(&mut s, editor, "unsaved text\n");
     let live = s.open_live_preview(editor).expect("live preview");
-    let late = s.contents.token();
     let entry = Entry::new(uri.clone(), EntryKind::File);
-    let pending = s
+    let cx = s.render_context(Instant::now());
+    let slot = s
         .contents
         .slots
         .entry(live)
         .or_insert_with(ContentSlot::new);
-    pending.token = late;
-    pending.subjects = vec![entry.clone()];
-    pending.subject = Some(entry);
-    pending.body = Body::Loading;
+    let late = slot.render_now(vec![entry], None, &cx).token;
     wait(&mut s, "the live text", |s| {
         shown(s, live).contains("unsaved text")
     });
@@ -343,11 +340,12 @@ fn a_live_preview_of_the_shown_file_keeps_its_wrap_and_another_drops_it() {
         wait_editor(&mut s, editor);
         s.follow_editor(pane, editor).expect("live preview");
         wait(&mut s, "the live preview", |s| {
-            slot(s, pane)
-                .shown
-                .as_ref()
-                .and_then(|x| x.snapshot_id())
-                .is_some_and(|id| id.uri == *file)
+            let slot = slot(s, pane);
+            !slot.busy()
+                && slot
+                    .source()
+                    .and_then(|x| x.snapshot_id())
+                    .is_some_and(|id| id.uri == *file)
         });
         assert_eq!(slot(&s, pane).wraps(false), wraps, "{file}");
     }
