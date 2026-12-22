@@ -10,10 +10,11 @@ use std::time::{Duration, Instant};
 use fm_content::snapshot::SnapshotVfs;
 use fm_content::{Content, Limits};
 use fm_layout::{Axis, ContentSource, PaneId, PaneKind};
-use fm_vfs::{Entry, FmError, Vfs, VfsUri};
+use fm_vfs::{Entry, FmError, Vfs};
 
 use crate::content_cmds::{Body, ContentHub, ContentSlot, Msg};
-use crate::editor_doc::Phase;
+use crate::content_slot::{ShownSource, SnapshotId};
+use crate::editor_doc::{EditorDoc, Phase};
 use crate::registry::{CommandSpec, Params};
 use crate::session::Session;
 
@@ -21,39 +22,24 @@ use crate::session::Session;
 pub const LIVE_MAX_BYTES: usize = 8 << 20;
 const BASE_DEBOUNCE: Duration = Duration::from_millis(250);
 
-/// Live-preview bookkeeping of one follower slot.
-#[derive(Default)]
+/// The next render of a live preview: which text, and when the typing pause is over.
+#[derive(Debug, Default)]
 pub(crate) struct LiveState {
-    /// File and buffer version shown (or being rendered).
-    shown: Option<(VfsUri, u64)>,
-    /// File and version waiting for the typing pause to end.
-    wanted: Option<(VfsUri, u64)>,
-    /// When the wanted version renders.
+    wanted: Option<SnapshotId>,
     pub(crate) due: Option<Instant>,
-    vfs: Option<Arc<SnapshotVfs>>,
-}
-
-impl std::fmt::Debug for LiveState {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("LiveState")
-            .field("shown", &self.shown)
-            .field("due", &self.due)
-            .finish()
-    }
-}
-
-impl LiveState {
-    /// The text being shown, as a backend (tables read their rows from it).
-    pub(crate) fn snapshot(&self) -> Option<(Arc<dyn Vfs>, Entry)> {
-        let vfs = self.vfs.clone()?;
-        let entry = vfs.entry();
-        Some((vfs, entry))
-    }
 }
 
 /// The pause after the last keystroke before a re-render: longer for bigger texts.
 fn debounce(bytes: usize) -> Duration {
     BASE_DEBOUNCE + Duration::from_millis(((bytes >> 20) as u64).saturating_mul(100))
+}
+
+fn snapshot_id(doc: &EditorDoc) -> SnapshotId {
+    SnapshotId {
+        uri: doc.uri.clone(),
+        opening: doc.token,
+        version: doc.buffer.version(),
+    }
 }
 
 impl Session {
@@ -91,12 +77,11 @@ impl Session {
         let snapshot = self.editors.docs.get(&src).map(|doc| {
             (
                 doc.phase != Phase::Loading && doc.blocked.is_none() && doc.load_error.is_none(),
-                doc.uri.clone(),
-                doc.buffer.version(),
+                snapshot_id(doc),
                 doc.buffer.len_bytes(),
             )
         });
-        let Some((ready, uri, version, bytes)) = snapshot else {
+        let Some((ready, id, bytes)) = snapshot else {
             // The source pane shows its file as a preview: so does the follower.
             if let Some(slot) = self.contents.slots.get_mut(&pane) {
                 slot.live = None;
@@ -107,24 +92,24 @@ impl Session {
         if !ready {
             return false;
         }
-        let key = (uri.clone(), version);
-        let live = slot.live.get_or_insert_with(LiveState::default);
-        if live.shown.as_ref() == Some(&key) {
+        let shown = slot.shown.as_ref().and_then(ShownSource::snapshot_id);
+        if shown == Some(&id) {
+            slot.live = None;
             return false;
         }
         if bytes > LIVE_MAX_BYTES {
-            live.shown = Some(key);
-            live.due = None;
+            slot.show_snapshot(id, None, 0);
             slot.body = Body::Static(Arc::new(Content::Error(format!(
                 "Live preview is off for files over {} MiB",
                 LIVE_MAX_BYTES >> 20
             ))));
             return true;
         }
-        if live.wanted.as_ref() != Some(&key) {
-            // The first render of a file comes at once; later ones wait for a pause.
-            let first = live.shown.as_ref().is_none_or(|(u, _)| *u != uri);
-            live.wanted = Some(key);
+        // The first render of a file comes at once; later ones wait for a pause.
+        let first = shown.is_none_or(|s| s.uri != id.uri);
+        let live = slot.live.get_or_insert_with(LiveState::default);
+        if live.wanted.as_ref() != Some(&id) {
+            live.wanted = Some(id);
             live.due = Some(if first { now } else { now + debounce(bytes) });
         }
         if live.due.is_some_and(|due| due > now) {
@@ -138,8 +123,8 @@ impl Session {
             return false;
         };
         let text = doc.buffer.to_text();
-        let (uri, version) = (doc.uri.clone(), doc.buffer.version());
-        let vfs = Arc::new(SnapshotVfs::new(uri.clone(), &text));
+        let id = snapshot_id(doc);
+        let vfs = Arc::new(SnapshotVfs::new(id.uri.clone(), &text));
         drop(text);
         let entry = vfs.entry();
         let token = self.contents.token();
@@ -151,12 +136,7 @@ impl Session {
         let Some(slot) = self.contents.slots.get_mut(&pane) else {
             return false;
         };
-        let live = slot.live.get_or_insert_with(LiveState::default);
-        live.shown = Some((uri, version));
-        live.wanted = None;
-        live.due = None;
-        live.vfs = Some(vfs.clone());
-        slot.token = token;
+        slot.show_snapshot(id, Some(vfs.clone()), token);
         slot.subject = Some(entry.clone());
         slot.subjects = vec![entry.clone()];
         if matches!(slot.body, Body::Empty) {
@@ -288,6 +268,7 @@ mod tests {
     #![allow(clippy::expect_used, clippy::unwrap_used)]
     use super::*;
     use fm_testkit::MemFs;
+    use fm_vfs::VfsUri;
     use serde_json::json;
 
     fn settle(s: &mut Session, what: &str, until: impl Fn(&Session) -> bool) {

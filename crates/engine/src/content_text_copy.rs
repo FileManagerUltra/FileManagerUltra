@@ -5,9 +5,11 @@
 use std::sync::{Arc, Mutex};
 
 use fm_content::{Content, Format};
+use fm_layout::PaneId;
 use fm_vfs::{Entry, EntryKind, FmError, Vfs};
 
 use crate::Session;
+use crate::content_slot::ShownFile;
 
 /// Largest file copied as text (the same as the largest editor paste).
 pub const MAX_COPY_BYTES: usize = crate::editor_doc::MAX_INPUT_BYTES;
@@ -51,27 +53,23 @@ fn read(vfs: &dyn Vfs, entry: &Entry, format: Option<Format>) -> Result<String, 
 }
 
 impl Session {
-    /// Start copying the text of the file `entry`; the clipboard is filled once it is read.
-    pub(crate) fn copy_file_text(
+    /// Start copying the text Content pane `pane` shows: the file's, or in a live preview the
+    /// editor's; the clipboard is filled once it is read.
+    pub(crate) fn copy_shown_text(
         &mut self,
-        entry: &Entry,
+        pane: PaneId,
         format: Option<Format>,
     ) -> Result<(), FmError> {
+        let ShownFile { vfs, entry, lane } = self.shown_file(pane)?;
         if entry.kind != EntryKind::File {
             return Err(FmError::Unsupported("not a file"));
         }
-        let vfs = self
-            .backends
-            .get_for(&entry.uri)
-            .ok_or(FmError::Unsupported("no backend for this file"))?;
         let inbox = self.text_copies.inbox.clone();
-        let entry = entry.clone();
-        self.jobs
-            .submit(crate::backends::lane_for(entry.uri.scheme()), move |_| {
-                let result = read(vfs.as_ref(), &entry, format);
-                inbox.lock().unwrap_or_else(|p| p.into_inner()).push(result);
-                Ok(())
-            });
+        self.jobs.submit(lane, move |_| {
+            let result = read(vfs.as_ref(), &entry, format);
+            inbox.lock().unwrap_or_else(|p| p.into_inner()).push(result);
+            Ok(())
+        });
         Ok(())
     }
 

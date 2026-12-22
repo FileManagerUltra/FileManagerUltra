@@ -20,6 +20,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Live preview: copying all text now copies the unsaved text you see, not the saved file.
+- Live preview of a CSV file: choosing another delimiter or header no longer switches the table to the saved file.
+- A pinned live preview goes back to the saved file when you leave the editor without saving, instead of keeping the discarded text, and no longer misses edits made after the editor read the file again.
 - Recursive folder summaries no longer count symlinks at their target's size, which made `/` look like 128 TiB (from `/dev/core`), and no longer walk into other filesystems mounted below the folder (`/proc`, `/dev`, USB disks); the summary says how many such folders it left out.
 - Undoing every change in the editor now clears the unsaved-changes marker, so you are no longer asked to save a file that is back as it was.
 

@@ -111,16 +111,14 @@ pub fn specs() -> Vec<CommandSpec> {
                 }
                 let (pane, p, pretty) =
                     document(s).ok_or(FmError::Unsupported("no text preview"))?;
-                // The preview keeps only part of a large file and clips long lines: copy the
-                // file itself whenever the preview is its text.
-                let file = crate::content_text_copy::from_file(p, pretty).and_then(|format| {
-                    s.content_slot(pane)
-                        .and_then(|slot| slot.subject.clone())
-                        .filter(|e| e.kind == fm_vfs::EntryKind::File)
-                        .map(|entry| (entry, format))
-                });
-                if let Some((entry, format)) = file {
-                    return s.copy_file_text(&entry, format);
+                // The preview keeps only part of a large file and clips long lines: copy what
+                // it was made from whenever the preview is that text.
+                if let Some(format) = crate::content_text_copy::from_file(p, pretty)
+                    && s.content_slot(pane)
+                        .and_then(|slot| slot.single_subject())
+                        .is_some_and(|e| e.kind == fm_vfs::EntryKind::File)
+                {
+                    return s.copy_shown_text(pane, format);
                 }
                 let text = contents(p, pretty)?;
                 s.clipboard_out = Some(text);

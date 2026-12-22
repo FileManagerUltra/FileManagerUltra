@@ -4,7 +4,7 @@
 
 Terms (Content slot, shown source, editor snapshot, pane setting, file setting) are defined in `GLOSSARY.md`.
 
-Suspected bugs, found by reading and not yet reproduced:
+Bugs, each reproduced by a test in `engine/src/content_slot/tests.rs` (2026-12-22; B6 and B7 turned up while fixing B3):
 
 | # | Symptom | Cause |
 |---|---|---|
@@ -13,6 +13,8 @@ Suspected bugs, found by reading and not yet reproduced:
 | B3 | A pinned live preview keeps discarded text after the editor closes unsaved | the old `key` still matches, so nothing renders |
 | B4 | A restored workspace loses Pretty | the first render has no earlier subject and resets it |
 | B5 | A restored workspace loses Wrap "off" | only `wrap == Some(true)` is saved |
+| B6 | The same as B3 for a log, which B3's cause alone does not explain | a log already on screen for the same uri is never rendered again |
+| B7 | A live preview misses edits after the editor reads the file again | buffer versions start over, so another text can have the version already shown |
 
 ## Goals / Non-Goals
 
@@ -37,7 +39,7 @@ Suspected bugs, found by reading and not yet reproduced:
 ## Risks / Trade-offs
 
 - [The busiest engine file changes] → five steps, each leaving the tree green after step 1; keep other work on `content_cmds.rs` short meanwhile.
-- [A suspected bug turns out not to be real] → step 1 reproduces each first; what does not fail is struck from the table above.
+- [The bug tests fail until steps 2 and 3] → they are committed together with their fixes, so every commit is green.
 - [Repaint rate: `busy()` drives polling] → test that a settled slot, disk or live, is not busy.
 - [Wrap no longer sticks to the pane] → intended; the Wrap preference covers "always wrap". Named in the changelog.
 - [Private fields break many tests at once] → the helper (D11) lands before the fields close.

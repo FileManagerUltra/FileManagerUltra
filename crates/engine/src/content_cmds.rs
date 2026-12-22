@@ -16,6 +16,7 @@ use fm_layout::{Axis, ContentSource, PaneId, PaneKind};
 use fm_vfs::{Entry, EntryKind, FmError, Vfs, VfsUri};
 
 use crate::backends::lane_for;
+use crate::content_slot::{DiskKey, ShownFile, ShownSource};
 use crate::file_cmds::object;
 use crate::registry::{CommandSpec, Params};
 use crate::session::Session;
@@ -126,12 +127,6 @@ pub enum Body {
     Table(Box<crate::content_table::TableView>),
 }
 
-type Key = (VfsUri, Option<SystemTime>, Option<u64>, bool, bool);
-
-fn key_of(e: &Entry, recursive: bool, show_hidden: bool) -> Key {
-    (e.uri.clone(), e.modified, e.size, recursive, show_hidden)
-}
-
 /// Where a text preview is scrolled to, so Edit mode can open at the same place.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum PreviewTop {
@@ -193,14 +188,15 @@ pub struct ContentSlot {
     /// The render (token) a sharper decode of its downscaled picture was asked for; one
     /// request per picture.
     full_image: Option<u64>,
-    key: Option<Vec<Key>>,
+    /// Where what is shown (or being rendered) comes from; `None` renders again.
+    pub(crate) shown: Option<ShownSource>,
     /// Stops a running recursive folder scan when the slot moves on or is dropped.
     scan: Option<ScanCancel>,
     pending: Option<(Vec<Entry>, Instant)>,
     multi_window: u64,
     saved_log: Option<(LogFilter, bool, bool, bool)>,
     source_sort: Option<fm_layout::SortSpec>,
-    /// Live preview of an editor's unsaved text (capability `text-editor`).
+    /// The next render of a live preview (capability `text-editor`).
     pub(crate) live: Option<crate::editor_live::LiveState>,
 }
 
@@ -260,6 +256,12 @@ impl ContentSlot {
         self.pending.is_none()
     }
 
+    /// Drops a pending render and stops a running scan of files on disk.
+    pub(crate) fn cancel_disk_render(&mut self) {
+        self.pending = None;
+        self.scan = None;
+    }
+
     pub(crate) fn new() -> Self {
         Self {
             subject: None,
@@ -288,7 +290,7 @@ impl ContentSlot {
             updates_available: false,
             token: 0,
             full_image: None,
-            key: None,
+            shown: None,
             scan: None,
             pending: None,
             multi_window: LogLimits::default().initial_tail,
@@ -522,12 +524,10 @@ impl Session {
                 changed |= self.live_preview_tick(pane, src, now);
                 continue;
             }
-            // Back from a live preview (focus left the editor): render from disk again.
-            if let Some(slot) = self.contents.slots.get_mut(&pane)
-                && slot.live.take().is_some()
-            {
-                slot.key = None;
-                changed = true;
+            // Back from a live preview (focus left the editor): the snapshot is not the file
+            // on disk, so that is rendered.
+            if let Some(slot) = self.contents.slots.get_mut(&pane) {
+                changed |= slot.live.take().is_some();
             }
             if let Some(git) = self.layout.content_git_source(pane) {
                 let desired: Vec<Entry> = self
@@ -598,7 +598,7 @@ impl Session {
         for slot in self.contents.slots.values_mut() {
             if slot.subjects.iter().any(|e| e.uri == *uri) {
                 slot.stale = true;
-                slot.key = None;
+                slot.forget_disk_source();
             }
         }
     }
@@ -628,8 +628,8 @@ impl Session {
         }
         match desired.as_slice() {
             [] => {
-                if slot.key.is_some() || slot.pending.is_some() {
-                    slot.key = None;
+                if slot.shown.is_some() || slot.pending.is_some() {
+                    slot.shown = None;
                     slot.scan = None;
                     slot.pending = None;
                     slot.subject = None;
@@ -647,14 +647,18 @@ impl Session {
             entries => {
                 let keys: Vec<_> = entries
                     .iter()
-                    .map(|e| key_of(e, recursive, show_hidden))
+                    .map(|e| DiskKey::new(e, recursive, show_hidden))
                     .collect();
                 let same_subject = slot
                     .subjects
                     .iter()
                     .map(|e| &e.uri)
                     .eq(entries.iter().map(|e| &e.uri));
-                let same_log = entries.len() == 1 && slot.log().is_some() && same_subject;
+                let same_log = entries.len() == 1
+                    && slot.log().is_some()
+                    && same_subject
+                    && !slot.shows_snapshot();
+                let current = slot.shown.as_ref().is_some_and(|s| s.is_disk(&keys));
                 let source_sort = slot
                     .target
                     .and_then(|target| self.layout.state(target))
@@ -674,19 +678,18 @@ impl Session {
                         slot.pending = Some((desired, now));
                     }
                 } else if keep_multi {
-                    if slot.key.as_ref() != Some(&keys) && !slot.updates_available {
+                    if !current && !slot.updates_available {
                         slot.updates_available = true;
                         changed = true;
                     }
                     slot.pending = None;
-                } else if (slot.key.as_ref() == Some(&keys)
-                    && (slot.token != 0 || !matches!(slot.body, Body::Loading)))
+                } else if (current && (slot.token != 0 || !matches!(slot.body, Body::Loading)))
                     || same_log
                 {
                     slot.pending = None;
                 } else if slot.pending.as_ref().map(|(p, _)| {
                     p.iter()
-                        .map(|e| key_of(e, recursive, show_hidden))
+                        .map(|e| DiskKey::new(e, recursive, show_hidden))
                         .collect::<Vec<_>>()
                 }) != Some(keys)
                 {
@@ -768,12 +771,12 @@ impl Session {
                 .initial_tail
                 .min(crate::content_multi::MAX_WINDOW);
         }
-        slot.key = Some(
+        slot.shown = Some(ShownSource::Disk(
             entries
                 .iter()
-                .map(|e| key_of(e, recursive, show_hidden))
+                .map(|e| DiskKey::new(e, recursive, show_hidden))
                 .collect(),
-        );
+        ));
         slot.subjects = entries.clone();
         slot.subject = Some(entry.clone());
         if !refresh {
@@ -941,16 +944,22 @@ impl Session {
         if slot.pending.is_some() {
             return false;
         }
-        let (Some(entry), token) = (slot.subject.clone(), slot.token) else {
-            return false;
-        };
+        let token = slot.token;
         let Some(view) = slot.log_mut() else {
             return false;
         };
         if !view.follow || view.busy || now < view.next_follow {
             return false;
         }
-        let Ok(vfs) = self.backends.require(&entry.uri) else {
+        let Ok(ShownFile { vfs, entry, lane }) = self.shown_file(pane) else {
+            return false;
+        };
+        let Some(view) = self
+            .contents
+            .slots
+            .get_mut(&pane)
+            .and_then(ContentSlot::log_mut)
+        else {
             return false;
         };
         view.busy = true;
@@ -958,7 +967,7 @@ impl Session {
         let doc = view.doc.clone();
         let inbox = self.contents.inbox.clone();
         let lim = self.prefs.log_limits();
-        self.jobs.submit(lane_for(entry.uri.scheme()), move |_ctx| {
+        self.jobs.submit(lane, move |_ctx| {
             let limits = Limits::default();
             let update = match doc.read() {
                 Ok(d) => log::follow_poll(&*vfs, &entry, &d, &limits, &lim),
@@ -1001,9 +1010,9 @@ impl Session {
             slot.stale = true;
             return Ok(());
         }
-        let (Some(entry), token) = (slot.subject.clone(), slot.token) else {
-            return Err(no_log());
-        };
+        let token = slot.token;
+        let file = self.shown_file(pane);
+        let slot = self.contents.slots.get_mut(&pane).ok_or_else(no_content)?;
         let view = slot.log_mut().ok_or_else(no_log)?;
         if view.busy {
             return Ok(());
@@ -1015,11 +1024,11 @@ impl Session {
         if start == 0 {
             return Ok(());
         }
-        let vfs = self.backends.require(&entry.uri)?;
+        let ShownFile { vfs, entry, lane } = file?;
         view.busy = true;
         let doc = view.doc.clone();
         let inbox = self.contents.inbox.clone();
-        self.jobs.submit(lane_for(entry.uri.scheme()), move |_ctx| {
+        self.jobs.submit(lane, move |_ctx| {
             let lim = LogLimits::default();
             let changed = match log::read_earlier(&*vfs, &entry, format, start, held, &lim) {
                 Ok(chunk) => doc.write().map(|mut d| d.apply_earlier(chunk)).is_ok(),
@@ -1135,17 +1144,10 @@ impl Session {
                     token,
                     content,
                 } => {
-                    // A table opens the whole file in the background: it needs the
-                    // file's backend, looked up before the slot is borrowed.
-                    let table_vfs = match (&*content, self.contents.slots.get(&pane)) {
-                        (Content::Table(_), Some(slot)) => {
-                            let live = slot.live.as_ref().and_then(|l| l.snapshot());
-                            live.or_else(|| {
-                                slot.subject.as_ref().and_then(|e| {
-                                    self.backends.require(&e.uri).ok().map(|v| (v, e.clone()))
-                                })
-                            })
-                        }
+                    // A table opens the whole file in the background: what it reads is looked
+                    // up before the slot is borrowed.
+                    let table_file = match &*content {
+                        Content::Table(_) => self.shown_file(pane).ok(),
                         _ => None,
                     };
                     let waker = self.tables.waker();
@@ -1156,8 +1158,8 @@ impl Session {
                         continue;
                     }
                     slot.body = match *content {
-                        Content::Table(doc) => match table_vfs {
-                            Some((vfs, entry)) => Body::Table(Box::new(
+                        Content::Table(doc) => match table_file {
+                            Some(ShownFile { vfs, entry, .. }) => Body::Table(Box::new(
                                 crate::content_table::TableView::open(vfs, entry, *doc, waker),
                             )),
                             None => Body::Static(Arc::new(Content::Error(
@@ -1250,6 +1252,7 @@ impl Session {
     /// replaces the picture in place; the request is made once per picture and only for a
     /// downscaled still image. Returns whether a decode was started.
     pub(crate) fn content_full_image(&mut self, pane: PaneId, edge: u32) -> Result<bool, FmError> {
+        let file = self.shown_file(pane);
         let slot = self.contents.slots.get_mut(&pane).ok_or_else(no_content)?;
         let Body::Static(p) = &slot.body else {
             return Ok(false);
@@ -1265,8 +1268,7 @@ impl Session {
         if slot.full_image == Some(slot.token) || slot.pending.is_some() {
             return Ok(false);
         }
-        let entry = slot.subject.clone().ok_or_else(no_content)?;
-        let vfs = self.backends.require(&entry.uri)?;
+        let ShownFile { vfs, entry, lane } = file?;
         slot.full_image = Some(slot.token);
         let token = slot.token;
         let limits = Limits {
@@ -1279,7 +1281,7 @@ impl Session {
         let filters = self.prefs.content_filters.clone();
         let budget = self.prefs.content_budget();
         let inbox = self.contents.inbox.clone();
-        self.jobs.submit(lane_for(entry.uri.scheme()), move |_ctx| {
+        self.jobs.submit(lane, move |_ctx| {
             let content = render_budgeted(
                 vfs,
                 entry,
@@ -1312,18 +1314,18 @@ impl Session {
         pane: PaneId,
         options: fm_content::table::TableOptions,
     ) -> Result<(), FmError> {
+        let file = self.shown_file(pane);
         let slot = self.contents.slots.get_mut(&pane).ok_or_else(no_content)?;
         if slot.table().is_none() {
             return Err(FmError::InvalidParams(
                 "the Content pane is not showing a table".into(),
             ));
         }
-        let entry = slot.subject.clone().ok_or_else(no_content)?;
-        let vfs = self.backends.require(&entry.uri)?;
+        let ShownFile { vfs, entry, lane } = file?;
         let token = slot.token;
         slot.body = Body::Loading;
         let inbox = self.contents.inbox.clone();
-        self.jobs.submit(lane_for(entry.uri.scheme()), move |_ctx| {
+        self.jobs.submit(lane, move |_ctx| {
             let content =
                 match fm_content::table::render(&*vfs, &entry, &Limits::default(), options) {
                     Ok(p) => p,
@@ -1720,7 +1722,7 @@ pub fn source() -> CommandSpec {
                 st.content_source = src;
             }
             if let Some(slot) = s.contents.slots.get_mut(&content) {
-                slot.key = None;
+                slot.forget_disk_source();
                 slot.live = None;
             }
             Ok(())
@@ -2202,7 +2204,7 @@ mod tests {
             let mut slot = ContentSlot::new();
             slot.subject = Some(a.clone());
             slot.subjects = vec![a.clone()];
-            slot.key = Some(vec![key_of(&a, false, false)]);
+            slot.shown = Some(ShownSource::Disk(vec![DiskKey::new(&a, false, false)]));
             slot.body = Body::Static(Arc::new(Content::Meta(fm_content::MetaDoc {
                 rows: vec![],
                 hint: None,
@@ -2258,7 +2260,7 @@ mod tests {
         slot.token = 7;
         slot.subject = Some(a.clone());
         slot.subjects = vec![a.clone()];
-        slot.key = Some(vec![key_of(&a, false, false)]);
+        slot.shown = Some(ShownSource::Disk(vec![DiskKey::new(&a, false, false)]));
         slot.body = Body::Loading;
         s.contents.slots.insert(1, slot);
         let now = Instant::now();

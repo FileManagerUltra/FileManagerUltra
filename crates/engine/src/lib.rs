@@ -40,6 +40,7 @@ pub mod content_reload_cmds;
 pub mod content_rescan_cmds;
 pub mod content_rotate_cmds;
 pub mod content_scale_cmds;
+mod content_slot;
 pub mod content_table;
 pub mod content_table_cmds;
 pub mod content_text_cmds;

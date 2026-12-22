@@ -1,14 +1,14 @@
 ## 1. Reproduce the bugs
 
-- [ ] 1.1 Failing engine tests for B1-B5 (design, Context): copy all in a live preview; delimiter change in a live CSV preview; editor closed without saving under a pinned preview that showed the file from disk before; Pretty and Wrap "off" through a workspace restore and the first render
-- [ ] 1.2 Strike any that does not fail from `design.md` and `proposal.md`, and keep its test
+- [x] 1.1 Failing engine tests for B1-B5 (design, Context): copy all in a live preview; delimiter change in a live CSV preview; editor closed without saving under a pinned preview that showed the file from disk before; Pretty and Wrap "off" through a workspace restore and the first render
+- [x] 1.2 Strike any that does not fail from `design.md` and `proposal.md`, and keep its test
 
 ## 2. Shown source
 
-- [ ] 2.1 `content_slot.rs`: the shown source (disk entries or editor snapshot) and one lookup for the `Vfs` and entry on screen
-- [ ] 2.2 Copy, table re-reads, opening table rows, sharper picture decode and loading part of a large file use the lookup
-- [ ] 2.3 Source identity for both kinds, including which opening of the editor a snapshot came from; the live path records it
-- [ ] 2.4 Tests: B1-B3 pass; copying a saved file still reads the whole file from disk; over 64 MiB is still refused
+- [x] 2.1 `content_slot.rs`: the shown source (disk entries or editor snapshot) and one lookup for the `Vfs` and entry on screen
+- [x] 2.2 Copy, table re-reads, opening table rows, sharper picture decode and loading part of a large file use the lookup
+- [x] 2.3 Source identity for both kinds, including which opening of the editor a snapshot came from; the live path records it
+- [x] 2.4 Tests: B1-B3 pass; copying a saved file still reads the whole file from disk; over 64 MiB is still refused
 
 ## 3. View settings
 

@@ -684,9 +684,8 @@ fn far_source(s: &Session, pane: PaneId) -> Option<(Arc<dyn fm_vfs::Vfs>, fm_vfs
     if !doc.is_part() {
         return None;
     }
-    let entry = slot.single_subject()?;
-    let vfs = s.backends.require(&entry.uri).ok()?;
-    Some((vfs, entry.uri.clone()))
+    let file = s.shown_file(pane).ok()?;
+    Some((file.vfs, file.entry.uri))
 }
 
 fn change(s: &mut Session, params: &Params, mode: &str) -> Result<(), FmError> {
