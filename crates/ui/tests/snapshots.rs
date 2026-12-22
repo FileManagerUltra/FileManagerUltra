@@ -1478,6 +1478,61 @@ fn text_and_markdown_select_all_copy_includes_offscreen_rows() {
     }
 }
 
+/// Wrap set by hand is for the shown file: on another one the button shows the preference.
+#[test]
+fn the_wrap_button_follows_the_preference_again_on_another_file() {
+    use egui::accesskit::{Role, Toggled};
+    use egui_kittest::kittest::{NodeT, Queryable};
+    for (tokens, preference) in [(Tokens::dark(), false), (Tokens::light(), true)] {
+        let (mut s, pane) =
+            content_fixture_with("a.txt", b"first\n", false, &[("b.txt", b"second\n")]);
+        s.prefs.content_wrap = preference;
+        s.layout.focus_pane(pane).expect("focus preview");
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(700.0, 300.0))
+            .build_ui_state(
+                move |ui, s: &mut Session| {
+                    s.poll();
+                    theme::apply_to(ui.ctx(), &tokens);
+                    fm_ui::content::show(ui, s, pane, &tokens);
+                },
+                s,
+            );
+        let on = |h: &Harness<'_, Session>| {
+            h.get_by_role_and_label(Role::Button, "Wrap")
+                .accesskit_node()
+                .toggled()
+                == Some(Toggled::True)
+        };
+        harness.run_steps(3);
+        assert_eq!(on(&harness), preference);
+        harness.get_by_role_and_label(Role::Button, "Wrap").click();
+        harness.run_steps(3);
+        assert_eq!(on(&harness), !preference, "set by hand");
+
+        harness
+            .state_mut()
+            .layout
+            .state_mut(1)
+            .expect("files")
+            .listing
+            .select_only(Some("b.txt"), 1);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while harness
+            .state()
+            .content_slot(pane)
+            .and_then(|slot| slot.single_subject())
+            .is_none_or(|e| e.name != "b.txt")
+        {
+            assert!(Instant::now() < deadline, "b.txt is not shown");
+            harness.step();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        harness.run_steps(3);
+        assert_eq!(on(&harness), preference, "another file");
+    }
+}
+
 #[test]
 fn content_find_navigates_offscreen_text_and_keeps_keyboard_in_the_query() {
     use egui_kittest::kittest::Queryable;
@@ -1496,7 +1551,7 @@ fn content_find_navigates_offscreen_text_and_keeps_keyboard_in_the_query() {
             .join("\n");
         let (mut s, pane) = content_fixture("find.txt", body.as_bytes(), false);
         s.layout.focus_pane(pane).expect("focus preview");
-        s.contents.slots.get_mut(&pane).expect("slot").wrap = Some(wrap);
+        s.contents.slots.get_mut(&pane).expect("slot").file.wrap = Some(wrap);
         let mut harness = Harness::builder()
             .with_size(egui::vec2(850.0, 360.0))
             .build_ui_state(
@@ -1925,7 +1980,7 @@ fn markdown_document_dark_light() {
             let (mut s, pane) =
                 content_fixture("document.md", include_bytes!("fixtures/markdown.md"), false);
             s.layout.focus_pane(pane).expect("focus");
-            s.contents.slots.get_mut(&pane).expect("slot").scale = scale;
+            s.contents.slots.get_mut(&pane).expect("slot").pane.scale = scale;
             if selected {
                 s.dispatch("content.text.select_all", &serde_json::Value::Null)
                     .expect("select");
@@ -1954,7 +2009,7 @@ fn markdown_document_dark_light() {
                     harness
                         .state()
                         .content_slot(pane)
-                        .is_some_and(|slot| slot.source)
+                        .is_some_and(|slot| slot.file.source)
                 );
             }
             harness.snapshot(format!("markdown_{case}_{theme}"));
@@ -2219,7 +2274,7 @@ fn markdown_code_copy_button_and_document_copy_exclude_chrome() {
             let source = b"# Example\n\n```rust\nlet code = \"copy me\";\n```\n\nAfter.";
             let (mut s, pane) = content_fixture("copy.md", source, false);
             s.layout.focus_pane(pane).expect("focus preview");
-            s.contents.slots.get_mut(&pane).expect("slot").scale = scale;
+            s.contents.slots.get_mut(&pane).expect("slot").pane.scale = scale;
             let mut harness = Harness::builder()
                 .with_size(egui::vec2(850.0, 700.0))
                 .build_ui_state(
@@ -2394,7 +2449,7 @@ fn markdown_tables_have_aligned_rows_and_natural_text() {
                 include_bytes!("fixtures/markdown-table.md"),
                 false,
             );
-            s.contents.slots.get_mut(&pane).expect("slot").scale = scale;
+            s.contents.slots.get_mut(&pane).expect("slot").pane.scale = scale;
             let mut harness = Harness::builder()
                 .with_size(egui::vec2(width, 900.0))
                 .renderer(renderer)
@@ -2589,22 +2644,26 @@ fn content_zoom_shortcuts_scale_each_renderer_without_changing_ui() {
                 "{name}: actual image dimensions must grow ({before:?} -> {after:?})"
             );
         }
-        assert_eq!(s.content_slot(pane).expect("slot").scale, 1.2, "{name}");
+        assert_eq!(
+            s.content_slot(pane).expect("slot").pane.scale,
+            1.2,
+            "{name}"
+        );
         assert_eq!(s.prefs.zoom, global_zoom);
         assert_eq!(ctx.zoom_factor(), 1.0);
         s.preferences_open = true;
         frame(&mut s, Some(egui::Key::Equals));
         assert_eq!(
-            s.content_slot(pane).expect("slot").scale,
+            s.content_slot(pane).expect("slot").pane.scale,
             1.2,
             "Preferences owns keyboard"
         );
         s.preferences_open = false;
         frame(&mut s, Some(egui::Key::Minus));
-        assert!((s.content_slot(pane).expect("slot").scale - 1.0).abs() < 0.001);
+        assert!((s.content_slot(pane).expect("slot").pane.scale - 1.0).abs() < 0.001);
         frame(&mut s, Some(egui::Key::Equals));
         frame(&mut s, Some(egui::Key::Num0));
-        assert_eq!(s.content_slot(pane).expect("slot").scale, 1.0);
+        assert_eq!(s.content_slot(pane).expect("slot").pane.scale, 1.0);
         assert!(s.notice.is_none(), "{name}: {:?}", s.notice);
     }
 }
@@ -3236,16 +3295,33 @@ fn svg_content_picture_source_and_error_dark_light() {
                 harness.get_by_label("Fit");
                 harness.get_by_label("Source").click();
                 harness.run();
-                assert!(harness.state().content_slot(pane).expect("slot").source);
+                assert!(
+                    harness
+                        .state()
+                        .content_slot(pane)
+                        .expect("slot")
+                        .file
+                        .source
+                );
                 assert!(harness.query_by_label("Fit").is_none(), "no zoom on source");
                 harness.get_by_label("Pretty").click();
                 harness.run();
-                assert!(harness.state().content_slot(pane).expect("slot").pretty);
+                assert!(
+                    harness
+                        .state()
+                        .content_slot(pane)
+                        .expect("slot")
+                        .file
+                        .pretty
+                );
                 harness.snapshot(format!("content_svg_source_{theme}"));
                 harness.get_by_label("Source").click();
                 harness.run();
                 let slot = harness.state().content_slot(pane).expect("slot");
-                assert!(!slot.source && !slot.pretty, "back to the drawing");
+                assert!(
+                    !slot.file.source && !slot.file.pretty,
+                    "back to the drawing"
+                );
                 // Narrow: the picker lives in the View options menu and still works there.
                 harness.set_size(egui::vec2(320.0, 300.0));
                 harness.run();
@@ -3350,7 +3426,7 @@ fn svg_thumbnails_dark_light() {
                 .content_slot(pane)
                 .map(|slot| {
                     fm_content::thumbs::EDGES
-                        .get(slot.thumb_size)
+                        .get(slot.pane.thumb_size)
                         .copied()
                         .unwrap_or(160)
                 })
@@ -3461,7 +3537,13 @@ fn content_long_line_rows_dark_light() {
         let long: String = "0123456789".repeat(900);
         let body = format!("first\n{long}\nlast\n");
         let (mut session, pane) = content_fixture("long-line.txt", body.as_bytes(), false);
-        session.contents.slots.get_mut(&pane).expect("slot").wrap = Some(false);
+        session
+            .contents
+            .slots
+            .get_mut(&pane)
+            .expect("slot")
+            .file
+            .wrap = Some(false);
         let mut harness = Harness::builder()
             .renderer(renderer)
             .with_accessibility_check(false)
@@ -4018,7 +4100,7 @@ fn content_toolbar_keeps_controls_on_one_row_and_logs_search_through_find() {
                         false,
                     )
                 };
-                s.contents.slots.get_mut(&pane).expect("slot").scale = 1.44;
+                s.contents.slots.get_mut(&pane).expect("slot").pane.scale = 1.44;
                 let mut harness = Harness::builder()
                     .with_size(egui::vec2(width, 420.0))
                     .with_accessibility_check(false)
@@ -5021,7 +5103,7 @@ fn volume_content_dark_light() {
                 .dispatch("content.scale.in", &serde_json::json!({"pane": pane}))
                 .expect("zoom");
             h.run();
-            assert!(h.state().content_slot(pane).expect("slot").scale > 1.4);
+            assert!(h.state().content_slot(pane).expect("slot").pane.scale > 1.4);
             assert_eq!(h.state().prefs.zoom, global);
             results.extend_harness(&mut h);
         }

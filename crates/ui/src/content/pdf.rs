@@ -664,7 +664,7 @@ fn pages(
         ui.label("This PDF has no pages.");
         return;
     }
-    let zoom = s.content_slot(pane).map_or(1.0, |sl| sl.scale);
+    let zoom = s.content_slot(pane).map_or(1.0, |sl| sl.pane.scale);
     let scale = fit_scale(view.fit, ui.available_size(), &sizes) * zoom;
     let ppp = ui.ctx().pixels_per_point();
     let step = RenderKey::step_for(scale * ppp);

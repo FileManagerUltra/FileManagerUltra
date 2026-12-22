@@ -2028,7 +2028,7 @@ mod tests {
             assert_eq!(state.term_scale(), 1.0, "{kind:?}: terminal zoom untouched");
             if kind == PaneKind::Content {
                 // No slot means the Content pane was never zoomed (100%).
-                let scale = s.content_slot(pane).map_or(1.0, |p| p.scale);
+                let scale = s.content_slot(pane).map_or(1.0, |p| p.pane.scale);
                 assert_eq!(scale, 1.0, "the Content pane's own zoom is untouched");
             }
         }
@@ -2091,7 +2091,7 @@ mod tests {
             [CONTENT_SCALE_RESET]
         );
         assert_eq!(s.workspaces.active, 0);
-        assert_eq!(s.content_slot(pane).expect("content").scale, 1.0);
+        assert_eq!(s.content_slot(pane).expect("content").pane.scale, 1.0);
         assert_eq!(s.prefs.zoom, global);
         assert!(s.notice.is_none());
         assert_eq!(
@@ -2118,7 +2118,7 @@ mod tests {
         let pane = s.layout.focused();
         s.layout.state_mut(pane).expect("pane").kind = PaneKind::Content;
         s.dispatch(CONTENT_SCALE_IN, &Params::Null).expect("zoom");
-        let scale = s.content_slot(pane).expect("content").scale;
+        let scale = s.content_slot(pane).expect("content").pane.scale;
         s.preferences_open = true;
         let ctx = egui::Context::default();
         assert!(chord(&ctx, &mut s, egui::Key::Num0, egui::Modifiers::COMMAND).is_empty());
@@ -2130,7 +2130,7 @@ mod tests {
         });
         out.textures_delta.clear();
         assert!(chord(&ctx, &mut s, egui::Key::Num0, egui::Modifiers::COMMAND).is_empty());
-        assert_eq!(s.content_slot(pane).expect("content").scale, scale);
+        assert_eq!(s.content_slot(pane).expect("content").pane.scale, scale);
         s.layout.state_mut(pane).expect("pane").kind = PaneKind::Terminal;
         let ctx = egui::Context::default();
         assert!(chord(&ctx, &mut s, egui::Key::Num0, egui::Modifiers::COMMAND).is_empty());

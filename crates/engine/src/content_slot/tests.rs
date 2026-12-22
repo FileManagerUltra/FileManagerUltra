@@ -1,3 +1,5 @@
+mod restored;
+
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -297,6 +299,58 @@ fn copying_after_a_save_and_more_typing_copies_what_is_shown() {
         shown(s, live).contains("typed after")
     });
     assert_eq!(copy_all(&mut s, live), "typed after\n");
+}
+
+#[test]
+fn another_file_drops_file_settings_and_keeps_pane_settings() {
+    let (mem, uri) = disk("a.json", "{\"a\":1}\n");
+    let other = VfsUri::parse("/w/b.json").expect("uri");
+    mem.put_file(&other, b"{\"b\":2}\n").expect("put");
+    let (mut s, pane) = previewing(&mem, &uri);
+    run(&mut s, "content.toggle_pretty", json!({ "pane": pane }));
+    run(&mut s, "content.toggle_wrap", json!({ "pane": pane }));
+    run(&mut s, "content.scale.in", json!({ "pane": pane }));
+    let scale = slot(&s, pane).pane.scale;
+    assert!(slot(&s, pane).wraps(false) && scale > 1.0);
+    for file in [&other, &uri] {
+        run(&mut s, "content.open", json!({ "uri": file.to_string() }));
+        wait_shown(&mut s, file);
+        let slot = slot(&s, pane);
+        assert!(!slot.file.pretty, "{file} is shown as stored");
+        assert!(!slot.wraps(false) && slot.wraps(true), "the preference");
+        assert_eq!(slot.pane.scale, scale);
+    }
+}
+
+#[test]
+fn a_live_preview_of_the_shown_file_keeps_its_wrap_and_another_drops_it() {
+    let (mem, uri) = disk("a.txt", "saved text\n");
+    let other = VfsUri::parse("/w/b.txt").expect("uri");
+    mem.put_file(&other, b"other text\n").expect("put");
+    let (mut s, pane) = previewing(&mem, &uri);
+    run(&mut s, "content.toggle_wrap", json!({ "pane": pane }));
+    let editor = s
+        .layout
+        .split(pane, fm_layout::Axis::Horizontal, 0.5)
+        .expect("split");
+    s.layout.state_mut(editor).expect("pane").kind = PaneKind::Content;
+    for (file, wraps) in [(&uri, true), (&other, false)] {
+        run(
+            &mut s,
+            "editor.open",
+            json!({"uri": file.to_string(), "pane": editor}),
+        );
+        wait_editor(&mut s, editor);
+        s.follow_editor(pane, editor).expect("live preview");
+        wait(&mut s, "the live preview", |s| {
+            slot(s, pane)
+                .shown
+                .as_ref()
+                .and_then(|x| x.snapshot_id())
+                .is_some_and(|id| id.uri == *file)
+        });
+        assert_eq!(slot(&s, pane).wraps(false), wraps, "{file}");
+    }
 }
 
 fn content_pane(s: &Session) -> PaneId {

@@ -141,7 +141,7 @@ fn fit(s: &mut Session, params: &Params) -> Result<(), FmError> {
     };
     if let Some(slot) = s.contents.slots.get_mut(&pane) {
         // Like images: choosing a fit mode drops extra magnification.
-        slot.scale = 1.0;
+        slot.pane.scale = 1.0;
         if let Some(v) = slot.pdf.as_mut() {
             v.fit = mode;
             let page = v.page;
@@ -772,13 +772,13 @@ pub(crate) mod tests {
     fn fit_and_colours_are_remembered() {
         let (mut s, pane) = pdf_session(fm_pdf::fixtures::text_pages(1));
         if let Some(slot) = s.contents.slots.get_mut(&pane) {
-            slot.scale = 2.0;
+            slot.pane.scale = 2.0;
         }
         s.dispatch("content.pdf.fit", &json!({"mode": "page", "pane": pane}))
             .expect("fit");
         assert_eq!(s.prefs.pdf_fit, PdfFit::Page);
         assert_eq!(
-            s.content_slot(pane).map(|sl| sl.scale),
+            s.content_slot(pane).map(|sl| sl.pane.scale),
             Some(1.0),
             "zoom reset"
         );

@@ -45,11 +45,11 @@ pub(crate) fn request(
     let Some(slot) = s.contents.slots.get_mut(&pane) else {
         return Ok(());
     };
-    if !slot.thumbs {
+    if !slot.pane.thumbs {
         return Ok(());
     }
     slot.thumb_window = Some(window);
-    let edge = EDGES.get(slot.thumb_size).copied().unwrap_or(EDGES[0]);
+    let edge = EDGES.get(slot.pane.thumb_size).copied().unwrap_or(EDGES[0]);
     let Some((content, subject)) = dir_items(slot) else {
         return Ok(());
     };
@@ -57,7 +57,8 @@ pub(crate) fn request(
         return Ok(());
     };
     let (first, count) = window;
-    let items = fm_content::arrange::arrange(doc, slot.thumb_sort, slot.thumb_group).items;
+    let items =
+        fm_content::arrange::arrange(doc, slot.pane.thumb_sort, slot.pane.thumb_group).items;
     let len = items.len();
     let (vis_end, ahead_end) = (
         first.saturating_add(count).min(len),
@@ -97,9 +98,9 @@ pub fn toggle() -> CommandSpec {
                 })
                 .transpose()?;
             let slot = slot_mut(s, pane);
-            slot.thumbs = on.unwrap_or(!slot.thumbs);
+            slot.pane.thumbs = on.unwrap_or(!slot.pane.thumbs);
             slot.thumb_window = None;
-            if !slot.thumbs {
+            if !slot.pane.thumbs {
                 s.thumbs.cancel(pane);
             }
             s.fill_thumbnail_grid(pane);
@@ -130,7 +131,7 @@ pub fn size() -> CommandSpec {
                 }
             };
             let slot = slot_mut(s, pane);
-            slot.thumb_size = named.unwrap_or((slot.thumb_size + 1) % EDGES.len());
+            slot.pane.thumb_size = named.unwrap_or((slot.pane.thumb_size + 1) % EDGES.len());
             let window = slot.thumb_window;
             if let Some(w) = window {
                 request(s, pane, w)?;
@@ -159,7 +160,7 @@ pub fn sort() -> CommandSpec {
                     FmError::InvalidParams("by must be name, modified or type".into())
                 })?;
             let slot = slot_mut(s, pane);
-            slot.thumb_sort = by;
+            slot.pane.thumb_sort = by;
             rearranged(s, pane)
         },
     }
@@ -184,7 +185,7 @@ pub fn group() -> CommandSpec {
                 })
                 .transpose()?;
             let slot = slot_mut(s, pane);
-            slot.thumb_group = on.unwrap_or(!slot.thumb_group);
+            slot.pane.thumb_group = on.unwrap_or(!slot.pane.thumb_group);
             rearranged(s, pane)
         },
     }

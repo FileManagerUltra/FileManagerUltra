@@ -12,11 +12,11 @@
 
 ## 3. View settings
 
-- [ ] 3.1 Pane settings and file settings as two groups; file settings carry their uri and reset on another file, live previews included; Wrap falls back to the preference
-- [ ] 3.2 Workspace: save source view and Wrap on/off/unset, with the file's uri; restore file settings only on the same file, waiting through an empty listing; magnification is not saved
-- [ ] 3.3 Leave file settings out of the unsaved-changes comparison
-- [ ] 3.4 Tests: B4 and B5 pass; another file drops restored settings; an old workspace file opens; a restored pane is at 100%; magnifying, toggling Wrap or selecting another file does not mark a workspace unsaved, thumbnails and zoom mode do
-- [ ] 3.5 UI test: the Wrap button's state follows the preference again after another file is selected
+- [x] 3.1 Pane settings and file settings as two groups; file settings carry their uri and reset on another file, live previews included; Wrap falls back to the preference
+- [x] 3.2 Workspace: save source view and Wrap on/off/unset, with the file's uri; restore file settings only on the same file, waiting through an empty listing; magnification is not saved
+- [x] 3.3 Leave file settings out of the unsaved-changes comparison
+- [x] 3.4 Tests: B4 and B5 pass; another file drops restored settings; an old workspace file opens; a restored pane is at 100%; magnifying, toggling Wrap or selecting another file does not mark a workspace unsaved, thumbnails and zoom mode do
+- [x] 3.5 UI test: the Wrap button's state follows the preference again after another file is selected
 
 ## 4. One render path
 

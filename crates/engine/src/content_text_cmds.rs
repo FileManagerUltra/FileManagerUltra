@@ -28,7 +28,7 @@ fn document(s: &Session) -> Option<(PaneId, &Arc<Content>, bool)> {
         &**p,
         Content::Text(_) | Content::Structured(_) | Content::Markdown(_)
     )
-    .then_some((pane, p, slot.pretty || slot.source))
+    .then_some((pane, p, slot.file.pretty || slot.file.source))
 }
 
 pub fn selected(s: &Session, pane: PaneId) -> bool {
@@ -171,10 +171,10 @@ mod tests {
         s.dispatch("content.text.copy", &Params::Null)
             .expect("copy");
         assert_eq!(s.clipboard_out.take().expect("clipboard"), lines.join("\n"));
-        s.contents.slots.get_mut(&pane).expect("slot").pretty = true;
+        s.contents.slots.get_mut(&pane).expect("slot").file.pretty = true;
         assert!(!selected(&s, pane));
         assert!(s.dispatch("content.text.copy", &Params::Null).is_err());
-        s.contents.slots.get_mut(&pane).expect("slot").pretty = false;
+        s.contents.slots.get_mut(&pane).expect("slot").file.pretty = false;
         s.contents.slots.get_mut(&pane).expect("slot").body =
             Body::Static(Arc::new(text(&["new"])));
         assert!(!selected(&s, pane));

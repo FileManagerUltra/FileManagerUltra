@@ -89,7 +89,7 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
         && !ui.any_popup_open();
     if find_keyboard {
         if s.content_slot(pane)
-            .is_some_and(|slot| slot.table().is_some() && !slot.source)
+            .is_some_and(|slot| slot.table().is_some() && !slot.file.source)
             && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::F))
         {
             table::focus_filter(ui, pane);
@@ -221,7 +221,7 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
         d.insert_temp(Id::NULL.with("pv-can-page"), can_page);
         d.insert_temp(Id::NULL.with("pv-page-used"), false);
     });
-    let scale = s.content_slot(pane).map_or(1.0, |slot| slot.scale);
+    let scale = s.content_slot(pane).map_or(1.0, |slot| slot.pane.scale);
     let original_style = ui.style().clone();
     {
         let mut content_tokens = *tokens;
@@ -297,7 +297,7 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
                                 None => s.volumes.volume_root(&entry.uri).map(|v| (v, None)),
                             }
                         });
-                        if slot.thumbs {
+                        if slot.pane.thumbs {
                             if let Some(volume) = volume {
                                 ui.push_id(("pv-volume", pane), |ui| {
                                     ui.collapsing("Volume information", |ui| {
@@ -311,9 +311,9 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
                                 pane,
                                 tokens,
                                 d,
-                                slot.thumb_size,
-                                slot.thumb_sort,
-                                slot.thumb_group,
+                                slot.pane.thumb_size,
+                                slot.pane.thumb_sort,
+                                slot.pane.thumb_group,
                                 !s.prefs.compact_thumb_names,
                                 slot.thumb_window,
                                 &mut actions,
@@ -357,14 +357,14 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
                     let p = p.clone();
                     let mut link = None;
                     let view = View {
-                        pretty: slot.pretty,
+                        pretty: slot.file.pretty,
                         subject: slot.subject.as_ref().map(|e| &e.uri),
-                        source: slot.source,
+                        source: slot.file.source,
                         wrap: slot.wraps(s.prefs.content_wrap),
-                        zoom: slot.zoom,
+                        zoom: slot.pane.zoom,
                         turns: slot.image_turns(),
                     };
-                    let images = match (&*p, slot.source, slot.subject.as_ref()) {
+                    let images = match (&*p, slot.file.source, slot.subject.as_ref()) {
                         (Content::Markdown(m), false, Some(document)) => Some(
                             markdown::image_urls(m, tokens.dark)
                                 .into_iter()
@@ -385,7 +385,7 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
                     let diagram_palette = tokens.mermaid_palette();
                     let diagram_scale =
                         (content_scale(ui) * ui.ctx().pixels_per_point()).clamp(0.25, 8.0);
-                    let diagrams = match (&*p, slot.source, s.prefs.content_mermaid) {
+                    let diagrams = match (&*p, slot.file.source, s.prefs.content_mermaid) {
                         (Content::Markdown(m), false, true) => Some(
                             fm_engine::md_diagrams::mermaid_blocks(&m.blocks)
                                 .into_iter()
@@ -464,7 +464,7 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
                     }
                 }
                 Body::Grid(items) => multi_grid(ui, pane, tokens, items, &mut actions),
-                Body::Table(v) if slot.source => {
+                Body::Table(v) if slot.file.source => {
                     let strip = slot.find.open
                         && slot
                             .find
@@ -547,7 +547,7 @@ fn take_reveal(ui: &Ui, s: &mut Session, pane: PaneId) {
             &**p,
             Content::Text(_) | Content::Structured(_) | Content::Markdown(_) | Content::Table(_)
         ),
-        Body::Table(_) => slot.source,
+        Body::Table(_) => slot.file.source,
         _ => false,
     };
     if shown && let Some((_, line, lines)) = slot.reveal.take() {
@@ -813,15 +813,15 @@ fn toolbar(ui: &mut Ui, s: &Session, pane: PaneId, tokens: &Tokens, actions: &mu
     let editable = editable_body(slot);
     let searchable = fm_engine::content_find_cmds::slot_searchable(slot);
     // The rows of a table filter; its Source view is text, searched with Find.
-    let table_grid = table && !slot.source;
+    let table_grid = table && !slot.file.source;
     let find_enabled = diff_active || log || table || searchable;
     let wraps = if diff_active {
         s.diff_shows_text(pane)
     } else {
         match static_content {
             Some(Content::Text(_) | Content::Structured(_) | Content::Markdown(_)) => true,
-            Some(Content::Svg(_)) => slot.source,
-            _ => table && slot.source,
+            Some(Content::Svg(_)) => slot.file.source,
+            _ => table && slot.file.source,
         }
     };
     let common = Common {
@@ -866,7 +866,7 @@ fn toolbar(ui: &mut Ui, s: &Session, pane: PaneId, tokens: &Tokens, actions: &mu
                     zoom_buttons(ui, actions);
                     rotate_buttons(ui, tokens, actions);
                 }
-                Some(Content::Svg(d)) if !slot.source && d.image.is_ok() => {
+                Some(Content::Svg(d)) if !slot.file.source && d.image.is_ok() => {
                     zoom_buttons(ui, actions);
                     svg_background_picker(ui, pane, s.prefs.svg_background, actions);
                 }
@@ -874,17 +874,17 @@ fn toolbar(ui: &mut Ui, s: &Session, pane: PaneId, tokens: &Tokens, actions: &mu
                 Some(Content::Dir(_)) => thumb_toolbar(
                     ui,
                     pane,
-                    slot.thumbs,
-                    slot.thumb_size,
-                    slot.thumb_sort,
-                    slot.thumb_group,
+                    slot.pane.thumbs,
+                    slot.pane.thumb_size,
+                    slot.pane.thumb_sort,
+                    slot.pane.thumb_group,
                     s.prefs.recursive_content,
                     actions,
                 ),
                 _ => {}
             }
             if let Body::Table(v) = &slot.body {
-                table::toolbar_options(ui, v, slot.source, actions);
+                table::toolbar_options(ui, v, slot.file.source, actions);
             }
             if slot.updates_available
                 && tool(
@@ -903,17 +903,17 @@ fn toolbar(ui: &mut Ui, s: &Session, pane: PaneId, tokens: &Tokens, actions: &mu
             }
             match static_content {
                 Some(Content::Structured(d)) => {
-                    pretty_button(ui, tokens, d, slot.pretty, menu, actions);
+                    pretty_button(ui, tokens, d, slot.file.pretty, menu, actions);
                 }
-                Some(Content::Svg(d)) if slot.source => {
-                    pretty_button(ui, tokens, &d.source, slot.pretty, menu, actions);
+                Some(Content::Svg(d)) if slot.file.source => {
+                    pretty_button(ui, tokens, &d.source, slot.file.pretty, menu, actions);
                 }
                 _ => {}
             }
             let source_tip = match static_content {
-                Some(Content::Svg(_)) => Some(svg_toggle_hint(slot.source)),
-                Some(Content::Markdown(_)) => Some(markdown_toggle_hint(slot.source)),
-                _ if table && slot.source => {
+                Some(Content::Svg(_)) => Some(svg_toggle_hint(slot.file.source)),
+                Some(Content::Markdown(_)) => Some(markdown_toggle_hint(slot.file.source)),
+                _ if table && slot.file.source => {
                     Some("Showing the file's text. Click to show the table.")
                 }
                 _ if table => Some("Show the file's text"),
@@ -927,7 +927,7 @@ fn toolbar(ui: &mut Ui, s: &Session, pane: PaneId, tokens: &Tokens, actions: &mu
                     "Source",
                     tip,
                     true,
-                    slot.source,
+                    slot.file.source,
                     menu,
                 )
                 .clicked()
@@ -991,7 +991,7 @@ fn toolbar(ui: &mut Ui, s: &Session, pane: PaneId, tokens: &Tokens, actions: &mu
     }
     ui.data_mut(|d| d.insert_temp(log_id, log_ui));
     if let Body::Table(v) = &slot.body
-        && !slot.source
+        && !slot.file.source
         && !diff.is_some_and(|d| d.active)
     {
         ui.separator();

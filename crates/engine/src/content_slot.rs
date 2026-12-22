@@ -11,11 +11,74 @@ use std::time::SystemTime;
 use fm_content::snapshot::SnapshotVfs;
 use fm_layout::PaneId;
 use fm_vfs::{Entry, FmError, Vfs, VfsUri};
+use serde::{Deserialize, Serialize};
 
 use crate::Session;
 use crate::backends::lane_for;
-use crate::content_cmds::ContentSlot;
+use crate::content_cmds::{ContentSlot, Zoom};
 use crate::jobs::JobLane;
+
+/// View settings of a Content pane that stay when it shows another file.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PaneSettings {
+    pub zoom: Zoom,
+    /// Magnification, separate from image fit mode and UI zoom. Not stored in a workspace.
+    pub scale: f32,
+    /// Directory thumbnail grid instead of the summary card.
+    pub thumbs: bool,
+    /// Index into [`fm_content::thumbs::EDGES`].
+    pub thumb_size: usize,
+    /// Order of the thumbnail grid.
+    pub thumb_sort: fm_content::arrange::ThumbSort,
+    /// Recursive grids: headings per subfolder instead of one flat list.
+    pub thumb_group: bool,
+}
+
+impl Default for PaneSettings {
+    fn default() -> Self {
+        Self {
+            zoom: Zoom::Fit,
+            scale: 1.0,
+            thumbs: false,
+            thumb_size: 0,
+            thumb_sort: Default::default(),
+            thumb_group: true,
+        }
+    }
+}
+
+/// View settings that hold for one file only. A file and an editor's unsaved text of it are
+/// the same file (they have the same uri).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FileSettings {
+    /// The file they are for: the shown one, or after a workspace restore the one the pane
+    /// has yet to open on.
+    pub(crate) uri: Option<VfsUri>,
+    pub pretty: bool,
+    /// Show a Markdown file's text instead of its rendered document.
+    pub source: bool,
+    /// Wrapping set by hand; `None` follows `Prefs::content_wrap`.
+    pub wrap: Option<bool>,
+}
+
+impl FileSettings {
+    /// The pane shows `uri` now: settings made for another file are dropped.
+    pub(crate) fn keep_for(&mut self, uri: &VfsUri) {
+        if self.uri.as_ref() != Some(uri) {
+            *self = Self {
+                uri: Some(uri.clone()),
+                ..Self::default()
+            };
+        }
+    }
+
+    /// What a workspace stores: nothing when no setting was made.
+    pub(crate) fn to_save(&self) -> Option<Self> {
+        let made = self.pretty || self.source || self.wrap.is_some();
+        (made && self.uri.is_some()).then(|| self.clone())
+    }
+}
 
 /// One entry on disk as rendered: its uri, modification time and size, and the recursive
 /// and hidden-files settings.
@@ -106,6 +169,7 @@ impl ContentSlot {
         text: Option<Arc<SnapshotVfs>>,
         token: u64,
     ) {
+        self.file.keep_for(&id.uri);
         self.shown = Some(ShownSource::Snapshot { id, text });
         self.live = None;
         self.cancel_disk_render();

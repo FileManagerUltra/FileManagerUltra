@@ -885,10 +885,10 @@ fn pretty_is_opt_in_and_resets_on_file_change() {
         panic!("structured")
     };
     assert_eq!(d.raw.len(), 1, "raw by default");
-    assert!(!r.s.content_slot(r.content).expect("slot").pretty);
+    assert!(!r.s.content_slot(r.content).expect("slot").file.pretty);
     r.s.dispatch("content.toggle_pretty", &json!({}))
         .expect("pretty");
-    assert!(r.s.content_slot(r.content).expect("slot").pretty);
+    assert!(r.s.content_slot(r.content).expect("slot").file.pretty);
     r.s.dispatch("content.toggle_pretty", &json!({}))
         .expect("raw again");
     r.s.dispatch("content.toggle_pretty", &json!({}))
@@ -900,7 +900,7 @@ fn pretty_is_opt_in_and_resets_on_file_change() {
             .is_some_and(|e| e.name == "c.json")
     }));
     assert!(
-        !r.s.content_slot(r.content).expect("slot").pretty,
+        !r.s.content_slot(r.content).expect("slot").file.pretty,
         "reset to raw"
     );
     r.cursor("bad.json");
@@ -939,11 +939,14 @@ fn svg_renders_and_toggles_to_its_source() {
     r.s.dispatch("content.toggle_pretty", &json!({}))
         .expect("pretty source");
     let slot = r.s.content_slot(r.content).expect("slot");
-    assert!(slot.source && slot.pretty);
+    assert!(slot.file.source && slot.file.pretty);
     r.s.dispatch("content.toggle_source", &json!({}))
         .expect("picture");
     let slot = r.s.content_slot(r.content).expect("slot");
-    assert!(!slot.source && !slot.pretty, "back to the picture");
+    assert!(
+        !slot.file.source && !slot.file.pretty,
+        "back to the picture"
+    );
 
     r.cursor("broken.svg");
     assert!(pump(&mut r.s, |s| {
@@ -969,10 +972,10 @@ fn markdown_source_view_toggles_and_resets() {
         panic!("markdown")
     };
     assert_eq!(d.source.len(), 3);
-    assert!(!r.s.content_slot(r.content).expect("slot").source);
+    assert!(!r.s.content_slot(r.content).expect("slot").file.source);
     r.s.dispatch("content.toggle_source", &json!({}))
         .expect("source");
-    assert!(r.s.content_slot(r.content).expect("slot").source);
+    assert!(r.s.content_slot(r.content).expect("slot").file.source);
     r.s.dispatch("content.toggle_source", &json!({}))
         .expect("rendered again");
     r.s.dispatch("content.toggle_source", &json!({}))
@@ -983,7 +986,10 @@ fn markdown_source_view_toggles_and_resets() {
             .and_then(|x| x.subject.as_ref())
             .is_some_and(|e| e.name == "b.txt")
     }));
-    assert!(!r.s.content_slot(r.content).expect("slot").source, "reset");
+    assert!(
+        !r.s.content_slot(r.content).expect("slot").file.source,
+        "reset"
+    );
     r.wait_static();
     assert!(r.s.dispatch("content.toggle_source", &json!({})).is_err());
 }

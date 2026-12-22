@@ -301,7 +301,7 @@ pub fn searchable(p: &Content) -> bool {
 pub fn slot_searchable(slot: &ContentSlot) -> bool {
     match &slot.body {
         Body::Static(p) => searchable(p.as_ref()),
-        Body::Table(_) => slot.source,
+        Body::Table(_) => slot.file.source,
         _ => false,
     }
 }
@@ -311,7 +311,7 @@ pub fn slot_searchable(slot: &ContentSlot) -> bool {
 fn find_document(slot: &mut ContentSlot) -> Option<Arc<Content>> {
     match &slot.body {
         Body::Static(p) if searchable(p) => Some(p.clone()),
-        Body::Table(v) if slot.source => {
+        Body::Table(v) if slot.file.source => {
             let key = Arc::as_ptr(&v.doc) as usize;
             if let Some((k, doc)) = &slot.find.table_text
                 && *k == key
@@ -557,9 +557,12 @@ fn prepare_ready(s: &mut Session, pane: PaneId) {
     let far = far_source(s, pane);
     let diagrams = match s.contents.slots.get(&pane) {
         Some(slot) => match &slot.body {
-            Body::Static(p) => {
-                diagram_blocks(s, p, slot.pretty || slot.source, slot.diagram_sources())
-            }
+            Body::Static(p) => diagram_blocks(
+                s,
+                p,
+                slot.file.pretty || slot.file.source,
+                slot.diagram_sources(),
+            ),
             _ => Vec::new(),
         },
         None => return,
@@ -570,7 +573,7 @@ fn prepare_ready(s: &mut Session, pane: PaneId) {
     let doc = find_document(slot);
     let doc = doc.as_ref();
     let find = &mut slot.find;
-    let same = find.pretty == (slot.pretty || slot.source)
+    let same = find.pretty == (slot.file.pretty || slot.file.source)
         && find.searched == find.options
         && find.diagrams == diagrams
         && match (&find.document, doc) {
@@ -580,7 +583,7 @@ fn prepare_ready(s: &mut Session, pane: PaneId) {
         };
     if !same {
         find.document = doc.cloned();
-        find.pretty = slot.pretty || slot.source;
+        find.pretty = slot.file.pretty || slot.file.source;
         find.searched = find.options.clone();
         find.diagrams = diagrams.clone();
         find.matches = None;
@@ -594,7 +597,7 @@ fn prepare_ready(s: &mut Session, pane: PaneId) {
         match pending.rx.try_recv() {
             Ok(result) => {
                 if doc.is_some_and(|doc| Arc::ptr_eq(doc, &pending.document))
-                    && pending.pretty == (slot.pretty || slot.source)
+                    && pending.pretty == (slot.file.pretty || slot.file.source)
                     && pending.options == find.options
                     && pending.diagrams == diagrams
                 {
@@ -633,7 +636,7 @@ fn prepare_ready(s: &mut Session, pane: PaneId) {
     {
         let document = document.clone();
         let options = find.options.clone();
-        let pretty = slot.pretty || slot.source;
+        let pretty = slot.file.pretty || slot.file.source;
         let skip = find.window.map_or(0, |(skip, _)| skip);
         let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let worker_far = far.map(|(vfs, uri)| FarSource {
@@ -680,7 +683,7 @@ fn far_source(s: &Session, pane: PaneId) -> Option<(Arc<dyn fm_vfs::Vfs>, fm_vfs
     let Body::Static(p) = &slot.body else {
         return None;
     };
-    let doc = text_doc(p, slot.pretty || slot.source)?;
+    let doc = text_doc(p, slot.file.pretty || slot.file.source)?;
     if !doc.is_part() {
         return None;
     }

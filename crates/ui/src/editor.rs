@@ -212,7 +212,7 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> bool
     }
     // The pane's zoom (header button, Ctrl+= / Ctrl+-) scales the text, like the rendered
     // preview's content; the bars above keep their size.
-    let scale = s.content_slot(pane).map_or(1.0, |slot| slot.scale);
+    let scale = s.content_slot(pane).map_or(1.0, |slot| slot.pane.scale);
     let mut text_tokens = *tokens;
     if scale.is_finite() && scale > 0.0 && (scale - 1.0).abs() > f32::EPSILON {
         text_tokens.font_size = (tokens.font_size * scale).max(4.0);
