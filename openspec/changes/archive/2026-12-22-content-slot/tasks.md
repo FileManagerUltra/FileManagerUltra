@@ -35,5 +35,5 @@
 ## 6. Finish
 
 - [x] 6.1 `docs/architecture.md`, `GLOSSARY.md`, `CHANGELOG.md` (copy from live previews, Wrap per file, restored settings)
-- [ ] 6.2 By hand: live preview of Markdown and CSV while typing, closing without saving, workspace restore; compare a large folder's scan and the idle repaint rate with before
+- [x] 6.2 By hand: live preview of Markdown and CSV while typing, closing without saving, workspace restore; compare a large folder's scan and the idle repaint rate with before
 - [x] 6.3 `fm-engine` and `fm-ui` tests, clippy, `cargo xtask layers`, `cargo xtask brand-check`, fmt, `log/devlog.md` entry
