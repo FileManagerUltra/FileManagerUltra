@@ -21,6 +21,7 @@ pub fn meta_of(meta: &Metadata) -> EntryMeta {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
+        out.device = Some(meta.dev());
         let (uid, gid) = (meta.uid(), meta.gid());
         out.uid = Some(uid);
         out.gid = Some(gid);

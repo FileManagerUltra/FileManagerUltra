@@ -326,7 +326,9 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
                                 if let Some((volume, hint)) = &volume {
                                     volume_card(ui, tokens, volume, hint.as_deref());
                                 }
-                                dir_card(ui, tokens, d);
+                                if dir_card(ui, tokens, d, true) {
+                                    actions.push(("content.rescan", json!({ "pane": pane })));
+                                }
                             });
                         }
                     }
@@ -1360,7 +1362,9 @@ fn static_body(
         Content::Svg(d) if source => structured(ui, pane, tokens, &d.source, pretty, wrap),
         Content::Svg(d) => svg(ui, pane, tokens, p, d, zoom, wrap),
         Content::Hex(h) => hex(ui, tokens, h),
-        Content::Dir(d) => scrolled(ui, pane, "dir", |ui| dir_card(ui, tokens, d)),
+        Content::Dir(d) => scrolled(ui, pane, "dir", |ui| {
+            dir_card(ui, tokens, d, false);
+        }),
         Content::Pdf(d) => scrolled(ui, pane, "pdf", |ui| card_rows(ui, tokens, "pdf", &d.rows)),
         Content::Meta(m) => scrolled(ui, pane, "meta", |ui| {
             meta_card(ui, tokens, m);
@@ -3211,13 +3215,18 @@ fn thumb_grid(
 
 const SUBDIRS_SHOWN: usize = 12;
 
-fn dir_card(ui: &mut Ui, tokens: &Tokens, d: &DirDoc) {
+/// Returns `true` when the Subfolders section's Scan again button (shown when `rescan`) was
+/// clicked.
+fn dir_card(ui: &mut Ui, tokens: &Tokens, d: &DirDoc, rescan: bool) -> bool {
+    let mut clicked = false;
     information(ui, tokens, "Folder summary", |ui| {
-        dir_details(ui, tokens, d)
+        clicked = dir_details(ui, tokens, d, rescan && d.recursive && !d.scanning);
     });
+    clicked
 }
 
-fn dir_details(ui: &mut Ui, tokens: &Tokens, d: &DirDoc) {
+fn dir_details(ui: &mut Ui, tokens: &Tokens, d: &DirDoc, rescan: bool) -> bool {
+    let mut clicked = false;
     let mut rows = vec![
         ("Files".to_string(), d.files.to_string()),
         ("Folders".to_string(), d.dirs.to_string()),
@@ -3259,56 +3268,74 @@ fn dir_details(ui: &mut Ui, tokens: &Tokens, d: &DirDoc) {
     let mut subdirs: Vec<(&String, &(usize, u64))> = d.subdirs.iter().collect();
     subdirs.sort_by(|a, b| b.1.1.cmp(&a.1.1).then(a.0.cmp(b.0)));
     let more = subdirs.len().saturating_sub(SUBDIRS_SHOWN);
-    if !subdirs.is_empty() {
+    if !subdirs.is_empty() || rescan {
         ui.add_space(tokens.padding);
-        crate::dialog_style::section_heading(ui, tokens, "Subfolders");
+        if rescan {
+            clicked = crate::dialog_style::section_heading_button(
+                ui,
+                tokens,
+                "Subfolders",
+                crate::tool_icons::Icon::Reload,
+                "Scan again",
+                "Scan this folder and its subfolders again. Slow scans are kept and shown \
+                 again without scanning until you scan again.",
+            )
+            .clicked();
+        } else {
+            crate::dialog_style::section_heading(ui, tokens, "Subfolders");
+        }
         let width = ui.available_width();
         let size_width = tokens.font_size * 5.5;
         let count_width = tokens.font_size * 3.0;
         let name_width = (width - size_width - count_width - 24.0).max(20.0);
-        egui::Grid::new("pv-subdirs")
-            .num_columns(3)
-            .min_row_height(tokens.font_size + 4.0)
-            .spacing([12.0, 5.0])
-            .show(ui, |ui| {
-                for (title, width) in [
-                    ("Name", name_width),
-                    ("Size", size_width),
-                    ("Files", count_width),
-                ] {
-                    ui.allocate_ui_with_layout(
-                        vec2(width, tokens.font_size + 4.0),
-                        egui::Layout::top_down(egui::Align::Min),
-                        |ui| {
-                            ui.label(RichText::new(title).color(tokens.text_muted));
-                        },
-                    );
-                }
-                ui.end_row();
-                for (name, (count, bytes)) in subdirs.into_iter().take(SUBDIRS_SHOWN) {
-                    ui.allocate_ui_with_layout(
-                        vec2(name_width, tokens.font_size + 4.0),
-                        egui::Layout::top_down(egui::Align::Min),
-                        |ui| {
-                            // Drives in This PC read `C:`, not `C:/`.
-                            let drive = d
-                                .items
-                                .iter()
-                                .any(|e| &e.name == name && e.uri.is_drive_root());
-                            let shown = if drive {
-                                name.to_string()
-                            } else {
-                                format!("{name}/")
-                            };
-                            ui.add(egui::Label::new(shown).truncate())
-                                .on_hover_text(name);
-                        },
-                    );
-                    ui.label(crate::listing::human_size(*bytes));
-                    ui.label(count.to_string());
+        if subdirs.is_empty() {
+            crate::dialog_style::hint(ui, tokens, "No subfolders");
+        }
+        if !subdirs.is_empty() {
+            egui::Grid::new("pv-subdirs")
+                .num_columns(3)
+                .min_row_height(tokens.font_size + 4.0)
+                .spacing([12.0, 5.0])
+                .show(ui, |ui| {
+                    for (title, width) in [
+                        ("Name", name_width),
+                        ("Size", size_width),
+                        ("Files", count_width),
+                    ] {
+                        ui.allocate_ui_with_layout(
+                            vec2(width, tokens.font_size + 4.0),
+                            egui::Layout::top_down(egui::Align::Min),
+                            |ui| {
+                                ui.label(RichText::new(title).color(tokens.text_muted));
+                            },
+                        );
+                    }
                     ui.end_row();
-                }
-            });
+                    for (name, (count, bytes)) in subdirs.into_iter().take(SUBDIRS_SHOWN) {
+                        ui.allocate_ui_with_layout(
+                            vec2(name_width, tokens.font_size + 4.0),
+                            egui::Layout::top_down(egui::Align::Min),
+                            |ui| {
+                                // Drives in This PC read `C:`, not `C:/`.
+                                let drive = d
+                                    .items
+                                    .iter()
+                                    .any(|e| &e.name == name && e.uri.is_drive_root());
+                                let shown = if drive {
+                                    name.to_string()
+                                } else {
+                                    format!("{name}/")
+                                };
+                                ui.add(egui::Label::new(shown).truncate())
+                                    .on_hover_text(name);
+                            },
+                        );
+                        ui.label(crate::listing::human_size(*bytes));
+                        ui.label(count.to_string());
+                        ui.end_row();
+                    }
+                });
+        }
         if more > 0 {
             crate::dialog_style::hint(ui, tokens, format!("and {more} more folders"));
         }
@@ -3317,6 +3344,29 @@ fn dir_details(ui: &mut Ui, tokens: &Tokens, d: &DirDoc) {
         ui.label(
             RichText::new(format!("{} folder(s) could not be read", d.unreadable))
                 .color(tokens.warning),
+        );
+    }
+    if let Some(at) = d.scanned_at {
+        let when = crate::listing::format_mtime(at);
+        let text = if d.outdated {
+            format!("Scanned at {when}; changed since the scan")
+        } else {
+            format!("Scanned at {when}")
+        };
+        if d.outdated {
+            ui.label(RichText::new(text).color(tokens.warning));
+        } else {
+            crate::dialog_style::hint(ui, tokens, text);
+        }
+    }
+    if d.other_filesystems > 0 {
+        crate::dialog_style::hint(
+            ui,
+            tokens,
+            format!(
+                "{} folder(s) on other filesystems not counted",
+                d.other_filesystems
+            ),
         );
     }
     if d.scanning {
@@ -3335,6 +3385,7 @@ fn dir_details(ui: &mut Ui, tokens: &Tokens, d: &DirDoc) {
         };
         crate::dialog_style::hint(ui, tokens, why);
     }
+    clicked
 }
 
 // ---- log mode ----
@@ -3889,6 +3940,66 @@ mod tests {
                     .is_none(),
                 "a reveal is used once"
             );
+        }
+    }
+
+    /// Capability `content-pane`: a kept folder scan says when it was made, that it changed
+    /// since and what it left out, and its Scan again button works with mouse and keyboard.
+    #[test]
+    fn a_kept_folder_scan_says_its_age_and_offers_to_scan_again() {
+        use egui_kittest::kittest::Queryable;
+
+        let fs = fm_testkit::MemFs::new();
+        fs.mkdirs_str("/d/sub").expect("dirs");
+        let root = fm_vfs::Vfs::stat(&fs, &VfsUri::parse("/d").expect("uri"));
+        let mut doc = fm_content::dir::summarize(
+            &fs,
+            &root.expect("stat"),
+            &fm_content::Limits::default(),
+            true,
+        )
+        .expect("summary");
+        doc.scanned_at = Some(std::time::SystemTime::now());
+        doc.other_filesystems = 2;
+        for tokens in [Tokens::dark(), Tokens::light()] {
+            let mut h = egui_kittest::Harness::builder()
+                .with_size(vec2(420.0, 600.0))
+                .build_ui_state(
+                    |ui, (doc, rescan, clicks): &mut (DirDoc, bool, usize)| {
+                        if dir_card(ui, &tokens, doc, *rescan) {
+                            *clicks += 1;
+                        }
+                    },
+                    (doc.clone(), true, 0),
+                );
+            h.run();
+            h.get_by_label_contains("Scanned at ");
+            assert!(
+                h.query_by_label_contains("changed since the scan")
+                    .is_none()
+            );
+            h.get_by_label("2 folder(s) on other filesystems not counted");
+            h.get_by_role_and_label(egui::accesskit::Role::Button, "Scan again")
+                .click();
+            h.run();
+            assert_eq!(h.state().2, 1, "a click scans again");
+            h.get_by_label("Scan again").focus();
+            h.run();
+            h.key_press(egui::Key::Enter);
+            h.run();
+            assert_eq!(h.state().2, 2, "so does Enter");
+
+            h.state_mut().0.outdated = true;
+            h.run();
+            h.get_by_label_contains("changed since the scan");
+
+            h.state_mut().0.scanning = true;
+            h.step();
+            assert!(h.query_by_label("Scan again").is_none(), "still scanning");
+            h.state_mut().0.scanning = false;
+            h.state_mut().1 = false;
+            h.run();
+            assert!(h.query_by_label("Scan again").is_none(), "nothing to renew");
         }
     }
 

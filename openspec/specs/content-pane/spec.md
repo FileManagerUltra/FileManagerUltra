@@ -242,6 +242,32 @@ Read-only summary rows SHALL use compact spacing, not dialog-control heights.
 Subfolder totals SHALL use a compact Name / Size / Files table with single-line
 truncated folder names and full-name hover text.
 
+Recursive folder summaries SHALL count bytes as `du -x` does: a symlink SHALL be
+counted as an entry but SHALL add no bytes to the total, the largest file or a
+subfolder's size (listings report its target's size; `/dev/core` points at the
+kernel's 128 TiB `/proc/kcore`), and the scan SHALL NOT enter a folder on another
+filesystem than the scanned folder (a mount point), saying how many it left out.
+Backends that cannot tell filesystems apart SHALL be walked as before.
+
+The summary of a recursive scan that takes at least a second SHALL be kept in
+memory, by folder path and hidden-files setting, without the thumbnail grid's entry
+list (Thumbnails scans again), for at most 128 folders (the quickest scan to redo
+goes first; the scan just made always stays), and shown again at once when that
+folder is summarised again, with the time it was made. A change below the folder (a
+file job, a watcher event, a new modification time of the folder) SHALL NOT start a
+new scan of a kept result; it SHALL mark the result as changed since the scan. A
+Scan again button at the end of the Subfolders heading rule (`content.rescan`) SHALL
+drop the kept scan and scan again, keeping the old totals until new ones arrive.
+
+#### Scenario: Symlinks and other filesystems in a recursive summary
+- **WHEN** `/` is summarised recursively and `/dev/core` links to `/proc/kcore`
+- **THEN** the link counts as a file but adds no bytes, `/dev`, `/proc` and other mounts are not walked, and the summary says how many folders on other filesystems were not counted
+
+#### Scenario: A slow scan is kept
+- **WHEN** a recursive scan of a large folder finished and the user selects it again
+- **THEN** its summary appears at once with "Scanned at …", without scanning
+- **AND** after a file changes below it, the summary says it changed since the scan until the user presses Scan again
+
 #### Scenario: Preview a mounted directory
 - **WHEN** a mounted device or a directory inside it is previewed
 - **THEN** its volume information appears above the folder summary

@@ -42,11 +42,14 @@ pub fn summarize_cancellable(
         items_truncated: false,
         recursive,
         unreadable: 0,
+        other_filesystems: 0,
         oldest: None,
         largest: None,
         hidden: 0,
         subdirs: Default::default(),
         scanning: false,
+        scanned_at: None,
+        outdated: false,
     };
     if !recursive {
         for c in children.iter().take(limits.dir_entries) {
@@ -61,28 +64,47 @@ pub fn summarize_cancellable(
         doc.items = shown.into_iter().take(limits.dir_items).cloned().collect();
         return Ok(doc);
     }
-    Ok(walk(
-        vfs,
-        children,
+    // The listing that produced `entry` may not carry the device; a stat of the folder does.
+    let device = entry
+        .meta
+        .device
+        .or_else(|| vfs.stat(&entry.uri).ok().and_then(|e| e.meta.device));
+    let scan = Scan {
         limits,
-        doc,
+        device,
         show_hidden,
         cancel,
         progress,
-    ))
+    };
+    Ok(walk(vfs, children, &scan, doc))
+}
+
+/// What a recursive walk needs besides the tree itself.
+struct Scan<'a> {
+    limits: &'a Limits,
+    /// The scanned folder's filesystem; subfolders on another one are not entered.
+    device: Option<u64>,
+    show_hidden: bool,
+    cancel: Option<&'a AtomicBool>,
+    progress: Option<&'a dyn Fn(DirDoc)>,
+}
+
+/// A mount point inside the scan: its folder lives on another filesystem than the scan's
+/// root (`du -x`). Unknown devices (remote backends, Windows) never count as other.
+fn on_other_filesystem(scan: &Scan, child: &Entry) -> bool {
+    matches!((scan.device, child.meta.device), (Some(root), Some(dev)) if root != dev)
 }
 
 /// One pass over a recursive tree, depth-first so a folder's own files come before its
 /// subfolders. Iterative (no recursion: hostile trees must not overflow the stack).
-fn walk(
-    vfs: &dyn Vfs,
-    root: Vec<Entry>,
-    limits: &Limits,
-    mut doc: DirDoc,
-    show_hidden: bool,
-    cancel: Option<&AtomicBool>,
-    progress: Option<&dyn Fn(DirDoc)>,
-) -> DirDoc {
+fn walk(vfs: &dyn Vfs, root: Vec<Entry>, scan: &Scan, mut doc: DirDoc) -> DirDoc {
+    let Scan {
+        limits,
+        show_hidden,
+        cancel,
+        progress,
+        ..
+    } = *scan;
     let deadline = Instant::now() + Duration::from_millis(limits.dir_scan_millis);
     let mut visited = 0usize;
     let mut last_report = Instant::now();
@@ -124,6 +146,10 @@ fn walk(
                 }
             }
             if child.is_dir() {
+                if on_other_filesystem(scan, &child) {
+                    doc.other_filesystems += 1;
+                    continue;
+                }
                 if depth >= limits.dir_scan_depth || opened >= limits.dir_scan_dirs {
                     doc.truncated = true;
                     continue;
@@ -168,7 +194,18 @@ fn tally_subdir(doc: &mut DirDoc, prefix: &str, child: &Entry) {
     let slot = doc.subdirs.entry(top.to_string()).or_default();
     if !prefix.is_empty() && (child.is_file() || child.is_symlink()) {
         slot.0 += 1;
-        slot.1 = slot.1.saturating_add(child.size.unwrap_or(0));
+        slot.1 = slot.1.saturating_add(own_size(child));
+    }
+}
+
+/// Bytes an entry adds to the totals. A symlink adds none: listings report its target's
+/// size, which is counted where the target lives (or is not on disk at all: `/dev/core`
+/// points at `/proc/kcore`, 128 TiB of kernel address space).
+fn own_size(entry: &Entry) -> u64 {
+    if entry.is_symlink() {
+        0
+    } else {
+        entry.size.unwrap_or(0)
     }
 }
 
@@ -177,9 +214,9 @@ fn count(doc: &mut DirDoc, entry: &Entry, shown: &str) {
         doc.dirs += 1;
     } else if entry.is_file() || entry.is_symlink() {
         doc.files += 1;
-        let size = entry.size.unwrap_or(0);
+        let size = own_size(entry);
         doc.bytes = doc.bytes.saturating_add(size);
-        if doc.largest.as_ref().is_none_or(|(_, s)| size > *s) {
+        if entry.is_file() && doc.largest.as_ref().is_none_or(|(_, s)| size > *s) {
             doc.largest = Some((shown.to_string(), size));
         }
     } else {
@@ -303,6 +340,116 @@ mod tests {
         assert_eq!(doc.subdirs.get(".hidden"), Some(&(1, 3)));
         assert_eq!(doc.subdirs.len(), 2);
         assert!(doc.oldest.is_some() || doc.newest.is_none());
+    }
+
+    /// MemFs as a local disk would list it: symlinks report their target's size (like
+    /// `/dev/core` → `/proc/kcore`), every entry carries a device, and the folders in
+    /// `mounts` belong to another filesystem.
+    struct Disk {
+        inner: MemFs,
+        link_size: u64,
+        mounts: Vec<&'static str>,
+    }
+
+    impl Disk {
+        fn tag(&self, mut e: Entry) -> Entry {
+            if e.is_symlink() {
+                e.size = Some(self.link_size);
+            }
+            let other = self.mounts.iter().any(|m| e.uri.to_string().ends_with(m));
+            e.meta.device = Some(if other { 2 } else { 1 });
+            e
+        }
+    }
+
+    impl Vfs for Disk {
+        fn scheme(&self) -> fm_vfs::Scheme {
+            self.inner.scheme()
+        }
+        fn read_dir(&self, uri: &VfsUri) -> Result<Vec<Entry>, fm_vfs::FmError> {
+            Ok(self
+                .inner
+                .read_dir(uri)?
+                .into_iter()
+                .map(|e| self.tag(e))
+                .collect())
+        }
+        fn stat(&self, uri: &VfsUri) -> Result<Entry, fm_vfs::FmError> {
+            self.inner.stat(uri).map(|e| self.tag(e))
+        }
+        fn open_read(
+            &self,
+            uri: &VfsUri,
+        ) -> Result<Box<dyn std::io::Read + Send>, fm_vfs::FmError> {
+            self.inner.open_read(uri)
+        }
+        fn open_write(
+            &self,
+            uri: &VfsUri,
+            opts: fm_vfs::WriteOpts,
+        ) -> Result<Box<dyn std::io::Write + Send>, fm_vfs::FmError> {
+            self.inner.open_write(uri, opts)
+        }
+        fn create_dir(&self, uri: &VfsUri) -> Result<(), fm_vfs::FmError> {
+            self.inner.create_dir(uri)
+        }
+        fn remove(&self, uri: &VfsUri) -> Result<(), fm_vfs::FmError> {
+            self.inner.remove(uri)
+        }
+        fn rename(&self, from: &VfsUri, to: &VfsUri) -> Result<(), fm_vfs::FmError> {
+            self.inner.rename(from, to)
+        }
+        fn same_device(&self, a: &VfsUri, b: &VfsUri) -> bool {
+            self.inner.same_device(a, b)
+        }
+        fn space(&self, uri: &VfsUri) -> Result<Option<fm_vfs::SpaceInfo>, fm_vfs::FmError> {
+            self.inner.space(uri)
+        }
+    }
+
+    #[test]
+    fn symlinks_add_no_bytes_even_when_listed_with_their_target_size() {
+        let fs = tree();
+        fs.put_symlink(&uri("/r/core"), "/proc/kcore")
+            .expect("link");
+        fs.put_symlink(&uri("/r/docs/b-again"), "/r/docs/b.txt")
+            .expect("link");
+        let disk = Disk {
+            inner: fs,
+            link_size: 1 << 47,
+            mounts: Vec::new(),
+        };
+        let root = disk.stat(&uri("/r")).expect("stat");
+        let doc = summarize(&disk, &root, &Limits::default(), true).expect("summary");
+        assert_eq!(doc.bytes, 27, "only the regular files count");
+        assert_eq!(doc.files, 7, "links are still counted as entries");
+        assert_eq!(doc.largest, Some(("docs/deep/c.txt".to_string(), 9)));
+        assert_eq!(doc.subdirs.get("docs"), Some(&(3, 16)));
+        let shallow = summarize(&disk, &root, &Limits::default(), false).expect("summary");
+        assert_eq!(shallow.bytes, 8);
+    }
+
+    #[test]
+    fn recursive_summary_stays_on_the_scanned_filesystem() {
+        let disk = Disk {
+            inner: tree(),
+            link_size: 0,
+            mounts: vec!["/r/docs"],
+        };
+        let root = disk.stat(&uri("/r")).expect("stat");
+        let doc = summarize(&disk, &root, &Limits::default(), true).expect("summary");
+        assert_eq!(doc.other_filesystems, 1);
+        assert_eq!(doc.bytes, 11, "a.txt, z.bin and .hidden/h.txt");
+        assert_eq!(doc.subdirs.get("docs"), Some(&(0, 0)), "listed, not walked");
+        assert!(!doc.items.iter().any(|e| e.name.starts_with("docs/")));
+        assert!(!doc.truncated);
+    }
+
+    #[test]
+    fn unknown_devices_never_stop_the_walk() {
+        let fs = tree();
+        let doc = summarize(&fs, &entry(&fs, "/r"), &Limits::default(), true).expect("summary");
+        assert_eq!((doc.other_filesystems, doc.bytes), (0, 27));
     }
 
     #[test]

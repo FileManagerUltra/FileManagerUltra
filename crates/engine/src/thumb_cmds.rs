@@ -102,6 +102,7 @@ pub fn toggle() -> CommandSpec {
             if !slot.thumbs {
                 s.thumbs.cancel(pane);
             }
+            s.fill_thumbnail_grid(pane);
             Ok(())
         },
     }

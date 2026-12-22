@@ -205,6 +205,12 @@ pub struct ContentSlot {
 }
 
 impl ContentSlot {
+    /// The pane shows a finished recursive folder summary (what `content.rescan` renews).
+    pub fn shows_finished_folder_scan(&self) -> bool {
+        matches!(&self.body, Body::Static(c)
+            if matches!(c.as_ref(), Content::Dir(d) if d.recursive && !d.scanning))
+    }
+
     /// The one file this pane shows: the only selected item, else the subject. `None`
     /// for several files at once.
     pub fn single_subject(&self) -> Option<&Entry> {
@@ -392,6 +398,8 @@ pub struct ContentHub {
     /// Most bytes of a text file a preview holds, if not the default 1 GiB (tests shrink it
     /// to exercise parts of a large file).
     pub text_part_bytes: Option<usize>,
+    /// Slow recursive folder scans kept for reuse; the scan threads add to it.
+    pub scans: Arc<Mutex<crate::dir_scan_cache::ScanCache>>,
 }
 
 impl ContentHub {
@@ -567,6 +575,9 @@ impl Session {
     /// recursive) re-render in place without flashing a spinner.
     pub(crate) fn dir_changed(&mut self, dir: &VfsUri) {
         self.editor_dir_changed(dir);
+        if let Ok(mut scans) = self.contents.scans.lock() {
+            scans.changed(dir);
+        }
         for slot in self.contents.slots.values_mut() {
             let Some(subject) = slot.subject.as_ref().filter(|e| e.is_dir_like()) else {
                 continue;
@@ -819,6 +830,18 @@ impl Session {
             return true;
         }
         if recursive && entry.is_dir_like() && entry.uri.scheme() == fm_vfs::Scheme::File {
+            let kept = self
+                .contents
+                .scans
+                .lock()
+                .ok()
+                .filter(|_| !slot.thumbs)
+                .and_then(|mut scans| scans.get(&entry, show_hidden));
+            if let Some(content) = kept {
+                slot.body = Body::Static(content);
+                return true;
+            }
+            let scans = self.contents.scans.clone();
             // A full scan has no time budget, so it gets its own thread instead of holding a job lane.
             let cancel = ScanCancel::default();
             let flag = cancel.0.clone();
@@ -839,6 +862,7 @@ impl Session {
                             );
                         }
                     };
+                    let started = Instant::now();
                     let run = std::panic::AssertUnwindSafe(|| {
                         fm_content::dir::summarize_cancellable(
                             &*vfs,
@@ -851,7 +875,17 @@ impl Session {
                         )
                     });
                     let content = match std::panic::catch_unwind(run) {
-                        Ok(Ok(doc)) => Content::Dir(doc),
+                        Ok(Ok(mut doc)) => {
+                            let took = started.elapsed();
+                            if took >= crate::dir_scan_cache::SLOW_SCAN
+                                && !flag.load(std::sync::atomic::Ordering::Relaxed)
+                                && let Ok(mut scans) = scans.lock()
+                            {
+                                let now = SystemTime::now();
+                                scans.put(&entry, show_hidden, &mut doc, now, took);
+                            }
+                            Content::Dir(doc)
+                        }
                         Ok(Err(e)) => Content::Error(e.to_string()),
                         Err(_) => Content::Error("the folder scan failed".into()),
                     };
@@ -1333,6 +1367,53 @@ impl Session {
         slot.stale = true;
         self.start_render(pane);
         Ok(())
+    }
+
+    /// Drop the kept scan of the folder pane `params.pane` summarises and scan it again,
+    /// keeping the old totals on screen until the first progress arrives.
+    pub(crate) fn rescan_content(&mut self, params: &Params) -> Result<(), FmError> {
+        let pane = self.content_pane(params)?;
+        let slot = self.contents.slots.get(&pane).ok_or_else(no_content)?;
+        let subject = match (&slot.subject, slot.subjects.as_slice()) {
+            (Some(subject), [] | [_]) if slot.shows_finished_folder_scan() => subject.clone(),
+            _ => {
+                return Err(FmError::InvalidParams(
+                    "A finished folder scan is required.".into(),
+                ));
+            }
+        };
+        if let Ok(mut scans) = self.contents.scans.lock() {
+            scans.forget(&subject.uri);
+        }
+        self.render_folder_again(pane, subject);
+        Ok(())
+    }
+
+    /// Render the folder pane `pane` shows again in place (from a kept scan when it has
+    /// what the view needs, else by scanning).
+    fn render_folder_again(&mut self, pane: PaneId, subject: Entry) {
+        if let Some(slot) = self.contents.slots.get_mut(&pane) {
+            slot.pending = Some((vec![subject], Instant::now()));
+            slot.stale = true;
+            self.start_render(pane);
+        }
+    }
+
+    /// Thumbnails were turned on over a kept folder summary that holds no entry list:
+    /// load the folder again so the grid has its entries.
+    pub(crate) fn fill_thumbnail_grid(&mut self, pane: PaneId) {
+        let Some(slot) = self.contents.slots.get(&pane) else {
+            return;
+        };
+        let lean = matches!(&slot.body, Body::Static(c) if matches!(c.as_ref(),
+            Content::Dir(d) if d.scanned_at.is_some() && d.items.is_empty()
+                && d.files + d.dirs + d.other > 0));
+        if slot.thumbs
+            && lean
+            && let Some(subject) = slot.subject.clone()
+        {
+            self.render_folder_again(pane, subject);
+        }
     }
 
     /// The Content pane a `content.*` command acts on.
