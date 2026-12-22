@@ -444,7 +444,11 @@ mod tests {
     }
 
     fn wait_for(s: &mut TermSession, needle: &str) -> bool {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        wait_up_to(s, needle, Duration::from_secs(10))
+    }
+
+    fn wait_up_to(s: &mut TermSession, needle: &str, limit: Duration) -> bool {
+        let deadline = Instant::now() + limit;
         while Instant::now() < deadline {
             s.pump();
             let snap = s.snapshot();
@@ -503,15 +507,21 @@ mod tests {
         // Raw input, so the pty keeps every byte; then nothing reads for two seconds while
         // 120 kB arrive one small write at a time, more than the pty itself holds.
         s.write(
-            b"stty -icanon -echo; sleep 2; head -c 120000 | wc -c | sed 's/^/got=/'; stty sane\r",
+            b"stty -icanon -echo; printf 'ra%s\\n' w; sleep 2; head -c 120000 | wc -c | sed 's/^/got=/'; stty sane\r",
         )
         .expect("write");
-        assert!(wait_for(&mut s, "sleep 2"));
+        // Not the echo of the line: that shows before `stty` ran, while the pty still edits
+        // lines and may drop what does not fit.
+        assert!(wait_for(&mut s, "raw"));
         for _ in 0..6000 {
             s.write(b"0123456789abcdefghi\n")
                 .expect("queued, not refused");
         }
-        assert!(wait_for(&mut s, "got=120000"), "every byte arrived");
+        // A pty takes about 1 kB at a time on macOS: over a hundred turns on a busy machine.
+        assert!(
+            wait_up_to(&mut s, "got=120000", Duration::from_secs(60)),
+            "every byte arrived"
+        );
     }
 
     #[test]
