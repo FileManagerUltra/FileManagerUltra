@@ -163,6 +163,8 @@ pub struct ContentHub {
     /// Most bytes of a text file a preview holds, if not the default 1 GiB (tests shrink it
     /// to exercise parts of a large file).
     pub text_part_bytes: Option<usize>,
+    /// Most bytes of unsaved text a live preview renders (tests shrink it).
+    pub(crate) live_max_bytes: Option<usize>,
     /// Slow recursive folder scans kept for reuse; the scan threads add to it.
     pub scans: Arc<Mutex<crate::dir_scan_cache::ScanCache>>,
 }
@@ -367,6 +369,10 @@ impl Session {
             recursive: self.prefs.recursive_content,
             show_hidden: self.show_hidden,
             log_tail: self.prefs.log_limits().initial_tail,
+            live_max: self
+                .contents
+                .live_max_bytes
+                .unwrap_or(crate::content_slot::render::LIVE_MAX_BYTES),
         }
     }
 

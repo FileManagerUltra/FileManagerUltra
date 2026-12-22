@@ -7,7 +7,7 @@
 use std::time::Instant;
 
 use fm_layout::{Axis, ContentSource, PaneId, PaneKind};
-use fm_vfs::{Entry, FmError};
+use fm_vfs::{Entry, EntryKind, FmError};
 
 use crate::content_slot::render::Wanted;
 use crate::content_slot::{ContentSlot, SnapshotId};
@@ -61,6 +61,16 @@ impl Session {
         if doc.phase == Phase::Loading || doc.blocked.is_some() || doc.load_error.is_some() {
             return false;
         }
+        // Too large to preview from memory, but while nothing is unsaved the file on disk is
+        // the same text.
+        if doc.buffer.len_bytes() > cx.live_max && !doc.dirty() {
+            let mut entry = Entry::new(doc.uri.clone(), EntryKind::File);
+            if let Some(disk) = &doc.baseline {
+                entry.size = disk.size;
+                entry.modified = disk.modified;
+            }
+            return self.advance_slot(pane, vec![entry], now);
+        }
         let Some(slot) = self.contents.slots.get_mut(&pane) else {
             return false;
         };
@@ -68,7 +78,7 @@ impl Session {
             Wanted::Editor {
                 id: snapshot_id(doc),
                 bytes: doc.buffer.len_bytes(),
-                text: &|| doc.buffer.to_text(),
+                buffer: &doc.buffer,
             },
             &cx,
         );

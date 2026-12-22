@@ -63,6 +63,7 @@ impl Bench {
                 recursive: false,
                 show_hidden: false,
                 log_tail: LogLimits::default().initial_tail,
+                live_max: LIVE_MAX_BYTES,
             },
         }
     }
@@ -82,7 +83,7 @@ impl Bench {
 
     /// The editor of `/w/{name}`, opened for the `opening`th time, at `version`.
     fn editor(&mut self, name: &str, opening: u64, version: u64) -> Step {
-        self.editor_of(name, opening, version, 10)
+        self.editor_of(name, opening, version, 5)
     }
 
     fn editor_of(&mut self, name: &str, opening: u64, version: u64, bytes: usize) -> Step {
@@ -91,11 +92,11 @@ impl Bench {
             opening,
             version,
         };
-        let text = || format!("{name} {opening}.{version}");
+        let buffer = Buffer::from_text("draft");
         let wanted = Wanted::Editor {
             id,
             bytes,
-            text: &text,
+            buffer: &buffer,
         };
         self.slot.follow(wanted, &self.cx)
     }
@@ -328,7 +329,7 @@ fn a_text_too_large_for_a_live_preview_says_so_and_drops_late_results() {
     let step = b.editor_of("a", 1, 1, LIVE_MAX_BYTES + 1);
     assert!(step.changed && step.request.is_none());
     b.slot.finish(first.token, text("late"));
-    assert!(b.screen().contains("over 8 MiB"), "{}", b.screen());
+    assert!(b.screen().contains("over 64 MiB"), "{}", b.screen());
     let step = b.editor_of("a", 1, 1, LIVE_MAX_BYTES + 1);
     assert!(!step.changed && !b.slot.busy());
 }

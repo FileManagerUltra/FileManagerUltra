@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 use fm_content::Content;
 use fm_content::log::{LogFilter, LogLimits};
 use fm_content::snapshot::SnapshotVfs;
+use fm_editor::Buffer;
 use fm_layout::SortSpec;
 use fm_vfs::{Entry, EntryKind, FmError};
 
@@ -21,8 +22,8 @@ use crate::content_cmds::Body;
 
 /// Selection changes settle this long before a preview is rendered.
 pub const DEBOUNCE: Duration = Duration::from_millis(120);
-/// Buffers above this size are not live-previewed (rendering would lag typing).
-pub const LIVE_MAX_BYTES: usize = 8 << 20;
+/// Unsaved text above this size is not live-previewed: every render holds a copy of it.
+pub const LIVE_MAX_BYTES: usize = 64 << 20;
 const LIVE_DEBOUNCE: Duration = Duration::from_millis(250);
 
 /// The pause after the last keystroke before a live preview renders again: longer for
@@ -55,6 +56,8 @@ pub(crate) struct Context {
     pub(crate) show_hidden: bool,
     /// Bytes per file a combined log view starts with.
     pub(crate) log_tail: u64,
+    /// Most bytes of unsaved text a live preview renders.
+    pub(crate) live_max: usize,
 }
 
 /// What a pane should show now.
@@ -68,8 +71,9 @@ pub(crate) enum Wanted<'a> {
     Editor {
         id: SnapshotId,
         bytes: usize,
-        /// Copies the text; called only when it is about to be rendered.
-        text: &'a dyn Fn() -> String,
+        /// Cloned (cheap at any size) only when it is about to be rendered; the render
+        /// thread writes the text out.
+        buffer: &'a Buffer,
     },
 }
 
@@ -209,7 +213,7 @@ impl ContentSlot {
         match wanted {
             Wanted::Disk { entries, .. } if entries.is_empty() => self.follow_nothing(),
             Wanted::Disk { entries, sort } => self.follow_disk(entries, sort, cx),
-            Wanted::Editor { id, bytes, text } => self.follow_editor_text(id, bytes, text, cx),
+            Wanted::Editor { id, bytes, buffer } => self.follow_editor_text(id, bytes, buffer, cx),
         }
     }
 
@@ -301,7 +305,7 @@ impl ContentSlot {
         &mut self,
         id: SnapshotId,
         bytes: usize,
-        text: &dyn Fn() -> String,
+        buffer: &Buffer,
         cx: &Context,
     ) -> Step {
         let latest = self.render.latest().and_then(ShownSource::snapshot_id);
@@ -310,7 +314,7 @@ impl ContentSlot {
             self.render.cancel_pending();
             return Step::default();
         }
-        let too_large = bytes > LIVE_MAX_BYTES;
+        let too_large = bytes > cx.live_max;
         // The first render of a file comes at once; later ones wait for a pause in typing.
         let at_once = current || too_large || latest.is_none_or(|s| s.uri != id.uri);
         let source = Identity::Editor(id.clone());
@@ -340,8 +344,8 @@ impl ContentSlot {
             self.finish(
                 token,
                 Body::Static(Arc::new(Content::Error(format!(
-                    "Live preview is off for files over {} MiB",
-                    LIVE_MAX_BYTES >> 20
+                    "Live preview is off for unsaved text over {} MiB. Save to see the file.",
+                    cx.live_max >> 20
                 )))),
             );
             return Step {
@@ -349,7 +353,11 @@ impl ContentSlot {
                 request: None,
             };
         }
-        let snapshot = Arc::new(SnapshotVfs::new(uri, &text()));
+        let snapshot = {
+            let buffer = buffer.clone();
+            let write = move || buffer.to_text();
+            Arc::new(SnapshotVfs::new(uri, bytes, write))
+        };
         let entry = snapshot.entry();
         let source = ShownSource::Snapshot {
             id,

@@ -128,6 +128,26 @@ fn copying_a_live_preview_copies_the_unsaved_text() {
     assert_eq!(copy_all(&mut s, live), "unsaved text\n");
 }
 
+#[test]
+fn a_text_over_the_live_limit_shows_the_file_until_it_is_edited_and_once_it_is_saved() {
+    let (mem, uri) = disk("a.csv", "one,two\n1,2\n3,4\n");
+    let mut s = session_on(&mem);
+    s.contents.live_max_bytes = Some(8);
+    let editor = open_editor(&mut s, &uri);
+    let live = s.open_live_preview(editor).expect("live preview");
+    wait(&mut s, "the file", |s| shown(s, live) == "one|two");
+    settle(&mut s);
+    assert!(!slot(&s, live).busy(), "settled, not polling");
+
+    retype(&mut s, editor, "three,four\n5,6\n7,8\n");
+    wait(&mut s, "the reason", |s| {
+        shown(s, live).contains("unsaved text over")
+    });
+
+    run(&mut s, "editor.save", json!({ "pane": editor }));
+    wait(&mut s, "the saved file", |s| shown(s, live) == "three|four");
+}
+
 // B2
 #[test]
 fn dialect_choices_in_a_live_preview_read_the_unsaved_text() {

@@ -265,7 +265,7 @@ Edit mode SHALL colour matching bracket pairs `()`, `[]`, `{}` (and `<>` where t
 - **THEN** it returns `Err(InvalidParams)` and the preference is unchanged
 
 ### Requirement: Live preview source
-`editor.open_live_preview` (File › Editor menu and the editor toolbar's Live button) SHALL open or reuse a second Content pane beside the editor whose source is the editor pane, and return focus to the editor. Ctrl+Shift+P (`view.content.toggle`, see `pane-types`) pressed in the editor SHALL always open a new follower of that editor instead of reusing one. The follower's pin SHALL read as pinned to the editor; unpinning it returns the follower to following focus (see `content-pane`). The follower SHALL render the editor's current buffer, including unsaved text, through the Content pane's normal renderers: the first render of a file at once, later ones after a typing pause of 250 ms plus 100 ms per MiB, re-rendering only when the buffer version changed and never blocking typing. Relative links and images SHALL resolve against the edited file's folder. Buffers over 8 MiB SHALL show "Live preview is off for files over 8 MiB" instead. When the editor leaves Edit mode the follower SHALL show the file as the editor pane previews it.
+`editor.open_live_preview` (File › Editor menu and the editor toolbar's Live button) SHALL open or reuse a second Content pane beside the editor whose source is the editor pane, and return focus to the editor. Ctrl+Shift+P (`view.content.toggle`, see `pane-types`) pressed in the editor SHALL always open a new follower of that editor instead of reusing one. The follower's pin SHALL read as pinned to the editor; unpinning it returns the follower to following focus (see `content-pane`). The follower SHALL render the editor's current buffer, including unsaved text, through the Content pane's normal renderers: the first render of a file at once, later ones after a typing pause of 250 ms plus 100 ms per MiB, re-rendering only when the buffer version changed and never blocking typing. Relative links and images SHALL resolve against the edited file's folder. The text SHALL be written out for a render off the UI thread. A buffer over 64 MiB SHALL be shown from the file on disk while it has no unsaved changes, and SHALL show "Live preview is off for unsaved text over 64 MiB. Save to see the file." while it has. When the editor leaves Edit mode the follower SHALL show the file as the editor pane previews it.
 
 #### Scenario: Live Markdown
 - **WHEN** the user opens a live preview of `README.md` and types a new heading
@@ -276,8 +276,12 @@ Edit mode SHALL colour matching bracket pairs `()`, `[]`, `{}` (and `<>` where t
 - **THEN** the follower loads `/home/a/docs/img/logo.png`
 
 #### Scenario: Large buffer
-- **WHEN** live preview is requested for a 20 MiB log file in Edit mode
-- **THEN** the follower shows "Live preview is off for files over 8 MiB" and typing is unaffected
+- **WHEN** live preview is requested for a 16 MiB CSV file in Edit mode and the user types
+- **THEN** the follower shows the table with the unsaved text after the typing pause, and typing is unaffected
+
+#### Scenario: Buffer over the limit
+- **WHEN** live preview is requested for a 100 MiB log file in Edit mode
+- **THEN** the follower shows the file as on disk; after an edit it says live preview is off for unsaved text over 64 MiB, and after saving it shows the file again
 
 #### Scenario: No chains
 - **WHEN** a follower is asked to follow itself or another follower, or a pane in Edit mode is asked to follow an editor
