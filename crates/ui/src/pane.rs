@@ -15,6 +15,14 @@ const MAX_TREE: f32 = 420.0;
 
 /// Render one pane. Returns the uri to open (`nav.open`), if any.
 pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Option<VfsUri> {
+    // The panes of a split are siblings, whose areas have the same id: without a scope of its
+    // own, a control in one pane shares its id (and open menus, scroll position) with the
+    // same control in the other.
+    ui.push_id(("pane", pane), |ui| show_pane(ui, s, pane, tokens))
+        .inner
+}
+
+fn show_pane(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Option<VfsUri> {
     let area = ui.available_rect_before_wrap();
     crate::pane_switcher::note_pane_rect(ui.ctx(), s, pane, area);
     let pressed_inside = ui.input(|i| {
@@ -1610,5 +1618,92 @@ mod tests {
         });
         out.textures_delta.clear();
         assert!(s.layout.state(1).is_some_and(|p| p.listing.on_current));
+    }
+
+    /// Red "First use of widget ID" boxes egui paints when two widgets share an id.
+    fn id_clashes(shapes: &[egui::epaint::ClippedShape]) -> Vec<String> {
+        fn texts(shape: &egui::Shape, out: &mut Vec<String>) {
+            match shape {
+                egui::Shape::Vec(all) => all.iter().for_each(|s| texts(s, out)),
+                egui::Shape::Text(t) if t.galley.text().contains(" use of ") => {
+                    out.push(t.galley.text().to_string());
+                }
+                _ => {}
+            }
+        }
+        let mut out = Vec::new();
+        shapes.iter().for_each(|s| texts(&s.shape, &mut out));
+        out
+    }
+
+    /// Panes of a split are drawn into sibling areas (as `fm-app` does); controls that do not
+    /// name their pane must still get ids of their own.
+    #[test]
+    fn two_panes_showing_the_same_do_not_share_widget_ids() {
+        let tokens = Tokens::dark();
+        let log = "2024-05-01 10:00:00 INFO a\n2024-05-01 10:00:01 ERROR b\n";
+        let markdown = "# T\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n```rust\nfn x() {}\n```\n";
+        for (name, bytes) in [
+            ("data.csv", "code,name\nNL,Nederland\nBE,Belgie\n"),
+            ("app.log", log),
+            ("notes.md", markdown),
+            ("data.json", "{\"a\": [1, 2, 3]}"),
+            ("plain.txt", "one\ntwo\n"),
+        ] {
+            let mem = MemFs::new();
+            mem.mkdirs_str("/w").expect("mkdirs");
+            mem.put_str(&format!("/w/{name}"), bytes.as_bytes())
+                .expect("put");
+            let mut s = Session::new().expect("session");
+            s.backends.register(Arc::new(mem));
+            let dir = VfsUri::parse("/w").expect("uri");
+            let st = s.layout.state_mut(1).expect("pane");
+            st.location = dir.clone();
+            st.listing.on_parent = false;
+            st.listing.on_current = false;
+            s.submit_read(dir).expect("submit");
+            for _ in 0..2 {
+                s.layout.focus_pane(1).expect("focus");
+                s.dispatch("view.content.toggle", &serde_json::json!({}))
+                    .expect("content");
+            }
+            let panes: Vec<_> = s.layout.panes().into_iter().filter(|p| *p != 1).collect();
+            let deadline = Instant::now() + Duration::from_secs(20);
+            let shown = |s: &Session| {
+                panes.iter().all(|p| {
+                    s.content_slot(*p).is_some_and(|slot| {
+                        slot.subject().is_some_and(|e| e.name == name)
+                            && !matches!(slot.body(), fm_engine::content_cmds::Body::Loading)
+                    })
+                })
+            };
+            while !shown(&s) {
+                s.poll();
+                assert!(Instant::now() < deadline, "{name} never shown");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let ctx = egui::Context::default();
+            for _ in 0..3 {
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1600.0, 700.0),
+                    )),
+                    ..Default::default()
+                };
+                let mut out = ctx.run_ui(input, |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        let full = ui.available_rect_before_wrap();
+                        let (left, right) = full.split_left_right_at_fraction(0.5);
+                        for (rect, pane) in [left, right].into_iter().zip(&panes) {
+                            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+                            let _ = show(&mut child, &mut s, *pane, &tokens);
+                        }
+                    });
+                });
+                out.textures_delta.clear();
+                assert_eq!(id_clashes(&out.shapes), Vec::<String>::new(), "{name}");
+            }
+        }
     }
 }

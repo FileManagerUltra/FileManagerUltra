@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Two panes showing the same kind of content (such as two CSV files) no longer mix up their toolbar menus and scroll positions.
 - Content pane: moving away from a folder that is still being scanned and quickly back no longer leaves its summary unfinished.
 - Opening a saved workspace on the same file keeps Pretty, the source view and Wrap turned off; they were lost. Settings saved by earlier versions are not carried over.
 - Live preview: changing the file type patterns in Preferences now updates it at once, like other previews.
