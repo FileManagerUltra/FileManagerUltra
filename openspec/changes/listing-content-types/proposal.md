@@ -24,7 +24,7 @@ None.
 
 ## Impact
 
-- `fm-engine`: type text from the content rules (`content_types.rs`), compiled rules kept on the session, Type sort in `Session::view_index` and in the Content pane's multi-file order (`content_multi.rs`).
+- `fm-engine`: type text from the content rules (`content_types.rs`), compiled rules kept on the session, Type sort in `Session::view_index` (the Content pane's multi-file order follows it).
 - `fm-ui`: Regular and Details cells, fitted widths (`listing.rs`, `listing_details.rs`); snapshots with a Type column change.
 - `fm-layout`: no change; its `SortKey::Type` stays the fallback.
 - No new command, preference, dependency or file format change. No I/O: only names are looked at.

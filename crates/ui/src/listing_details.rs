@@ -10,9 +10,7 @@ use fm_engine::{DirState, Session};
 use fm_layout::{ColumnGroup, ColumnId, ColumnSource, DetailsColumns, PaneId, SortKey};
 use fm_vfs::{Entry, EntryKind, VfsUri};
 
-use crate::listing::{
-    GRIP_W, format_mtime, human_size, paint_cell, paint_sort_arrow, shrink_to, type_label,
-};
+use crate::listing::{GRIP_W, format_mtime, human_size, paint_cell, paint_sort_arrow, shrink_to};
 use crate::theme::Tokens;
 
 /// Name keeps at least this much room before the columns start scrolling.
@@ -22,9 +20,9 @@ pub(crate) const MIN_NAME_W: f32 = 160.0;
 const NAME_SHARE: f32 = 0.35;
 const MAX_NAME_FLOOR: f32 = 420.0;
 /// Distinct values measured per column for content fitting.
-const MEASURED_VALUES: usize = 256;
+pub(crate) const MEASURED_VALUES: usize = 256;
 /// Entries looked at per column for property values (the start of the folder).
-const MEASURED_ENTRIES: usize = 5_000;
+pub(crate) const MEASURED_ENTRIES: usize = 5_000;
 /// Widest a column fits itself to its values; longer values are cut and show in a tooltip.
 const MAX_FIT_W: f32 = 360.0;
 /// While property values are still arriving, widths are re-measured at most this often.
@@ -97,7 +95,7 @@ pub(crate) fn cell_text(s: &Session, entry: &Entry, id: ColumnId) -> String {
                 entry.size.map(human_size).unwrap_or_default()
             }
         }
-        ColumnId::Type => type_label(&entry.kind).to_string(),
+        ColumnId::Type => s.type_name(entry).into_owned(),
         ColumnId::Modified => time(entry.modified),
         ColumnId::Created => time(entry.meta.created),
         ColumnId::Accessed => time(entry.meta.accessed),
@@ -169,6 +167,8 @@ struct ContentCache {
     ids: Vec<ColumnId>,
     font: egui::FontId,
     pixels_per_point: f32,
+    /// The fitted widths shared with Regular view: Type follows the file type patterns.
+    regular: [f32; 3],
     /// Property generation the widths were measured at (`None`: no property columns).
     props: Option<u64>,
     measured_at: std::time::Instant,
@@ -197,6 +197,7 @@ fn content_widths(
     if let Some(cache) = ui.ctx().data_mut(|d| d.get_temp::<ContentCache>(id))
         && cache.location == *location
         && cache.ids == ids
+        && cache.regular == regular
         && cache.font == tokens.font()
         && cache.pixels_per_point == pixels_per_point
         && (cache.revision == state.revision() || matches!(state, DirState::Loading { .. }))
@@ -299,6 +300,7 @@ fn content_widths(
                 location: location.clone(),
                 revision: state.revision(),
                 ids: ids.to_vec(),
+                regular,
                 font: tokens.font(),
                 pixels_per_point,
                 props,

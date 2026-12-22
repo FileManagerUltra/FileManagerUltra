@@ -1,9 +1,11 @@
 //! User-configurable filename associations, in deterministic priority order.
 
-use std::collections::BTreeMap;
+use std::borrow::Cow;
+use std::collections::{BTreeMap, HashMap};
 
 use fm_content::{Format, Kind};
-use fm_vfs::FmError;
+use fm_layout::{SortDir, SortKey, SortSpec};
+use fm_vfs::{Entry, EntryKind, FmError};
 use serde::{Deserialize, Serialize};
 
 use crate::glob::Glob;
@@ -65,6 +67,15 @@ impl ContentType {
             Self::Html => "HTML",
             Self::Csv => "CSV",
             Self::Text => "Text",
+        }
+    }
+
+    /// One file of this type, as the Type column names it.
+    pub fn singular(self) -> &'static str {
+        match self {
+            Self::Logs => "Log",
+            Self::Images => "Image",
+            other => other.label(),
         }
     }
 
@@ -249,7 +260,7 @@ impl ContentFilters {
     }
 
     pub fn compile(&self) -> Result<ContentRules, FmError> {
-        let mut rules = Vec::new();
+        let mut rules = ContentRules::default();
         let mut seen = Vec::new();
         for group in &self.0 {
             let kind = group.kind;
@@ -278,16 +289,25 @@ impl ContentFilters {
                     crate::glob::MAX_PATTERN_LEN
                 )));
             }
-            if !group.patterns.is_empty() {
-                rules.push((
-                    kind,
-                    Glob::parse(&joined).map_err(|error| {
-                        FmError::InvalidParams(format!("{} patterns: {error}", kind.label()))
-                    })?,
-                ));
+            let mut globs = Vec::new();
+            for pattern in &group.patterns {
+                match plain_extension(pattern) {
+                    // An earlier type keeps an extension both list.
+                    Some(ext) => {
+                        let rank = seen.len();
+                        rules.extensions.entry(ext).or_insert((rank, kind));
+                    }
+                    None => globs.push(pattern.as_str()),
+                }
+            }
+            if !globs.is_empty() {
+                let glob = Glob::parse(&globs.join(";")).map_err(|error| {
+                    FmError::InvalidParams(format!("{} patterns: {error}", kind.label()))
+                })?;
+                rules.globs.push((seen.len(), kind, glob));
             }
         }
-        Ok(ContentRules(rules))
+        Ok(rules)
     }
 }
 
@@ -314,15 +334,150 @@ fn validate_pattern(kind: ContentType, pattern: &str) -> Result<(), FmError> {
     Ok(())
 }
 
-#[derive(Clone, Debug)]
-pub struct ContentRules(Vec<(ContentType, Glob)>);
+/// The extension of a plain `*.ext` pattern, case-folded.
+fn plain_extension(pattern: &str) -> Option<String> {
+    let ext = pattern.trim().strip_prefix("*.")?;
+    (!ext.is_empty() && ext.bytes().all(|b| b.is_ascii_alphanumeric()))
+        .then(|| ext.to_ascii_lowercase())
+}
+
+/// Compiled patterns, each with the rank of its type (lower wins). Nearly all patterns are
+/// `*.ext`; looking those up keeps naming the types of a huge folder cheap.
+#[derive(Clone, Debug, Default)]
+pub struct ContentRules {
+    extensions: HashMap<String, (usize, ContentType)>,
+    /// The other patterns per type, in rank order.
+    globs: Vec<(usize, ContentType, Glob)>,
+}
 
 impl ContentRules {
     pub fn kind(&self, name: &str) -> Option<Kind> {
-        self.0
+        self.content_type(name).map(ContentType::kind)
+    }
+
+    /// The first type in priority order with a pattern matching `name`.
+    pub fn content_type(&self, name: &str) -> Option<ContentType> {
+        let plain = name
+            .rsplit_once('.')
+            .map(|(_, ext)| ext.chars().map(crate::glob::fold).collect::<String>())
+            .and_then(|ext| self.extensions.get(&ext).copied());
+        let best = plain.map_or(usize::MAX, |(rank, _)| rank);
+        self.globs
             .iter()
-            .find(|(_, glob)| glob.matches(name))
-            .map(|(kind, _)| kind.kind())
+            .take_while(|(rank, ..)| *rank < best)
+            .find(|(.., glob)| glob.matches(name))
+            .map(|(_, kind, _)| *kind)
+            .or(plain.map(|(_, kind)| kind))
+    }
+
+    /// What the Type column says about `entry` (capability `listing-columns`). Decided from
+    /// the name alone, so it is the same on every location.
+    pub fn type_name(&self, entry: &Entry) -> Cow<'static, str> {
+        match entry.kind {
+            EntryKind::Dir => "Dir".into(),
+            EntryKind::Symlink { .. } => "Link".into(),
+            EntryKind::Other => "Other".into(),
+            EntryKind::File => match self.content_type(&entry.name) {
+                Some(kind) => kind.singular().into(),
+                None => shown_extension(&entry.name).map_or("File".into(), Cow::Owned),
+            },
+        }
+    }
+
+    /// Group the files of `order` by type name when `sort` is by Type. `order` is already
+    /// sorted by `sort`, which keeps entries of one kind together and in name order.
+    pub(crate) fn group_by_type(&self, entries: &[Entry], order: &mut [u32], sort: &SortSpec) {
+        if sort.key != SortKey::Type {
+            return;
+        }
+        let is_file = |i: &u32| {
+            entries
+                .get(*i as usize)
+                .is_some_and(|e| e.kind == EntryKind::File)
+        };
+        for files in order.chunk_by_mut(|a, b| is_file(a) == is_file(b)) {
+            if !files.first().is_some_and(is_file) {
+                continue;
+            }
+            // Cached keys: every name is matched once, not once per comparison.
+            let key = |i: &u32| {
+                entries
+                    .get(*i as usize)
+                    .map(|e| self.type_name(e).to_ascii_lowercase())
+            };
+            match sort.dir {
+                SortDir::Asc => files.sort_by_cached_key(key),
+                SortDir::Desc => files.sort_by_cached_key(|i| std::cmp::Reverse(key(i))),
+            }
+        }
+    }
+}
+
+/// Longest extension shown as a type; anything longer is part of the name.
+const MAX_SHOWN_EXTENSION: usize = 10;
+
+/// The extension in capitals when it looks like one. Names are untrusted: `x. a whole
+/// sentence` and `disk.001` have none.
+fn shown_extension(name: &str) -> Option<String> {
+    let ext = fm_layout::extension_of(name)?;
+    (ext.len() <= MAX_SHOWN_EXTENSION
+        && ext.bytes().all(|b| b.is_ascii_alphanumeric())
+        && ext.bytes().any(|b| b.is_ascii_alphabetic()))
+    .then(|| ext.to_ascii_uppercase())
+}
+
+/// The compiled patterns of the preferences, kept in step by `Session::sync_type_rules`.
+#[derive(Debug)]
+pub(crate) struct TypeRules {
+    source: ContentFilters,
+    rules: ContentRules,
+    generation: u64,
+}
+
+impl Default for TypeRules {
+    fn default() -> Self {
+        let source = ContentFilters::default();
+        Self {
+            rules: source.compile().unwrap_or_default(),
+            source,
+            generation: 0,
+        }
+    }
+}
+
+impl TypeRules {
+    /// Compile `filters` when they differ from the ones in use. Patterns that do not compile
+    /// keep the previous rules (the preferences never store such patterns).
+    pub(crate) fn sync(&mut self, filters: &ContentFilters) {
+        if self.source == *filters {
+            return;
+        }
+        self.source = filters.clone();
+        if let Ok(rules) = filters.compile() {
+            self.rules = rules;
+            self.generation += 1;
+        }
+    }
+}
+
+impl crate::Session {
+    /// Follow the file types of the preferences. Called before listings are drawn or sorted.
+    pub(crate) fn sync_type_rules(&mut self) {
+        self.type_rules.sync(&self.prefs.content_filters);
+    }
+
+    pub(crate) fn type_rules(&self) -> &ContentRules {
+        &self.type_rules.rules
+    }
+
+    /// The Type column's text for `entry`.
+    pub fn type_name(&self, entry: &Entry) -> Cow<'static, str> {
+        self.type_rules.rules.type_name(entry)
+    }
+
+    /// Goes up whenever [`Session::type_name`] may answer differently.
+    pub fn type_generation(&self) -> u64 {
+        self.type_rules.generation
     }
 }
 
@@ -359,5 +514,234 @@ mod tests {
         let filters: ContentFilters = serde_json::from_str(saved).expect("loads");
         assert!(filters.patterns(ContentType::Rtf).is_empty());
         assert_eq!(filters.compile().expect("compiles").kind("a.rtf"), None);
+    }
+
+    fn entry(name: &str, kind: EntryKind) -> Entry {
+        let root = fm_vfs::VfsUri::parse("/types").expect("uri");
+        let mut entry = Entry::new(root.join("x").expect("uri"), kind);
+        entry.name = name.into();
+        entry
+    }
+
+    fn file(name: &str) -> Entry {
+        entry(name, EntryKind::File)
+    }
+
+    fn rules() -> ContentRules {
+        ContentFilters::default()
+            .compile()
+            .expect("defaults compile")
+    }
+
+    #[test]
+    fn type_names_come_from_the_patterns_then_the_extension() {
+        let rules = rules();
+        for (name, expected) in [
+            ("photo.JPG", "Image"),
+            ("server.log.1", "Log"),
+            ("syslog", "Log"),
+            ("clip.mkv", "Video"),
+            ("song.flac", "Audio"),
+            ("a.pdf", "PDF"),
+            ("README.md", "Markdown"),
+            ("a.rtf", "RTF"),
+            ("a.svg", "SVG"),
+            ("a.json", "JSON"),
+            ("a.yml", "YAML"),
+            ("a.toml", "TOML"),
+            ("a.xml", "XML"),
+            ("a.html", "HTML"),
+            ("a.csv", "CSV"),
+            ("a.txt", "Text"),
+            ("main.rs", "RS"),
+            ("backup.tar.gz", "GZ"),
+            ("x.7z", "7Z"),
+            ("Makefile", "File"),
+        ] {
+            assert_eq!(rules.type_name(&file(name)), expected, "{name}");
+        }
+    }
+
+    #[test]
+    fn hostile_or_odd_extensions_are_just_files() {
+        let rules = rules();
+        let long = format!("a.{}", "x".repeat(5_000));
+        for name in [
+            "",
+            ".",
+            "..",
+            "a.",
+            ".bashrc",
+            "disk.001",
+            "Notes v1. final version",
+            "a.b\u{7}c",
+            "a.r\u{202e}s",
+            "a.été",
+            "a.elevenchars",
+            long.as_str(),
+        ] {
+            assert_eq!(rules.type_name(&file(name)), "File", "{name:?}");
+        }
+        assert_eq!(rules.type_name(&file("a.tenletters")), "TENLETTERS");
+    }
+
+    #[test]
+    fn only_files_are_named_after_their_type() {
+        let rules = rules();
+        let link = EntryKind::Symlink { target: "x".into() };
+        assert_eq!(rules.type_name(&entry("a.png", EntryKind::Dir)), "Dir");
+        assert_eq!(rules.type_name(&entry("a.png", link)), "Link");
+        assert_eq!(rules.type_name(&entry("a.png", EntryKind::Other)), "Other");
+    }
+
+    #[test]
+    fn own_patterns_and_their_order_decide() {
+        let mut filters = ContentFilters::default();
+        for group in &mut filters.0 {
+            if matches!(group.kind, ContentType::Images | ContentType::Text) {
+                group.patterns.push("*.heic".into());
+            }
+        }
+        let name = |f: &ContentFilters| {
+            f.compile()
+                .expect("compiles")
+                .type_name(&file("a.heic"))
+                .into_owned()
+        };
+        assert_eq!(name(&ContentFilters::default()), "HEIC");
+        assert_eq!(name(&filters), "Image");
+        filters.0.reverse();
+        assert_eq!(name(&filters), "Text");
+    }
+
+    #[test]
+    fn extension_lookup_and_wildcards_agree_on_priority() {
+        // Same outcome as trying every pattern in order, whichever way a pattern is stored.
+        let filters = ContentFilters::default();
+        let rules = rules();
+        for name in [
+            "a.log",
+            "a.log.gz",
+            "a.LOG.7",
+            "a.png",
+            ".png",
+            "a.b.PNG",
+            "a.\u{212a}t",
+            "png",
+            "cron",
+            "cron.md",
+            "syslog.txt",
+            "debug-3.md",
+            "debug.1.csv",
+            "a.xml",
+            "",
+        ] {
+            let slow = filters.0.iter().find(|g| {
+                g.patterns
+                    .iter()
+                    .any(|p| Glob::parse(p).expect("glob").matches(name))
+            });
+            assert_eq!(rules.content_type(name), slow.map(|g| g.kind), "{name:?}");
+        }
+    }
+
+    #[test]
+    fn rules_follow_changed_patterns_and_survive_bad_ones() {
+        let mut rules = TypeRules::default();
+        rules.sync(&ContentFilters::default());
+        assert_eq!(rules.generation, 0, "unchanged patterns");
+        let mut filters = ContentFilters::default();
+        filters.0.retain(|g| g.kind != ContentType::Images);
+        rules.sync(&filters);
+        assert_eq!(rules.generation, 1);
+        assert_eq!(rules.rules.type_name(&file("a.png")), "PNG");
+        for group in &mut filters.0 {
+            group.patterns = vec!["a/b".into()];
+        }
+        rules.sync(&filters);
+        assert_eq!(rules.generation, 1);
+        assert_eq!(rules.rules.type_name(&file("a.png")), "PNG");
+    }
+
+    fn sorted(entries: &[Entry], sort: &SortSpec) -> Vec<String> {
+        let mut order: Vec<u32> = (0..entries.len() as u32).collect();
+        order.sort_by(|a, b| sort.compare(&entries[*a as usize], &entries[*b as usize]));
+        rules().group_by_type(entries, &mut order, sort);
+        order
+            .iter()
+            .map(|i| entries[*i as usize].name.clone())
+            .collect()
+    }
+
+    #[test]
+    fn sorting_by_type_groups_files_and_keeps_names_in_order() {
+        let link = EntryKind::Symlink { target: "x".into() };
+        let entries = [
+            entry("a-link.png", link),
+            file("d.rs"),
+            file("b10.png"),
+            file("a.txt"),
+            entry("z-dir", EntryKind::Dir),
+            file("c.jpg"),
+            file("b2.png"),
+            file("Makefile"),
+        ];
+        let mut sort = SortSpec {
+            key: SortKey::Type,
+            ..SortSpec::default()
+        };
+        assert_eq!(
+            sorted(&entries, &sort),
+            [
+                "z-dir",
+                "Makefile",
+                "b2.png",
+                "b10.png",
+                "c.jpg",
+                "d.rs",
+                "a.txt",
+                "a-link.png"
+            ]
+        );
+        sort.dir = SortDir::Desc;
+        assert_eq!(
+            sorted(&entries, &sort),
+            [
+                "z-dir",
+                "a-link.png",
+                "a.txt",
+                "d.rs",
+                "c.jpg",
+                "b10.png",
+                "b2.png",
+                "Makefile"
+            ]
+        );
+        sort.dirs_first = false;
+        assert_eq!(
+            sorted(&entries, &sort).last().map(String::as_str),
+            Some("z-dir")
+        );
+        sort.key = SortKey::Name;
+        assert_eq!(sorted(&entries, &sort)[0], "z-dir", "other keys untouched");
+    }
+
+    /// Run by hand: `-- --ignored --nocapture time_type_sort`.
+    #[test]
+    #[ignore = "timing, not a check"]
+    fn time_type_sort() {
+        let exts = ["jpg", "rs", "txt", "tar.gz", "docx", "log.3", "h", "md"];
+        let entries: Vec<Entry> = (0..100_000usize)
+            .map(|i| file(&format!("IMG_{:06}.{}", i * 7919 % 100_000, exts[i % 8])))
+            .collect();
+        for key in [SortKey::Name, SortKey::Type] {
+            let sort = SortSpec {
+                key,
+                ..SortSpec::default()
+            };
+            let start = std::time::Instant::now();
+            assert_eq!(sorted(&entries, &sort).len(), 100_000);
+            println!("{key:?}: {:?}", start.elapsed());
+        }
     }
 }

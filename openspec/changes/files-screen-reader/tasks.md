@@ -44,3 +44,5 @@
 - [ ] 6.4 `cargo test -p fm-engine -p fm-ui --lib --tests`, snapshots; clippy `-D warnings` on those crates and `fm-app`; `cargo xtask layers`; `cargo xtask brand-check`; `cargo fmt --all -- --check`; `cargo deny check`
 - [ ] 6.5 Manual run with Orca on Linux, and NVDA and Narrator on Windows
 - [ ] 6.6 Append to `log/devlog.md`; archive after `terminal-screen-reader` (syncs the deltas)
+
+Note (from `listing-content-types`): when a row exposes its Type column, take the text from `Session::type_name`.

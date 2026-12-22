@@ -167,6 +167,70 @@ mod tests {
     }
 
     #[test]
+    fn type_sort_follows_the_file_type_patterns_without_a_read() {
+        let (mut s, mem, uri) = loaded_session();
+        for spec in crate::commands::specs() {
+            s.registry.register(spec).expect("register");
+        }
+        for name in ["a.zip", "b.heic", "c.png"] {
+            mem.put_str(&format!("/d/{name}"), b"x").expect("put");
+        }
+        (crate::nav_cmds::refresh().run)(&mut s, &Params::Null).expect("refresh");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while s.pane_view(1).is_none_or(|(e, _)| e.len() < 5) {
+            s.poll();
+            assert!(Instant::now() < deadline, "refresh never ready");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        s.dispatch("view.sort.type", &Params::Null).expect("sort");
+        // BIN, HEIC, Image, Text, ZIP
+        assert_eq!(
+            names(&mut s),
+            ["big.bin", "b.heic", "c.png", "small.txt", "a.zip"]
+        );
+        s.layout
+            .state_mut(1)
+            .expect("pane")
+            .listing
+            .select_only(Some("b.heic"), 1);
+        let revision = s.dirs.state(&uri).revision();
+        let generation = s.type_generation();
+
+        assert!(
+            s.dispatch(
+                "prefs.content.filters",
+                &serde_json::json!({"groups": "junk"})
+            )
+            .is_err()
+        );
+        s.poll();
+        assert_eq!(s.type_generation(), generation, "a refused change");
+
+        let mut groups = s.prefs.content_filters.0.clone();
+        for group in &mut groups {
+            if group.kind == crate::content_types::ContentType::Text {
+                group.patterns.push("*.heic".into());
+            }
+        }
+        s.dispatch(
+            "prefs.content.filters",
+            &serde_json::json!({ "groups": groups }),
+        )
+        .expect("patterns");
+        assert_eq!(
+            names(&mut s),
+            ["big.bin", "c.png", "b.heic", "small.txt", "a.zip"]
+        );
+        assert_eq!(s.dirs.state(&uri).revision(), revision, "no new read");
+        let pane = s.layout.state(1).expect("pane");
+        assert!(pane.listing.is_selected("b.heic") && pane.listing.selection().count() == 1);
+
+        s.dispatch("prefs.content.filters", &serde_json::json!({"reset": true}))
+            .expect("reset");
+        assert_eq!(names(&mut s)[1], "b.heic");
+    }
+
+    #[test]
     fn toggling_dirs_first_flips_the_grouping() {
         let (mut s, _mem, _uri) = loaded_session();
         // Add a dir and re-read.
