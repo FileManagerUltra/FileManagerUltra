@@ -249,9 +249,9 @@ kernel's 128 TiB `/proc/kcore`), and the scan SHALL NOT enter a folder on anothe
 filesystem than the scanned folder (a mount point), saying how many it left out.
 Backends that cannot tell filesystems apart SHALL be walked as before.
 
-The summary of a recursive scan that takes at least a second SHALL be kept in
+The summary of a recursive scan that takes at least 0.25 seconds SHALL be kept in
 memory, by folder path and hidden-files setting, without the thumbnail grid's entry
-list (Thumbnails scans again), for at most 128 folders (the quickest scan to redo
+list (Thumbnails scans again), for at most 1024 folders (the quickest scan to redo
 goes first; the scan just made always stays), and shown again at once when that
 folder is summarised again, with the time it was made. A change below the folder (a
 file job, a watcher event, a new modification time of the folder) SHALL NOT start a

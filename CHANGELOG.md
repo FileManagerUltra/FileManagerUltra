@@ -18,7 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Ctrl+Shift+P (View › New Content Pane) now always opens another Content pane next to the one you are in, and no longer closes one; close a pane with Ctrl+Shift+W. Pressed while editing a file, the new pane shows a live preview of what you type.
 - Content panes that follow focus now also follow the editor: click into a file you are editing and unpinned Content panes show what you type, live; click their pin to keep them on that editor. An unpinned live preview can now be pinned back to its editor.
 - Hovering a Content pane's pin shows a large pin on the pane it will be pinned to.
-- Recursive folder summaries that take a while are kept: selecting the folder again shows the last scan at once, with when it was made. When something changes inside, the summary says so instead of scanning the whole folder again; the button at the end of the Subfolders line scans again.
+- Recursive folder summaries that take more than a moment (a quarter of a second) are kept until you close the app, for up to 1024 folders: selecting the folder again shows the last scan at once, with when it was made. When something changes inside, the summary says so instead of scanning the whole folder again; the button at the end of the Subfolders line scans again.
 - With *Autosave on focus loss* off, clicking another pane or file no longer asks to save: the editor keeps your unsaved edits. You are still asked when you close the pane, leave Edit mode or quit.
 
 ### Fixed

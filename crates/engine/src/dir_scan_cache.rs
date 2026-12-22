@@ -19,9 +19,9 @@ use fm_content::{Content, DirDoc};
 use fm_vfs::{Entry, VfsUri};
 
 /// Most scans kept; the quickest one to redo goes first.
-pub const KEEP: usize = 128;
+pub const KEEP: usize = 1024;
 /// Scans quicker than this are not kept: running them again keeps them exact at little cost.
-pub const SLOW_SCAN: Duration = Duration::from_secs(1);
+pub const SLOW_SCAN: Duration = Duration::from_millis(250);
 
 /// The scanned folder and whether hidden files were included.
 type ScanKey = (VfsUri, bool);
@@ -94,9 +94,20 @@ impl ScanCache {
 
     /// Something changed in `dir`: every kept scan of `dir` or a folder above it is outdated.
     pub fn changed(&mut self, dir: &VfsUri) {
-        for ((folder, _), kept) in &mut self.kept {
-            if is_within(dir, folder) {
-                mark_outdated(kept);
+        if self.kept.is_empty() {
+            return;
+        }
+        // By lookup: this runs on the UI thread for every change on disk, so its cost must
+        // not grow with the number of kept scans.
+        let mut at = Some(dir.clone());
+        while let Some(folder) = at {
+            at = folder.parent();
+            let mut key = (folder, false);
+            for show_hidden in [false, true] {
+                key.1 = show_hidden;
+                if let Some(kept) = self.kept.get_mut(&key) {
+                    mark_outdated(kept);
+                }
             }
         }
     }
@@ -124,18 +135,6 @@ fn mark_outdated(kept: &mut Kept) {
             ..doc.clone()
         }));
     }
-}
-
-/// `dir` is `folder` or lies below it.
-fn is_within(dir: &VfsUri, folder: &VfsUri) -> bool {
-    let mut at = Some(dir.clone());
-    while let Some(d) = at {
-        if d == *folder {
-            return true;
-        }
-        at = d.parent();
-    }
-    false
 }
 
 #[cfg(test)]
@@ -224,6 +223,21 @@ mod tests {
         assert_eq!(shown(&root_now), (1, true, true));
         let home_now = cache.get(&folder("/home", 10), false).expect("kept");
         assert_eq!(shown(&home_now), (2, true, true));
+        let mut hidden = doc(3);
+        let at = SystemTime::now();
+        cache.put(
+            &folder("/srv", 10),
+            true,
+            &mut hidden,
+            at,
+            Duration::from_secs(5),
+        );
+        cache.changed(&VfsUri::parse("/srv").expect("uri"));
+        let srv_now = cache.get(&folder("/srv", 10), true).expect("kept");
+        assert!(
+            shown(&srv_now).1,
+            "the folder itself, hidden files included"
+        );
         let mut cache = ScanCache::default();
         keep(&mut cache, "/home", 2, 5);
         cache.changed(&VfsUri::parse("/etc").expect("uri"));
