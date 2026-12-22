@@ -3,6 +3,7 @@
 
 use std::collections::VecDeque;
 use std::io::{self, Read, Seek, SeekFrom};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
@@ -95,7 +96,13 @@ pub struct VfsSource {
     len: u64,
     modified: Option<SystemTime>,
     cache: Mutex<VecDeque<(u64, Arc<[u8]>)>>,
+    /// While set, reads end with [`FmError::Cancelled`].
+    stop: Option<Arc<AtomicBool>>,
 }
+
+/// Bytes read before looking at the stop flag again: a whole block can take many seconds
+/// on a slow share.
+const STOP_STEP: usize = 64 * 1024;
 
 impl VfsSource {
     /// Stat `uri` and wrap it; fails if it is not a readable file.
@@ -110,7 +117,20 @@ impl VfsSource {
             vfs,
             uri,
             cache: Mutex::new(VecDeque::new()),
+            stop: None,
         })
+    }
+
+    /// End reads soon after `stop` is set, also in the middle of a block.
+    pub fn stopped_by(mut self, stop: Arc<AtomicBool>) -> Self {
+        self.stop = Some(stop);
+        self
+    }
+
+    fn stopped(&self) -> bool {
+        self.stop
+            .as_ref()
+            .is_some_and(|stop| stop.load(Ordering::Relaxed))
     }
 
     pub fn uri(&self) -> &VfsUri {
@@ -134,7 +154,19 @@ impl VfsSource {
         let want = BLOCK.min(self.len.saturating_sub(start));
         let mut reader = self.vfs.open_read_at(&self.uri, start)?;
         let mut data = Vec::with_capacity(usize::try_from(want).unwrap_or(0));
-        reader.by_ref().take(want).read_to_end(&mut data)?;
+        let mut reader = reader.by_ref().take(want);
+        let mut step = vec![0u8; STOP_STEP.min(usize::try_from(want).unwrap_or(STOP_STEP))];
+        loop {
+            if self.stopped() {
+                return Err(FmError::Cancelled);
+            }
+            match reader.read(&mut step) {
+                Ok(0) => break,
+                Ok(n) => data.extend_from_slice(step.get(..n).unwrap_or_default()),
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                Err(e) => return Err(e.into()),
+            }
+        }
         let data: Arc<[u8]> = data.into();
         if let Ok(mut cache) = self.cache.lock() {
             cache.push_front((index, data.clone()));
@@ -317,5 +349,34 @@ mod tests {
             &data[(BLOCK - 3) as usize..(BLOCK - 3) as usize + n]
         );
         assert_eq!(read_all(&src), data);
+    }
+
+    #[test]
+    fn a_stop_ends_a_block_half_way_and_reading_works_again_after_it() {
+        let mem = fm_testkit::MemFs::new();
+        let uri = VfsUri::parse("/x.bin").expect("uri");
+        let data = vec![7u8; BLOCK as usize];
+        mem.put_file(&uri, &data).expect("put");
+        let slow = fm_testkit::FaultFs::new(mem);
+        let stop = Arc::new(AtomicBool::new(false));
+        let reads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        {
+            let (stop, reads) = (stop.clone(), reads.clone());
+            let mut faults = slow.faults();
+            faults.read_chunk = Some(4096);
+            faults.read_hook = Some(Arc::new(move || {
+                if reads.fetch_add(1, Ordering::Relaxed) == 2 {
+                    stop.store(true, Ordering::Relaxed);
+                }
+            }));
+        }
+        let src = VfsSource::open(Arc::new(slow), uri)
+            .expect("open")
+            .stopped_by(stop.clone());
+        let err = src.read_at(0, &mut [0u8; 10]).expect_err("stopped");
+        assert!(err.is_cancelled(), "{err}");
+        assert_eq!(reads.load(Ordering::Relaxed), 3, "not the whole block");
+        stop.store(false, Ordering::Relaxed);
+        assert_eq!(read_all(&src), data, "nothing half-read was kept");
     }
 }

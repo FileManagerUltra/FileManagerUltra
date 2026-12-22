@@ -56,6 +56,24 @@ fn ls_like_output_is_announced_once_without_the_command_line() {
 }
 
 #[test]
+fn a_pasted_command_that_wraps_is_not_read() {
+    // Submitted before its echo arrives, so only the prompt's row is known to be typed.
+    let (mut e, mut a, t0) = at_prompt();
+    let command = "echo one two three four five six seven eight nine ten eleven twelve";
+    let echo = format!("{command}\r\nresult\r\nuser@host:~$ ");
+    burst(&mut e, &mut a, t0, 10, echo.as_bytes(), true);
+    assert_eq!(a.take_pending().as_deref(), Some("result"));
+
+    // The same when a look falls in the middle of the echo.
+    submit(&e, &mut a);
+    let (first, rest) = echo.split_at(60);
+    burst(&mut e, &mut a, t0, 2_000, first.as_bytes(), true);
+    assert_eq!(a.take_pending(), None);
+    burst(&mut e, &mut a, t0, 4_000, rest.as_bytes(), true);
+    assert_eq!(a.take_pending().as_deref(), Some("result"));
+}
+
+#[test]
 fn a_progress_bar_is_read_once_it_completes_not_while_it_updates() {
     let (mut e, mut a, t0) = at_prompt();
     e.feed(b"run\r\nprogress 10%\rprogress 50%\rprogress 100%");

@@ -83,6 +83,8 @@ pub struct Announcer {
     last_output: String,
     recent: VecDeque<(u64, String)>,
     submitted: Vec<(u64, u64)>,
+    /// The row where a typed line goes on, when it wrapped at the end of the last look.
+    typed_next: Option<u64>,
     exit_queued: bool,
 }
 
@@ -199,12 +201,14 @@ impl Announcer {
             self.through = None;
             self.first_pending = None;
             self.submitted.clear();
+            self.typed_next = None;
             return;
         };
         if self.rearm_until.is_some_and(|until| now < until) {
             self.through = Some(cursor);
             self.first_pending = None;
             self.submitted.clear();
+            self.typed_next = None;
             return;
         }
         self.rearm_until = None;
@@ -239,18 +243,34 @@ impl Announcer {
         }
         let read = term.read_rows(from, cursor, MAX_ANNOUNCE_CHARS * 2);
         let submitted = std::mem::take(&mut self.submitted);
+        // A pasted line is echoed only after it was submitted, so the rows it wraps onto are
+        // not in `submitted`: they belong to the typed line all the same.
+        let mut typed_next = self.typed_next.take();
+        let typed: Vec<bool> = read
+            .rows
+            .iter()
+            .map(|row| {
+                let typed = typed_next == Some(row.abs)
+                    || submitted
+                        .iter()
+                        .any(|(start, end)| (*start..=*end).contains(&row.abs));
+                typed_next = (typed && row.wrapped).then_some(row.abs + 1);
+                typed
+            })
+            .collect();
+        self.typed_next = typed_next;
         let rows: Vec<_> = read
             .rows
             .into_iter()
-            .filter(|row| {
-                !submitted
-                    .iter()
-                    .any(|(start, end)| (*start..=*end).contains(&row.abs))
+            .zip(typed)
+            .filter(|(row, typed)| {
+                !typed
                     && !self
                         .recent
                         .iter()
                         .any(|(abs, text)| *abs == row.abs && *text == row.text)
             })
+            .map(|(row, _)| row)
             .collect();
         for row in &rows {
             if self.recent.len() >= RECENT {
