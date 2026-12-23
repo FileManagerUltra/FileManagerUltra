@@ -24,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Copying or moving no longer stops at the first file that already exists: everything else is copied first, then you are asked about the existing files together ("1 of 3"). Other copies can run in the meantime. *Later* (Esc) closes the question so you can keep working; click "Waiting for your answer" to come back to it. *Leave the rest* leaves the remaining files as they are; a move keeps their originals. If a file changed while you were deciding, it is not overwritten: a separate question says that it changed and shows its old and new size and time.
 - A question from a running copy, move or extraction no longer opens over a dialog you are using. The status bar and the Activity panel say "Waiting for your answer"; click that to answer right away, or the question opens once you close the dialog.
 - Synchronize Folders now keeps the keyboard while it is open, like other dialogs. Minimize it to use pane shortcuts.
+- Location bar on the Servers and Network pages: type just a server's name, IP address or domain name, for example `nas`, `192.168.0.50` or `me@files.example.com:2222`, and the connection window opens with it filled in. A server in the list opens by its name.
 
 ### Fixed
 

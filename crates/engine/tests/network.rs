@@ -428,3 +428,131 @@ fn cancelling_an_explicit_sftp_connect_does_not_reopen_the_dialog_on_failure() {
         "cancelled attempts still report failure"
     );
 }
+
+fn save_server(s: &mut Session, name: &str, host: &str, port: u16) {
+    s.dispatch(
+        "remote.profile.save",
+        &json!({"name": name, "host": host, "user": "me", "port": port}),
+    )
+    .unwrap();
+}
+
+fn go(s: &mut Session, text: &str) -> Result<(), fm_vfs::FmError> {
+    s.dispatch("nav.goto", &json!(null)).unwrap();
+    s.dispatch("nav.goto.commit", &json!({ "path": text }))
+}
+
+#[test]
+fn a_server_typed_on_the_servers_page_opens_the_connection_window() {
+    for (typed, host, user, port, folder) in [
+        ("192.168.0.50", "192.168.0.50", "", None, "/"),
+        ("servers:///192.168.0.50/", "192.168.0.50", "", None, "/"),
+        ("somewhere", "somewhere", "", None, "/"),
+        ("files.example.com", "files.example.com", "", None, "/"),
+        ("me@box:2222/srv/www", "box", "me", Some(2222), "/srv/www"),
+    ] {
+        let mut s = session();
+        let pane = s.layout.focused();
+        s.open_servers(pane).unwrap();
+        go(&mut s, typed).unwrap();
+        let prompt = s.remote.sftp_prompt.clone().expect(typed);
+        assert_eq!(
+            (prompt.host.as_str(), prompt.user.as_str(), prompt.port),
+            (host, user, port),
+            "{typed}"
+        );
+        assert!(prompt.navigate, "{typed}: opens here once connected");
+        assert_eq!(prompt.landing.unwrap().path_str(), folder, "{typed}");
+        assert!(s.path_edit.is_none(), "{typed}");
+        s.dispatch("remote.connect.cancel", &json!(null)).unwrap();
+        assert_eq!(
+            s.layout.state(pane).unwrap().location,
+            VfsUri::servers(),
+            "{typed}: Cancel goes back to the list"
+        );
+    }
+}
+
+#[test]
+fn a_listed_server_is_found_by_name_and_by_address() {
+    for typed in [
+        "office",
+        "Office",
+        "servers:///Office/",
+        "10.1.1.1:2200",
+        "me@10.1.1.1:2200",
+    ] {
+        let mut s = session();
+        save_server(&mut s, "Office", "10.1.1.1", 2200);
+        let pane = s.layout.focused();
+        s.open_servers(pane).unwrap();
+        go(&mut s, typed).unwrap();
+        let prompt = s.remote.sftp_prompt.clone().expect(typed);
+        assert_eq!(prompt.save_as, "Office", "{typed}");
+        assert_eq!((prompt.user.as_str(), prompt.port), ("me", Some(2200)));
+    }
+}
+
+#[test]
+fn a_server_typed_on_the_network_page_opens_the_smb_sign_in() {
+    for (typed, host) in [
+        ("10.0.0.7", "10.0.0.7"),
+        ("network:///10.0.0.7", "10.0.0.7"),
+        ("NAS", "10.9.9.9"),
+    ] {
+        let mut s = session();
+        s.dispatch("network.open", &json!(null)).unwrap();
+        pump(&mut s, "network listing", |s| {
+            s.dirs.state(&VfsUri::network()).is_ready()
+        });
+        go(&mut s, typed).unwrap();
+        assert_eq!(s.remote.login_prompt.clone().expect(typed).host, host);
+        assert!(s.remote.sftp_prompt.is_none(), "{typed}");
+    }
+}
+
+#[test]
+fn text_that_is_no_server_keeps_the_editor_open() {
+    let mut s = session();
+    let pane = s.layout.focused();
+    s.open_servers(pane).unwrap();
+    for bad in [
+        "my server",
+        "me:hunter2@box",
+        "box:99999",
+        "fe80::1",
+        "@box",
+        "---",
+        "box\u{7}",
+    ] {
+        let err = go(&mut s, bad).expect_err(bad).to_string();
+        assert!(!err.contains("hunter2"), "{err}");
+        assert!(s.path_edit.is_some(), "{bad}: the text can be corrected");
+        assert!(s.remote.sftp_prompt.is_none(), "{bad}");
+        assert_eq!(s.layout.state(pane).unwrap().location, VfsUri::servers());
+    }
+}
+
+/// Only the server lists read a bare name as a server, and typing alone never connects.
+#[test]
+fn folders_keep_reading_names_as_folders_and_completion_does_not_connect() {
+    let mut s = session();
+    let root = tempfile::tempdir().unwrap();
+    std::fs::create_dir(root.path().join("nas")).unwrap();
+    let pane = s.layout.focused();
+    let here = VfsUri::parse(&root.path().to_string_lossy()).unwrap();
+    s.layout.state_mut(pane).unwrap().navigate(here.clone());
+    go(&mut s, "nas").unwrap();
+    assert!(s.remote.sftp_prompt.is_none() && s.remote.login_prompt.is_none());
+    assert_eq!(
+        s.layout.state(pane).unwrap().location,
+        here.join("nas").unwrap()
+    );
+
+    s.open_servers(pane).unwrap();
+    s.dispatch("nav.goto", &json!({"text": "10.1.1.1/srv"}))
+        .unwrap();
+    s.refresh_suggestions();
+    s.poll();
+    assert!(s.remote.sftp_prompt.is_none(), "nothing was committed");
+}
