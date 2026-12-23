@@ -27,6 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Network search stops right away when the folder that started it closes; it could go on for another two seconds.
 - Moving a file and choosing *Keep both* now checks the new copy before removing the original; it looked at the file that was already there, so the move could fail, and undo could move the wrong file back.
 - Keys pressed while a dialog is open no longer reach the pane behind it: Enter on "File exists" could open the selected file, and Delete could ask to delete it.
 - One press of Esc now closes only the dialog opened last. It could cancel a running copy and close Preferences at the same time.

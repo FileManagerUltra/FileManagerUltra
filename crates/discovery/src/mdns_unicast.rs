@@ -477,11 +477,15 @@ fn fresh_id() -> u16 {
 /// One round: ask on every interface, listen, ask once more for what is still open, and
 /// put every completely named instance into `hosts`.
 pub fn round(hosts: &HostList) -> std::io::Result<()> {
-    let ifaces = interfaces()?;
+    round_on(&interfaces()?, hosts);
+    Ok(())
+}
+
+fn round_on(ifaces: &[Iface], hosts: &HostList) {
     let id = fresh_id();
     let group = SocketAddr::from((GROUP, PORT));
     let first = services_query(id);
-    for i in &ifaces {
+    for i in ifaces {
         let _ = i.socket.send_to(&first, group);
     }
     let start = Instant::now();
@@ -491,17 +495,21 @@ pub fn round(hosts: &HostList) -> std::io::Result<()> {
     let mut answered: Vec<IpAddr> = Vec::new();
     let mut off_link: Vec<IpAddr> = Vec::new();
     while start.elapsed() < LISTEN {
+        // Each read below waits at most 50 ms, so a closed folder is noticed soon.
+        if hosts.orphaned() {
+            return;
+        }
         if !resent && start.elapsed() >= RESEND {
             resent = true;
             let (_, open) = resolve(&pool);
             let mut again = vec![(labels(SMB_TYPE), TYPE_PTR), (labels(SFTP_TYPE), TYPE_PTR)];
             again.extend(open);
             let packet = query(id, &again);
-            for i in &ifaces {
+            for i in ifaces {
                 let _ = i.socket.send_to(&packet, group);
             }
         }
-        for i in &ifaces {
+        for i in ifaces {
             let Ok((n, from)) = i.socket.recv_from(&mut buf) else {
                 continue;
             };
@@ -552,7 +560,6 @@ pub fn round(hosts: &HostList) -> std::io::Result<()> {
         }
     }
     hosts.query_round_done();
-    Ok(())
 }
 
 #[cfg(test)]
@@ -839,5 +846,31 @@ mod tests {
         a.started(gone);
         a.force();
         assert!(a.due(gone + Duration::from_secs(1)), "forced");
+    }
+
+    /// The folder closes while a round listens: its thread ends with it and reports nothing.
+    #[test]
+    fn a_round_ends_when_its_folder_closes() {
+        let ip = Ipv4Addr::LOCALHOST;
+        let ifaces = vec![Iface {
+            socket: bind_on(ip).unwrap(),
+            name: "lo".into(),
+            ip,
+            mask: Ipv4Addr::new(255, 0, 0, 0),
+        }];
+        let hosts = HostList::new();
+        let theirs = hosts.clone();
+        let round = std::thread::spawn(move || round_on(&ifaces, &theirs));
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(!round.is_finished(), "it listens while the folder is open");
+        let closed = Instant::now();
+        hosts.stop();
+        round.join().unwrap();
+        assert!(closed.elapsed() < LISTEN / 2, "{:?}", closed.elapsed());
+        assert_eq!(
+            hosts.query_rounds(),
+            0,
+            "an ended round is not a finished one"
+        );
     }
 }
