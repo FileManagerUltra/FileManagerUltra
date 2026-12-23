@@ -41,7 +41,7 @@ pub fn specs() -> Vec<CommandSpec> {
                 })
             } else {
                 s.content_slot(focused)
-                    .is_some_and(|slot| match &slot.body {
+                    .is_some_and(|slot| match slot.body() {
                         Body::Static(doc) => match &**doc {
                             fm_content::Content::Dir(dir) => dir.items.iter().any(|e| e.uri == uri),
                             _ => false,
@@ -79,8 +79,15 @@ pub fn specs() -> Vec<CommandSpec> {
             };
             if let Some(state) = s.layout.state_mut(content) {
                 state.kind = PaneKind::Content;
-                state.content_source = ContentSource::Pane(origin);
+                // Pinning is the user's: a pinned pane is moved to `origin`, one that
+                // follows focus keeps following, from `origin`.
+                if matches!(state.content_source, ContentSource::Pane(_)) {
+                    state.content_source = ContentSource::Pane(origin);
+                } else {
+                    state.content_source = ContentSource::Follow;
+                }
             }
+            s.layout.note_files_focus(origin);
             if let Some(state) = s.layout.state_mut(origin) {
                 if state.location != parent {
                     state.navigate(parent.clone());

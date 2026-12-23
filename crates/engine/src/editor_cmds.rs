@@ -166,17 +166,14 @@ impl Session {
         if let Some(p) = panes.iter().find(|p| is_content(self, p)) {
             return Ok(*p);
         }
-        let from_files = self.layout.state(origin).is_some_and(|o| o.kind.is_files());
         let new_id = self.layout.split(origin, Axis::Horizontal, 0.55)?;
         if let Some(st) = self.layout.state_mut(new_id) {
             st.kind = PaneKind::Content;
-            st.content_source = if from_files {
-                ContentSource::Pane(origin)
-            } else {
-                ContentSource::Follow
-            };
+            // Pinning is the user's: the new pane follows focus, starting at `origin`.
+            st.content_source = ContentSource::Follow;
             st.edit = None;
         }
+        self.layout.note_files_focus(origin);
         Ok(new_id)
     }
 
@@ -192,7 +189,7 @@ impl Session {
                 self.contents
                     .slots
                     .values()
-                    .filter_map(|slot| slot.subject.as_ref())
+                    .filter_map(|slot| slot.subject())
                     .find(|e| e.uri == *uri)
                     .cloned()
             })
@@ -280,7 +277,7 @@ impl Session {
             .contents
             .slots
             .get(&pane)
-            .and_then(|slot| slot.view_top.as_ref())
+            .and_then(|slot| slot.view_top())
             .filter(|(shown, _)| *shown == uri)
             .map(|(_, top)| *top);
         match top {
@@ -614,7 +611,7 @@ pub fn specs() -> Vec<CommandSpec> {
                             .ok_or_else(|| bad("the Content pane shows no single file to edit"))?;
                         check_editable(&entry)?;
                         if let Some(crate::content_cmds::Body::Static(doc)) =
-                            s.contents.slot(pane).map(|sl| &sl.body)
+                            s.contents.slot(pane).map(|sl| sl.body())
                             && (matches!(
                                 &**doc,
                                 fm_content::Content::Image(_)
@@ -965,6 +962,7 @@ pub fn specs() -> Vec<CommandSpec> {
                         doc.encoding = enc;
                         // The bytes on disk will differ: the buffer counts as changed.
                         doc.clean_version = doc.clean_version.wrapping_sub(1);
+                        doc.clean_state = None;
                     }
                     Ok(())
                 })

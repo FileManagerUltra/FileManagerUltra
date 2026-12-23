@@ -13,13 +13,16 @@ const BORDER_GRIP: f32 = 5.0;
 const MIN_TREE: f32 = 120.0;
 const MAX_TREE: f32 = 420.0;
 
-/// Set (to the pass number) while a Content pane's source list is open; Files panes then show their number.
-pub(crate) fn source_open_id() -> egui::Id {
-    egui::Id::NULL.with("pv-source-open")
-}
-
 /// Render one pane. Returns the uri to open (`nav.open`), if any.
 pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Option<VfsUri> {
+    // The panes of a split are siblings, whose areas have the same id: without a scope of its
+    // own, a control in one pane shares its id (and open menus, scroll position) with the
+    // same control in the other.
+    ui.push_id(("pane", pane), |ui| show_pane(ui, s, pane, tokens))
+        .inner
+}
+
+fn show_pane(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Option<VfsUri> {
     let area = ui.available_rect_before_wrap();
     crate::pane_switcher::note_pane_rect(ui.ctx(), s, pane, area);
     let pressed_inside = ui.input(|i| {
@@ -118,6 +121,7 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
                                 if kind.is_files() {
                                     crate::remote::badge(ui, s, pane, tokens, focused);
                                 }
+                                pinned_mark(ui, s, pane, tokens);
                                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                                     if kind.is_files() {
                                         if full {
@@ -259,8 +263,8 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
     s.layout.state(pane)?;
     paint_focus(ui, tokens, frame.response.rect, focused);
     border_grip(ui, tokens, pane, frame.response.rect);
-    if kind.is_files() {
-        number_overlay(ui, s, pane, frame.response.rect, tokens);
+    if crate::content::hovered_source(ui.ctx()) == Some(pane) {
+        source_outline(ui, frame.response.rect, tokens);
     }
 
     if pressed_inside {
@@ -756,42 +760,60 @@ fn border_grip(ui: &mut Ui, tokens: &Tokens, pane: PaneId, rect: egui::Rect) {
     }
 }
 
-/// Big number over a Files pane while a Content pane's source list is open, like a monitor picker.
-fn number_overlay(ui: &Ui, s: &Session, pane: PaneId, rect: egui::Rect, tokens: &Tokens) {
-    let ctx = ui.ctx();
-    let open = ctx
-        .data(|d| d.get_temp::<u64>(source_open_id()))
-        .is_some_and(|at| ctx.cumulative_pass_nr().saturating_sub(at) <= 1);
-    if !open {
-        return;
-    }
-    let Some(n) = s
-        .layout
-        .panes()
-        .into_iter()
-        .filter(|p| s.layout.state(*p).is_some_and(|st| st.kind.is_files()))
-        .position(|p| p == pane)
-    else {
-        return;
-    };
-    let painter = ctx.layer_painter(egui::LayerId::new(
+/// Outline of the pane a hovered Content pin shows (capability `content-pane`), drawn above
+/// the panes so it is seen whatever the pane holds.
+/// The pane a hovered Content pin shows (and pins): an accent outline and a large pin in
+/// its middle.
+fn source_outline(ui: &Ui, rect: egui::Rect, tokens: &Tokens) {
+    let painter = ui.ctx().layer_painter(egui::LayerId::new(
         egui::Order::Foreground,
-        egui::Id::NULL.with(("pv-source-number", pane)),
+        egui::Id::NULL.with("pv-source-outline"),
     ));
-    let size = rect
-        .width()
-        .min(rect.height())
-        .mul_add(0.5, 0.0)
-        .clamp(40.0, 160.0);
+    painter.rect_stroke(
+        rect,
+        tokens.corner_radius,
+        egui::Stroke::new(tokens.border_width.max(3.0), tokens.accent),
+        egui::StrokeKind::Inside,
+    );
+    let size = (rect.width().min(rect.height()) * 0.4).clamp(40.0, 140.0);
     let badge = egui::Rect::from_center_size(rect.center(), egui::vec2(size, size));
-    painter.rect_filled(badge, size * 0.2, tokens.accent);
-    painter.text(
+    // `accent_text` keeps 4.5:1 against the surface colour the pin is drawn in.
+    painter.rect_filled(badge, size * 0.2, tokens.accent_text);
+    crate::kit::paint(
+        &painter,
+        crate::kit::Glyph::Pin,
         badge.center(),
-        egui::Align2::CENTER_CENTER,
-        (n + 1).to_string(),
-        egui::FontId::proportional(size * 0.7),
+        size * 0.7,
         tokens.bg,
     );
+}
+
+/// A small pin in the header of a pane that Content panes are pinned to, naming them.
+fn pinned_mark(ui: &mut Ui, s: &Session, pane: PaneId, tokens: &Tokens) {
+    let by = crate::content::pinned_by(s, pane);
+    if by.is_empty() {
+        return;
+    }
+    let names: Vec<String> = by
+        .iter()
+        .map(|p| {
+            crate::content::header_subject(s, *p)
+                .map_or_else(|| "a Content pane".to_string(), |(name, _)| name)
+        })
+        .collect();
+    let text = format!("Pinned by Content pane: {}", names.join(", "));
+    let size = tokens.font_size.max(12.0);
+    let (rect, response) =
+        ui.allocate_exact_size(egui::vec2(size + 4.0, size + 4.0), Sense::hover());
+    crate::kit::paint(
+        ui.painter(),
+        crate::kit::Glyph::Pin,
+        rect.center(),
+        size,
+        tokens.accent,
+    );
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, &text));
+    response.on_hover_text(&text);
 }
 
 /// The active pane carries a bold ink stripe along its top edge and a fine accent outline;
@@ -1596,5 +1618,92 @@ mod tests {
         });
         out.textures_delta.clear();
         assert!(s.layout.state(1).is_some_and(|p| p.listing.on_current));
+    }
+
+    /// Red "First use of widget ID" boxes egui paints when two widgets share an id.
+    fn id_clashes(shapes: &[egui::epaint::ClippedShape]) -> Vec<String> {
+        fn texts(shape: &egui::Shape, out: &mut Vec<String>) {
+            match shape {
+                egui::Shape::Vec(all) => all.iter().for_each(|s| texts(s, out)),
+                egui::Shape::Text(t) if t.galley.text().contains(" use of ") => {
+                    out.push(t.galley.text().to_string());
+                }
+                _ => {}
+            }
+        }
+        let mut out = Vec::new();
+        shapes.iter().for_each(|s| texts(&s.shape, &mut out));
+        out
+    }
+
+    /// Panes of a split are drawn into sibling areas (as `fm-app` does); controls that do not
+    /// name their pane must still get ids of their own.
+    #[test]
+    fn two_panes_showing_the_same_do_not_share_widget_ids() {
+        let tokens = Tokens::dark();
+        let log = "2024-05-01 10:00:00 INFO a\n2024-05-01 10:00:01 ERROR b\n";
+        let markdown = "# T\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n```rust\nfn x() {}\n```\n";
+        for (name, bytes) in [
+            ("data.csv", "code,name\nNL,Nederland\nBE,Belgie\n"),
+            ("app.log", log),
+            ("notes.md", markdown),
+            ("data.json", "{\"a\": [1, 2, 3]}"),
+            ("plain.txt", "one\ntwo\n"),
+        ] {
+            let mem = MemFs::new();
+            mem.mkdirs_str("/w").expect("mkdirs");
+            mem.put_str(&format!("/w/{name}"), bytes.as_bytes())
+                .expect("put");
+            let mut s = Session::new().expect("session");
+            s.backends.register(Arc::new(mem));
+            let dir = VfsUri::parse("/w").expect("uri");
+            let st = s.layout.state_mut(1).expect("pane");
+            st.location = dir.clone();
+            st.listing.on_parent = false;
+            st.listing.on_current = false;
+            s.submit_read(dir).expect("submit");
+            for _ in 0..2 {
+                s.layout.focus_pane(1).expect("focus");
+                s.dispatch("view.content.toggle", &serde_json::json!({}))
+                    .expect("content");
+            }
+            let panes: Vec<_> = s.layout.panes().into_iter().filter(|p| *p != 1).collect();
+            let deadline = Instant::now() + Duration::from_secs(20);
+            let shown = |s: &Session| {
+                panes.iter().all(|p| {
+                    s.content_slot(*p).is_some_and(|slot| {
+                        slot.subject().is_some_and(|e| e.name == name)
+                            && !matches!(slot.body(), fm_engine::content_cmds::Body::Loading)
+                    })
+                })
+            };
+            while !shown(&s) {
+                s.poll();
+                assert!(Instant::now() < deadline, "{name} never shown");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let ctx = egui::Context::default();
+            for _ in 0..3 {
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1600.0, 700.0),
+                    )),
+                    ..Default::default()
+                };
+                let mut out = ctx.run_ui(input, |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        let full = ui.available_rect_before_wrap();
+                        let (left, right) = full.split_left_right_at_fraction(0.5);
+                        for (rect, pane) in [left, right].into_iter().zip(&panes) {
+                            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+                            let _ = show(&mut child, &mut s, *pane, &tokens);
+                        }
+                    });
+                });
+                out.textures_delta.clear();
+                assert_eq!(id_clashes(&out.shapes), Vec::<String>::new(), "{name}");
+            }
+        }
     }
 }

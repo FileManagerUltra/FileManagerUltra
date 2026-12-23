@@ -175,6 +175,9 @@ pub struct DirDoc {
     pub recursive: bool,
     /// Subfolders whose listing could not be read (permission, vanished, dead share).
     pub unreadable: usize,
+    /// Recursive scans: subfolders not walked because another filesystem is mounted there
+    /// (`/proc`, `/dev`, a USB disk); their contents are not on the scanned volume.
+    pub other_filesystems: usize,
     pub oldest: Option<(String, SystemTime)>,
     pub largest: Option<(String, u64)>,
     pub hidden: usize,
@@ -182,6 +185,11 @@ pub struct DirDoc {
     pub subdirs: std::collections::BTreeMap<String, (usize, u64)>,
     /// A recursive scan is still running; the totals are partial.
     pub scanning: bool,
+    /// When a finished recursive scan was made; set on results the engine keeps for
+    /// reuse, so the summary can say how old they are.
+    pub scanned_at: Option<SystemTime>,
+    /// Something changed under the folder after this kept scan was made.
+    pub outdated: bool,
 }
 
 pub const SUBDIRS_MAX: usize = 10_000;

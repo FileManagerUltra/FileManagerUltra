@@ -102,7 +102,7 @@ Files pane and subsequent selections there SHALL continue to update it.
 #### Scenario: Bad or stale target
 - **WHEN** parameters are malformed or the requested URI is no longer in the source listing/grid
 - **THEN** the command returns an error without changing the layout
-- **AND** Ctrl+Shift+P retains its existing Content toggle behavior
+- **AND** Ctrl+Shift+P still opens a new Content pane
 
 ### Requirement: Markdown code blocks have copy controls
 Every fenced or indented code block SHALL have a top-right copy icon, including
@@ -127,19 +127,59 @@ plain code text, without language labels, Markdown fences or UI chrome.
 - **THEN** it returns an error without changing the clipboard or performing filesystem I/O
 
 ### Requirement: Preview follows a source Files pane
-A Content pane SHALL display the entry focused in its source Files pane. The source SHALL default to the most recently focused Files pane and MAY be pinned to a specific Files pane from the pane header; a pinned source that closes SHALL revert to following focus. A Content pane is never its own source. While a Content pane holds unsaved PDF form values or placed signatures, it SHALL keep showing that document instead of following the source, until the changes are saved or discarded.
+A Content pane SHALL display the entry focused in its source pane. By default the source SHALL be the most recently focused Files pane, Git pane or Content pane in Edit mode (following focus): a Files pane's source is its focused entry, a Git pane's source is its selected change, shown as specified in `git-commit` and `git-diff`, and an editor's source is its current buffer, shown live as specified in "Preview can follow an editor". A Content pane in Edit mode SHALL NOT follow an editor; focusing a Content pane that is not editing SHALL NOT change what following panes show. The pane header SHALL show a pin toggle in place of a source picker. Clicking it while unpinned SHALL pin the pane to the Files pane, Git pane or editor it shows at that moment, so that focusing other panes no longer changes it; clicking it while pinned SHALL return the pane to following focus. Pinning and unpinning SHALL only ever happen by the user's action (the pin toggle or `pane.content.source`), never as a side effect of editing, saving or focus. A pinned source that closes SHALL revert to following focus. A Content pane is never its own source. With nothing to pin to (no Files or Git pane), the pin SHALL be disabled with a tooltip saying so. While a Content pane holds unsaved PDF form values or placed signatures, it SHALL keep showing that document instead of following the source, until the changes are saved or discarded.
+
+Hovering the pin SHALL outline the pane the Content pane currently shows (pinned or followed, which is the pane a click pins to) in the accent colour and paint a large pin badge in its middle, with at least 4.5:1 contrast in dark, light and high-contrast schemes; a pane that a Content pane is pinned to (including an editor with a pinned live preview) SHALL carry a small pin mark in its header, with a tooltip naming the Content pane. No numbers SHALL be painted over panes. The pin SHALL be exposed to assistive technology as a toggle button whose name says what the pane shows (for example "Pinned to Files: ~/code/app" or "Follows focus, now Git: app") and whose pressed state is the pin state.
+
+`pane.content.source {source: number|"focus"}` SHALL accept a Files pane, a Git pane or an Edit-mode Content pane (live preview, see "Preview can follow an editor"), and SHALL refuse any other pane kind, unknown ids and the pane itself with an error, leaving the source unchanged.
 
 #### Scenario: Follow focus
 - **WHEN** two Files panes and a Content pane exist and the user focuses the second Files pane and moves its cursor
 - **THEN** the preview shows the entry under that cursor
 
+#### Scenario: Follow a Git pane
+- **WHEN** an unpinned Content pane exists and the user focuses a Git pane and selects a changed file
+- **THEN** the Content pane shows that change's diff
+
+#### Scenario: Pin what is shown
+- **WHEN** an unpinned Content pane shows the selection of Files pane A and the user clicks its pin, then focuses Files pane B and moves its cursor
+- **THEN** the Content pane keeps showing pane A's focused entry and its pin reads as pinned
+
+#### Scenario: Pin a Git pane
+- **WHEN** a Content pane following focus shows a Git pane's selected change, the user clicks the pin, then focuses a Files pane
+- **THEN** the Content pane keeps showing the Git pane's selected change and follows that Git pane's selection
+
+#### Scenario: Unpin
+- **WHEN** a pinned Content pane's pin is clicked
+- **THEN** it follows the most recently focused Files or Git pane again
+
+#### Scenario: Follow an editor
+- **WHEN** an unpinned Content pane exists and the user clicks into a Content pane editing `README.md`
+- **THEN** the unpinned pane shows the editor's unsaved text live and its pin reads "Follows focus, now live preview of README.md"
+
+#### Scenario: Pin what is shown, an editor
+- **WHEN** that unpinned pane's pin is clicked
+- **THEN** it is pinned to the editor, as a live preview, and focusing a Files pane no longer changes it
+
+#### Scenario: Hover shows the source
+- **WHEN** the pointer rests on a Content pane's pin
+- **THEN** the pane it shows is outlined with a large pin in its middle, and no number overlay appears on any pane
+
 #### Scenario: Pinned source closes
 - **WHEN** the pinned source pane is closed
-- **THEN** the preview follows the most recently focused Files pane again
+- **THEN** the preview follows the most recently focused Files or Git pane again and the pin reads as unpinned
+
+#### Scenario: Bad source kind
+- **WHEN** `pane.content.source` is given a Terminal pane, an unknown id or the pane's own id
+- **THEN** it returns an error and the source is unchanged
 
 #### Scenario: Unsaved PDF holds the preview
 - **WHEN** a Content pane has unsaved PDF form values and the source cursor moves to another file
 - **THEN** the Content pane keeps the PDF and its values, and following resumes after Save or Discard
+
+#### Scenario: Screen reader
+- **WHEN** a screen reader reaches the pin of a Content pane pinned to a Files pane showing `~/code/app`
+- **THEN** it announces a toggle button "Pinned to Files: ~/code/app", pressed
 
 ### Requirement: Preview never blocks the UI
 Reading and rendering SHALL happen off the UI thread, debounced while the cursor moves rapidly; results for a no-longer-selected entry SHALL be discarded.
@@ -201,6 +241,32 @@ Thumbnail mode SHALL retain volume information in an expandable section.
 Read-only summary rows SHALL use compact spacing, not dialog-control heights.
 Subfolder totals SHALL use a compact Name / Size / Files table with single-line
 truncated folder names and full-name hover text.
+
+Recursive folder summaries SHALL count bytes as `du -x` does: a symlink SHALL be
+counted as an entry but SHALL add no bytes to the total, the largest file or a
+subfolder's size (listings report its target's size; `/dev/core` points at the
+kernel's 128 TiB `/proc/kcore`), and the scan SHALL NOT enter a folder on another
+filesystem than the scanned folder (a mount point), saying how many it left out.
+Backends that cannot tell filesystems apart SHALL be walked as before.
+
+The summary of a recursive scan that takes at least 0.25 seconds SHALL be kept in
+memory, by folder path and hidden-files setting, without the thumbnail grid's entry
+list (Thumbnails scans again), for at most 1024 folders (the quickest scan to redo
+goes first; the scan just made always stays), and shown again at once when that
+folder is summarised again, with the time it was made. A change below the folder (a
+file job, a watcher event, a new modification time of the folder) SHALL NOT start a
+new scan of a kept result; it SHALL mark the result as changed since the scan. A
+Scan again button at the end of the Subfolders heading rule (`content.rescan`) SHALL
+drop the kept scan and scan again, keeping the old totals until new ones arrive.
+
+#### Scenario: Symlinks and other filesystems in a recursive summary
+- **WHEN** `/` is summarised recursively and `/dev/core` links to `/proc/kcore`
+- **THEN** the link counts as a file but adds no bytes, `/dev`, `/proc` and other mounts are not walked, and the summary says how many folders on other filesystems were not counted
+
+#### Scenario: A slow scan is kept
+- **WHEN** a recursive scan of a large folder finished and the user selects it again
+- **THEN** its summary appears at once with "Scanned at …", without scanning
+- **AND** after a file changes below it, the summary says it changed since the scan until the user presses Scan again
 
 #### Scenario: Preview a mounted directory
 - **WHEN** a mounted device or a directory inside it is previewed
@@ -332,8 +398,9 @@ their own shortcuts.
 Copy SHALL omit line-number gutters and follow the current raw/pretty view.
 Markdown SHALL copy rendered text, code and list markers rather than Markdown source
 formatting. When the preview shows a file's text (text, source, structured, Markdown source),
-copying all SHALL copy the file itself, never only what the preview holds: it is read again
-off the UI thread on the file's backend lane (re-indented when Pretty is shown), up to 64 MiB;
+copying all SHALL copy the whole text the preview stands for, never only what it holds: a file
+is read again off the UI thread on its backend lane, a live preview copies the editor's text it
+shows, unsaved changes included (both re-indented when Pretty is shown), up to 64 MiB;
 a larger file SHALL be refused with a message saying so, never copied in part. Changing
 document identity or raw/pretty mode SHALL invalidate a previous whole-document selection.
 
@@ -353,6 +420,10 @@ document identity or raw/pretty mode SHALL invalidate a previous whole-document 
 #### Scenario: Copy rendered Markdown
 - **WHEN** a Markdown preview containing a heading, formatted paragraph and code block is selected and copied
 - **THEN** their rendered text is copied in document order without heading or emphasis syntax
+
+#### Scenario: Copy from a live preview
+- **WHEN** a live preview shows a text file with unsaved changes and the user presses Ctrl+A then Ctrl+C in it
+- **THEN** the clipboard holds the text with the unsaved changes, not the saved file
 
 ### Requirement: Hostile files are bounded
 Previews SHALL enforce size, line, dimension, frame and time limits, check image dimensions before allocating, never follow links or load external resources, and convert any decoder panic, error or timeout into an error card. Tables SHALL cap a record at 1 MiB, a record at 16 384 fields, a displayed field at 64 KiB, sorting at 512 MiB of keys or 20 million rows, and filter results at 20 million rows. PDFs SHALL additionally follow the limits in `pdf-view` ("Hostile PDFs are bounded").
@@ -519,7 +590,7 @@ Non-log preview toolbar options that do not fit the pane width SHALL move into a
 ### Requirement: Markdown links are clickable and Markdown has a source view
 Clicking a link in a rendered Markdown preview (paragraphs, headings, list items and table cells) SHALL follow it with `content.open_link {url, pane?}`. `http`, `https` and `mailto` URLs of at most 2048 characters without whitespace or control characters SHALL open in the default browser or mail client. A path relative to the previewed file (percent-decoded, `?query` and `#fragment` ignored, `.` and `..` resolved) SHALL be shown in a Files pane like `file.reveal`: its folder opens and the item is selected. Any other link (`file:`, `javascript:`, absolute or `//` paths, in-page `#anchors`, paths that climb above the root) SHALL NOT be launched and SHALL report an error. Link text SHALL show a pointing-hand cursor and its URL on hover, and selecting text by dragging SHALL NOT open a link.
 
-A Markdown preview SHALL offer a toggleable Content toolbar button (`content.toggle_source`, View menu) that shows the highlighted Markdown text instead of the rendered document. Find and Copy SHALL operate on whichever view is shown, and the view SHALL reset to rendered when the previewed file changes. JSON, YAML, TOML and XML keep their existing Pretty toggle, whose off state is the raw source.
+A Markdown preview SHALL offer a toggleable Content toolbar button (`content.toggle_source`, View menu) that shows the highlighted Markdown text instead of the rendered document. Find and Copy SHALL operate on whichever view is shown, and the view SHALL reset to rendered when another file is previewed (a file setting, see "View settings belong to the pane or to the file"). JSON, YAML, TOML and XML keep their existing Pretty toggle, whose off state is the raw source.
 
 #### Scenario: Open a web link
 - **WHEN** the user clicks the text of `[docs](https://example.org)` in a rendered document
@@ -799,11 +870,33 @@ When a diagram cannot be drawn (unknown or unsupported type, syntax error, a lim
 - **THEN** every `mermaid` block is shown as an ordinary code block on the next frame, and Find searches its text
 
 ### Requirement: Content panes can edit
-A Content pane SHALL be able to enter Edit mode as specified in `text-editor`. While in Edit mode, read-only preview commands that act on rendered content (`content.toggle_pretty`, zoom of images, video commands) SHALL be disabled, `content.toggle_wrap` SHALL control the editor's soft wrap, and Content Find SHALL be replaced by the editor's find. A Content pane in Edit mode SHALL NOT follow a source Files pane's selection while its buffer is dirty; with a clean buffer it SHALL follow as usual, and a file change SHALL trigger the autosave or warning rules of `text-editor`. Pane state saved in workspaces SHALL record the file, caret and scroll of an edited file but never its unsaved content.
+A Content pane SHALL be able to enter Edit mode as specified in `text-editor`. While in Edit mode, read-only preview commands that act on rendered content (`content.toggle_pretty`, zoom of images, video commands) SHALL be disabled, `content.toggle_wrap` SHALL control the editor's soft wrap, and Content Find SHALL be replaced by the editor's find. Pane state saved in workspaces SHALL record the file, caret and scroll of an edited file but never its unsaved content.
 
-#### Scenario: Dirty buffer pins the pane
-- **WHEN** a Content pane follows a Files pane, is in Edit mode with unsaved changes (autosave off), and the user selects another file
-- **THEN** the pane keeps its buffer and the warning from `text-editor` is shown instead of switching
+A Content pane in Edit mode SHALL react to its source moving to another file as follows, whether or not it is pinned:
+- While its buffer holds unsaved changes (or is saving, or has an open conflict or unsaved-changes prompt), it SHALL NOT change file and SHALL NOT prompt. Its pin SHALL show an *implied pin*: drawn pinned but marked as held, disabled, with the tooltip and accessible description "Held on this file: unsaved changes. Save or discard to follow again". The implied pin SHALL NOT change the pane's real pin state, and the pane SHALL NOT be unpinnable until the changes are saved or discarded.
+- With a clean buffer, it SHALL leave Edit mode and show the preview of the new file (a pinned pane: the new file of its pinned source).
+- A move back to the file being edited SHALL NOT leave Edit mode.
+Once a held pane's changes are saved or discarded, the next move of its source SHALL be handled as for a clean buffer; a move that happened while it was held SHALL NOT be replayed.
+
+#### Scenario: Dirty buffer holds the pane quietly
+- **WHEN** a Content pane follows a Files pane, is in Edit mode with unsaved changes (autosave off), and the user selects another file in that Files pane
+- **THEN** the pane keeps its buffer and Edit mode, no warning is shown, and its pin shows the implied pin
+
+#### Scenario: Implied pin cannot be unpinned
+- **WHEN** the user clicks the implied pin of a held pane
+- **THEN** nothing changes and the tooltip explains that the changes must be saved or discarded first
+
+#### Scenario: Clean buffer returns to preview
+- **WHEN** a Content pane is in Edit mode on `a.md` with no unsaved changes and the source moves to `b.md`
+- **THEN** the pane leaves Edit mode and shows the preview of `b.md`
+
+#### Scenario: Pinned editor returns to preview
+- **WHEN** a Content pane pinned to Files pane A is in Edit mode on `a.md`, clean, and the cursor in pane A moves to `b.md`
+- **THEN** the pane leaves Edit mode, previews `b.md` and stays pinned to pane A
+
+#### Scenario: Save, then move
+- **WHEN** a held pane's changes are saved and the source then moves to another file
+- **THEN** the pane leaves Edit mode and previews that file, and its pin shows the real pin state again
 
 #### Scenario: Workspace restore
 - **WHEN** a workspace saved with a Content pane in Edit mode is restored
@@ -814,11 +907,16 @@ A Content pane SHALL be able to enter Edit mode as specified in `text-editor`. W
 - **THEN** the Content pane opens in preview mode as before
 
 ### Requirement: Preview can follow an editor
-A Content pane's source MAY be a Content pane in Edit mode in addition to a Files pane. A follower SHALL show the editor's current buffer as specified in `text-editor` and SHALL stay on that source until it is changed from the pane header, the editor pane closes (then it reverts to following the most recently focused Files pane), or it is pinned to another pane. A Content pane SHALL NOT be its own source, and a follower SHALL NOT itself be used as the source of another pane. `pane.content.source` SHALL accept an Edit-mode Content pane id; it SHALL refuse ids that are not a Files pane or an Edit-mode Content pane, that name the pane itself, or that name a follower.
+A Content pane's source MAY be a Content pane in Edit mode in addition to a Files or Git pane; such a follower is started by `editor.open_live_preview` (see `text-editor`) or by `pane.content.source`. A Content pane following focus SHALL also show an editor live while that editor is the most recently focused source (see "Preview follows a source Files pane"); clicking its pin then pins it to the editor. A follower SHALL show the editor's current buffer as specified in `text-editor`, its pin SHALL read as pinned to that editor ("Live preview of <name>"), and it SHALL stay on that source until the user unpins it (it then follows focus), the editor pane closes (it then follows focus), or it is set to another source. A Content pane SHALL NOT be its own source, and a follower SHALL NOT itself be used as the source of another pane. `pane.content.source` SHALL accept an Edit-mode Content pane id; it SHALL refuse ids that name the pane itself or a follower.
 
-#### Scenario: Pick the editor as source
-- **WHEN** a Content pane's source is set to an editor Content pane
-- **THEN** it renders that editor's buffer and updates as the text changes
+#### Scenario: Live preview shows as pinned
+- **WHEN** the user opens a live preview of `README.md` from its editor
+- **THEN** the follower renders the buffer, updates as the text changes, and its pin reads "Live preview of README.md", pressed
+
+#### Scenario: Unpin a live preview
+- **WHEN** the user clicks the pin of a live-preview follower while the editor was the last source focused
+- **THEN** it follows focus and still shows the editor live, and a second click pins it to the editor again
+- **AND** once the user focuses a Files or Git pane it shows that pane's selection
 
 #### Scenario: Cycle refused
 - **WHEN** `pane.content.source` is given the pane's own id, or the id of a pane that follows it
@@ -828,16 +926,16 @@ A Content pane's source MAY be a Content pane in Edit mode in addition to a File
 - **WHEN** the source pane leaves Edit mode
 - **THEN** the follower keeps showing that pane's file as a normal preview of the same content
 
-#### Scenario: Bad source kind
-- **WHEN** `pane.content.source` is given a Terminal pane
-- **THEN** it returns an error and the source is unchanged
+#### Scenario: Unsaved text is discarded
+- **WHEN** a pinned live preview shows unsaved text and the editor leaves Edit mode without saving
+- **THEN** the follower shows the file as it is on disk, also when it had shown that file before the live preview
 
 ### Requirement: One toolbar layout for every preview and Edit mode
-Every Content pane SHALL use the same toolbar layout, whatever it shows (text, structured data, Markdown, SVG, images, PDFs, tables, logs, folders, cards, diffs) and in Edit mode: the source picker (or, in Edit mode, the mode and unsaved marker) on the left, and at the right edge, always in this order and at the same place, Wrap, Find and the Edit/Preview switch (a pencil that enters Edit mode, an eye in Edit mode that returns to the rendered preview). These three SHALL always be shown, disabled with an explanatory tooltip where they do not apply, so they never move. The view's own tools (Source for Markdown, SVG and tables; Pretty; Diff; image zoom and rotation; SVG background; PDF page controls; table options; folder thumbnail options; Reload; in Edit mode Live preview, Go to line, Line numbers and Open in External Editor) SHALL sit left of them as painted icons with a tooltip and an accessible name, and SHALL fold into the View options menu as labelled toggles when the pane is too narrow. Save (Edit mode) and Fill & Sign (PDF) SHALL never fold. The left side SHALL be clipped rather than overlap the tools. Diff SHALL be a toggle: a second click returns to the file view.
+Every Content pane SHALL use the same toolbar layout, whatever it shows (text, structured data, Markdown, SVG, images, PDFs, tables, logs, folders, cards, diffs) and in Edit mode: the pin toggle (and, in Edit mode, the mode and unsaved marker) on the left, and at the right edge, always in this order and at the same place, Wrap, Find and the Edit/Preview switch (a pencil that enters Edit mode, an eye in Edit mode that returns to the rendered preview). These three SHALL always be shown, disabled with an explanatory tooltip where they do not apply, so they never move. The view's own tools (Source for Markdown, SVG and tables; Pretty; Diff; image zoom and rotation; SVG background; PDF page controls; table options; folder thumbnail options; Reload; in Edit mode Live preview, Go to line, Line numbers and Open in External Editor) SHALL sit left of them as painted icons with a tooltip and an accessible name, and SHALL fold into the View options menu as labelled toggles when the pane is too narrow. Save (Edit mode) and Fill & Sign (PDF) SHALL never fold. The left side SHALL be clipped rather than overlap the tools, but the pin SHALL never be clipped. Diff SHALL be a toggle: a second click returns to the file view.
 
 #### Scenario: Same spot in preview and Edit mode
 - **WHEN** the user switches a Markdown preview to Edit mode and back
-- **THEN** Wrap, Find and the switch stay at the same place on the bar, the switch showing a pencil in the preview and an eye in Edit mode
+- **THEN** the pin, Wrap, Find and the switch stay at the same place on the bar, the switch showing a pencil in the preview and an eye in Edit mode
 
 #### Scenario: Image preview
 - **WHEN** an image is previewed
@@ -845,7 +943,7 @@ Every Content pane SHALL use the same toolbar layout, whatever it shows (text, s
 
 #### Scenario: Narrow pane
 - **WHEN** the pane is too narrow for the view's tools
-- **THEN** they move into the View options menu while Wrap, Find and the switch stay on the bar
+- **THEN** they move into the View options menu while the pin, Wrap, Find and the switch stay on the bar
 
 ### Requirement: Preview and editor scroll alike
 One mouse-wheel notch SHALL scroll the rendered preview and Edit mode the same distance, scaled by the Scroll speed preference (Preferences › Content, 50–300 %, default 100 %, key `scroll_speed_pct`; out-of-range values are refused by `prefs.set` and clamped when read). Edit mode SHALL scroll smoothly by pixels, not snap to whole lines. Scroll bars in both SHALL be slim, rounded handles that stay faintly visible at rest and widen and strengthen under the pointer or while dragged, in theme colours.
@@ -907,7 +1005,8 @@ in a read-only buffer, up to 1 GiB, and SHALL do work only for what is in view: 
 rows are laid out and coloured, and Find searches the buffer in the background. No line SHALL
 be cut: with Wrap on, lines break by character count at the pane's width; with Wrap off, long
 lines scroll sideways. A file with a line longer than 4 000 characters SHALL open with Wrap
-on; turning Wrap off SHALL keep it off for that file. While Pretty is shown, the re-indented
+on; turning Wrap on or off SHALL hold for that file, and another file SHALL follow the Wrap
+preference again. While Pretty is shown, the re-indented
 lines decide instead: Pretty of a one-line file SHALL follow the Wrap preference unless a
 re-indented line is itself longer than 4 000 characters. Loading SHALL happen off the UI thread
 and show the first screen before the rest is read. A file over 1 GiB SHALL show its first
@@ -969,4 +1068,44 @@ In tables and logs the button keeps its own behaviour (row filter, log search an
 #### Scenario: Second click closes
 - **WHEN** Find is open in a text preview or in Edit mode and the user clicks the Find button
 - **THEN** Find closes and the button is no longer shown as active
+
+### Requirement: A preview reads from what it shows
+Everything a Content pane reads for the item it shows (rendering, copying, reading a table again with another delimiter or header, a table's rows, a sharper picture, another part of a large file) SHALL come from the same source: the file on disk, or, in a live preview, the editor's text including unsaved changes. A result for a source the pane has moved on from SHALL be dropped.
+
+#### Scenario: Delimiter of a live CSV preview
+- **WHEN** a live preview shows a CSV file with an unsaved extra row and the user picks another delimiter
+- **THEN** the table is split again from the unsaved text and still contains the extra row
+
+#### Scenario: Late result
+- **WHEN** the pane moves from a file to a live preview while the file is still being read
+- **THEN** the late result of the file does not replace the live preview
+
+### Requirement: View settings belong to the pane or to the file
+A Content pane SHALL keep its zoom mode, magnification and thumbnail settings (pane settings) when it shows another file. Pretty, the Markdown source view and Wrap set by hand (file settings) SHALL hold for the shown file only: on another file Pretty and the source view SHALL be off and Wrap SHALL follow the Wrap preference. This SHALL be the same for live previews, and a file and an editor's unsaved text of it SHALL count as the same file.
+
+A workspace SHALL restore the zoom mode and thumbnail settings as they were; it SHALL NOT store magnification, so a restored pane starts at 100%. It SHALL restore file settings, including Wrap turned off, only when the first file the pane shows is the file they were for. Settings from older workspace files SHALL load without an error.
+
+#### Scenario: Another file
+- **WHEN** the user turns on Pretty and Wrap for `a.json`, magnifies it to 140% and selects `b.json`
+- **THEN** `b.json` is shown as stored, wrapped only if the Wrap preference or its long lines say so, at 140%
+
+#### Scenario: Starting a live preview keeps the view
+- **WHEN** Wrap is turned on for `a.txt` in a pane that then shows `a.txt` live from its editor
+- **THEN** the live preview is still wrapped
+
+#### Scenario: Restore on the same file
+- **WHEN** a workspace is saved with `a.json` shown Pretty and Wrap turned off while the preference is on, and is opened again on `a.json`
+- **THEN** `a.json` is shown Pretty and not wrapped
+
+#### Scenario: Restore on another file
+- **WHEN** that workspace opens and the pane first shows `b.json`
+- **THEN** `b.json` is shown as stored and follows the Wrap preference
+
+#### Scenario: Magnification is not stored
+- **WHEN** a workspace is saved with a Content pane magnified to 140% and is opened again
+- **THEN** that pane is at 100%
+
+#### Scenario: Older workspace file
+- **WHEN** a workspace saved by an earlier version, with Pretty but no file, is opened
+- **THEN** it opens without an error, with its zoom mode and thumbnails, and Pretty is off
 

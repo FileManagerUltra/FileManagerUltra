@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::content_cmds::{ContentSlot, Zoom};
+use crate::content_slot::FileSettings;
 use crate::session::Session;
 
 /// Most workspaces that can be saved (open tabs are not limited).
@@ -34,10 +35,10 @@ const PANE_RANGE: PaneId = 1 << 20;
 /// What a Content pane remembers about its view (the content itself is re-rendered).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ContentSettings {
-    #[serde(default)]
-    pub pretty: bool,
-    #[serde(default)]
-    pub wrap: bool,
+    /// Settings of the shown file, restored only if the pane opens on that file again.
+    /// (Older versions wrote `pretty` and `wrap` without a file; those are ignored.)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<FileSettings>,
     #[serde(default)]
     pub thumbs: bool,
     #[serde(default)]
@@ -375,7 +376,11 @@ fn comparable(value: &Value) -> Option<Value> {
     let layout = layout.setup_only();
     let contents = contents
         .into_iter()
-        .filter_map(|(old, settings)| map.get(&old).map(|new| (*new, settings)))
+        .filter_map(|(old, mut settings)| {
+            // They come and go with the shown file: selecting another one is no change.
+            settings.file = None;
+            map.get(&old).map(|new| (*new, settings))
+        })
         .collect();
     serde_json::to_value(Snapshot { layout, contents }).ok()
 }
@@ -486,11 +491,10 @@ impl Session {
                 Some((
                     *id,
                     ContentSettings {
-                        pretty: slot.pretty,
-                        wrap: slot.wrap == Some(true),
-                        thumbs: slot.thumbs,
-                        thumb_size: slot.thumb_size,
-                        zoom: slot.zoom,
+                        file: slot.file().to_save(),
+                        thumbs: slot.pane().thumbs,
+                        thumb_size: slot.pane().thumb_size,
+                        zoom: slot.pane().zoom,
                     },
                 ))
             })
@@ -606,7 +610,7 @@ impl Session {
         }
         // No thumbnail grid left anywhere: give back the in-memory thumbnails (the disk
         // cache still serves them when a grid opens again).
-        if !self.contents.slots.values().any(|slot| slot.thumbs) {
+        if !self.contents.slots.values().any(|slot| slot.pane().thumbs) {
             self.thumbs.clear_memory();
         }
     }
@@ -672,13 +676,12 @@ impl Session {
                 continue;
             }
             let mut slot = ContentSlot::new();
-            slot.pretty = settings.pretty;
-            slot.wrap = settings.wrap.then_some(true);
-            slot.thumbs = settings.thumbs;
-            slot.thumb_size = settings
+            *slot.file_mut() = settings.file.unwrap_or_default();
+            slot.pane_mut().thumbs = settings.thumbs;
+            slot.pane_mut().thumb_size = settings
                 .thumb_size
                 .min(fm_content::thumbs::EDGES.len().saturating_sub(1));
-            slot.zoom = settings.zoom;
+            slot.pane_mut().zoom = settings.zoom;
             self.contents.slots.insert(*new, slot);
         }
         Ok(layout)

@@ -1079,6 +1079,9 @@ pub fn apply_to(ctx: &Context, tokens: &Tokens) {
     let padding = tokens.padding;
     ctx.style_mut_of(theme, |style| {
         style.always_scroll_the_only_direction = false;
+        // egui marks every widget edge between pixels with "Unaligned" in debug builds;
+        // zoomed panes place rows at fractional pixels by design, so the marks are noise.
+        style.debug.show_unaligned = false;
         style.spacing.item_spacing = Vec2::new(padding, padding);
         // Scale from egui's defaults, never from the current style, or repeated
         // applications would compound.
@@ -1233,6 +1236,20 @@ impl Tokens {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn debug_builds_do_not_mark_unaligned_widgets() {
+        for tokens in [Tokens::dark(), Tokens::light()] {
+            let ctx = Context::default();
+            apply_to(&ctx, &tokens);
+            let theme = if tokens.dark {
+                egui::Theme::Dark
+            } else {
+                egui::Theme::Light
+            };
+            assert!(!ctx.style_of(theme).debug.show_unaligned);
+        }
+    }
+
     #[test]
     fn blend_moves_part_of_the_way_and_keeps_the_ends() {
         let (a, b) = (Color32::from_rgb(0, 0, 0), Color32::from_rgb(200, 100, 50));

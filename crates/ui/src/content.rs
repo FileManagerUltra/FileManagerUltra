@@ -12,7 +12,7 @@ use fm_engine::Session;
 use fm_engine::content_cmds::{Body, LogView, PreviewTop, Zoom};
 use fm_engine::content_mode::ContentMode;
 use fm_engine::prefs::SvgBackground;
-use fm_layout::{ContentSource, PaneId};
+use fm_layout::{ContentSource, PaneId, PaneKind};
 use serde_json::{Value, json};
 
 use crate::kit::{self, Glyph};
@@ -89,7 +89,7 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
         && !ui.any_popup_open();
     if find_keyboard {
         if s.content_slot(pane)
-            .is_some_and(|slot| slot.table().is_some() && !slot.source)
+            .is_some_and(|slot| slot.table().is_some() && !slot.file().source)
             && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::F))
         {
             table::focus_filter(ui, pane);
@@ -107,14 +107,14 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
                 s.dispatch_or_notice(id, &json!({"pane": pane}));
             }
         }
-        if (s.content_slot(pane).is_some_and(|slot| slot.find.open)
+        if (s.content_slot(pane).is_some_and(|slot| slot.find().open)
             || s.diffs_find(pane)
                 .is_some_and(|f| f.open && s.pane_diff(pane).is_some_and(|d| d.active)))
             && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
         {
             s.dispatch_or_notice("content.find.close", &json!({"pane": pane}));
             if s.content_slot(pane)
-                .is_some_and(|slot| matches!(slot.body, Body::Log(_)))
+                .is_some_and(|slot| matches!(slot.body(), Body::Log(_)))
             {
                 ui.data_mut(|d| {
                     let id = Id::NULL.with(("pv-logui", pane));
@@ -221,7 +221,7 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
         d.insert_temp(Id::NULL.with("pv-can-page"), can_page);
         d.insert_temp(Id::NULL.with("pv-page-used"), false);
     });
-    let scale = s.content_slot(pane).map_or(1.0, |slot| slot.scale);
+    let scale = s.content_slot(pane).map_or(1.0, |slot| slot.pane().scale);
     let original_style = ui.style().clone();
     {
         let mut content_tokens = *tokens;
@@ -244,8 +244,8 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
         ui.data_mut(|d| d.insert_temp(Id::NULL.with("pv-content-scale"), scale));
         ui.data_mut(|d| d.insert_temp(svg_background_id(), s.prefs.svg_background));
         // A file inside an encrypted archive asks for its password right here.
-        let password_for = s.content_slot(pane).and_then(|slot| match &slot.body {
-            Body::Static(p) => match (&**p, slot.subject.as_ref()) {
+        let password_for = s.content_slot(pane).and_then(|slot| match slot.body() {
+            Body::Static(p) => match (&**p, slot.subject()) {
                 (Content::Error(e), Some(subject))
                     if subject.uri.archive_handle().is_some()
                         && fm_engine::archive_cmds::is_password_message(e) =>
@@ -262,13 +262,13 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
             ui.add_space(4.0);
             crate::archive_password::prompt(ui, s, &uri, &message, tokens);
         } else if let Some(slot) = s.content_slot(pane) {
-            match &slot.body {
+            match slot.body() {
                 Body::Empty => centered(ui, tokens, "Select a file to show it here"),
                 Body::Loading => {
                     // Switching from a video keeps its layout, so the pane does not blink.
                     // A video gets its box (its size depends only on the pane) with the
                     // spinner inside, so the player does not blink while the file loads.
-                    if slot.subject.as_ref().is_some_and(is_video_entry) {
+                    if slot.subject().is_some_and(is_video_entry) {
                         let avail = ui.available_size();
                         let boxed = vec2(avail.x, video_box_height(ui, avail));
                         let (rect, _) = ui.allocate_exact_size(boxed, Sense::hover());
@@ -291,13 +291,13 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
                     if let Content::Dir(d) = &**p {
                         // Inside a listed device: that device. Otherwise only a folder that is
                         // itself a volume root (a drive, `/`, a mount point) gets the card.
-                        let volume = slot.subject.as_ref().and_then(|entry| {
+                        let volume = slot.subject().and_then(|entry| {
                             match s.volumes.device_for(&entry.uri) {
                                 Some(device) => Some((device.volume(), removal_hint(device))),
                                 None => s.volumes.volume_root(&entry.uri).map(|v| (v, None)),
                             }
                         });
-                        if slot.thumbs {
+                        if slot.pane().thumbs {
                             if let Some(volume) = volume {
                                 ui.push_id(("pv-volume", pane), |ui| {
                                     ui.collapsing("Volume information", |ui| {
@@ -311,14 +311,14 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
                                 pane,
                                 tokens,
                                 d,
-                                slot.thumb_size,
-                                slot.thumb_sort,
-                                slot.thumb_group,
+                                slot.pane().thumb_size,
+                                slot.pane().thumb_sort,
+                                slot.pane().thumb_group,
                                 !s.prefs.compact_thumb_names,
-                                slot.thumb_window,
+                                slot.thumb_window(),
                                 &mut actions,
                                 &mut open,
-                                slot.subject.as_ref().map(|e| e.uri.clone()),
+                                slot.subject().map(|e| e.uri.clone()),
                                 &mut published,
                             );
                         } else {
@@ -326,18 +326,20 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
                                 if let Some((volume, hint)) = &volume {
                                     volume_card(ui, tokens, volume, hint.as_deref());
                                 }
-                                dir_card(ui, tokens, d);
+                                if dir_card(ui, tokens, d, true) {
+                                    actions.push(("content.rescan", json!({ "pane": pane })));
+                                }
                             });
                         }
                     }
                 }
-                Body::Static(p) if slot.audio.is_some() => {
-                    if let (Content::Meta(meta), Some(audio)) = (&**p, &slot.audio) {
+                Body::Static(p) if slot.audio().is_some() => {
+                    if let (Content::Meta(meta), Some(audio)) = (&**p, slot.audio()) {
                         audio_body(ui, pane, tokens, p, meta, audio, &mut actions);
                     }
                 }
                 Body::Static(p)
-                    if slot.video.is_none()
+                    if slot.video().is_none()
                         && matches!(&**p, Content::Meta(m) if m.video.is_some()) =>
                 {
                     if let Content::Meta(m) = &**p
@@ -346,8 +348,8 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
                         pending_video_body(ui, pane, tokens, m, info);
                     }
                 }
-                Body::Static(p) if slot.video.is_some() => {
-                    if let (Content::Meta(m), Some(v)) = (&**p, &slot.video) {
+                Body::Static(p) if slot.video().is_some() => {
+                    if let (Content::Meta(m), Some(v)) = (&**p, slot.video()) {
                         video_body(ui, pane, tokens, p, m, v, &mut actions);
                     }
                 }
@@ -355,14 +357,14 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
                     let p = p.clone();
                     let mut link = None;
                     let view = View {
-                        pretty: slot.pretty,
-                        subject: slot.subject.as_ref().map(|e| &e.uri),
-                        source: slot.source,
+                        pretty: slot.file().pretty,
+                        subject: slot.subject().map(|e| &e.uri),
+                        source: slot.file().source,
                         wrap: slot.wraps(s.prefs.content_wrap),
-                        zoom: slot.zoom,
+                        zoom: slot.pane().zoom,
                         turns: slot.image_turns(),
                     };
-                    let images = match (&*p, slot.source, slot.subject.as_ref()) {
+                    let images = match (&*p, slot.file().source, slot.subject()) {
                         (Content::Markdown(m), false, Some(document)) => Some(
                             markdown::image_urls(m, tokens.dark)
                                 .into_iter()
@@ -383,7 +385,7 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
                     let diagram_palette = tokens.mermaid_palette();
                     let diagram_scale =
                         (content_scale(ui) * ui.ctx().pixels_per_point()).clamp(0.25, 8.0);
-                    let diagrams = match (&*p, slot.source, s.prefs.content_mermaid) {
+                    let diagrams = match (&*p, slot.file().source, s.prefs.content_mermaid) {
                         (Content::Markdown(m), false, true) => Some(
                             fm_engine::md_diagrams::mermaid_blocks(&m.blocks)
                                 .into_iter()
@@ -407,9 +409,9 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
                         diagram_sources: slot.diagram_sources().to_vec(),
                     };
                     // While Find has matches, an overview strip beside the body shows where.
-                    let strip = slot.find.open
+                    let strip = slot.find().open
                         && slot
-                            .find
+                            .find()
                             .matches
                             .as_ref()
                             .is_some_and(|m| !m.hits.is_empty())
@@ -462,10 +464,10 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
                     }
                 }
                 Body::Grid(items) => multi_grid(ui, pane, tokens, items, &mut actions),
-                Body::Table(v) if slot.source => {
-                    let strip = slot.find.open
+                Body::Table(v) if slot.file().source => {
+                    let strip = slot.find().open
                         && slot
-                            .find
+                            .find()
                             .matches
                             .as_ref()
                             .is_some_and(|m| !m.hits.is_empty());
@@ -492,7 +494,7 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
     }
     ui.set_style(original_style);
     find::end(ui, s, pane);
-    if s.content_slot(pane).is_some_and(|slot| slot.find.busy) {
+    if s.content_slot(pane).is_some_and(|slot| slot.find().busy) {
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_millis(30));
     }
@@ -530,35 +532,17 @@ pub(super) fn reveal_id(pane: PaneId) -> Id {
 /// once that file's text is on screen (capability `text-editor`).
 fn take_reveal(ui: &Ui, s: &mut Session, pane: PaneId) {
     ui.data_mut(|d| d.remove::<PreviewTop>(top_id(pane)));
-    let Some(slot) = s.contents.slots.get_mut(&pane) else {
-        return;
-    };
-    let Some((uri, _, _)) = &slot.reveal else {
-        return;
-    };
-    if slot.single_subject().map(|e| &e.uri) != Some(uri) {
-        slot.reveal = None;
-        return;
-    }
-    let shown = match &slot.body {
-        Body::Static(p) => matches!(
-            &**p,
-            Content::Text(_) | Content::Structured(_) | Content::Markdown(_) | Content::Table(_)
-        ),
-        Body::Table(_) => slot.source,
-        _ => false,
-    };
-    if shown && let Some((_, line, lines)) = slot.reveal.take() {
-        ui.data_mut(|d| d.insert_temp(reveal_id(pane), (line, lines)));
+    let reveal = s.content_slot_mut(pane).and_then(|slot| slot.take_reveal());
+    if let Some(at) = reveal {
+        ui.data_mut(|d| d.insert_temp(reveal_id(pane), at));
     }
 }
 
 /// Tell the engine where this frame's text view is scrolled to, so Edit mode opens there.
 fn publish_top(ui: &Ui, s: &mut Session, pane: PaneId) {
     let top = ui.data(|d| d.get_temp::<PreviewTop>(top_id(pane)));
-    if let Some(slot) = s.contents.slots.get_mut(&pane) {
-        let uri = slot.single_subject().map(|e| e.uri.clone());
-        slot.view_top = uri.zip(top);
+    if let Some(slot) = s.content_slot_mut(pane) {
+        slot.set_view_top(top);
     }
 }
 
@@ -762,13 +746,12 @@ const FIND_STRIP_TIP: &str =
 
 /// The preview shows one text-like file that Edit mode can open (the toolbar's Edit button).
 fn editable_body(slot: &fm_engine::content_cmds::ContentSlot) -> bool {
-    let single = slot.subjects.len() <= 1
+    let single = slot.subjects().len() <= 1
         && slot
-            .subject
-            .as_ref()
+            .subject()
             .is_some_and(|e| fm_engine::editor_hub::check_editable(e).is_ok());
     single
-        && match &slot.body {
+        && match slot.body() {
             Body::Static(p) => matches!(
                 &**p,
                 Content::Text(_) | Content::Structured(_) | Content::Markdown(_) | Content::Svg(_)
@@ -787,21 +770,24 @@ fn toolbar(ui: &mut Ui, s: &Session, pane: PaneId, tokens: &Tokens, actions: &mu
     };
     let diff = s.pane_diff(pane);
     let diff_active = diff.is_some_and(|d| d.active);
-    let static_content = match &slot.body {
+    let static_content = match slot.body() {
         Body::Static(p) => Some(&**p),
         _ => None,
     };
-    let log = matches!(slot.body, Body::Log(_));
-    let table = matches!(slot.body, Body::Table(_));
+    let log = matches!(slot.body(), Body::Log(_));
+    let table = matches!(slot.body(), Body::Table(_));
     let pdf = matches!(static_content, Some(Content::Pdf(_)));
     // Log filters (and their search) open from Find too.
     let log_id = Id::NULL.with(("pv-logui", pane));
     let mut log_ui: LogUi = ui.data_mut(|d| d.get_temp(log_id)).unwrap_or_default();
     let focus_id = Id::NULL.with(("pv-log-find-focus", pane));
-    if log && slot.find.open && ui.data(|d| d.get_temp::<u64>(focus_id)) != Some(slot.find.focus) {
+    if log
+        && slot.find().open
+        && ui.data(|d| d.get_temp::<u64>(focus_id)) != Some(slot.find().focus)
+    {
         log_ui.filters_open = true;
         ui.data_mut(|d| {
-            d.insert_temp(focus_id, slot.find.focus);
+            d.insert_temp(focus_id, slot.find().focus);
             d.insert_temp(Id::NULL.with(("pv-log-request-focus", pane)), true);
         });
     }
@@ -811,15 +797,15 @@ fn toolbar(ui: &mut Ui, s: &Session, pane: PaneId, tokens: &Tokens, actions: &mu
     let editable = editable_body(slot);
     let searchable = fm_engine::content_find_cmds::slot_searchable(slot);
     // The rows of a table filter; its Source view is text, searched with Find.
-    let table_grid = table && !slot.source;
+    let table_grid = table && !slot.file().source;
     let find_enabled = diff_active || log || table || searchable;
     let wraps = if diff_active {
         s.diff_shows_text(pane)
     } else {
         match static_content {
             Some(Content::Text(_) | Content::Structured(_) | Content::Markdown(_)) => true,
-            Some(Content::Svg(_)) => slot.source,
-            _ => table && slot.source,
+            Some(Content::Svg(_)) => slot.file().source,
+            _ => table && slot.file().source,
         }
     };
     let common = Common {
@@ -831,12 +817,12 @@ fn toolbar(ui: &mut Ui, s: &Session, pane: PaneId, tokens: &Tokens, actions: &mu
             "Only a single text file can be edited"
         },
         find_enabled,
-        find_active: slot.find.open || (log && log_ui.filters_open),
+        find_active: slot.find().open || (log && log_ui.filters_open),
         find_tip: if log {
             "Show or hide log search and filters (Ctrl+F). Applied filters stay active when hidden."
         } else if table_grid {
             "Filter the rows (Ctrl+F)"
-        } else if slot.find.open {
+        } else if slot.find().open {
             "Close Find (Esc)"
         } else if find_enabled {
             "Find in loaded text (Ctrl+F)"
@@ -864,7 +850,7 @@ fn toolbar(ui: &mut Ui, s: &Session, pane: PaneId, tokens: &Tokens, actions: &mu
                     zoom_buttons(ui, actions);
                     rotate_buttons(ui, tokens, actions);
                 }
-                Some(Content::Svg(d)) if !slot.source && d.image.is_ok() => {
+                Some(Content::Svg(d)) if !slot.file().source && d.image.is_ok() => {
                     zoom_buttons(ui, actions);
                     svg_background_picker(ui, pane, s.prefs.svg_background, actions);
                 }
@@ -872,19 +858,19 @@ fn toolbar(ui: &mut Ui, s: &Session, pane: PaneId, tokens: &Tokens, actions: &mu
                 Some(Content::Dir(_)) => thumb_toolbar(
                     ui,
                     pane,
-                    slot.thumbs,
-                    slot.thumb_size,
-                    slot.thumb_sort,
-                    slot.thumb_group,
+                    slot.pane().thumbs,
+                    slot.pane().thumb_size,
+                    slot.pane().thumb_sort,
+                    slot.pane().thumb_group,
                     s.prefs.recursive_content,
                     actions,
                 ),
                 _ => {}
             }
-            if let Body::Table(v) = &slot.body {
-                table::toolbar_options(ui, v, slot.source, actions);
+            if let Body::Table(v) = slot.body() {
+                table::toolbar_options(ui, v, slot.file().source, actions);
             }
-            if slot.updates_available
+            if slot.updates_available()
                 && tool(
                     ui,
                     tokens,
@@ -901,17 +887,17 @@ fn toolbar(ui: &mut Ui, s: &Session, pane: PaneId, tokens: &Tokens, actions: &mu
             }
             match static_content {
                 Some(Content::Structured(d)) => {
-                    pretty_button(ui, tokens, d, slot.pretty, menu, actions);
+                    pretty_button(ui, tokens, d, slot.file().pretty, menu, actions);
                 }
-                Some(Content::Svg(d)) if slot.source => {
-                    pretty_button(ui, tokens, &d.source, slot.pretty, menu, actions);
+                Some(Content::Svg(d)) if slot.file().source => {
+                    pretty_button(ui, tokens, &d.source, slot.file().pretty, menu, actions);
                 }
                 _ => {}
             }
             let source_tip = match static_content {
-                Some(Content::Svg(_)) => Some(svg_toggle_hint(slot.source)),
-                Some(Content::Markdown(_)) => Some(markdown_toggle_hint(slot.source)),
-                _ if table && slot.source => {
+                Some(Content::Svg(_)) => Some(svg_toggle_hint(slot.file().source)),
+                Some(Content::Markdown(_)) => Some(markdown_toggle_hint(slot.file().source)),
+                _ if table && slot.file().source => {
                     Some("Showing the file's text. Click to show the table.")
                 }
                 _ if table => Some("Show the file's text"),
@@ -925,7 +911,7 @@ fn toolbar(ui: &mut Ui, s: &Session, pane: PaneId, tokens: &Tokens, actions: &mu
                     "Source",
                     tip,
                     true,
-                    slot.source,
+                    slot.file().source,
                     menu,
                 )
                 .clicked()
@@ -959,7 +945,7 @@ fn toolbar(ui: &mut Ui, s: &Session, pane: PaneId, tokens: &Tokens, actions: &mu
     let clicks = pane_bar::show(
         ui,
         tokens,
-        &mut |ui| source_picker(ui, s, pane, &mut picker_actions),
+        &mut |ui| pin_toggle(ui, s, pane, &mut picker_actions),
         &common,
         &mut pinned,
         &mut tools,
@@ -980,7 +966,7 @@ fn toolbar(ui: &mut Ui, s: &Session, pane: PaneId, tokens: &Tokens, actions: &mu
             if log_ui.filters_open {
                 ui.data_mut(|d| d.insert_temp(Id::NULL.with(("pv-log-request-focus", pane)), true));
             }
-        } else if slot.find.open {
+        } else if slot.find().open {
             // The lit Find button closes Find again, like Esc.
             actions.push(("content.find.close", json!({})));
         } else {
@@ -988,14 +974,14 @@ fn toolbar(ui: &mut Ui, s: &Session, pane: PaneId, tokens: &Tokens, actions: &mu
         }
     }
     ui.data_mut(|d| d.insert_temp(log_id, log_ui));
-    if let Body::Table(v) = &slot.body
-        && !slot.source
+    if let Body::Table(v) = slot.body()
+        && !slot.file().source
         && !diff.is_some_and(|d| d.active)
     {
         ui.separator();
         table::filter_bar(ui, pane, tokens, v, actions);
     }
-    if let Body::Log(v) = &slot.body
+    if let Body::Log(v) = slot.body()
         && !diff_active
         && ui
             .data(|d| d.get_temp::<LogUi>(Id::NULL.with(("pv-logui", pane))))
@@ -1075,7 +1061,7 @@ pub fn mode_chip(ui: &mut Ui, tokens: &Tokens, mode: ContentMode) {
 
 /// The header's subject and its tooltip: the edited file, the selected names, or the shown
 /// entry (a folder with a trailing `/`).
-fn header_subject(s: &Session, pane: PaneId) -> Option<(String, String)> {
+pub(crate) fn header_subject(s: &Session, pane: PaneId) -> Option<(String, String)> {
     if let Some(doc) = s.editor(pane) {
         return Some((
             doc.name.clone(),
@@ -1083,11 +1069,11 @@ fn header_subject(s: &Session, pane: PaneId) -> Option<(String, String)> {
         ));
     }
     let slot = s.content_slot(pane)?;
-    if slot.subjects.len() > 1 {
-        let n = slot.subjects.len();
-        let names: Vec<&str> = slot.subjects.iter().map(|e| e.display_name()).collect();
+    if slot.subjects().len() > 1 {
+        let n = slot.subjects().len();
+        let names: Vec<&str> = slot.subjects().iter().map(|e| e.display_name()).collect();
         let mut tip: Vec<String> = slot
-            .subjects
+            .subjects()
             .iter()
             .take(MAX_TIP_PATHS)
             .map(|e| fm_engine::item_cmds::display_path(&e.uri))
@@ -1097,7 +1083,7 @@ fn header_subject(s: &Session, pane: PaneId) -> Option<(String, String)> {
         }
         return Some((names.join(", "), tip.join("\n")));
     }
-    let entry = slot.subject.as_ref()?;
+    let entry = slot.subject()?;
     let (name, path) = subject_label(entry);
     if entry.is_dir_like() && !name.ends_with('/') {
         return Some((format!("{name}/"), path));
@@ -1108,89 +1094,99 @@ fn header_subject(s: &Session, pane: PaneId) -> Option<(String, String)> {
 /// Paths listed in the header tooltip of a multiple selection.
 const MAX_TIP_PATHS: usize = 20;
 
-fn source_picker(ui: &mut Ui, s: &Session, pane: PaneId, actions: &mut Vec<Action>) {
+/// The id under which the Content pane whose pin is hovered stores the pane it shows, so that
+/// pane draws an outline (capability `content-pane`).
+pub(crate) fn source_hover_id() -> Id {
+    Id::NULL.with("pv-source-hover")
+}
+
+/// The pane `ctx` was told to outline this frame or the last (see [`source_hover_id`]).
+pub(crate) fn hovered_source(ctx: &egui::Context) -> Option<PaneId> {
+    ctx.data(|d| d.get_temp::<(PaneId, u64)>(source_hover_id()))
+        .filter(|(_, at)| ctx.cumulative_pass_nr().saturating_sub(*at) <= 1)
+        .map(|(id, _)| id)
+}
+
+/// The pin that keeps a Content pane on what it shows (capability `content-pane`): unpinned it
+/// follows focus; pinned it stays on its Files or Git pane, or its editor for a live preview.
+/// Unsaved edits hold the pane on its file: the pin then shows pinned but cannot be clicked,
+/// and the real pin state is left alone.
+pub(crate) fn pin_toggle(ui: &mut Ui, s: &Session, pane: PaneId, actions: &mut Vec<Action>) {
     let Some(state) = s.layout.state(pane) else {
         return;
     };
-    let files: Vec<PaneId> = s
-        .layout
-        .panes()
-        .into_iter()
-        .filter(|p| s.layout.state(*p).is_some_and(|st| st.kind.is_files()))
-        .collect();
-    // Pane ids mean nothing to users: number the file panes; while the list is open each pane
-    // shows the same number as an overlay.
-    let number = |id: PaneId| files.iter().position(|p| *p == id).map_or(0, |i| i + 1);
-    // Content panes in Edit mode can be followed live (their unsaved text).
-    let editors: Vec<(PaneId, String)> = s
-        .layout
+    let shown = s.layout.content_shown(pane);
+    let label = shown.and_then(|id| s.content_source_label(id));
+    let held = s
+        .editor(pane)
+        .is_some_and(fm_engine::editor_doc::EditorDoc::holds);
+    let pinned = state.content_source != ContentSource::Follow;
+    let (enabled, on, name, tip) = if held {
+        let name = "Held on this file: unsaved changes".to_string();
+        let tip = format!("{name}. Save or discard to follow again");
+        (false, true, name, tip)
+    } else {
+        match (state.content_source, label) {
+            (ContentSource::Editor(_), Some(file)) => {
+                let name = format!("Live preview of {file}");
+                let tip = format!("{name}. Click to follow focus again");
+                (true, true, name, tip)
+            }
+            (ContentSource::Pane(_) | ContentSource::Editor(_), label) => {
+                let name = label.map_or_else(|| "Pinned".to_string(), |l| format!("Pinned to {l}"));
+                let tip = format!("{name}. Click to follow focus again");
+                (true, true, name, tip)
+            }
+            (ContentSource::Follow, Some(label)) => {
+                let name = if s.layout.content_editor_source(pane).is_some() {
+                    format!("Follows focus, now live preview of {label}")
+                } else {
+                    format!("Follows focus, now {label}")
+                };
+                let tip = format!("{name}. Click to pin it");
+                (true, false, name, tip)
+            }
+            (ContentSource::Follow, None) => {
+                let name = "Nothing to pin: open a Files or Git pane".to_string();
+                (false, false, name.clone(), name)
+            }
+        }
+    };
+    let response = kit::pin(ui, enabled, on, &name, &tip);
+    if response.hovered()
+        && let Some(id) = shown
+    {
+        let ctx = ui.ctx();
+        let pass = ctx.cumulative_pass_nr();
+        ctx.data_mut(|d| d.insert_temp(source_hover_id(), (id, pass)));
+    }
+    if response.clicked() {
+        let source = match (pinned, shown) {
+            (true, _) => json!("focus"),
+            (false, Some(id)) => json!(id),
+            (false, None) => return,
+        };
+        actions.push((
+            "pane.content.source",
+            json!({ "source": source, "pane": pane }),
+        ));
+    }
+}
+
+/// The Content panes pinned to `source` (their pin mark in `source`'s header).
+pub(crate) fn pinned_by(s: &Session, source: PaneId) -> Vec<PaneId> {
+    s.layout
         .panes()
         .into_iter()
         .filter(|p| {
-            *p != pane
-                && !matches!(
-                    s.layout.state(*p).map(|st| st.content_source),
-                    Some(ContentSource::Editor(_))
-                )
+            *p != source
+                && s.layout.state(*p).is_some_and(|st| {
+                    st.kind == PaneKind::Content
+                        && matches!(st.content_source,
+                            ContentSource::Pane(p) | ContentSource::Editor(p) if p == source)
+                })
         })
-        .filter_map(|p| s.editor(p).map(|d| (p, d.name.clone())))
-        .collect();
-    let current = match state.content_source {
-        ContentSource::Follow => "Active pane".to_string(),
-        ContentSource::Pane(id) => format!("Pane {}", number(id)),
-        ContentSource::Editor(id) => s
-            .editor(id)
-            .map_or_else(|| "Editor".to_string(), |d| format!("Live: {}", d.name)),
-    };
-    let response = egui::ComboBox::from_id_salt(("pv-source", pane))
-        .selected_text(current)
-        .width(100.0)
-        .show_ui(ui, |ui| {
-            let ctx = ui.ctx();
-            let pass = ctx.cumulative_pass_nr();
-            ctx.data_mut(|d| d.insert_temp(crate::pane::source_open_id(), pass));
-            if ui
-                .selectable_label(
-                    state.content_source == ContentSource::Follow,
-                    "Active pane (follows focus)",
-                )
-                .on_hover_text("Show whichever file pane has focus")
-                .clicked()
-            {
-                actions.push(("pane.content.source", json!({ "source": "focus" })));
-            }
-            for id in files.iter().copied() {
-                let on = state.content_source == ContentSource::Pane(id);
-                let label = if s.layout.focused() == id {
-                    format!("Pane {} (focused)", number(id))
-                } else {
-                    format!("Pane {}", number(id))
-                };
-                if ui
-                    .selectable_label(on, label)
-                    .on_hover_text("Always show the selected file of this pane")
-                    .clicked()
-                {
-                    actions.push(("pane.content.source", json!({ "source": id })));
-                }
-            }
-            if s.editor(pane).is_none() {
-                for (id, name) in &editors {
-                    let on = state.content_source == ContentSource::Editor(*id);
-                    if ui
-                        .selectable_label(on, format!("Live: {name}"))
-                        .on_hover_text("Show this editor's unsaved text, updated as you type")
-                        .clicked()
-                    {
-                        actions.push(("pane.content.source", json!({ "source": id })));
-                    }
-                }
-            }
-        })
-        .response;
-    response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::Role::ComboBox, response.enabled(), "Content source")
-    });
+        .collect()
 }
 
 fn svg_toggle_hint(source: bool) -> &'static str {
@@ -1350,7 +1346,9 @@ fn static_body(
         Content::Svg(d) if source => structured(ui, pane, tokens, &d.source, pretty, wrap),
         Content::Svg(d) => svg(ui, pane, tokens, p, d, zoom, wrap),
         Content::Hex(h) => hex(ui, tokens, h),
-        Content::Dir(d) => scrolled(ui, pane, "dir", |ui| dir_card(ui, tokens, d)),
+        Content::Dir(d) => scrolled(ui, pane, "dir", |ui| {
+            dir_card(ui, tokens, d, false);
+        }),
         Content::Pdf(d) => scrolled(ui, pane, "pdf", |ui| card_rows(ui, tokens, "pdf", &d.rows)),
         Content::Meta(m) => scrolled(ui, pane, "meta", |ui| {
             meta_card(ui, tokens, m);
@@ -3201,13 +3199,18 @@ fn thumb_grid(
 
 const SUBDIRS_SHOWN: usize = 12;
 
-fn dir_card(ui: &mut Ui, tokens: &Tokens, d: &DirDoc) {
+/// Returns `true` when the Subfolders section's Scan again button (shown when `rescan`) was
+/// clicked.
+fn dir_card(ui: &mut Ui, tokens: &Tokens, d: &DirDoc, rescan: bool) -> bool {
+    let mut clicked = false;
     information(ui, tokens, "Folder summary", |ui| {
-        dir_details(ui, tokens, d)
+        clicked = dir_details(ui, tokens, d, rescan && d.recursive && !d.scanning);
     });
+    clicked
 }
 
-fn dir_details(ui: &mut Ui, tokens: &Tokens, d: &DirDoc) {
+fn dir_details(ui: &mut Ui, tokens: &Tokens, d: &DirDoc, rescan: bool) -> bool {
+    let mut clicked = false;
     let mut rows = vec![
         ("Files".to_string(), d.files.to_string()),
         ("Folders".to_string(), d.dirs.to_string()),
@@ -3249,56 +3252,74 @@ fn dir_details(ui: &mut Ui, tokens: &Tokens, d: &DirDoc) {
     let mut subdirs: Vec<(&String, &(usize, u64))> = d.subdirs.iter().collect();
     subdirs.sort_by(|a, b| b.1.1.cmp(&a.1.1).then(a.0.cmp(b.0)));
     let more = subdirs.len().saturating_sub(SUBDIRS_SHOWN);
-    if !subdirs.is_empty() {
+    if !subdirs.is_empty() || rescan {
         ui.add_space(tokens.padding);
-        crate::dialog_style::section_heading(ui, tokens, "Subfolders");
+        if rescan {
+            clicked = crate::dialog_style::section_heading_button(
+                ui,
+                tokens,
+                "Subfolders",
+                crate::tool_icons::Icon::Reload,
+                "Scan again",
+                "Scan this folder and its subfolders again. Slow scans are kept and shown \
+                 again without scanning until you scan again.",
+            )
+            .clicked();
+        } else {
+            crate::dialog_style::section_heading(ui, tokens, "Subfolders");
+        }
         let width = ui.available_width();
         let size_width = tokens.font_size * 5.5;
         let count_width = tokens.font_size * 3.0;
         let name_width = (width - size_width - count_width - 24.0).max(20.0);
-        egui::Grid::new("pv-subdirs")
-            .num_columns(3)
-            .min_row_height(tokens.font_size + 4.0)
-            .spacing([12.0, 5.0])
-            .show(ui, |ui| {
-                for (title, width) in [
-                    ("Name", name_width),
-                    ("Size", size_width),
-                    ("Files", count_width),
-                ] {
-                    ui.allocate_ui_with_layout(
-                        vec2(width, tokens.font_size + 4.0),
-                        egui::Layout::top_down(egui::Align::Min),
-                        |ui| {
-                            ui.label(RichText::new(title).color(tokens.text_muted));
-                        },
-                    );
-                }
-                ui.end_row();
-                for (name, (count, bytes)) in subdirs.into_iter().take(SUBDIRS_SHOWN) {
-                    ui.allocate_ui_with_layout(
-                        vec2(name_width, tokens.font_size + 4.0),
-                        egui::Layout::top_down(egui::Align::Min),
-                        |ui| {
-                            // Drives in This PC read `C:`, not `C:/`.
-                            let drive = d
-                                .items
-                                .iter()
-                                .any(|e| &e.name == name && e.uri.is_drive_root());
-                            let shown = if drive {
-                                name.to_string()
-                            } else {
-                                format!("{name}/")
-                            };
-                            ui.add(egui::Label::new(shown).truncate())
-                                .on_hover_text(name);
-                        },
-                    );
-                    ui.label(crate::listing::human_size(*bytes));
-                    ui.label(count.to_string());
+        if subdirs.is_empty() {
+            crate::dialog_style::hint(ui, tokens, "No subfolders");
+        }
+        if !subdirs.is_empty() {
+            egui::Grid::new("pv-subdirs")
+                .num_columns(3)
+                .min_row_height(tokens.font_size + 4.0)
+                .spacing([12.0, 5.0])
+                .show(ui, |ui| {
+                    for (title, width) in [
+                        ("Name", name_width),
+                        ("Size", size_width),
+                        ("Files", count_width),
+                    ] {
+                        ui.allocate_ui_with_layout(
+                            vec2(width, tokens.font_size + 4.0),
+                            egui::Layout::top_down(egui::Align::Min),
+                            |ui| {
+                                ui.label(RichText::new(title).color(tokens.text_muted));
+                            },
+                        );
+                    }
                     ui.end_row();
-                }
-            });
+                    for (name, (count, bytes)) in subdirs.into_iter().take(SUBDIRS_SHOWN) {
+                        ui.allocate_ui_with_layout(
+                            vec2(name_width, tokens.font_size + 4.0),
+                            egui::Layout::top_down(egui::Align::Min),
+                            |ui| {
+                                // Drives in This PC read `C:`, not `C:/`.
+                                let drive = d
+                                    .items
+                                    .iter()
+                                    .any(|e| &e.name == name && e.uri.is_drive_root());
+                                let shown = if drive {
+                                    name.to_string()
+                                } else {
+                                    format!("{name}/")
+                                };
+                                ui.add(egui::Label::new(shown).truncate())
+                                    .on_hover_text(name);
+                            },
+                        );
+                        ui.label(crate::listing::human_size(*bytes));
+                        ui.label(count.to_string());
+                        ui.end_row();
+                    }
+                });
+        }
         if more > 0 {
             crate::dialog_style::hint(ui, tokens, format!("and {more} more folders"));
         }
@@ -3307,6 +3328,29 @@ fn dir_details(ui: &mut Ui, tokens: &Tokens, d: &DirDoc) {
         ui.label(
             RichText::new(format!("{} folder(s) could not be read", d.unreadable))
                 .color(tokens.warning),
+        );
+    }
+    if let Some(at) = d.scanned_at {
+        let when = crate::listing::format_mtime(at);
+        let text = if d.outdated {
+            format!("Scanned at {when}; changed since the scan")
+        } else {
+            format!("Scanned at {when}")
+        };
+        if d.outdated {
+            ui.label(RichText::new(text).color(tokens.warning));
+        } else {
+            crate::dialog_style::hint(ui, tokens, text);
+        }
+    }
+    if d.other_filesystems > 0 {
+        crate::dialog_style::hint(
+            ui,
+            tokens,
+            format!(
+                "{} folder(s) on other filesystems not counted",
+                d.other_filesystems
+            ),
         );
     }
     if d.scanning {
@@ -3325,6 +3369,7 @@ fn dir_details(ui: &mut Ui, tokens: &Tokens, d: &DirDoc) {
         };
         crate::dialog_style::hint(ui, tokens, why);
     }
+    clicked
 }
 
 // ---- log mode ----
@@ -3882,6 +3927,66 @@ mod tests {
         }
     }
 
+    /// Capability `content-pane`: a kept folder scan says when it was made, that it changed
+    /// since and what it left out, and its Scan again button works with mouse and keyboard.
+    #[test]
+    fn a_kept_folder_scan_says_its_age_and_offers_to_scan_again() {
+        use egui_kittest::kittest::Queryable;
+
+        let fs = fm_testkit::MemFs::new();
+        fs.mkdirs_str("/d/sub").expect("dirs");
+        let root = fm_vfs::Vfs::stat(&fs, &VfsUri::parse("/d").expect("uri"));
+        let mut doc = fm_content::dir::summarize(
+            &fs,
+            &root.expect("stat"),
+            &fm_content::Limits::default(),
+            true,
+        )
+        .expect("summary");
+        doc.scanned_at = Some(std::time::SystemTime::now());
+        doc.other_filesystems = 2;
+        for tokens in [Tokens::dark(), Tokens::light()] {
+            let mut h = egui_kittest::Harness::builder()
+                .with_size(vec2(420.0, 600.0))
+                .build_ui_state(
+                    |ui, (doc, rescan, clicks): &mut (DirDoc, bool, usize)| {
+                        if dir_card(ui, &tokens, doc, *rescan) {
+                            *clicks += 1;
+                        }
+                    },
+                    (doc.clone(), true, 0),
+                );
+            h.run();
+            h.get_by_label_contains("Scanned at ");
+            assert!(
+                h.query_by_label_contains("changed since the scan")
+                    .is_none()
+            );
+            h.get_by_label("2 folder(s) on other filesystems not counted");
+            h.get_by_role_and_label(egui::accesskit::Role::Button, "Scan again")
+                .click();
+            h.run();
+            assert_eq!(h.state().2, 1, "a click scans again");
+            h.get_by_label("Scan again").focus();
+            h.run();
+            h.key_press(egui::Key::Enter);
+            h.run();
+            assert_eq!(h.state().2, 2, "so does Enter");
+
+            h.state_mut().0.outdated = true;
+            h.run();
+            h.get_by_label_contains("changed since the scan");
+
+            h.state_mut().0.scanning = true;
+            h.step();
+            assert!(h.query_by_label("Scan again").is_none(), "still scanning");
+            h.state_mut().0.scanning = false;
+            h.state_mut().1 = false;
+            h.run();
+            assert!(h.query_by_label("Scan again").is_none(), "nothing to renew");
+        }
+    }
+
     #[test]
     fn toggling_wrap_keeps_the_middle_line_in_the_middle() {
         let long = format!("start {}", "word ".repeat(60));
@@ -4279,8 +4384,8 @@ mod tests {
                 .expect("content");
             let pane = s.layout.focused();
             s.poll();
-            s.contents.slots.get_mut(&pane).expect("slot").body =
-                Body::Static(Arc::new(Content::Meta(MetaDoc {
+            s.slot_fixture(pane)
+                .body(Body::Static(Arc::new(Content::Meta(MetaDoc {
                     rows: Vec::new(),
                     hint: None,
                     poster: None,
@@ -4299,17 +4404,9 @@ mod tests {
                         path: "/music/content.mp3".into(),
                         duration: Some(120.0),
                     }),
-                })));
+                }))));
             s.poll();
-            let slot = s.contents.slots.get_mut(&pane).expect("slot");
-            if let Some(video) = &mut slot.video {
-                video.pos = 42.0;
-                video.playing = true;
-            } else {
-                let audio = slot.audio.as_mut().expect("audio");
-                audio.position = 42.0;
-                audio.playing = true;
-            }
+            s.slot_fixture(pane).playing_at(42.0);
             let mut harness = Harness::builder()
                 .with_size(vec2(640.0, 360.0))
                 .build_ui_state(
@@ -4326,22 +4423,21 @@ mod tests {
                 harness.state().media.queue.items()[0].file_name(),
                 Some(if video { "content.mkv" } else { "content.mp3" })
             );
-            let slot = &harness.state().contents.slots[&pane];
-            if let Some(video) = &slot.video {
+            let slot = harness.state().content_slot(pane).expect("slot");
+            if let Some(video) = slot.video() {
                 assert!(video.playing);
                 assert_eq!(video.pos, 42.0);
             } else {
-                let audio = slot.audio.as_ref().expect("audio");
+                let audio = slot.audio().expect("audio");
                 assert!(audio.playing);
                 assert_eq!(audio.position, 42.0);
             }
         }
     }
 
-    /// Regression: picking a numbered pane in the source list must dispatch
-    /// `pane.content.source` with that pane (the click handler was once left empty).
+    /// The pin dispatches `pane.content.source` with the pane it shows, then "focus".
     #[test]
-    fn source_picker_dispatches_the_chosen_pane() {
+    fn the_pin_pins_what_is_shown_and_unpins_again() {
         use egui_kittest::{Harness, kittest::Queryable};
         let mut s = Session::new().expect("session");
         let files = s.layout.focused();
@@ -4356,19 +4452,37 @@ mod tests {
             .with_size(vec2(400.0, 300.0))
             .build_ui_state(
                 move |ui, (s, actions): &mut (Session, Vec<Action>)| {
-                    source_picker(ui, s, pane, actions);
+                    pin_toggle(ui, s, pane, actions);
                 },
                 (s, Vec::new()),
             );
         harness.run();
-        harness.get_by_label("Content source").click();
+        harness
+            .query_by_label_contains("Follows focus, now Files:")
+            .expect("named after what it shows")
+            .click();
         harness.run();
-        harness.get_by_label("Pane 1").click();
+        let pin = (
+            "pane.content.source",
+            json!({ "source": files, "pane": pane }),
+        );
+        assert!(harness.state().1.contains(&pin), "{:?}", harness.state().1);
+        let state = harness.state_mut();
+        state.0.dispatch(pin.0, &pin.1).expect("pin");
+        state.1.clear();
         harness.run();
-        let actions = &harness.state().1;
+        harness
+            .query_by_label_contains("Pinned to Files:")
+            .expect("pinned")
+            .click();
+        harness.run();
         assert!(
-            actions.contains(&("pane.content.source", json!({ "source": files }))),
-            "{actions:?}"
+            harness.state().1.contains(&(
+                "pane.content.source",
+                json!({ "source": "focus", "pane": pane })
+            )),
+            "{:?}",
+            harness.state().1
         );
     }
 
@@ -4509,8 +4623,8 @@ mod tests {
             loop {
                 s.poll();
                 let slot = s.content_slot(pane).expect("slot");
-                let done = slot.subject.as_ref().is_some_and(|e| e.name == name)
-                    && matches!(slot.body, Body::Static(_) | Body::Log(_));
+                let done = slot.subject().is_some_and(|e| e.name == name)
+                    && matches!(slot.body(), Body::Static(_) | Body::Log(_));
                 if done {
                     break;
                 }
@@ -4522,7 +4636,7 @@ mod tests {
                 if name == "f.log" {
                     use egui_kittest::{Harness, kittest::Queryable};
 
-                    let Body::Log(view) = &s.content_slot(pane).expect("slot").body else {
+                    let Body::Log(view) = s.content_slot(pane).expect("slot").body() else {
                         panic!("expected log preview");
                     };
                     let mut harness =
@@ -4621,7 +4735,7 @@ mod tests {
         let items = loop {
             s.poll();
             let slot = s.content_slot(pane).expect("slot");
-            if let Body::Static(p) = &slot.body
+            if let Body::Static(p) = slot.body()
                 && let Content::Dir(d) = &**p
             {
                 break d.items.clone();
@@ -4646,7 +4760,7 @@ mod tests {
         frame(&mut s, pane, &Tokens::dark());
         assert!(
             s.content_slot(pane)
-                .is_some_and(|sl| sl.thumb_window.is_some())
+                .is_some_and(|sl| sl.thumb_window().is_some())
         );
 
         // A focused grid moves its cursor with the keys and tells the listing to stand down.
@@ -4754,7 +4868,7 @@ mod tests {
                 frame(&mut s, pane, &tokens);
                 s.poll();
                 if s.content_slot(pane)
-                    .and_then(|sl| sl.video.as_ref())
+                    .and_then(|sl| sl.video())
                     .is_some_and(|v| v.frame.is_some())
                 {
                     break;

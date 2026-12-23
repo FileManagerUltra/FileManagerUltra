@@ -73,6 +73,10 @@ pub struct EntryMeta {
     /// no action may run on it): the row shows an escaped form in `Entry::label`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unusable: Option<Unusable>,
+    /// The filesystem the entry lives on (Unix `st_dev`), for scans that must not cross
+    /// into another mount. Only comparable between entries of the same backend.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device: Option<u64>,
 }
 
 /// Why a listed name cannot be acted on.

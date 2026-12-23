@@ -12,8 +12,8 @@ fn bad(message: &str) -> FmError {
 }
 
 fn shows_picture(slot: &ContentSlot) -> bool {
-    slot.subject.is_some()
-        && matches!(&slot.body, Body::Static(p) if matches!(&**p, Content::Image(_)))
+    slot.subject().is_some()
+        && matches!(slot.body(), Body::Static(p) if matches!(&**p, Content::Image(_)))
 }
 
 fn any_picture(s: &Session) -> bool {
@@ -42,13 +42,9 @@ fn rotate(s: &mut Session, params: &Params) -> Result<(), FmError> {
         .get_mut(&pane)
         .filter(|slot| shows_picture(slot))
         .ok_or_else(|| bad("the Content pane does not show a picture"))?;
-    let uri = slot
-        .subject
-        .as_ref()
-        .map(|subject| subject.uri.clone())
-        .ok_or_else(|| bad("the Content pane does not show a picture"))?;
-    let turns = (slot.image_turns() + step) % 4;
-    slot.turn = Some((uri, turns));
+    if !slot.turn_image(step) {
+        return Err(bad("the Content pane does not show a picture"));
+    }
     Ok(())
 }
 
@@ -76,22 +72,17 @@ mod tests {
     use super::*;
 
     fn picture(s: &mut Session, pane: fm_layout::PaneId, path: &str) {
-        let slot = s
-            .contents
-            .slots
-            .entry(pane)
-            .or_insert_with(ContentSlot::new);
-        slot.subject = Some(Entry::new(
-            VfsUri::parse(path).expect("uri"),
-            EntryKind::File,
-        ));
-        slot.body = Body::Static(Arc::new(Content::Image(ImageDoc {
-            width: 2,
-            height: 1,
-            frames: vec![(vec![0; 8], 0)],
-            original: (2, 1),
-            format: "JPEG",
-        })));
+        let entry = Entry::new(VfsUri::parse(path).expect("uri"), EntryKind::File);
+        s.slot_fixture(pane).show(
+            entry,
+            Body::Static(Arc::new(Content::Image(ImageDoc {
+                width: 2,
+                height: 1,
+                frames: vec![(vec![0; 8], 0)],
+                original: (2, 1),
+                format: "JPEG",
+            }))),
+        );
     }
 
     fn session() -> (Session, fm_layout::PaneId) {

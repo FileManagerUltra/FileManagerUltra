@@ -140,6 +140,55 @@ pub fn hint(ui: &mut Ui, tokens: &Tokens, text: impl Into<String>) {
     );
 }
 
+/// [`section_heading`] with a small icon button at the end of its rule, like the plus of
+/// the Bookmarks section. Returns the button's response.
+pub(crate) fn section_heading_button(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    title: &str,
+    icon: crate::tool_icons::Icon,
+    name: &str,
+    tip: &str,
+) -> egui::Response {
+    let side = tokens.font_size + 6.0;
+    let response = ui
+        .horizontal(|ui| {
+            ui.label(RichText::new(title).strong().color(tokens.text));
+            let rule = (ui.available_width() - side - ui.spacing().item_spacing.x).max(0.0);
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(rule, 1.0), egui::Sense::hover());
+            ui.painter().line_segment(
+                [rect.left_center(), rect.right_center()],
+                egui::Stroke::new(tokens.border_width, tokens.border),
+            );
+            let (rect, response) =
+                ui.allocate_exact_size(egui::vec2(side, side), egui::Sense::click());
+            let lit = response.hovered() || response.has_focus();
+            if lit {
+                ui.painter()
+                    .rect_filled(rect, tokens.corner_radius, tokens.hover_bg);
+            }
+            let color = if lit {
+                tokens.accent_text
+            } else {
+                tokens.text_muted
+            };
+            crate::tool_icons::paint(ui.painter(), icon, rect.center(), side * 0.8, color);
+            if response.has_focus() {
+                ui.painter().rect_stroke(
+                    rect,
+                    tokens.corner_radius,
+                    egui::Stroke::new(2.0, tokens.accent_text),
+                    egui::StrokeKind::Inside,
+                );
+            }
+            response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
+            response.on_hover_text(tip)
+        })
+        .inner;
+    ui.add_space(2.0);
+    response
+}
+
 pub fn section_heading(ui: &mut Ui, tokens: &Tokens, title: &str) {
     ui.horizontal(|ui| {
         ui.label(RichText::new(title).strong().color(tokens.text));

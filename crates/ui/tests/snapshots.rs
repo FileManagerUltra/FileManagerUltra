@@ -288,9 +288,10 @@ fn media_content_controls(video: bool, in_media: bool, fullscreen: bool) {
             .expect("content");
         let mut pane = session.layout.focused();
         session.poll();
-        session.contents.slots.get_mut(&pane).expect("slot").body =
-            fm_engine::content_cmds::Body::Static(Arc::new(fm_content::Content::Meta(
-                fm_content::MetaDoc {
+        session
+            .slot_fixture(pane)
+            .body(fm_engine::content_cmds::Body::Static(Arc::new(
+                fm_content::Content::Meta(fm_content::MetaDoc {
                     rows: vec![
                         ("Title".into(), "Sample track".into()),
                         ("Artist".into(), "Example artist".into()),
@@ -312,21 +313,14 @@ fn media_content_controls(video: bool, in_media: bool, fullscreen: bool) {
                         path: "/sample/track.flac".into(),
                         duration: Some(215.0),
                     }),
-                },
+                }),
             )));
         session.poll();
         if video {
             session
                 .dispatch("content.video.play", &serde_json::json!({"on": false}))
                 .expect("pause");
-            let state = session
-                .contents
-                .slots
-                .get_mut(&pane)
-                .expect("slot")
-                .video
-                .as_mut()
-                .expect("video");
+            let state = session.slot_fixture(pane).video().expect("video");
             state.frame = Some(Arc::new(fm_content::player::Frame::new(
                 32,
                 18,
@@ -336,14 +330,7 @@ fn media_content_controls(video: bool, in_media: bool, fullscreen: bool) {
             state.hint = Some("Playing silently: no audio output device.".into());
         }
         if in_media {
-            let mut state = session
-                .contents
-                .slots
-                .get_mut(&pane)
-                .expect("slot")
-                .video
-                .take()
-                .expect("video");
+            let mut state = session.slot_fixture(pane).take_video().expect("video");
             state.pos = 42.0;
             session
                 .dispatch(
@@ -444,9 +431,10 @@ fn video_content_poster_before_the_first_frame() {
                 [v, v, v, 255]
             })
             .collect();
-        session.contents.slots.get_mut(&pane).expect("slot").body =
-            fm_engine::content_cmds::Body::Static(Arc::new(fm_content::Content::Meta(
-                fm_content::MetaDoc {
+        session
+            .slot_fixture(pane)
+            .body(fm_engine::content_cmds::Body::Static(Arc::new(
+                fm_content::Content::Meta(fm_content::MetaDoc {
                     rows: vec![("Duration".into(), "3:35".into())],
                     hint: None,
                     poster: Some(Box::new(fm_content::ImageDoc {
@@ -468,7 +456,7 @@ fn video_content_poster_before_the_first_frame() {
                         tracks: Default::default(),
                     }),
                     audio: None,
-                },
+                }),
             )));
         session.poll();
         let mut harness = Harness::builder()
@@ -1378,7 +1366,7 @@ fn content_fixture_with(
         s.poll();
         let settled = s.content_slot(pane).is_some_and(|slot| {
             matches!(
-                slot.body,
+                slot.body(),
                 fm_engine::content_cmds::Body::Static(_)
                     | fm_engine::content_cmds::Body::Log(_)
                     | fm_engine::content_cmds::Body::Table(_)
@@ -1478,6 +1466,61 @@ fn text_and_markdown_select_all_copy_includes_offscreen_rows() {
     }
 }
 
+/// Wrap set by hand is for the shown file: on another one the button shows the preference.
+#[test]
+fn the_wrap_button_follows_the_preference_again_on_another_file() {
+    use egui::accesskit::{Role, Toggled};
+    use egui_kittest::kittest::{NodeT, Queryable};
+    for (tokens, preference) in [(Tokens::dark(), false), (Tokens::light(), true)] {
+        let (mut s, pane) =
+            content_fixture_with("a.txt", b"first\n", false, &[("b.txt", b"second\n")]);
+        s.prefs.content_wrap = preference;
+        s.layout.focus_pane(pane).expect("focus preview");
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(700.0, 300.0))
+            .build_ui_state(
+                move |ui, s: &mut Session| {
+                    s.poll();
+                    theme::apply_to(ui.ctx(), &tokens);
+                    fm_ui::content::show(ui, s, pane, &tokens);
+                },
+                s,
+            );
+        let on = |h: &Harness<'_, Session>| {
+            h.get_by_role_and_label(Role::Button, "Wrap")
+                .accesskit_node()
+                .toggled()
+                == Some(Toggled::True)
+        };
+        harness.run_steps(3);
+        assert_eq!(on(&harness), preference);
+        harness.get_by_role_and_label(Role::Button, "Wrap").click();
+        harness.run_steps(3);
+        assert_eq!(on(&harness), !preference, "set by hand");
+
+        harness
+            .state_mut()
+            .layout
+            .state_mut(1)
+            .expect("files")
+            .listing
+            .select_only(Some("b.txt"), 1);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while harness
+            .state()
+            .content_slot(pane)
+            .and_then(|slot| slot.single_subject())
+            .is_none_or(|e| e.name != "b.txt")
+        {
+            assert!(Instant::now() < deadline, "b.txt is not shown");
+            harness.step();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        harness.run_steps(3);
+        assert_eq!(on(&harness), preference, "another file");
+    }
+}
+
 #[test]
 fn content_find_navigates_offscreen_text_and_keeps_keyboard_in_the_query() {
     use egui_kittest::kittest::Queryable;
@@ -1496,7 +1539,7 @@ fn content_find_navigates_offscreen_text_and_keeps_keyboard_in_the_query() {
             .join("\n");
         let (mut s, pane) = content_fixture("find.txt", body.as_bytes(), false);
         s.layout.focus_pane(pane).expect("focus preview");
-        s.contents.slots.get_mut(&pane).expect("slot").wrap = Some(wrap);
+        s.slot_fixture(pane).wrap(wrap);
         let mut harness = Harness::builder()
             .with_size(egui::vec2(850.0, 360.0))
             .build_ui_state(
@@ -1525,7 +1568,7 @@ fn content_find_navigates_offscreen_text_and_keeps_keyboard_in_the_query() {
                 .0
                 .content_slot(pane)
                 .expect("slot")
-                .find
+                .find()
                 .matches
                 .is_some()
             {
@@ -1541,7 +1584,7 @@ fn content_find_navigates_offscreen_text_and_keeps_keyboard_in_the_query() {
                 .0
                 .content_slot(pane)
                 .expect("slot")
-                .find
+                .find()
                 .matches
                 .as_ref()
                 .expect("matches")
@@ -1558,7 +1601,7 @@ fn content_find_navigates_offscreen_text_and_keeps_keyboard_in_the_query() {
                 .0
                 .content_slot(pane)
                 .expect("slot")
-                .find
+                .find()
                 .current,
             1
         );
@@ -1584,7 +1627,7 @@ fn content_find_navigates_offscreen_text_and_keeps_keyboard_in_the_query() {
                 .0
                 .content_slot(pane)
                 .expect("slot")
-                .find
+                .find()
                 .current,
             0
         );
@@ -1597,7 +1640,7 @@ fn content_find_navigates_offscreen_text_and_keeps_keyboard_in_the_query() {
                 .0
                 .content_slot(pane)
                 .expect("slot")
-                .find
+                .find()
                 .open
         );
         assert!(
@@ -1793,7 +1836,7 @@ fn content_find_markdown_dark_light() {
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
             fm_engine::content_find_cmds::prepare(&mut s, pane);
-            if s.content_slot(pane).expect("slot").find.matches.is_some() {
+            if s.content_slot(pane).expect("slot").find().matches.is_some() {
                 break;
             }
             assert!(Instant::now() < deadline);
@@ -1802,7 +1845,7 @@ fn content_find_markdown_dark_light() {
         assert_eq!(
             s.content_slot(pane)
                 .expect("slot")
-                .find
+                .find()
                 .matches
                 .as_ref()
                 .expect("matches")
@@ -1830,7 +1873,7 @@ fn content_find_markdown_dark_light() {
         for expected in [1, 2, 3, 4, 5, 0] {
             harness.key_press(egui::Key::F3);
             harness.run_steps(3);
-            let find = &harness.state().content_slot(pane).expect("slot").find;
+            let find = harness.state().content_slot(pane).expect("slot").find();
             assert_eq!(find.current, expected);
             let reveal = harness
                 .ctx
@@ -1869,7 +1912,7 @@ fn content_find_options_recompute_and_report_invalid_regex() {
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
             harness.run_steps(2);
-            let find = &harness.state().content_slot(pane).expect("slot").find;
+            let find = harness.state().content_slot(pane).expect("slot").find();
             if !find.busy
                 && let Some(matches) = &find.matches
             {
@@ -1892,7 +1935,7 @@ fn content_find_options_recompute_and_report_invalid_regex() {
             .state()
             .content_slot(pane)
             .expect("slot")
-            .find
+            .find()
             .error
             .is_some()
         {
@@ -1925,7 +1968,7 @@ fn markdown_document_dark_light() {
             let (mut s, pane) =
                 content_fixture("document.md", include_bytes!("fixtures/markdown.md"), false);
             s.layout.focus_pane(pane).expect("focus");
-            s.contents.slots.get_mut(&pane).expect("slot").scale = scale;
+            s.slot_fixture(pane).scale(scale);
             if selected {
                 s.dispatch("content.text.select_all", &serde_json::Value::Null)
                     .expect("select");
@@ -1954,7 +1997,7 @@ fn markdown_document_dark_light() {
                     harness
                         .state()
                         .content_slot(pane)
-                        .is_some_and(|slot| slot.source)
+                        .is_some_and(|slot| slot.file().source)
                 );
             }
             harness.snapshot(format!("markdown_{case}_{theme}"));
@@ -2005,7 +2048,7 @@ fn rtf_documents_dark_light() {
             s.layout.focus_pane(pane).expect("focus");
             assert!(
                 matches!(
-                    s.content_slot(pane).map(|slot| &slot.body),
+                    s.content_slot(pane).map(|slot| slot.body()),
                     Some(fm_engine::content_cmds::Body::Static(p))
                         if matches!(&**p, fm_content::Content::Markdown(m) if m.source.lang == "rtf")
                 ),
@@ -2219,7 +2262,7 @@ fn markdown_code_copy_button_and_document_copy_exclude_chrome() {
             let source = b"# Example\n\n```rust\nlet code = \"copy me\";\n```\n\nAfter.";
             let (mut s, pane) = content_fixture("copy.md", source, false);
             s.layout.focus_pane(pane).expect("focus preview");
-            s.contents.slots.get_mut(&pane).expect("slot").scale = scale;
+            s.slot_fixture(pane).scale(scale);
             let mut harness = Harness::builder()
                 .with_size(egui::vec2(850.0, 700.0))
                 .build_ui_state(
@@ -2287,7 +2330,6 @@ fn markdown_code_buttons_in_nested_blocks_and_multi_file_cards() {
         let (mut s, pane) = content_fixture("nested.md", source, false);
         s.layout.focus_pane(pane).expect("focus preview");
         if grid {
-            let slot = s.contents.slots.get_mut(&pane).expect("slot");
             let doc = Arc::new(fm_content::Content::Markdown(fm_content::markdown::MdDoc {
                 blocks: fm_content::markdown::parse("```\ngrid code\n```"),
                 source: Default::default(),
@@ -2298,19 +2340,22 @@ fn markdown_code_buttons_in_nested_blocks_and_multi_file_cards() {
                 VfsUri::parse("/grid.md").expect("uri"),
                 fm_vfs::EntryKind::File,
             );
-            let fm_engine::content_cmds::Body::Static(first) = &slot.body else {
+            let slot = s.content_slot(pane).expect("slot");
+            let fm_engine::content_cmds::Body::Static(first) = slot.body() else {
                 panic!("static")
             };
-            slot.body = fm_engine::content_cmds::Body::Grid(vec![
-                (
-                    fm_vfs::Entry::new(
-                        VfsUri::parse("/first.md").expect("uri"),
-                        fm_vfs::EntryKind::File,
+            let first = first.clone();
+            s.slot_fixture(pane)
+                .body(fm_engine::content_cmds::Body::Grid(vec![
+                    (
+                        fm_vfs::Entry::new(
+                            VfsUri::parse("/first.md").expect("uri"),
+                            fm_vfs::EntryKind::File,
+                        ),
+                        first,
                     ),
-                    first.clone(),
-                ),
-                (entry, doc),
-            ]);
+                    (entry, doc),
+                ]));
         }
         let mut harness = Harness::builder()
             .with_size(egui::vec2(850.0, 700.0))
@@ -2394,7 +2439,7 @@ fn markdown_tables_have_aligned_rows_and_natural_text() {
                 include_bytes!("fixtures/markdown-table.md"),
                 false,
             );
-            s.contents.slots.get_mut(&pane).expect("slot").scale = scale;
+            s.slot_fixture(pane).scale(scale);
             let mut harness = Harness::builder()
                 .with_size(egui::vec2(width, 900.0))
                 .renderer(renderer)
@@ -2500,27 +2545,20 @@ fn content_zoom_shortcuts_scale_each_renderer_without_changing_ui() {
                 audio_delay: 0.0,
                 tracks: Default::default(),
             });
-            s.contents.slots.get_mut(&pane).expect("slot").body =
-                fm_engine::content_cmds::Body::Static(Arc::new(fm_content::Content::Meta(
-                    fm_content::MetaDoc {
+            s.slot_fixture(pane)
+                .body(fm_engine::content_cmds::Body::Static(Arc::new(
+                    fm_content::Content::Meta(fm_content::MetaDoc {
                         rows: vec![("Name".into(), name.into())],
                         hint: None,
                         poster: None,
                         video,
                         audio: None,
-                    },
+                    }),
                 )));
             // Initialise state before the UI supplies a decode width; no decoder is spawned.
             s.poll();
             if name == "all.video" {
-                let video = s
-                    .contents
-                    .slots
-                    .get_mut(&pane)
-                    .expect("slot")
-                    .video
-                    .as_mut()
-                    .expect("video state");
+                let video = s.slot_fixture(pane).video().expect("video state");
                 video.playing = false;
                 video.frame = Some(Arc::new(fm_content::player::Frame::new(
                     32,
@@ -2589,22 +2627,26 @@ fn content_zoom_shortcuts_scale_each_renderer_without_changing_ui() {
                 "{name}: actual image dimensions must grow ({before:?} -> {after:?})"
             );
         }
-        assert_eq!(s.content_slot(pane).expect("slot").scale, 1.2, "{name}");
+        assert_eq!(
+            s.content_slot(pane).expect("slot").pane().scale,
+            1.2,
+            "{name}"
+        );
         assert_eq!(s.prefs.zoom, global_zoom);
         assert_eq!(ctx.zoom_factor(), 1.0);
         s.preferences_open = true;
         frame(&mut s, Some(egui::Key::Equals));
         assert_eq!(
-            s.content_slot(pane).expect("slot").scale,
+            s.content_slot(pane).expect("slot").pane().scale,
             1.2,
             "Preferences owns keyboard"
         );
         s.preferences_open = false;
         frame(&mut s, Some(egui::Key::Minus));
-        assert!((s.content_slot(pane).expect("slot").scale - 1.0).abs() < 0.001);
+        assert!((s.content_slot(pane).expect("slot").pane().scale - 1.0).abs() < 0.001);
         frame(&mut s, Some(egui::Key::Equals));
         frame(&mut s, Some(egui::Key::Num0));
-        assert_eq!(s.content_slot(pane).expect("slot").scale, 1.0);
+        assert_eq!(s.content_slot(pane).expect("slot").pane().scale, 1.0);
         assert!(s.notice.is_none(), "{name}: {:?}", s.notice);
     }
 }
@@ -2636,7 +2678,7 @@ fn multi_content_fixture(files: &[(&str, &[u8])]) -> (Session, u64) {
         session.poll();
         if session.content_slot(pane).is_some_and(|s| {
             matches!(
-                s.body,
+                s.body(),
                 fm_engine::content_cmds::Body::Log(_) | fm_engine::content_cmds::Body::Grid(_)
             )
         }) {
@@ -2756,7 +2798,7 @@ fn selected_images_and_mixed_cards_dark_light() {
                 ),
             ]);
             assert!(matches!(
-                &session.content_slot(pane).expect("slot").body,
+                session.content_slot(pane).expect("slot").body(),
                 fm_engine::content_cmds::Body::Grid(items) if matches!(&*items[0].1, fm_content::Content::Image(_))
             ));
             let mut harness = Harness::builder()
@@ -3236,16 +3278,33 @@ fn svg_content_picture_source_and_error_dark_light() {
                 harness.get_by_label("Fit");
                 harness.get_by_label("Source").click();
                 harness.run();
-                assert!(harness.state().content_slot(pane).expect("slot").source);
+                assert!(
+                    harness
+                        .state()
+                        .content_slot(pane)
+                        .expect("slot")
+                        .file()
+                        .source
+                );
                 assert!(harness.query_by_label("Fit").is_none(), "no zoom on source");
                 harness.get_by_label("Pretty").click();
                 harness.run();
-                assert!(harness.state().content_slot(pane).expect("slot").pretty);
+                assert!(
+                    harness
+                        .state()
+                        .content_slot(pane)
+                        .expect("slot")
+                        .file()
+                        .pretty
+                );
                 harness.snapshot(format!("content_svg_source_{theme}"));
                 harness.get_by_label("Source").click();
                 harness.run();
                 let slot = harness.state().content_slot(pane).expect("slot");
-                assert!(!slot.source && !slot.pretty, "back to the drawing");
+                assert!(
+                    !slot.file().source && !slot.file().pretty,
+                    "back to the drawing"
+                );
                 // Narrow: the picker lives in the View options menu and still works there.
                 harness.set_size(egui::vec2(320.0, 300.0));
                 harness.run();
@@ -3335,7 +3394,7 @@ fn svg_thumbnails_dark_light() {
         while !h
             .state()
             .content_slot(pane)
-            .is_some_and(|slot| matches!(slot.body, fm_engine::content_cmds::Body::Static(_)))
+            .is_some_and(|slot| matches!(slot.body(), fm_engine::content_cmds::Body::Static(_)))
         {
             h.state_mut().poll();
             h.step();
@@ -3350,7 +3409,7 @@ fn svg_thumbnails_dark_light() {
                 .content_slot(pane)
                 .map(|slot| {
                     fm_content::thumbs::EDGES
-                        .get(slot.thumb_size)
+                        .get(slot.pane().thumb_size)
                         .copied()
                         .unwrap_or(160)
                 })
@@ -3461,7 +3520,7 @@ fn content_long_line_rows_dark_light() {
         let long: String = "0123456789".repeat(900);
         let body = format!("first\n{long}\nlast\n");
         let (mut session, pane) = content_fixture("long-line.txt", body.as_bytes(), false);
-        session.contents.slots.get_mut(&pane).expect("slot").wrap = Some(false);
+        session.slot_fixture(pane).wrap(false);
         let mut harness = Harness::builder()
             .renderer(renderer)
             .with_accessibility_check(false)
@@ -3746,7 +3805,12 @@ fn selected_contents_offer_reload_only_after_source_changes() {
                 ("a.log", b"2024-05-01 11:00:00 ERROR original\n"),
                 second,
             ]);
-            assert!(!session.content_slot(pane).expect("slot").updates_available);
+            assert!(
+                !session
+                    .content_slot(pane)
+                    .expect("slot")
+                    .updates_available()
+            );
             let fs = MemFs::new();
             fs.mkdirs_str("/logs").expect("mkdir");
             fs.put_str(
@@ -3788,7 +3852,7 @@ fn selected_contents_offer_reload_only_after_source_changes() {
                 .state()
                 .content_slot(pane)
                 .expect("slot")
-                .updates_available
+                .updates_available()
             {
                 harness.run();
                 assert!(Instant::now() < deadline, "change notification");
@@ -3880,7 +3944,7 @@ fn selected_logs_refresh_without_notification_preserves_options() {
         !h.state()
             .content_slot(pane)
             .expect("slot")
-            .updates_available
+            .updates_available()
     );
     assert!(h.query_by_label("Live tail").is_none());
     h.get_by_label("Refresh").click();
@@ -4018,7 +4082,7 @@ fn content_toolbar_keeps_controls_on_one_row_and_logs_search_through_find() {
                         false,
                     )
                 };
-                s.contents.slots.get_mut(&pane).expect("slot").scale = 1.44;
+                s.slot_fixture(pane).scale(1.44);
                 let mut harness = Harness::builder()
                     .with_size(egui::vec2(width, 420.0))
                     .with_accessibility_check(false)
@@ -4030,7 +4094,7 @@ fn content_toolbar_keeps_controls_on_one_row_and_logs_search_through_find() {
                         s,
                     );
                 harness.run();
-                let source = harness.get_by_label("Content source").rect();
+                let source = harness.get_by_label_contains("Follows focus").rect();
                 // Wrap, Find and Edit are always on the bar, at the same spots.
                 for name in ["Wrap", "Find", "Edit"] {
                     let r = harness.get_by_label(name).rect();
@@ -4100,17 +4164,10 @@ fn content_header_shows_the_file_name_dark_light() {
             false,
         );
         session
-            .contents
-            .slots
-            .get_mut(&pane)
-            .expect("slot")
-            .subject
-            .as_mut()
-            .expect("subject")
-            .uri = VfsUri::parse(
+            .slot_fixture(pane).uri(VfsUri::parse(
             "/home/alice/Pictures/Screenshots/a-very-long-preview-filename-with-many-characters.md",
         )
-        .expect("uri");
+        .expect("uri"));
         let mut harness = Harness::builder()
             .renderer(renderer)
             .with_accessibility_check(false)
@@ -4933,7 +4990,7 @@ fn volume_content_dark_light() {
             loop {
                 session.poll();
                 if session.content_slot(pane).is_some_and(|slot| {
-                    matches!(&slot.body, Body::Static(p) if matches!(&**p, Content::Dir(d) if !d.scanning))
+                    matches!(slot.body(), Body::Static(p) if matches!(&**p, Content::Dir(d) if !d.scanning))
                 }) {
                     break;
                 }
@@ -5021,7 +5078,7 @@ fn volume_content_dark_light() {
                 .dispatch("content.scale.in", &serde_json::json!({"pane": pane}))
                 .expect("zoom");
             h.run();
-            assert!(h.state().content_slot(pane).expect("slot").scale > 1.4);
+            assert!(h.state().content_slot(pane).expect("slot").pane().scale > 1.4);
             assert_eq!(h.state().prefs.zoom, global);
             results.extend_harness(&mut h);
         }
@@ -5637,14 +5694,8 @@ fn content_diff_split_and_unified_dark_light() {
                 .expect("mode");
             // The toolbar must not snapshot the random temporary repository path.
             session
-                .contents
-                .slots
-                .get_mut(&pane)
-                .expect("slot")
-                .subject
-                .as_mut()
-                .expect("subject")
-                .uri = VfsUri::parse("/home/alice/project/main.rs").expect("uri");
+                .slot_fixture(pane)
+                .uri(VfsUri::parse("/home/alice/project/main.rs").expect("uri"));
             let mut harness = Harness::builder()
                 .renderer(renderer)
                 .with_accessibility_check(false)
@@ -5759,14 +5810,8 @@ fn content_diff_wrapped_dark_light() {
                 .dispatch("content.diff.mode", &serde_json::json!({"mode": mode}))
                 .expect("mode");
             session
-                .contents
-                .slots
-                .get_mut(&pane)
-                .expect("slot")
-                .subject
-                .as_mut()
-                .expect("subject")
-                .uri = VfsUri::parse("/home/alice/project/notes.md").expect("uri");
+                .slot_fixture(pane)
+                .uri(VfsUri::parse("/home/alice/project/notes.md").expect("uri"));
             let mut harness = Harness::builder()
                 .renderer(renderer)
                 .with_accessibility_check(false)
@@ -5893,7 +5938,7 @@ fn git_markers_in_listing_dark_light() {
 }
 
 #[test]
-fn opening_the_content_source_list_does_not_panic_and_lists_numbered_panes() {
+fn the_content_pin_names_what_it_shows_and_pins_it() {
     use egui_kittest::kittest::Queryable;
     let tokens = Tokens::dark();
     let (s, pane) = content_fixture("a.md", b"# Title", false);
@@ -5908,9 +5953,61 @@ fn opening_the_content_source_list_does_not_panic_and_lists_numbered_panes() {
             s,
         );
     harness.run();
-    harness.get_by_label("Content source").click();
+    harness
+        .get_by_label_contains("Follows focus, now Files:")
+        .click();
     harness.run();
-    harness.get_by_label_contains("Pane 1");
+    harness.run();
+    harness.get_by_label_contains("Pinned to Files:");
+    assert!(matches!(
+        harness
+            .state()
+            .layout
+            .state(pane)
+            .expect("state")
+            .content_source,
+        fm_layout::ContentSource::Pane(_)
+    ));
+}
+
+/// Hovering a Content pane's pin marks the pane it shows (and would pin) with an accent
+/// outline and a large pin in its middle.
+#[test]
+fn hovering_the_content_pin_marks_its_pane_with_a_large_pin_dark_light() {
+    let _gpu = lock_gpu();
+    let mut results = SnapshotResults::new();
+    for (name, tokens) in [("dark", Tokens::dark()), ("light", Tokens::light())] {
+        let (s, content) = content_fixture("a.md", b"# Title", false);
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(900.0, 420.0))
+            .build_ui_state(
+                move |ui, s: &mut Session| {
+                    theme::apply_to(ui.ctx(), &tokens);
+                    ui.ctx().set_theme(if tokens.dark {
+                        egui::Theme::Dark
+                    } else {
+                        egui::Theme::Light
+                    });
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        ui.columns(2, |cols| {
+                            if let [left, right] = cols {
+                                let _ = pane::show(left, s, 1, &tokens);
+                                let _ = pane::show(right, s, content, &tokens);
+                            }
+                        });
+                    });
+                },
+                s,
+            );
+        harness.run();
+        harness
+            .get_by_label_contains("Follows focus, now Files:")
+            .hover();
+        harness.run();
+        harness.run();
+        harness.snapshot(format!("content_pin_hover_{name}"));
+        results.extend_harness(&mut harness);
+    }
 }
 
 #[test]
@@ -6909,7 +7006,7 @@ fn thumbnail_full_names_dark_light() {
         while !h
             .state()
             .content_slot(pane)
-            .is_some_and(|slot| matches!(slot.body, fm_engine::content_cmds::Body::Static(_)))
+            .is_some_and(|slot| matches!(slot.body(), fm_engine::content_cmds::Body::Static(_)))
         {
             h.state_mut().poll();
             h.step();
@@ -9016,7 +9113,7 @@ fn content_find_button_opens_and_closes_find() {
             .click();
         harness.run_steps(3);
         let slot = harness.state().content_slot(pane).expect("slot");
-        assert_eq!(slot.find.open, open);
+        assert_eq!(slot.find().open, open);
     }
 }
 
@@ -9121,7 +9218,14 @@ fn content_table_source_is_searchable() {
         .get_by_role_and_label(egui::accesskit::Role::Button, "Find")
         .click();
     harness.run_steps(3);
-    assert!(harness.state().content_slot(pane).expect("slot").find.open);
+    assert!(
+        harness
+            .state()
+            .content_slot(pane)
+            .expect("slot")
+            .find()
+            .open
+    );
     harness
         .state_mut()
         .dispatch(
@@ -9135,7 +9239,7 @@ fn content_table_source_is_searchable() {
         harness.run_steps(2);
     }
     let slot = harness.state().content_slot(pane).expect("slot");
-    assert_eq!(slot.find.total(), 50);
+    assert_eq!(slot.find().total(), 50);
 }
 
 /// The Windows firewall suggestion in the Activity panel, through the real engine flow with

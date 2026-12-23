@@ -204,7 +204,7 @@ pub(crate) fn push(inbox: &PdfInbox, msg: PdfMsg) {
 impl Session {
     /// The `Content::Pdf` a Content pane shows, if any.
     pub fn pdf_doc(&self, pane: PaneId) -> Option<&PdfDoc> {
-        match &self.content_slot(pane)?.body {
+        match self.content_slot(pane)?.body() {
             Body::Static(p) => match &**p {
                 Content::Pdf(d) => Some(d),
                 _ => None,
@@ -214,11 +214,11 @@ impl Session {
     }
 
     pub fn pdf_view(&self, pane: PaneId) -> Option<&PdfView> {
-        self.content_slot(pane)?.pdf.as_ref()
+        self.content_slot(pane)?.pdf()
     }
 
     pub(crate) fn pdf_view_mut(&mut self, pane: PaneId) -> Option<&mut PdfView> {
-        self.contents.slots.get_mut(&pane)?.pdf.as_mut()
+        self.contents.slots.get_mut(&pane)?.pdf_mut()
     }
 
     /// The document pane `pane` draws: the filled preview while filling, else the
@@ -245,33 +245,33 @@ impl Session {
         let mut changed = false;
         let mut verify: Vec<(u64, Arc<Document>)> = Vec::new();
         for slot in self.contents.slots.values_mut() {
-            let doc = match &slot.body {
+            let doc = match slot.body() {
                 Body::Static(p) => match &**p {
                     Content::Pdf(d) => Some(d),
                     _ => None,
                 },
                 _ => None,
             };
-            match (doc, &mut slot.pdf) {
-                (Some(d), Some(v)) if v.source_id == d.id => {}
-                (_, Some(v)) if v.holds() => {}
-                (Some(d), view) => {
-                    let (fit, colors) = view.as_ref().map_or((fit, colors), |v| (v.fit, v.colors));
-                    *view = Some(PdfView::new(d.id, fit, colors));
-                    changed = true;
+            let signed = doc.and_then(|d| {
+                let document = d.document()?;
+                (document.info().forms.signed > 0).then(|| (d.id, document.clone()))
+            });
+            let view = match (doc.map(|d| d.id), slot.pdf()) {
+                (Some(id), Some(v)) if v.source_id == id => None,
+                (_, Some(v)) if v.holds() => None,
+                (Some(id), view) => {
+                    let (fit, colors) = view.map_or((fit, colors), |v| (v.fit, v.colors));
+                    Some(Some(PdfView::new(id, fit, colors)))
                 }
-                (None, view @ Some(_)) => {
-                    *view = None;
-                    changed = true;
-                }
-                (None, None) => {}
+                (None, Some(_)) => Some(None),
+                (None, None) => None,
+            };
+            if let Some(view) = view {
+                slot.set_pdf(view);
+                changed = true;
             }
-            if slot.pdf.is_some()
-                && let Some(d) = doc
-                && let Some(document) = d.document()
-                && document.info().forms.signed > 0
-            {
-                verify.push((d.id, document.clone()));
+            if slot.pdf().is_some() {
+                verify.extend(signed);
             }
         }
         for (id, doc) in verify {
@@ -340,7 +340,7 @@ impl Session {
             .contents
             .slots
             .iter()
-            .filter(|(_, s)| s.pdf.as_ref().is_some_and(|v| v.copy_pending))
+            .filter(|(_, s)| s.pdf().is_some_and(|v| v.copy_pending))
             .map(|(p, _)| *p)
             .collect();
         let mut changed = false;

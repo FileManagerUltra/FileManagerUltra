@@ -549,7 +549,7 @@ fn a_content_inside_an_encrypted_zip_shows_after_the_password() {
         .into_iter()
         .find(|id| s.pane_kind(*id) == Some(PaneKind::Content))
         .expect("Content pane");
-    let body_text = |s: &Session| match s.content_slot(pane).map(|slot| &slot.body) {
+    let body_text = |s: &Session| match s.content_slot(pane).map(|slot| slot.body()) {
         Some(Body::Static(p)) => match &**p {
             Content::Error(e) => Some(format!("error: {e}")),
             Content::Text(_) => Some("text".to_string()),

@@ -24,6 +24,8 @@ pub enum Coalesce {
 
 #[derive(Clone, Debug)]
 struct Group {
+    /// Names the text right after this group; changes whenever the group grows.
+    id: u64,
     edits: Vec<EditRecord>,
     bytes: usize,
     kind: Coalesce,
@@ -41,6 +43,9 @@ pub struct UndoLog {
     max_steps: usize,
     max_bytes: usize,
     truncated: bool,
+    /// Names the text below the oldest kept group.
+    base: u64,
+    last_id: u64,
 }
 
 impl Default for UndoLog {
@@ -59,7 +64,20 @@ impl UndoLog {
             max_steps: max_steps.clamp(MIN_STEPS, MAX_STEPS),
             max_bytes: MAX_BYTES,
             truncated: false,
+            base: 0,
+            last_id: 0,
         }
+    }
+
+    /// Names the current text as far as the log knows it: equal values mean equal text,
+    /// so undoing or redoing back to a remembered state returns to that text.
+    pub fn state(&self) -> u64 {
+        self.undo.back().map_or(self.base, |g| g.id)
+    }
+
+    fn next_id(&mut self) -> u64 {
+        self.last_id = self.last_id.wrapping_add(1);
+        self.last_id
     }
 
     pub fn max_steps(&self) -> usize {
@@ -104,17 +122,20 @@ impl UndoLog {
         self.redo.clear();
         self.bytes = 0;
         self.truncated = false;
+        self.base = self.next_id();
     }
 
     /// Records an edit that was just applied to the buffer.
     pub fn record(&mut self, edit: EditRecord, kind: Coalesce) {
         self.redo.clear();
         let add = edit_bytes(&edit);
+        let id = self.next_id();
         if kind != Coalesce::No
             && let Some(last) = self.undo.back_mut()
             && last.kind == kind
             && continues(last.edits.last(), &edit, kind)
         {
+            last.id = id;
             last.edits.push(edit);
             last.bytes += add;
             self.bytes += add;
@@ -122,6 +143,7 @@ impl UndoLog {
             return;
         }
         self.undo.push_back(Group {
+            id,
             edits: vec![edit],
             bytes: add,
             kind,
@@ -137,7 +159,9 @@ impl UndoLog {
         }
         self.redo.clear();
         let bytes: usize = edits.iter().map(edit_bytes).sum();
+        let id = self.next_id();
         self.undo.push_back(Group {
+            id,
             edits,
             bytes,
             kind: Coalesce::No,
@@ -208,6 +232,7 @@ impl UndoLog {
                 break;
             };
             self.bytes = self.bytes.saturating_sub(old.bytes);
+            self.base = old.id;
             self.truncated = true;
         }
     }
@@ -248,6 +273,58 @@ mod tests {
             let r = buf.insert(at, &c.to_string()).expect("insert");
             log.record(r, Coalesce::Typing);
         }
+    }
+
+    #[test]
+    fn undo_and_redo_return_to_a_remembered_state() {
+        let mut buf = Buffer::new();
+        let mut log = UndoLog::new(100);
+        let start = log.state();
+        type_str(&mut buf, &mut log, "ab");
+        let typed = log.state();
+        assert_ne!(typed, start);
+        log.break_run();
+        type_str(&mut buf, &mut log, "c");
+        assert_ne!(log.state(), typed);
+        log.undo(&mut buf).expect("undo");
+        assert_eq!(log.state(), typed);
+        log.undo(&mut buf).expect("undo");
+        assert_eq!(log.state(), start);
+        log.redo(&mut buf).expect("redo");
+        assert_eq!(log.state(), typed);
+    }
+
+    #[test]
+    fn a_grown_step_and_a_cleared_log_name_new_states() {
+        let mut buf = Buffer::new();
+        let mut log = UndoLog::new(100);
+        type_str(&mut buf, &mut log, "a");
+        let one = log.state();
+        type_str(&mut buf, &mut log, "b");
+        assert_ne!(
+            log.state(),
+            one,
+            "typing that merges still changes the state"
+        );
+        let before = log.state();
+        log.clear();
+        assert_ne!(log.state(), before);
+        assert_ne!(log.state(), 0);
+    }
+
+    #[test]
+    fn dropped_history_does_not_bring_back_the_start() {
+        let mut buf = Buffer::new();
+        let mut log = UndoLog::new(MIN_STEPS);
+        let start = log.state();
+        for _ in 0..MIN_STEPS + 2 {
+            type_str(&mut buf, &mut log, "x");
+            log.break_run();
+        }
+        while log.can_undo() {
+            log.undo(&mut buf).expect("undo");
+        }
+        assert_ne!(log.state(), start);
     }
 
     #[test]

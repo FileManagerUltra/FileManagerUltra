@@ -81,6 +81,7 @@ pub fn specs() -> Vec<CommandSpec> {
     specs.extend(crate::content_filter_cmds::specs());
     specs.extend(crate::content_order_cmds::specs());
     specs.extend(crate::content_reload_cmds::specs());
+    specs.extend(crate::content_rescan_cmds::specs());
     specs.extend(term_cmds::specs());
     specs.extend(crate::term_a11y_cmds::specs());
     specs.extend(crate::term_mouse_cmds::specs());
@@ -158,15 +159,15 @@ mod tests {
     use std::panic::{AssertUnwindSafe, catch_unwind};
 
     #[test]
-    fn the_content_toggle_keeps_ctrl_shift_p_and_sits_under_view_content() {
+    fn new_content_pane_keeps_ctrl_shift_p_and_sits_under_view() {
         let specs = specs();
         let toggle = specs
             .iter()
             .find(|s| s.id == "view.content.toggle")
             .expect("content toggle");
         assert_eq!(toggle.shortcut, Some("Ctrl+Shift+P"));
-        assert_eq!(toggle.menu, &["View", "Content"]);
-        assert_eq!(toggle.label, "Content");
+        assert_eq!(toggle.menu, &["View", "New Content Pane"]);
+        assert_eq!(toggle.label, "New Content Pane");
         let others: Vec<&str> = specs
             .iter()
             .filter(|s| s.shortcut == Some("Ctrl+Shift+P") && s.id != toggle.id)

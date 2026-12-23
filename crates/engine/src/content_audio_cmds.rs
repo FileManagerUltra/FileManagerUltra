@@ -78,7 +78,7 @@ impl Session {
             .map(|(uri, _)| uri.clone());
         let held = held.as_ref();
         for (pane, slot) in &mut self.contents.slots {
-            let doc = match &slot.body {
+            let doc = match slot.body() {
                 Body::Static(model)
                     if self.layout.states.contains_key(pane) && slot.playback_ready() =>
                 {
@@ -90,18 +90,19 @@ impl Session {
                 _ => None,
             };
             let Some(doc) = doc else {
-                changed |= slot.audio.take().is_some();
+                changed |= slot.set_audio(None).is_some();
                 continue;
             };
-            if slot.audio.as_ref().is_none_or(|audio| audio.doc != *doc) {
-                slot.audio = Some(AudioState::new(doc.clone()));
-                let opened = held.is_some() && slot.subject.as_ref().map(|e| &e.uri) == held;
+            if slot.audio().is_none_or(|audio| audio.doc != *doc) {
+                let audio = AudioState::new(doc.clone());
+                slot.set_audio(Some(audio));
+                let opened = held.is_some() && slot.subject().map(|e| &e.uri) == held;
                 if self.prefs.content_audio_autoplay && !opened {
                     autoplay = Some(*pane);
                 }
                 changed = true;
             }
-            if let Some(audio) = &mut slot.audio
+            if let Some(audio) = slot.audio_mut()
                 && let Some(player) = &audio.player
             {
                 match player.status() {
@@ -151,7 +152,7 @@ fn state<'a>(s: &'a mut Session, params: &Params) -> Result<&'a mut AudioState, 
     s.contents
         .slots
         .get_mut(&pane)
-        .and_then(|slot| slot.audio.as_mut())
+        .and_then(|slot| slot.audio_mut())
         .ok_or_else(|| {
             FmError::InvalidParams("the Content pane is not showing playable audio".into())
         })
@@ -165,7 +166,7 @@ pub fn specs() -> Vec<CommandSpec> {
             menu: &["View", "Content Controls", "Play / pause audio"],
             shortcut: None,
             params: "{on?: bool, pane?: number}: toggle or set playback",
-            enabled: |s| s.contents.slots.values().any(|slot| slot.audio.is_some()),
+            enabled: |s| s.contents.slots.values().any(|slot| slot.audio().is_some()),
             run: |s, params| {
                 let on = object(params)?
                     .and_then(|map| map.get("on"))
@@ -192,7 +193,7 @@ pub fn specs() -> Vec<CommandSpec> {
             menu: &["View", "Content Controls", "Seek audio"],
             shortcut: None,
             params: "{to: number, pane?: number}: absolute position in seconds",
-            enabled: |s| s.contents.slots.values().any(|slot| slot.audio.is_some()),
+            enabled: |s| s.contents.slots.values().any(|slot| slot.audio().is_some()),
             run: |s, params| {
                 let to = object(params)?
                     .and_then(|map| map.get("to"))
@@ -219,7 +220,7 @@ pub fn specs() -> Vec<CommandSpec> {
             menu: &["View", "Content Controls", "Audio volume"],
             shortcut: None,
             params: "{value: number, pane?: number}: volume from 0 to 100",
-            enabled: |s| s.contents.slots.values().any(|slot| slot.audio.is_some()),
+            enabled: |s| s.contents.slots.values().any(|slot| slot.audio().is_some()),
             run: |s, params| {
                 let value = object(params)?
                     .and_then(|map| map.get("value"))
@@ -238,7 +239,7 @@ pub fn specs() -> Vec<CommandSpec> {
             menu: &["View", "Content Controls", "Mute audio"],
             shortcut: None,
             params: "{on?: bool, pane?: number}: toggle or set mute",
-            enabled: |s| s.contents.slots.values().any(|slot| slot.audio.is_some()),
+            enabled: |s| s.contents.slots.values().any(|slot| slot.audio().is_some()),
             run: |s, params| {
                 let on = object(params)?
                     .and_then(|map| map.get("on"))
@@ -269,18 +270,17 @@ mod tests {
         s.dispatch("pane.kind.set", &json!({"kind": "content"}))
             .expect("content");
         let pane = s.layout.focused();
-        let mut slot = crate::content_cmds::ContentSlot::new();
-        slot.body = Body::Static(Arc::new(Content::Meta(fm_content::MetaDoc {
-            rows: vec![],
-            hint: None,
-            poster: None,
-            video: None,
-            audio: Some(AudioDoc {
-                path: "/missing/audio.wav".into(),
-                duration: Some(60.0),
-            }),
-        })));
-        s.contents.slots.insert(pane, slot);
+        s.slot_fixture(pane)
+            .body(Body::Static(Arc::new(Content::Meta(fm_content::MetaDoc {
+                rows: vec![],
+                hint: None,
+                poster: None,
+                video: None,
+                audio: Some(AudioDoc {
+                    path: "/missing/audio.wav".into(),
+                    duration: Some(60.0),
+                }),
+            }))));
         s.audio_content_tick();
         (s, pane)
     }
@@ -289,13 +289,7 @@ mod tests {
     fn audio_starts_quiet_and_controls_validate_before_changing_state() {
         let (mut s, pane) = setup();
         assert!(!s.prefs.content_audio_autoplay);
-        assert!(
-            !s.contents.slots[&pane]
-                .audio
-                .as_ref()
-                .expect("audio")
-                .playing
-        );
+        assert!(!s.contents.slots[&pane].audio().expect("audio").playing);
         for (command, params) in [
             ("content.audio.play", json!({"on": "yes"})),
             ("content.audio.seek", json!({"to": -1})),
@@ -315,7 +309,7 @@ mod tests {
             .expect("mute");
         s.dispatch("content.audio.seek", &json!({"to": 12}))
             .expect("seek");
-        let audio = s.contents.slots[&pane].audio.as_ref().expect("audio");
+        let audio = s.contents.slots[&pane].audio().expect("audio");
         assert_eq!(audio.volume, 37.0);
         assert!(audio.muted);
         assert_eq!(audio.position, 12.0);
@@ -328,9 +322,9 @@ mod tests {
     #[test]
     fn changing_the_shown_file_removes_the_audio_player() {
         let (mut s, pane) = setup();
-        s.contents.slots.get_mut(&pane).expect("slot").body = Body::Empty;
+        s.slot_fixture(pane).body(Body::Empty);
         s.audio_content_tick();
-        assert!(s.contents.slots[&pane].audio.is_none());
+        assert!(s.contents.slots[&pane].audio().is_none());
     }
 
     #[test]
@@ -340,65 +334,49 @@ mod tests {
             .layout
             .split(audio_pane, fm_layout::Axis::Horizontal, 0.5)
             .expect("split");
-        let mut slot = crate::content_cmds::ContentSlot::new();
-        slot.body = Body::Static(Arc::new(Content::Meta(fm_content::MetaDoc {
-            rows: vec![],
-            hint: None,
-            poster: None,
-            audio: None,
-            video: Some(fm_content::VideoInfo {
-                path: "/missing/video.mp4".into(),
-                range: None,
-                width: 640,
-                height: 360,
-                fps: 25.0,
-                duration: 10.0,
+        s.slot_fixture(pane)
+            .body(Body::Static(Arc::new(Content::Meta(fm_content::MetaDoc {
+                rows: vec![],
+                hint: None,
+                poster: None,
                 audio: None,
-                audio_delay: 0.0,
-                tracks: Default::default(),
-            }),
-        })));
-        s.contents.slots.insert(pane, slot);
+                video: Some(fm_content::VideoInfo {
+                    path: "/missing/video.mp4".into(),
+                    range: None,
+                    width: 640,
+                    height: 360,
+                    fps: 25.0,
+                    duration: 10.0,
+                    audio: None,
+                    audio_delay: 0.0,
+                    tracks: Default::default(),
+                }),
+            }))));
         s.contents
             .slots
             .get_mut(&audio_pane)
             .expect("slot")
-            .audio
-            .as_mut()
+            .audio_mut()
             .expect("audio")
             .playing = true;
         s.video_tick();
         assert!(
             !s.contents.slots[&audio_pane]
-                .audio
-                .as_ref()
+                .audio()
                 .expect("audio")
                 .playing
         );
-        assert!(
-            s.contents.slots[&pane]
-                .video
-                .as_ref()
-                .expect("video")
-                .playing
-        );
+        assert!(s.contents.slots[&pane].video().expect("video").playing);
         assert_eq!(s.audio_owner, AudioOwner::ContentVideo(pane));
         s.dispatch(
             "content.audio.play",
             &json!({"pane": audio_pane, "on": true}),
         )
         .expect("play");
-        assert!(
-            !s.contents.slots[&pane]
-                .video
-                .as_ref()
-                .expect("video")
-                .playing
-        );
+        assert!(!s.contents.slots[&pane].video().expect("video").playing);
         assert!(
             s.contents.slots[&audio_pane]
-                .audio
-                .as_ref()
+                .audio()
                 .expect("audio")
                 .playing
         );
@@ -416,7 +394,7 @@ mod tests {
             .expect("close");
         s.audio_content_tick();
         s.reconcile_audio_owner();
-        assert!(s.contents.slots[&pane].audio.is_none());
+        assert!(s.contents.slots[&pane].audio().is_none());
         assert_eq!(s.audio_owner, AudioOwner::None);
     }
 

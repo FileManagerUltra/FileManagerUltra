@@ -40,7 +40,11 @@ pub fn pane_scale(s: &Session, pane: PaneId) -> Option<f32> {
     let state = s.layout.state(pane)?;
     Some(match state.kind {
         PaneKind::Terminal => state.term_scale(),
-        PaneKind::Content => s.contents.slots.get(&pane).map_or(1.0, |slot| slot.scale),
+        PaneKind::Content => s
+            .contents
+            .slots
+            .get(&pane)
+            .map_or(1.0, |slot| slot.pane().scale),
         _ => state.view_scale(),
     })
 }
@@ -182,7 +186,7 @@ mod tests {
         s.dispatch("pane.scale.in", &json!({"pane": content}))
             .expect("zoom");
         let slot = s.contents.slots.get(&content).expect("slot");
-        assert!((slot.scale - 1.2).abs() < 1e-4);
+        assert!((slot.pane().scale - 1.2).abs() < 1e-4);
         assert!((scale(&s, content) - 1.2).abs() < 1e-4);
         assert_eq!(s.layout.state(content).expect("pane").view_scale(), 1.0);
         s.dispatch("pane.scale.reset", &json!({"pane": content}))

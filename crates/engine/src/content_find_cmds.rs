@@ -299,9 +299,9 @@ pub fn searchable(p: &Content) -> bool {
 
 /// Whether `slot` shows text Find searches: a searchable preview, or a table's Source view.
 pub fn slot_searchable(slot: &ContentSlot) -> bool {
-    match &slot.body {
+    match slot.body() {
         Body::Static(p) => searchable(p.as_ref()),
-        Body::Table(_) => slot.source,
+        Body::Table(_) => slot.file().source,
         _ => false,
     }
 }
@@ -309,17 +309,17 @@ pub fn slot_searchable(slot: &ContentSlot) -> bool {
 /// The document Find searches in `slot`, see [`slot_searchable`]. A table's Source view is
 /// its raw text, wrapped once as a text document.
 fn find_document(slot: &mut ContentSlot) -> Option<Arc<Content>> {
-    match &slot.body {
+    match slot.body() {
         Body::Static(p) if searchable(p) => Some(p.clone()),
-        Body::Table(v) if slot.source => {
+        Body::Table(v) if slot.file().source => {
             let key = Arc::as_ptr(&v.doc) as usize;
-            if let Some((k, doc)) = &slot.find.table_text
+            if let Some((k, doc)) = &slot.find().table_text
                 && *k == key
             {
                 return Some(doc.clone());
             }
             let doc = Arc::new(Content::Text(v.doc.raw.clone()));
-            slot.find.table_text = Some((key, doc.clone()));
+            slot.find_mut().table_text = Some((key, doc.clone()));
             Some(doc)
         }
         _ => None,
@@ -329,7 +329,7 @@ fn find_document(slot: &mut ContentSlot) -> Option<Arc<Content>> {
 pub fn available(s: &Session) -> bool {
     crate::diff_find_cmds::available(s)
         || s.content_slot(s.layout.focused())
-            .is_some_and(|slot| matches!(&slot.body, Body::Log(_)) || slot_searchable(slot))
+            .is_some_and(|slot| matches!(slot.body(), Body::Log(_)) || slot_searchable(slot))
             && s.focused_kind() == Some(fm_layout::PaneKind::Content)
 }
 
@@ -344,9 +344,9 @@ fn can_navigate(s: &Session) -> bool {
     crate::diff_find_cmds::can_navigate(s)
         || text_available(s)
             && s.content_slot(s.layout.focused()).is_some_and(|slot| {
-                slot.find.open
+                slot.find().open
                     && slot
-                        .find
+                        .find()
                         .matches
                         .as_ref()
                         .is_some_and(|m| !m.hits.is_empty())
@@ -357,7 +357,7 @@ fn can_close(s: &Session) -> bool {
     crate::diff_find_cmds::can_close(s)
         || s.focused_kind() == Some(fm_layout::PaneKind::Content)
             && s.content_slot(s.layout.focused())
-                .is_some_and(|slot| slot.find.open)
+                .is_some_and(|slot| slot.find().open)
 }
 
 /// Code-block indices (as in `content.code.copy`) the preview draws as diagrams rather than
@@ -517,7 +517,7 @@ fn search_skipping(
 pub fn prepare(s: &mut Session, pane: PaneId) {
     if !pdf_text_ready(s, pane) {
         if let Some(slot) = s.contents.slots.get_mut(&pane) {
-            slot.find.busy = true;
+            slot.find_mut().busy = true;
         }
         return;
     }
@@ -529,7 +529,7 @@ fn pdf_text_ready(s: &Session, pane: PaneId) -> bool {
     let Some(slot) = s.contents.slots.get(&pane) else {
         return true;
     };
-    let Body::Static(p) = &slot.body else {
+    let Body::Static(p) = slot.body() else {
         return true;
     };
     let Content::Pdf(d) = &**p else {
@@ -538,7 +538,7 @@ fn pdf_text_ready(s: &Session, pane: PaneId) -> bool {
     let Some(doc) = d.document() else {
         return true;
     };
-    let f = &slot.find;
+    let f = slot.find();
     if !f.open || f.options.query.is_empty() || f.matches.is_some() || f.error.is_some() {
         return true;
     }
@@ -556,10 +556,13 @@ fn pdf_text_ready(s: &Session, pane: PaneId) -> bool {
 fn prepare_ready(s: &mut Session, pane: PaneId) {
     let far = far_source(s, pane);
     let diagrams = match s.contents.slots.get(&pane) {
-        Some(slot) => match &slot.body {
-            Body::Static(p) => {
-                diagram_blocks(s, p, slot.pretty || slot.source, slot.diagram_sources())
-            }
+        Some(slot) => match slot.body() {
+            Body::Static(p) => diagram_blocks(
+                s,
+                p,
+                slot.file().pretty || slot.file().source,
+                slot.diagram_sources(),
+            ),
             _ => Vec::new(),
         },
         None => return,
@@ -569,8 +572,9 @@ fn prepare_ready(s: &mut Session, pane: PaneId) {
     };
     let doc = find_document(slot);
     let doc = doc.as_ref();
-    let find = &mut slot.find;
-    let same = find.pretty == (slot.pretty || slot.source)
+    let pretty = slot.file().pretty || slot.file().source;
+    let find = slot.find_mut();
+    let same = find.pretty == pretty
         && find.searched == find.options
         && find.diagrams == diagrams
         && match (&find.document, doc) {
@@ -580,7 +584,7 @@ fn prepare_ready(s: &mut Session, pane: PaneId) {
         };
     if !same {
         find.document = doc.cloned();
-        find.pretty = slot.pretty || slot.source;
+        find.pretty = pretty;
         find.searched = find.options.clone();
         find.diagrams = diagrams.clone();
         find.matches = None;
@@ -594,7 +598,7 @@ fn prepare_ready(s: &mut Session, pane: PaneId) {
         match pending.rx.try_recv() {
             Ok(result) => {
                 if doc.is_some_and(|doc| Arc::ptr_eq(doc, &pending.document))
-                    && pending.pretty == (slot.pretty || slot.source)
+                    && pending.pretty == pretty
                     && pending.options == find.options
                     && pending.diagrams == diagrams
                 {
@@ -633,7 +637,6 @@ fn prepare_ready(s: &mut Session, pane: PaneId) {
     {
         let document = document.clone();
         let options = find.options.clone();
-        let pretty = slot.pretty || slot.source;
         let skip = find.window.map_or(0, |(skip, _)| skip);
         let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let worker_far = far.map(|(vfs, uri)| FarSource {
@@ -677,16 +680,15 @@ fn prepare_ready(s: &mut Session, pane: PaneId) {
 /// The file behind the pane's text, when it shows a part of a large file.
 fn far_source(s: &Session, pane: PaneId) -> Option<(Arc<dyn fm_vfs::Vfs>, fm_vfs::VfsUri)> {
     let slot = s.contents.slots.get(&pane)?;
-    let Body::Static(p) = &slot.body else {
+    let Body::Static(p) = slot.body() else {
         return None;
     };
-    let doc = text_doc(p, slot.pretty || slot.source)?;
+    let doc = text_doc(p, slot.file().pretty || slot.file().source)?;
     if !doc.is_part() {
         return None;
     }
-    let entry = slot.single_subject()?;
-    let vfs = s.backends.require(&entry.uri).ok()?;
-    Some((vfs, entry.uri.clone()))
+    let file = s.shown_file(pane).ok()?;
+    Some((file.vfs, file.entry.uri))
 }
 
 fn change(s: &mut Session, params: &Params, mode: &str) -> Result<(), FmError> {
@@ -725,18 +727,18 @@ fn change(s: &mut Session, params: &Params, mode: &str) -> Result<(), FmError> {
         .slots
         .get_mut(&pane)
         .ok_or(FmError::Unsupported("no loaded content"))?;
-    if mode != "close" && !matches!(&slot.body, Body::Log(_)) && !slot_searchable(slot) {
+    if mode != "close" && !matches!(slot.body(), Body::Log(_)) && !slot_searchable(slot) {
         return Err(FmError::Unsupported(
             "Find is available in text, structured, Markdown, PDF and log previews",
         ));
     }
-    if matches!(&slot.body, Body::Log(_)) && !matches!(mode, "open" | "close") {
+    if matches!(slot.body(), Body::Log(_)) && !matches!(mode, "open" | "close") {
         return Err(FmError::Unsupported(
             "use the log record search and filters",
         ));
     }
     let mut load_part = None;
-    let find = &mut slot.find;
+    let find = slot.find_mut();
     match mode {
         "open" => {
             find.open = true;
@@ -873,7 +875,6 @@ pub fn specs() -> Vec<CommandSpec> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::content_cmds::ContentSlot;
     use fm_content::{Class, Span};
     use serde_json::json;
 
@@ -898,9 +899,7 @@ mod tests {
         let mut s = Session::new().expect("session");
         let pane = s.layout.focused();
         s.layout.state_mut(pane).expect("pane").kind = fm_layout::PaneKind::Content;
-        let mut slot = ContentSlot::new();
-        slot.body = Body::Static(Arc::new(p));
-        s.contents.slots.insert(pane, slot);
+        s.slot_fixture(pane).body(Body::Static(Arc::new(p)));
         (s, pane)
     }
 
@@ -908,7 +907,7 @@ mod tests {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         loop {
             prepare(s, pane);
-            let find = &s.content_slot(pane).expect("slot").find;
+            let find = s.content_slot(pane).expect("slot").find();
             if !find.busy {
                 break;
             }
@@ -1080,45 +1079,44 @@ mod tests {
         s.dispatch("content.find.set", &json!({"query": "old"}))
             .expect("query");
         prepare(&mut s, pane);
-        s.contents.slots.get_mut(&pane).expect("slot").body =
-            Body::Static(Arc::new(text(&["new", "new", "new"])));
+        s.slot_fixture(pane)
+            .body(Body::Static(Arc::new(text(&["new", "new", "new"]))));
         s.dispatch("content.find.set", &json!({"query": "new"}))
             .expect("new query");
         wait(&mut s, pane);
-        let find = &s.content_slot(pane).expect("slot").find;
+        let find = s.content_slot(pane).expect("slot").find();
         assert_eq!(find.matches.as_ref().expect("matches").hits.len(), 3);
         assert_eq!(find.current, 0);
         s.dispatch("content.find.previous", &Params::Null)
             .expect("previous");
-        assert_eq!(s.content_slot(pane).expect("slot").find.current, 2);
+        assert_eq!(s.content_slot(pane).expect("slot").find().current, 2);
         s.dispatch("content.find.next", &Params::Null)
             .expect("next");
-        assert_eq!(s.content_slot(pane).expect("slot").find.current, 0);
+        assert_eq!(s.content_slot(pane).expect("slot").find().current, 0);
         let other = s
             .layout
             .split(pane, fm_layout::Axis::Horizontal, 0.5)
             .expect("split");
-        let mut slot = ContentSlot::new();
-        slot.body = Body::Static(Arc::new(text(&["other"])));
         s.layout.state_mut(other).expect("pane").kind = fm_layout::PaneKind::Content;
-        s.contents.slots.insert(other, slot);
+        s.slot_fixture(other)
+            .body(Body::Static(Arc::new(text(&["other"]))));
         s.dispatch("content.find.open", &Params::Null)
             .expect("other open");
         assert!(
             s.content_slot(other)
                 .expect("other")
-                .find
+                .find()
                 .options
                 .query
                 .is_empty()
         );
         assert_eq!(
-            s.content_slot(pane).expect("first").find.options.query,
+            s.content_slot(pane).expect("first").find().options.query,
             "new"
         );
         s.dispatch("content.find.close", &json!({"pane": pane}))
             .expect("close");
-        assert!(!s.content_slot(pane).expect("first").find.open);
+        assert!(!s.content_slot(pane).expect("first").find().open);
     }
 
     #[test]
@@ -1149,13 +1147,13 @@ mod tests {
             .expect("query");
         wait(&mut s, pane);
         let find = |s: &Session| {
-            let f = &s.content_slot(pane).expect("slot").find;
+            let f = s.content_slot(pane).expect("slot").find();
             (f.current_index(), f.total())
         };
         assert_eq!(find(&s), (0, n));
         let buckets: u32 = s
             .content_slot(pane)
-            .and_then(|slot| slot.find.matches.as_ref())
+            .and_then(|slot| slot.find().matches.as_ref())
             .map_or(0, |m| m.buckets.iter().sum());
         assert_eq!(buckets as usize, n, "the strip counts every match");
         // Previous from the first match wraps to the last, outside the first window.
@@ -1164,7 +1162,7 @@ mod tests {
         wait(&mut s, pane);
         assert_eq!(find(&s), (n - 1, n));
         let hit = |s: &Session| {
-            let f = &s.content_slot(pane).expect("slot").find;
+            let f = s.content_slot(pane).expect("slot").find();
             f.matches
                 .as_ref()
                 .and_then(|m| m.hits.get(f.current))
@@ -1219,14 +1217,14 @@ mod tests {
         s.dispatch("content.find.set", &json!({"query": "[", "regex": true}))
             .expect("pattern");
         wait(&mut s, pane);
-        assert!(s.content_slot(pane).expect("slot").find.error.is_some());
+        assert!(s.content_slot(pane).expect("slot").find().error.is_some());
         s.dispatch("content.find.set", &json!({"query": "x", "regex": false}))
             .expect("recover");
         wait(&mut s, pane);
         assert_eq!(
             s.content_slot(pane)
                 .expect("slot")
-                .find
+                .find()
                 .matches
                 .as_ref()
                 .expect("matches")
@@ -1245,11 +1243,11 @@ mod tests {
         .expect("bounded");
         assert_eq!(result.hits.len(), MAX_MATCHES);
         assert!(result.capped);
-        s.contents.slots.get_mut(&pane).expect("slot").body =
-            Body::Static(Arc::new(Content::Error("unavailable".into())));
+        s.slot_fixture(pane)
+            .body(Body::Static(Arc::new(Content::Error("unavailable".into()))));
         prepare(&mut s, pane);
         assert!(!s.command_enabled("content.find.open"));
-        assert!(s.content_slot(pane).expect("slot").find.matches.is_none());
+        assert!(s.content_slot(pane).expect("slot").find().matches.is_none());
         assert!(s.dispatch("content.find.open", &Params::Null).is_err());
         assert!(s.dispatch("content.find.close", &Params::Null).is_ok());
     }

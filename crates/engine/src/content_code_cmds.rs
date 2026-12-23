@@ -72,7 +72,7 @@ pub fn specs() -> Vec<CommandSpec> {
             let slot = s
                 .content_slot(pane)
                 .ok_or(FmError::Unsupported("no Markdown preview"))?;
-            let content = match (&slot.body, item) {
+            let content = match (slot.body(), item) {
                 (Body::Static(content), None) => content,
                 (Body::Grid(items), Some(item)) => {
                     &items
@@ -96,7 +96,7 @@ pub fn specs() -> Vec<CommandSpec> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Session, content_cmds::ContentSlot};
+    use crate::Session;
     use fm_content::markdown::{MdDoc, parse};
     use serde_json::json;
     use std::sync::Arc;
@@ -114,9 +114,7 @@ mod tests {
             truncated: false,
             total_bytes: 0,
         }));
-        let mut slot = ContentSlot::new();
-        slot.body = Body::Static(doc.clone());
-        s.contents.slots.insert(pane, slot);
+        s.slot_fixture(pane).body(Body::Static(doc.clone()));
         for (block, expected) in [(0, "first();"), (1, "quoted();"), (2, "nested")] {
             s.dispatch("content.code.copy", &json!({"block": block}))
                 .expect("copy");
@@ -136,7 +134,7 @@ mod tests {
             fm_vfs::VfsUri::parse("/code.md").expect("uri"),
             fm_vfs::EntryKind::File,
         );
-        s.contents.slots.get_mut(&pane).expect("slot").body = Body::Grid(vec![(entry, doc)]);
+        s.slot_fixture(pane).body(Body::Grid(vec![(entry, doc)]));
         s.dispatch(
             "content.code.copy",
             &json!({"pane": pane, "item": 0, "block": 2}),

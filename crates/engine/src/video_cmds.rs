@@ -173,7 +173,7 @@ pub fn width_bucket(pixels: f32) -> u32 {
 }
 
 fn video_info(slot: &ContentSlot) -> Option<&VideoInfo> {
-    match &slot.body {
+    match slot.body() {
         Body::Static(p) => match &**p {
             Content::Meta(m) => m.video.as_ref(),
             _ => None,
@@ -202,18 +202,17 @@ impl Session {
                 None
             };
             let Some(info) = info else {
-                changed |= slot.video.take().is_some();
+                changed |= slot.set_video(None).is_some();
                 continue;
             };
-            if slot.video.as_ref().is_none_or(|v| v.info != info) {
+            if slot.video().is_none_or(|v| v.info != info) {
                 // A refreshed probe of the same video keeps it paused if it was paused.
                 let was_paused = slot
-                    .video
-                    .as_ref()
+                    .video()
                     .is_some_and(|v| !v.playing && v.info.path == info.path);
                 let opened = held.as_deref() == Some(info.path.as_str());
                 let autoplay = self.prefs.content_video_autoplay && !was_paused && !opened;
-                slot.video = Some(VideoState::new(info, autoplay));
+                slot.set_video(Some(VideoState::new(info, autoplay)));
                 if autoplay {
                     started = Some(*pane);
                 }
@@ -225,7 +224,7 @@ impl Session {
         }
         let hardware = self.prefs.media_hardware_decoding;
         for slot in self.contents.slots.values_mut() {
-            if let Some(v) = &mut slot.video {
+            if let Some(v) = slot.video_mut() {
                 v.set_hardware(hardware);
                 changed |= pump(v);
                 if let Some(reason) = v.take_fallback() {
@@ -334,7 +333,7 @@ fn video_slot<'a>(
     s.contents
         .slots
         .get_mut(&pane)
-        .and_then(|slot| slot.video.as_mut())
+        .and_then(|slot| slot.video_mut())
         .map(|v| (pane, v))
         .ok_or_else(|| {
             FmError::InvalidParams("the Content pane is not showing a playable video".into())
@@ -342,7 +341,7 @@ fn video_slot<'a>(
 }
 
 fn has_video(s: &Session) -> bool {
-    s.contents.slots.values().any(|slot| slot.video.is_some())
+    s.contents.slots.values().any(|slot| slot.video().is_some())
 }
 
 fn number(params: &Params, key: &str) -> Result<Option<f64>, FmError> {
@@ -580,17 +579,16 @@ mod tests {
         s.dispatch("pane.kind.set", &json!({"kind": "content"}))
             .expect("kind");
         let pane = s.layout.focused();
-        let mut slot = ContentSlot::new();
-        slot.body = Body::Static(Arc::new(Content::Meta(fm_content::MetaDoc {
-            rows: vec![],
-            hint: None,
-            poster: None,
-            audio: None,
-            video: Some(state().info),
-        })));
-        s.contents.slots.insert(pane, slot);
+        s.slot_fixture(pane)
+            .body(Body::Static(Arc::new(Content::Meta(fm_content::MetaDoc {
+                rows: vec![],
+                hint: None,
+                poster: None,
+                audio: None,
+                video: Some(state().info),
+            }))));
         s.video_tick();
-        let video = s.contents.slots[&pane].video.as_ref().expect("video");
+        let video = s.contents.slots[&pane].video().expect("video");
         assert!(!video.playing && video.player_is_idle());
         assert!(
             s.dispatch(
@@ -611,24 +609,16 @@ mod tests {
         let mut info = state().info;
         info.path = uri.local_path_string().expect("local");
         let show = |s: &mut Session, info: &VideoInfo| {
-            let slot = s
-                .contents
-                .slots
-                .entry(pane)
-                .or_insert_with(ContentSlot::new);
-            slot.body = Body::Static(Arc::new(Content::Meta(fm_content::MetaDoc {
-                rows: vec![],
-                hint: None,
-                poster: None,
-                audio: None,
-                video: Some(info.clone()),
-            })));
+            s.slot_fixture(pane)
+                .body(Body::Static(Arc::new(Content::Meta(fm_content::MetaDoc {
+                    rows: vec![],
+                    hint: None,
+                    poster: None,
+                    audio: None,
+                    video: Some(info.clone()),
+                }))));
             s.video_tick();
-            s.contents.slots[&pane]
-                .video
-                .as_ref()
-                .expect("video")
-                .playing
+            s.contents.slots[&pane].video().expect("video").playing
         };
         // The double-click opens the file before the first click's preview has loaded.
         s.pause_contents_of(&uri);
@@ -653,7 +643,7 @@ mod tests {
 
     fn insert_video(s: &mut Session, pane: PaneId) {
         let mut slot = ContentSlot::new();
-        slot.video = Some(state());
+        slot.set_video(Some(state()));
         s.contents.slots.insert(pane, slot);
     }
 
@@ -676,7 +666,7 @@ mod tests {
             .expect("volume");
         s.dispatch("content.video.mute", &json!({"on": true}))
             .expect("mute");
-        let video = s.contents.slots[&pane].video.as_ref().expect("video");
+        let video = s.contents.slots[&pane].video().expect("video");
         assert_eq!(video.volume, 37.0);
         assert!(video.muted);
         assert!(
@@ -699,14 +689,8 @@ mod tests {
         insert_video(&mut s, second);
         s.dispatch("content.video.play", &json!({"pane": second, "on": true}))
             .expect("play");
-        let old = s.contents.slots[&first].video.as_ref().expect("video");
+        let old = s.contents.slots[&first].video().expect("video");
         assert!(!old.playing && !old.need_start && old.player.is_none());
-        assert!(
-            s.contents.slots[&second]
-                .video
-                .as_ref()
-                .expect("video")
-                .playing
-        );
+        assert!(s.contents.slots[&second].video().expect("video").playing);
     }
 }

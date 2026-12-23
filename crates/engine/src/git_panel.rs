@@ -545,7 +545,7 @@ pub(crate) fn refused_as_ignored(stderr: &str) -> Vec<String> {
 
 impl Session {
     /// The folder a Git pane looks at: its pinned folder, else the latest Files pane's.
-    fn git_pane_dir(&self, pane: PaneId) -> Option<VfsUri> {
+    pub(crate) fn git_pane_dir(&self, pane: PaneId) -> Option<VfsUri> {
         let state = self.layout.state(pane)?;
         if let Some(pinned) = &state.git.pinned {
             return Some(pinned.clone());

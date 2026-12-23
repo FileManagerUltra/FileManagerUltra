@@ -44,14 +44,14 @@ pub(crate) fn sources(s: &Session, map: Option<&Obj>) -> Result<MediaInput, FmEr
             .get(&pane)
             .filter(|slot| slot.playback_ready())
             .ok_or_else(|| bad("The Content pane is not showing playable local media"))?;
-        let path = if let Some(audio) = &slot.audio {
+        let path = if let Some(audio) = slot.audio() {
             position = audio.position;
             audio
                 .doc
                 .path
                 .to_str()
                 .ok_or_else(|| bad("media path must be UTF-8"))?
-        } else if let Some(video) = &slot.video {
+        } else if let Some(video) = slot.video() {
             position = video.pos;
             video.info.path.as_str()
         } else {
@@ -134,10 +134,10 @@ impl Session {
 
     pub(crate) fn stop_handed_off_content(&mut self, pane: Option<fm_layout::PaneId>) {
         if let Some(slot) = pane.and_then(|pane| self.contents.slots.get_mut(&pane)) {
-            if let Some(audio) = &mut slot.audio {
+            if let Some(audio) = slot.audio_mut() {
                 audio.stop();
             }
-            if let Some(video) = &mut slot.video {
+            if let Some(video) = slot.video_mut() {
                 video.pause();
             }
         }
@@ -172,7 +172,7 @@ pub fn specs() -> Vec<CommandSpec> {
 mod tests {
     use super::*;
     use crate::audio_owner::AudioOwner;
-    use crate::content_cmds::{Body, ContentSlot};
+    use crate::content_cmds::Body;
     use crate::registry::Params;
     use fm_content::{Content, MetaDoc, audio::AudioDoc};
     use serde_json::json;
@@ -186,26 +186,24 @@ mod tests {
         s.dispatch("pane.kind.set", &json!({"kind": "content"}))
             .expect("content");
         let pane = s.layout.focused();
-        let mut slot = ContentSlot::new();
-        slot.body = Body::Static(Arc::new(Content::Meta(MetaDoc {
-            rows: Vec::new(),
-            hint: None,
-            poster: None,
-            video: None,
-            audio: Some(AudioDoc {
-                path,
-                duration: Some(120.0),
-            }),
-        })));
-        s.contents.slots.insert(pane, slot);
+        s.slot_fixture(pane)
+            .body(Body::Static(Arc::new(Content::Meta(MetaDoc {
+                rows: Vec::new(),
+                hint: None,
+                poster: None,
+                video: None,
+                audio: Some(AudioDoc {
+                    path,
+                    duration: Some(120.0),
+                }),
+            }))));
         s.audio_content_tick();
         let audio = s
             .contents
             .slots
             .get_mut(&pane)
             .expect("slot")
-            .audio
-            .as_mut()
+            .audio_mut()
             .expect("audio");
         audio.position = 90.0;
         audio.playing = true;
@@ -227,7 +225,7 @@ mod tests {
             s.contents
                 .slots
                 .get(&pane)
-                .and_then(|slot| slot.audio.as_ref())
+                .and_then(|slot| slot.audio())
                 .is_some_and(|audio| audio.playing)
         };
         let other = uri
@@ -281,7 +279,7 @@ mod tests {
             );
             let index = if id == "media.enqueue" { 3 } else { 2 };
             assert_eq!(s.media.queue.items()[index], uri);
-            let audio = s.contents.slots[&pane].audio.as_ref().expect("audio");
+            let audio = s.contents.slots[&pane].audio().expect("audio");
             assert_eq!(audio.position, 90.0);
             if id == "media.play" {
                 assert_eq!(s.media.queue.current_index(), Some(2));
@@ -341,32 +339,31 @@ mod tests {
             let (mut s, pane, audio_uri) = setup();
             let path = audio_uri.local_path().expect("path").with_extension("mkv");
             let video_uri = VfsUri::parse(path.to_str().expect("utf8")).expect("uri");
-            let slot = s.contents.slots.get_mut(&pane).expect("slot");
-            slot.audio = None;
-            slot.body = Body::Static(Arc::new(Content::Meta(MetaDoc {
-                rows: Vec::new(),
-                hint: None,
-                poster: None,
-                audio: None,
-                video: Some(fm_content::VideoInfo {
-                    path: path.to_string_lossy().into_owned(),
-                    range: None,
-                    width: 320,
-                    height: 180,
-                    fps: 25.0,
-                    duration: 120.0,
+            s.slot_fixture(pane)
+                .body(Body::Static(Arc::new(Content::Meta(MetaDoc {
+                    rows: Vec::new(),
+                    hint: None,
+                    poster: None,
                     audio: None,
-                    audio_delay: 0.0,
-                    tracks: Default::default(),
-                }),
-            })));
+                    video: Some(fm_content::VideoInfo {
+                        path: path.to_string_lossy().into_owned(),
+                        range: None,
+                        width: 320,
+                        height: 180,
+                        fps: 25.0,
+                        duration: 120.0,
+                        audio: None,
+                        audio_delay: 0.0,
+                        tracks: Default::default(),
+                    }),
+                }))));
+            s.audio_content_tick();
             s.video_tick();
             s.contents
                 .slots
                 .get_mut(&pane)
                 .expect("slot")
-                .video
-                .as_mut()
+                .video_mut()
                 .expect("video")
                 .pos = 90.0;
             s.audio_owner = AudioOwner::ContentVideo(pane);
@@ -375,7 +372,7 @@ mod tests {
             let index = if command == "media.enqueue" { 3 } else { 2 };
             assert_eq!(s.media.queue.items()[index], video_uri);
             assert_eq!(s.media.queue.items().len(), 4);
-            let video = s.contents.slots[&pane].video.as_ref().expect("video");
+            let video = s.contents.slots[&pane].video().expect("video");
             if command == "media.play" {
                 assert!(!video.playing);
                 assert!(video.player_is_idle());
@@ -411,13 +408,7 @@ mod tests {
                 assert!(!error.to_string().contains("secret"));
                 assert_eq!(s.media.queue, before);
                 assert_eq!(s.layout.panes().len(), panes);
-                assert!(
-                    s.contents.slots[&pane]
-                        .audio
-                        .as_ref()
-                        .expect("audio")
-                        .playing
-                );
+                assert!(s.contents.slots[&pane].audio().expect("audio").playing);
             }
         }
         assert!(

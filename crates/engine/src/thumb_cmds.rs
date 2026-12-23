@@ -22,10 +22,10 @@ const SIZE_NAMES: [&str; 3] = ["small", "medium", "large"];
 
 /// The preview's directory items, if the pane currently shows a folder.
 fn dir_items(slot: &ContentSlot) -> Option<(Arc<Content>, Entry)> {
-    let Body::Static(p) = &slot.body else {
+    let Body::Static(p) = slot.body() else {
         return None;
     };
-    let subject = slot.subject.clone()?;
+    let subject = slot.subject().cloned()?;
     matches!(&**p, Content::Dir(_)).then(|| (p.clone(), subject))
 }
 
@@ -45,11 +45,14 @@ pub(crate) fn request(
     let Some(slot) = s.contents.slots.get_mut(&pane) else {
         return Ok(());
     };
-    if !slot.thumbs {
+    if !slot.pane().thumbs {
         return Ok(());
     }
-    slot.thumb_window = Some(window);
-    let edge = EDGES.get(slot.thumb_size).copied().unwrap_or(EDGES[0]);
+    slot.set_thumb_window(Some(window));
+    let edge = EDGES
+        .get(slot.pane().thumb_size)
+        .copied()
+        .unwrap_or(EDGES[0]);
     let Some((content, subject)) = dir_items(slot) else {
         return Ok(());
     };
@@ -57,7 +60,8 @@ pub(crate) fn request(
         return Ok(());
     };
     let (first, count) = window;
-    let items = fm_content::arrange::arrange(doc, slot.thumb_sort, slot.thumb_group).items;
+    let items =
+        fm_content::arrange::arrange(doc, slot.pane().thumb_sort, slot.pane().thumb_group).items;
     let len = items.len();
     let (vis_end, ahead_end) = (
         first.saturating_add(count).min(len),
@@ -97,11 +101,12 @@ pub fn toggle() -> CommandSpec {
                 })
                 .transpose()?;
             let slot = slot_mut(s, pane);
-            slot.thumbs = on.unwrap_or(!slot.thumbs);
-            slot.thumb_window = None;
-            if !slot.thumbs {
+            slot.pane_mut().thumbs = on.unwrap_or(!slot.pane().thumbs);
+            slot.set_thumb_window(None);
+            if !slot.pane().thumbs {
                 s.thumbs.cancel(pane);
             }
+            s.fill_thumbnail_grid(pane);
             Ok(())
         },
     }
@@ -129,8 +134,9 @@ pub fn size() -> CommandSpec {
                 }
             };
             let slot = slot_mut(s, pane);
-            slot.thumb_size = named.unwrap_or((slot.thumb_size + 1) % EDGES.len());
-            let window = slot.thumb_window;
+            slot.pane_mut().thumb_size =
+                named.unwrap_or((slot.pane().thumb_size + 1) % EDGES.len());
+            let window = slot.thumb_window();
             if let Some(w) = window {
                 request(s, pane, w)?;
             }
@@ -158,7 +164,7 @@ pub fn sort() -> CommandSpec {
                     FmError::InvalidParams("by must be name, modified or type".into())
                 })?;
             let slot = slot_mut(s, pane);
-            slot.thumb_sort = by;
+            slot.pane_mut().thumb_sort = by;
             rearranged(s, pane)
         },
     }
@@ -183,7 +189,7 @@ pub fn group() -> CommandSpec {
                 })
                 .transpose()?;
             let slot = slot_mut(s, pane);
-            slot.thumb_group = on.unwrap_or(!slot.thumb_group);
+            slot.pane_mut().thumb_group = on.unwrap_or(!slot.pane().thumb_group);
             rearranged(s, pane)
         },
     }
@@ -192,7 +198,7 @@ pub fn group() -> CommandSpec {
 /// The tile order changed: the grid reports its window again from the top.
 fn rearranged(s: &mut Session, pane: PaneId) -> Result<(), FmError> {
     let slot = slot_mut(s, pane);
-    let window = slot.thumb_window.take();
+    let window = slot.set_thumb_window(None);
     s.thumbs.cancel(pane);
     if let Some(w) = window {
         request(s, pane, w)?;
@@ -241,7 +247,7 @@ pub fn clear_cache() -> CommandSpec {
                 .contents
                 .slots
                 .iter()
-                .map(|(id, sl)| (*id, sl.thumb_window))
+                .map(|(id, sl)| (*id, sl.thumb_window()))
                 .collect();
             for (pane, window) in panes {
                 if let Some(w) = window {

@@ -25,7 +25,7 @@ pub struct EditorHub {
     pub(crate) inbox: Inbox,
     next_token: u64,
     /// The pane focused at the last poll: a move away from an edited pane is a focus loss.
-    last_focus: Option<PaneId>,
+    pub(crate) last_focus: Option<PaneId>,
     parsing: Arc<AtomicUsize>,
 }
 
@@ -282,7 +282,7 @@ impl Session {
                 && let Some(slot) = self.contents.slots.get_mut(&pane)
             {
                 let lines = doc.buffer.len_lines().max(1);
-                slot.reveal = Some((doc.uri.clone(), doc.scroll_line.min(lines - 1), lines));
+                slot.set_reveal(doc.uri.clone(), doc.scroll_line.min(lines - 1), lines);
             }
         }
         if let Some(state) = self.layout.state_mut(pane) {
@@ -350,6 +350,9 @@ impl Session {
         };
         doc.phase = Phase::Saving;
         doc.save_gen = token;
+        // Typing during the save starts a new step, so undo can return to this text.
+        doc.undo.break_run();
+        doc.saving_state = Some(doc.undo.state());
         doc.conflict = None;
         doc.save_error = None;
         let inbox = self.editors.inbox.clone();
@@ -362,9 +365,11 @@ impl Session {
     }
 
     /// Autosave, or the leave warning when autosave is off. `pending` runs once the
-    /// buffer is clean; `None` only saves (focus moved away).
+    /// buffer is clean; `None` only autosaves (focus moved away): with autosave off the
+    /// edits stay in the pane without a warning, since nothing is leaving the file.
     pub(crate) fn editor_leave(&mut self, pane: PaneId, pending: Option<Pending>) {
         let autosave = self.prefs.editor.autosave;
+        let leaving = pending.is_some();
         enum Next {
             Run,
             Save,
@@ -383,7 +388,7 @@ impl Session {
                 // Already saving or waiting for the user.
                 Next::Wait
             } else if !autosave {
-                doc.leave_prompt = true;
+                doc.leave_prompt = leaving;
                 Next::Wait
             } else if doc.autosave_failed == Some(doc.buffer.version()) {
                 // The last autosave of this text failed and its error is on screen: ask
@@ -472,10 +477,9 @@ impl Session {
             }
             "discard" => {
                 doc.leave_prompt = false;
-                doc.declined = None;
                 if doc.pending.is_some() {
                     // The edits go; what waited runs on the file as it is on disk.
-                    doc.clean_version = doc.buffer.version();
+                    doc.mark_clean();
                     self.editor_run_pending(pane);
                     Ok(())
                 } else {
@@ -483,8 +487,6 @@ impl Session {
                 }
             }
             "cancel" => {
-                // Stay: `declined` keeps the file the user tried to move to, so the
-                // warning does not come straight back.
                 doc.leave_prompt = false;
                 doc.pending = None;
                 doc.want_focus = true;
@@ -525,36 +527,25 @@ impl Session {
         }
     }
 
-    /// Unsaved edits of Content pane `pane` keep it on its file; `desired` is what the
-    /// source Files pane now points at. Called from `advance_slot`.
+    /// Whether Content pane `pane` stays on the file it edits instead of showing `desired`,
+    /// what its source now points at (capability `content-pane`, "Content panes can edit").
+    /// Unsaved edits hold it quietly: no autosave, no prompt. A move seen while held is only
+    /// recorded, so it is not replayed once the edits are saved; a later move is (see
+    /// [`Self::editor_follow`]). Called from `advance_slot`.
     pub(crate) fn editor_holds(&mut self, pane: PaneId, desired: &[Entry]) -> bool {
-        let Some(doc) = self.editors.docs.get(&pane) else {
+        let Some(doc) = self.editors.docs.get_mut(&pane) else {
             return false;
         };
-        if !doc.holds() {
-            return false;
-        }
-        let Some(subject) = desired.first().map(|e| e.uri.clone()) else {
-            return true;
-        };
-        // Only a move of the source counts: the first subject seen (what the source
-        // showed when the editor opened, or a listing that arrived late) arms following,
-        // and an unchanged subject is no move.
-        let moved = doc.followed.as_ref().is_some_and(|f| *f != subject);
-        let leave = moved
-            && subject != doc.uri
-            && doc.declined.as_ref() != Some(&subject)
-            && doc.phase != Phase::Saving;
-        if let Some(doc) = self.editors.docs.get_mut(&pane) {
-            doc.followed = Some(subject.clone());
-            if leave {
-                doc.declined = Some(subject);
+        let subject = desired.first().map(|e| e.uri.clone());
+        if doc.holds() {
+            if subject.is_some() {
+                doc.followed = subject;
             }
+            return true;
         }
-        if leave {
-            self.editor_leave(pane, None);
-        }
-        true
+        // Clean: hold only on a file the source already pointed at while the edits were
+        // unsaved; a new move goes through and `editor_follow` returns to the preview.
+        subject.is_some_and(|uri| uri != doc.uri && doc.followed.as_ref() == Some(&uri))
     }
 
     /// The window lost focus: autosave every dirty editor (no warning when autosave is
@@ -751,6 +742,11 @@ impl Session {
             if uri == doc.followed || uri.is_none() {
                 continue;
             }
+            // The preview held on the edited file is no move; `followed` keeps what the
+            // source pointed at while it was held.
+            if uri.as_ref() == Some(&doc.uri) && doc.followed.is_some() {
+                continue;
+            }
             // The first file a new or restored pane shows only arms following: it is
             // what the source pointed at when the editor opened, not a move.
             moves.push((*pane, subject.filter(|_| doc.followed.is_some())));
@@ -768,22 +764,13 @@ impl Session {
             let Some(entry) = subject else {
                 continue;
             };
-            if let Some(doc) = self.editors.docs.get_mut(&pane) {
-                doc.followed = Some(entry.uri.clone());
-                doc.declined = None;
-                if doc.uri == entry.uri {
-                    continue;
-                }
-            }
-            if check_editable(&entry).is_ok() {
-                let focus = self.editors.docs.get(&pane).is_some_and(|d| d.want_focus);
-                if let Err(e) = self.editor_load(pane, entry.uri.clone(), None, 0) {
-                    self.notice = Some(e.to_string());
-                } else if let Some(doc) = self.editors.docs.get_mut(&pane) {
-                    doc.want_focus = focus;
-                    doc.followed = Some(entry.uri);
-                }
-            } else {
+            let Some(doc) = self.editors.docs.get_mut(&pane) else {
+                continue;
+            };
+            doc.followed = Some(entry.uri.clone());
+            if doc.uri != entry.uri {
+                // A clean editor whose source moves on returns to the preview, pinned or not
+                // (capability `content-pane`, "Content panes can edit").
                 self.editor_close(pane);
             }
         }
@@ -1114,12 +1101,12 @@ impl Session {
                 }
                 doc.baseline = Some(baseline);
                 doc.clean_version = version;
+                doc.clean_state = doc.saving_state.take();
                 doc.conflict = None;
                 doc.changed_on_disk = false;
                 doc.disk = None;
                 doc.save_error = None;
                 doc.autosave_failed = None;
-                doc.declined = None;
                 let uri = doc.uri.clone();
                 self.invalidate_content_of(&uri);
                 if let Some(parent) = to.parent()
@@ -1168,7 +1155,7 @@ fn finish_load(doc: &mut EditorDoc, syntax_on: bool, syntax_max: usize) {
     let first = head.lines().next().unwrap_or("");
     doc.lang = fm_editor::detect_lang(&doc.name.to_ascii_lowercase(), first);
     doc.undo.clear();
-    doc.clean_version = doc.buffer.version();
+    doc.mark_clean();
     set_syntax(doc, syntax_on, syntax_max);
     if let Some(fraction) = doc.restore_fraction.take() {
         let last = doc.buffer.len_lines().saturating_sub(1);

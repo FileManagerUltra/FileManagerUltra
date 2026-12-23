@@ -226,7 +226,7 @@ pub fn session_sample(s: &crate::Session, frame: FrameStats) -> UiSample {
         .contents
         .slots
         .values()
-        .filter_map(|slot| slot.video.as_ref()?.frame.as_ref())
+        .filter_map(|slot| slot.video()?.frame.as_ref())
         .map(|f| (f.width, f.height))
         .collect();
     if let Some(f) = s.media.video.as_ref().and_then(|v| v.frame.as_ref()) {

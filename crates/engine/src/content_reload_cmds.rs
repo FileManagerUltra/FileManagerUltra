@@ -12,9 +12,9 @@ pub fn specs() -> Vec<CommandSpec> {
         params: "{pane?: number}",
         enabled: |s| {
             s.contents.slots.values().any(|slot| {
-                slot.subjects.len() > 1
+                slot.subjects().len() > 1
                     && matches!(
-                        slot.body,
+                        slot.body(),
                         crate::content_cmds::Body::Log(_) | crate::content_cmds::Body::Grid(_)
                     )
             })

@@ -128,7 +128,7 @@ pub fn specs() -> Vec<CommandSpec> {
                     let pane = s.content_pane(params)?;
                     let document = s
                         .content_slot(pane)
-                        .and_then(|slot| slot.subject.as_ref())
+                        .and_then(|slot| slot.subject())
                         .map(|entry| entry.uri.clone())
                         .ok_or_else(|| FmError::InvalidParams("Nothing is shown".into()))?;
                     let target = resolve(&document, link)?;

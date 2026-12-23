@@ -191,12 +191,12 @@ fn known_entry(s: &Session, uri: &VfsUri) -> Option<Entry> {
                 fm_content::Content::Dir(d) => d.items.iter().find(|e| e.uri == *uri).cloned(),
                 _ => None,
             };
-            slot.subjects
+            slot.subjects()
                 .iter()
-                .chain(slot.subject.iter())
+                .chain(slot.subject())
                 .find(|e| e.uri == *uri)
                 .cloned()
-                .or_else(|| match &slot.body {
+                .or_else(|| match slot.body() {
                     Body::Static(doc) => from_doc(doc),
                     Body::Grid(cells) => cells.iter().find_map(|(e, doc)| {
                         (e.uri == *uri).then(|| e.clone()).or_else(|| from_doc(doc))
@@ -673,11 +673,9 @@ mod tests {
             false,
         )
         .expect("summary");
-        let mut slot = crate::content_cmds::ContentSlot::new();
-        slot.subject = Some(subject);
-        slot.body =
+        let body =
             crate::content_cmds::Body::Static(std::sync::Arc::new(fm_content::Content::Dir(doc)));
-        s.contents.slots.insert(1, slot);
+        s.slot_fixture(1).show(subject, body);
 
         let file = folder.join("a.txt").expect("join");
         assert!(s.dirs.entries(&folder).is_none(), "not listed by any pane");

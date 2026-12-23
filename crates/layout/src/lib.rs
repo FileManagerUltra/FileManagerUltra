@@ -63,6 +63,7 @@ impl Layout {
                 previous: None,
                 last_files: Some(1),
                 last_git: None,
+                last_editor: None,
             },
             maximized: None,
             next_id: 2,
@@ -115,6 +116,7 @@ impl Layout {
         self.focus.previous = self.focus.previous.and_then(remap);
         self.focus.last_files = self.focus.last_files.and_then(remap);
         self.focus.last_git = self.focus.last_git.and_then(remap);
+        self.focus.last_editor = self.focus.last_editor.and_then(remap);
         self.maximized = self.maximized.and_then(remap);
         self.next_id = first_id.saturating_add(map.len() as PaneId);
         map
@@ -220,6 +222,9 @@ impl Layout {
         if self.focus.last_git == Some(target) {
             self.focus.last_git = None;
         }
+        if self.focus.last_editor == Some(target) {
+            self.focus.last_editor = None;
+        }
         self.focus.focused = focused_after;
         self.focus.previous = old_previous
             .filter(|p| *p != target && *p != focused_after && survivors.contains(p))
@@ -296,29 +301,80 @@ impl Layout {
         };
     }
 
-    /// Remember the focused pane as the latest Files pane. Call once per frame/poll.
+    /// Remember the focused pane as the latest Files, Git or editor pane. Call once per
+    /// frame/poll.
     pub fn touch_files_focus(&mut self) {
         let f = self.focus.focused;
         match self.states.get(&f).map(|s| s.kind) {
             Some(kind) if kind.is_files() => {
                 self.focus.last_files = Some(f);
                 self.focus.last_git = None;
+                self.focus.last_editor = None;
             }
-            Some(PaneKind::Git) => self.focus.last_git = Some(f),
+            Some(PaneKind::Git) => {
+                self.focus.last_git = Some(f);
+                self.focus.last_editor = None;
+            }
+            Some(PaneKind::Content) if self.is_live_source(f) => self.focus.last_editor = Some(f),
             _ => {}
         }
     }
 
-    /// The Git pane a following Content pane shows (the selected change), when a Git pane was
-    /// focused more recently than any Files pane and the Content pane is not pinned elsewhere.
+    /// Makes Files pane `pane` the one a Content pane following focus shows, as if it had
+    /// just been focused. Ignored for any other pane kind.
+    pub fn note_files_focus(&mut self, pane: PaneId) {
+        if self.states.get(&pane).is_some_and(|s| s.kind.is_files()) {
+            self.focus.last_files = Some(pane);
+            self.focus.last_git = None;
+            self.focus.last_editor = None;
+        }
+    }
+
+    /// A Content pane in Edit mode that is not itself a live preview: another Content pane
+    /// may show its text live.
+    fn is_live_source(&self, pane: PaneId) -> bool {
+        self.states.get(&pane).is_some_and(|s| {
+            s.kind == PaneKind::Content
+                && s.edit.is_some()
+                && !matches!(s.content_source, ContentSource::Editor(_))
+        })
+    }
+
+    /// The editor a Content pane previews live: the one it is pinned to, or, while it
+    /// follows focus, an editor focused more recently than any Files or Git pane. A pane in
+    /// Edit mode never follows an editor.
+    pub fn content_editor_source(&self, content: PaneId) -> Option<PaneId> {
+        let state = self.states.get(&content)?;
+        match state.content_source {
+            ContentSource::Editor(id) => Some(id),
+            ContentSource::Follow if state.edit.is_none() => self
+                .focus
+                .last_editor
+                .filter(|e| *e != content && self.is_live_source(*e)),
+            _ => None,
+        }
+    }
+
+    /// The Git pane a Content pane shows (the selected change): the one it is pinned to, or,
+    /// while it follows focus, a Git pane focused more recently than any Files pane (and no
+    /// editor focused since).
     pub fn content_git_source(&self, content: PaneId) -> Option<PaneId> {
-        let follows = matches!(
-            self.states.get(&content).map(|s| s.content_source),
-            Some(ContentSource::Follow)
-        );
-        self.focus
-            .last_git
-            .filter(|id| follows && self.states.get(id).is_some_and(|s| s.kind == PaneKind::Git))
+        let is_git = |id: &PaneId| self.states.get(id).is_some_and(|s| s.kind == PaneKind::Git);
+        match self.states.get(&content).map(|s| s.content_source) {
+            Some(ContentSource::Follow) if self.content_editor_source(content).is_none() => {
+                self.focus.last_git.filter(is_git)
+            }
+            Some(ContentSource::Pane(id)) => Some(id).filter(is_git),
+            _ => None,
+        }
+    }
+
+    /// The pane a Content pane shows right now: the editor it previews live, else its Git
+    /// source, else its Files target. This is what its pin pins.
+    pub fn content_shown(&self, content: PaneId) -> Option<PaneId> {
+        self.content_editor_source(content)
+            .or_else(|| self.content_git_source(content))
+            .or_else(|| self.content_target(content))
     }
 
     /// The Files pane focused most recently (or the first one), whose folder a Git pane
@@ -331,7 +387,8 @@ impl Layout {
             .or_else(|| self.panes().into_iter().find(is_files))
     }
 
-    /// The Files pane a Content pane shows, or `None` when the layout has no Files pane.
+    /// The Files pane a Content pane shows, or `None` when the layout has no Files pane or the
+    /// Content pane is pinned to a Git pane.
     pub fn content_target(&self, content: PaneId) -> Option<PaneId> {
         let is_files =
             |id: &PaneId| *id != content && self.states.get(id).is_some_and(|s| s.kind.is_files());
@@ -339,6 +396,13 @@ impl Layout {
             Some(ContentSource::Pane(id)) => Some(id),
             _ => None,
         };
+        if pinned.is_some_and(|id| {
+            self.states
+                .get(&id)
+                .is_some_and(|s| s.kind == PaneKind::Git)
+        }) {
+            return None;
+        }
         pinned
             .filter(is_files)
             .or_else(|| self.focus.last_files.filter(is_files))
@@ -378,6 +442,7 @@ impl Layout {
                 previous: None,
                 last_files: None,
                 last_git: None,
+                last_editor: None,
             };
         }
         layout
@@ -956,6 +1021,18 @@ mod tests {
         assert_eq!(l.content_git_source(p), Some(g), "the preview keeps it");
         l.state_mut(p).expect("state").content_source = ContentSource::Pane(1);
         assert_eq!(l.content_git_source(p), None, "a pinned preview ignores it");
+        l.state_mut(p).expect("state").content_source = ContentSource::Pane(g);
+        l.focus_pane(1).expect("focus");
+        l.touch_files_focus();
+        assert_eq!(
+            l.content_git_source(p),
+            Some(g),
+            "a preview pinned to the Git pane keeps it whatever has focus"
+        );
+        assert_eq!(l.content_target(p), None, "and shows no Files pane");
+        assert_eq!(l.content_shown(p), Some(g));
+        l.focus_pane(g).expect("focus");
+        l.touch_files_focus();
         l.state_mut(p).expect("state").content_source = ContentSource::Follow;
         l.focus_pane(1).expect("focus");
         l.touch_files_focus();
@@ -964,6 +1041,62 @@ mod tests {
         l.touch_files_focus();
         l.close(g).expect("close");
         assert_eq!(l.content_git_source(p), None);
+    }
+
+    #[test]
+    fn a_following_content_pane_shows_the_editor_focused_last() {
+        let mut l = Layout::single(VfsUri::root_file());
+        let e = l.split(1, Axis::Horizontal, 0.5).expect("split");
+        let p = l.split(e, Axis::Horizontal, 0.5).expect("split");
+        let g = l.split(p, Axis::Horizontal, 0.5).expect("split");
+        l.state_mut(g).expect("state").kind = PaneKind::Git;
+        for c in [e, p] {
+            l.state_mut(c).expect("state").kind = PaneKind::Content;
+        }
+        l.state_mut(e).expect("state").edit = Some(EditViewState {
+            uri: VfsUri::root_file(),
+            line: 0,
+            col: 0,
+            top: 0,
+            wrap: false,
+            folds: Vec::new(),
+        });
+        l.focus_pane(1).expect("focus");
+        l.touch_files_focus();
+        assert_eq!(l.content_editor_source(p), None);
+        l.focus_pane(e).expect("focus");
+        l.touch_files_focus();
+        assert_eq!(l.content_editor_source(p), Some(e), "follows the editor");
+        assert_eq!(l.content_shown(p), Some(e), "so its pin pins the editor");
+        assert_eq!(l.content_git_source(p), None);
+        assert_eq!(
+            l.content_editor_source(e),
+            None,
+            "an editor follows no editor"
+        );
+        l.focus_pane(p).expect("focus");
+        l.touch_files_focus();
+        assert_eq!(
+            l.content_editor_source(p),
+            Some(e),
+            "focusing the preview keeps it"
+        );
+        l.focus_pane(g).expect("focus");
+        l.touch_files_focus();
+        assert_eq!(l.content_editor_source(p), None);
+        assert_eq!(l.content_shown(p), Some(g), "a later Git pane wins");
+        l.focus_pane(e).expect("focus");
+        l.touch_files_focus();
+        l.state_mut(e).expect("state").edit = None;
+        assert_eq!(
+            l.content_editor_source(p),
+            None,
+            "out of Edit mode: no live source"
+        );
+        assert_eq!(l.content_shown(p), Some(g));
+        l.focus_pane(1).expect("focus");
+        l.touch_files_focus();
+        assert_eq!(l.content_shown(p), Some(1));
     }
 
     #[test]

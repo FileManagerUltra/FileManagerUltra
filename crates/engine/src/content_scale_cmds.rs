@@ -30,8 +30,8 @@ pub(crate) fn change(s: &mut Session, params: &Params, mode: i8) -> Result<(), F
         .slots
         .entry(pane)
         .or_insert_with(ContentSlot::new);
-    slot.scale = match mode {
-        1 | -1 => fm_layout::zoom_step(slot.scale, mode, MIN_SCALE, MAX_SCALE),
+    slot.pane_mut().scale = match mode {
+        1 | -1 => fm_layout::zoom_step(slot.pane().scale, mode, MIN_SCALE, MAX_SCALE),
         _ => 1.0,
     };
     Ok(())
@@ -104,16 +104,16 @@ mod tests {
             s.dispatch("content.scale.in", &json!({"pane": first}))
                 .expect("zoom");
         }
-        assert_eq!(s.content_slot(first).expect("slot").scale, MAX_SCALE);
-        assert_eq!(s.content_slot(second).map_or(1.0, |s| s.scale), 1.0);
+        assert_eq!(s.content_slot(first).expect("slot").pane().scale, MAX_SCALE);
+        assert_eq!(s.content_slot(second).map_or(1.0, |s| s.pane().scale), 1.0);
         assert_eq!(s.prefs.zoom, global);
         for _ in 0..50 {
             s.dispatch("content.scale.out", &json!({"pane": first}))
                 .expect("zoom");
         }
-        assert_eq!(s.content_slot(first).expect("slot").scale, MIN_SCALE);
+        assert_eq!(s.content_slot(first).expect("slot").pane().scale, MIN_SCALE);
         s.dispatch("content.scale.reset", &json!({"pane": first}))
             .expect("reset");
-        assert_eq!(s.content_slot(first).expect("slot").scale, 1.0);
+        assert_eq!(s.content_slot(first).expect("slot").pane().scale, 1.0);
     }
 }

@@ -29,6 +29,35 @@ impl Session {
     }
 }
 
+impl Session {
+    /// How a Content pane's pin names source pane `id` (capability `content-pane`):
+    /// `Files: <path>`, `Git: <repository>` or, for an editor, its file name. Never blocks.
+    pub fn content_source_label(&self, id: PaneId) -> Option<String> {
+        let state = self.layout.state(id)?;
+        match state.kind {
+            kind if kind.is_files() => Some(format!(
+                "Files: {}",
+                crate::item_cmds::display_path(&state.location)
+            )),
+            PaneKind::Git => {
+                let dir = self.git_pane_dir(id);
+                let repo = dir
+                    .as_ref()
+                    .and_then(fm_vfs::VfsUri::local_path)
+                    .and_then(|path| self.git.known_root(&path))
+                    .and_then(|root| {
+                        root.file_name()
+                            .map(|name| name.to_string_lossy().into_owned())
+                    })
+                    .or_else(|| dir.as_ref().map(crate::item_cmds::display_path));
+                Some(repo.map_or_else(|| "Git".to_string(), |name| format!("Git: {name}")))
+            }
+            PaneKind::Content => self.editor(id).map(|doc| doc.name.clone()),
+            _ => None,
+        }
+    }
+}
+
 /// The current item's title tag, else its file name; `None` when nothing is queued.
 pub fn media_title(media: &MediaSession) -> Option<String> {
     media

@@ -481,7 +481,7 @@ fn shown_blocks(
     let slot = s
         .content_slot(pane)
         .ok_or(FmError::Unsupported("nothing is shown"))?;
-    let (Body::Static(content), Some(_)) = (&slot.body, &slot.subject) else {
+    let (Body::Static(content), Some(_)) = (slot.body(), slot.subject()) else {
         return Err(FmError::Unsupported("not a Markdown preview"));
     };
     let Content::Markdown(doc) = &**content else {
@@ -527,18 +527,9 @@ fn toggle_source() -> CommandSpec {
                 .slots
                 .get_mut(&pane)
                 .ok_or(FmError::Unsupported("nothing is shown"))?;
-            let uri = slot
-                .subject
-                .as_ref()
-                .map(|e| e.uri.clone())
-                .ok_or(FmError::Unsupported("nothing is shown"))?;
-            let mut blocks = slot.diagram_sources().to_vec();
-            if let Some(at) = blocks.iter().position(|b| *b == block) {
-                blocks.remove(at);
-            } else {
-                blocks.push(block);
+            if !slot.toggle_diagram_source(block) {
+                return Err(FmError::Unsupported("nothing is shown"));
             }
-            slot.diagram_source = Some((uri, blocks));
             Ok(())
         },
     }
@@ -664,7 +655,7 @@ pub fn specs() -> Vec<CommandSpec> {
                 }
                 let subject = s
                     .content_slot(pane)
-                    .and_then(|slot| slot.subject.as_ref())
+                    .and_then(|slot| slot.subject())
                     .ok_or(FmError::Unsupported("nothing is shown"))?;
                 let shown = (subject.uri.clone(), subject.modified);
                 s.md_diagrams.want(pane, &shown, &sources, &palette, scale);
@@ -679,7 +670,6 @@ mod tests {
     #![allow(clippy::expect_used, clippy::unwrap_used)]
     use super::*;
     use crate::Session;
-    use crate::content_cmds::ContentSlot;
     use crate::registry::Params;
     use fm_content::markdown::{MdDoc, parse};
     use fm_vfs::{Entry, EntryKind};
@@ -714,13 +704,13 @@ mod tests {
             truncated: false,
             total_bytes: 0,
         }));
-        let mut slot = ContentSlot::new();
-        slot.body = Body::Static(doc);
-        slot.subject = Some(Entry::new(
-            VfsUri::parse(&format!("/tmp/{name}.md")).expect("uri"),
-            EntryKind::File,
-        ));
-        s.contents.slots.insert(pane, slot);
+        s.slot_fixture(pane).show(
+            Entry::new(
+                VfsUri::parse(&format!("/tmp/{name}.md")).expect("uri"),
+                EntryKind::File,
+            ),
+            Body::Static(doc),
+        );
         (s, pane)
     }
 
@@ -740,7 +730,7 @@ mod tests {
     }
 
     fn source_of(s: &Session, pane: PaneId, n: usize) -> String {
-        let Body::Static(p) = &s.content_slot(pane).expect("slot").body else {
+        let Body::Static(p) = s.content_slot(pane).expect("slot").body() else {
             panic!("static")
         };
         let Content::Markdown(doc) = &**p else {
@@ -863,7 +853,7 @@ mod tests {
         }
         assert_eq!(s.content_slot(pane).expect("slot").diagram_sources(), [1]);
         // Another file starts with every diagram drawn.
-        s.contents.slots.get_mut(&pane).expect("slot").subject = Some(Entry::new(
+        s.slot_fixture(pane).entry(Entry::new(
             VfsUri::parse("/tmp/other.md").expect("uri"),
             EntryKind::File,
         ));

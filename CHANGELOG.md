@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Live preview works for files up to 64 MB (was 8 MB). A larger file shows as it is on disk until you edit it, and again once you save.
+- Content pane: when the shown file changes on disk, the old view stays until the new one is ready, instead of a loading indicator in between.
+- Content pane: Wrap set by hand now holds for the shown file only, like Pretty and the source view. Another file follows the Wrap preference again (Preferences), so turn that on to always wrap.
+- Wrap and Pretty no longer mark a workspace as unsaved.
+- Content pane: a pin replaces the source list. Unpinned, the Content pane shows whatever Files or Git pane you last focused; click the pin to keep it on that pane, click again to follow focus. A Content pane can now be pinned to a Git pane: it then keeps showing the diff of the change selected there. Hovering the pin outlines the pane it shows, and a pane something is pinned to has a small pin in its header. The numbers over the panes are gone.
+- Editing in a Content pane: when the file shown beside it changes and your edits are saved, the pane goes back to the preview of the new file instead of opening it for editing. While edits are unsaved, the pane stays on the file without asking, and its pin shows it is held until you save or discard.
+- The Git pane's lock is now a pin, like the Content pane's.
+- Ctrl+Shift+P (View › New Content Pane) now always opens another Content pane next to the one you are in, and no longer closes one; close a pane with Ctrl+Shift+W. Pressed while editing a file, the new pane shows a live preview of what you type.
+- Content panes that follow focus now also follow the editor: click into a file you are editing and unpinned Content panes show what you type, live; click their pin to keep them on that editor. An unpinned live preview can now be pinned back to its editor.
+- Hovering a Content pane's pin shows a large pin on the pane it will be pinned to.
+- Recursive folder summaries that take more than a moment (a quarter of a second) are kept until you close the app, for up to 1024 folders: selecting the folder again shows the last scan at once, with when it was made. When something changes inside, the summary says so instead of scanning the whole folder again; the button at the end of the Subfolders line scans again.
+- With *Autosave on focus loss* off, clicking another pane or file no longer asks to save: the editor keeps your unsaved edits. You are still asked when you close the pane, leave Edit mode or quit.
+
+### Fixed
+
+- Two panes showing the same kind of content (such as two CSV files) no longer mix up their toolbar menus and scroll positions.
+- Content pane: moving away from a folder that is still being scanned and quickly back no longer leaves its summary unfinished.
+- Opening a saved workspace on the same file keeps Pretty, the source view and Wrap turned off; they were lost. Settings saved by earlier versions are not carried over.
+- Live preview: changing the file type patterns in Preferences now updates it at once, like other previews.
+- Live preview: copying all text now copies the unsaved text you see, not the saved file.
+- Live preview of a CSV file: choosing another delimiter or header no longer switches the table to the saved file.
+- A pinned live preview goes back to the saved file when you leave the editor without saving, instead of keeping the discarded text, and no longer misses edits made after the editor read the file again.
+- Recursive folder summaries no longer count symlinks at their target's size, which made `/` look like 128 TiB (from `/dev/core`), and no longer walk into other filesystems mounted below the folder (`/proc`, `/dev`, USB disks); the summary says how many such folders it left out.
+- Undoing every change in the editor now clears the unsaved-changes marker, so you are no longer asked to save a file that is back as it was.
+
 ## [0.6.0] - 2026-12-20
 
 ### Added

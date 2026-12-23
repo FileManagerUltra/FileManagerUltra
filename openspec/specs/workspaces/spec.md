@@ -57,7 +57,7 @@ On start, saved workspaces flagged Open at startup SHALL open; else the Default 
 ### Requirement: Unsaved changes prompt
 Quitting or closing a non-auto-save workspace with unsaved changes (or a never-saved user tab) SHALL prompt Save / Discard / Cancel. Auto-save workspaces never prompt.
 
-A workspace has unsaved changes only when its set-up differs from how it was saved or opened: the pane tree, split ratios, zoomed pane, pane kinds, sort, column and tree widths, pane zoom, preview options and collapsed Places sections. Navigation and momentary state SHALL NOT count: the folder a pane shows, its history, tree expansion and focus, the selection and cursor, which pane has focus, scrolling, and pane id renumbering on restore. A workspace without Auto-save keeps the folders it was explicitly saved with; Auto-save keeps where its panes are.
+A workspace has unsaved changes only when its set-up differs from how it was saved or opened: the pane tree, split ratios, zoomed pane, pane kinds, sort, column and tree widths, pane zoom, the zoom mode and thumbnail settings of previews and collapsed Places sections. Navigation and momentary state SHALL NOT count: the folder a pane shows, its history, tree expansion and focus, the selection and cursor, which pane has focus, scrolling, the magnification of a preview, the settings a preview has for the shown file (Pretty, source view, Wrap), and pane id renumbering on restore. A workspace without Auto-save keeps the folders it was explicitly saved with; Auto-save keeps where its panes are.
 
 #### Scenario: Navigating is no change
 - **WHEN** the user opens a saved workspace, goes to other folders, selects files, expands the tree or focuses another pane, and quits
@@ -74,6 +74,10 @@ A workspace has unsaved changes only when its set-up differs from how it was sav
 #### Scenario: Don't ask again
 - **WHEN** the user ticks "Don't ask again" and answers Save or Don't save
 - **THEN** later quits and tab closes apply that answer without prompting, until the user sets "When quitting or closing a tab" back to Ask in Preferences › Workspaces; Cancel remembers nothing, and a remembered Save that fails prompts instead
+
+#### Scenario: Preview settings of a file are no change
+- **WHEN** the user magnifies a preview, turns on Wrap or Pretty in it, or selects another file and they reset
+- **THEN** the tab is not marked unsaved
 
 ### Requirement: Persistence is private
 `workspaces.json` SHALL contain no credentials, SHALL be written atomically with owner-only permissions, and SHALL be size-capped when read.

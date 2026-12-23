@@ -4,62 +4,29 @@
 //! the usual preview pipeline off the UI thread; links and images resolve against the
 //! file's folder because the snapshot keeps the file's uri.
 
-use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
-use fm_content::snapshot::SnapshotVfs;
-use fm_content::{Content, Limits};
 use fm_layout::{Axis, ContentSource, PaneId, PaneKind};
-use fm_vfs::{Entry, FmError, Vfs, VfsUri};
+use fm_vfs::{Entry, EntryKind, FmError};
 
-use crate::content_cmds::{Body, ContentHub, ContentSlot, Msg};
-use crate::editor_doc::Phase;
+use crate::content_slot::render::Wanted;
+use crate::content_slot::{ContentSlot, SnapshotId};
+use crate::editor_doc::{EditorDoc, Phase};
 use crate::registry::{CommandSpec, Params};
 use crate::session::Session;
 
-/// Buffers above this size are not live-previewed (rendering would lag typing).
-pub const LIVE_MAX_BYTES: usize = 8 << 20;
-const BASE_DEBOUNCE: Duration = Duration::from_millis(250);
-
-/// Live-preview bookkeeping of one follower slot.
-#[derive(Default)]
-pub(crate) struct LiveState {
-    /// File and buffer version shown (or being rendered).
-    shown: Option<(VfsUri, u64)>,
-    /// File and version waiting for the typing pause to end.
-    wanted: Option<(VfsUri, u64)>,
-    /// When the wanted version renders.
-    pub(crate) due: Option<Instant>,
-    vfs: Option<Arc<SnapshotVfs>>,
-}
-
-impl std::fmt::Debug for LiveState {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("LiveState")
-            .field("shown", &self.shown)
-            .field("due", &self.due)
-            .finish()
+fn snapshot_id(doc: &EditorDoc) -> SnapshotId {
+    SnapshotId {
+        uri: doc.uri.clone(),
+        opening: doc.token,
+        version: doc.buffer.version(),
     }
-}
-
-impl LiveState {
-    /// The text being shown, as a backend (tables read their rows from it).
-    pub(crate) fn snapshot(&self) -> Option<(Arc<dyn Vfs>, Entry)> {
-        let vfs = self.vfs.clone()?;
-        let entry = vfs.entry();
-        Some((vfs, entry))
-    }
-}
-
-/// The pause after the last keystroke before a re-render: longer for bigger texts.
-fn debounce(bytes: usize) -> Duration {
-    BASE_DEBOUNCE + Duration::from_millis(((bytes >> 20) as u64).saturating_mul(100))
 }
 
 impl Session {
     /// Whether `src` can be followed live by `follower`: another Content pane, in Edit
     /// mode, that is not itself a live follower (no chains).
-    fn live_source_ok(&self, follower: PaneId, src: PaneId) -> bool {
+    pub(crate) fn live_source_ok(&self, follower: PaneId, src: PaneId) -> bool {
         src != follower
             && self.layout.state(src).is_some_and(|st| {
                 st.kind == PaneKind::Content
@@ -72,11 +39,10 @@ impl Session {
     /// typing pause is over. An editor that left Edit mode shows its file from disk.
     pub(crate) fn live_preview_tick(&mut self, pane: PaneId, src: PaneId, now: Instant) -> bool {
         if !self.live_source_ok(pane, src) {
-            if let Some(st) = self.layout.state_mut(pane) {
+            if let Some(st) = self.layout.state_mut(pane)
+                && st.content_source == ContentSource::Editor(src)
+            {
                 st.content_source = ContentSource::Follow;
-            }
-            if let Some(slot) = self.contents.slots.get_mut(&pane) {
-                slot.live = None;
             }
             return true;
         }
@@ -85,113 +51,38 @@ impl Session {
             .slots
             .entry(pane)
             .or_insert_with(ContentSlot::new);
-        slot.target = None;
-        let snapshot = self.editors.docs.get(&src).map(|doc| {
-            (
-                doc.phase != Phase::Loading && doc.blocked.is_none() && doc.load_error.is_none(),
-                doc.uri.clone(),
-                doc.buffer.version(),
-                doc.buffer.len_bytes(),
-            )
-        });
-        let Some((ready, uri, version, bytes)) = snapshot else {
+        slot.set_target(None);
+        let cx = self.render_context(now);
+        let Some(doc) = self.editors.docs.get(&src) else {
             // The source pane shows its file as a preview: so does the follower.
-            if let Some(slot) = self.contents.slots.get_mut(&pane) {
-                slot.live = None;
-            }
             let desired: Vec<Entry> = self.content_subject(src).into_iter().collect();
             return self.advance_slot(pane, desired, now);
         };
-        if !ready {
+        if doc.phase == Phase::Loading || doc.blocked.is_some() || doc.load_error.is_some() {
             return false;
         }
-        let key = (uri.clone(), version);
-        let live = slot.live.get_or_insert_with(LiveState::default);
-        if live.shown.as_ref() == Some(&key) {
-            return false;
+        // Too large to preview from memory, but while nothing is unsaved the file on disk is
+        // the same text.
+        if doc.buffer.len_bytes() > cx.live_max && !doc.dirty() {
+            let mut entry = Entry::new(doc.uri.clone(), EntryKind::File);
+            if let Some(disk) = &doc.baseline {
+                entry.size = disk.size;
+                entry.modified = disk.modified;
+            }
+            return self.advance_slot(pane, vec![entry], now);
         }
-        if bytes > LIVE_MAX_BYTES {
-            live.shown = Some(key);
-            live.due = None;
-            slot.body = Body::Static(Arc::new(Content::Error(format!(
-                "Live preview is off for files over {} MiB",
-                LIVE_MAX_BYTES >> 20
-            ))));
-            return true;
-        }
-        if live.wanted.as_ref() != Some(&key) {
-            // The first render of a file comes at once; later ones wait for a pause.
-            let first = live.shown.as_ref().is_none_or(|(u, _)| *u != uri);
-            live.wanted = Some(key);
-            live.due = Some(if first { now } else { now + debounce(bytes) });
-        }
-        if live.due.is_some_and(|due| due > now) {
-            return false;
-        }
-        self.start_live_render(pane, src)
-    }
-
-    fn start_live_render(&mut self, pane: PaneId, src: PaneId) -> bool {
-        let Some(doc) = self.editors.docs.get(&src) else {
-            return false;
-        };
-        let text = doc.buffer.to_text();
-        let (uri, version) = (doc.uri.clone(), doc.buffer.version());
-        let vfs = Arc::new(SnapshotVfs::new(uri.clone(), &text));
-        drop(text);
-        let entry = vfs.entry();
-        let token = self.contents.token();
-        let (log_limits, filters, budget) = (
-            self.prefs.log_limits(),
-            self.prefs.content_filters.clone(),
-            self.prefs.content_budget(),
-        );
         let Some(slot) = self.contents.slots.get_mut(&pane) else {
             return false;
         };
-        let live = slot.live.get_or_insert_with(LiveState::default);
-        live.shown = Some((uri, version));
-        live.wanted = None;
-        live.due = None;
-        live.vfs = Some(vfs.clone());
-        slot.token = token;
-        slot.subject = Some(entry.clone());
-        slot.subjects = vec![entry.clone()];
-        if matches!(slot.body, Body::Empty) {
-            slot.body = Body::Loading;
-        }
-        let inbox = self.contents.inbox.clone();
-        let spawned = std::thread::Builder::new()
-            .name("fm-live-preview".into())
-            .spawn(move || {
-                let vfs: Arc<dyn Vfs> = vfs;
-                let content = crate::content_cmds::render_budgeted(
-                    vfs,
-                    entry,
-                    Limits::default(),
-                    false,
-                    false,
-                    log_limits,
-                    filters,
-                    budget,
-                );
-                ContentHub::push(
-                    &inbox,
-                    Msg::Rendered {
-                        pane,
-                        token,
-                        content: Box::new(content),
-                    },
-                );
-            });
-        if spawned.is_err()
-            && let Some(slot) = self.contents.slots.get_mut(&pane)
-        {
-            slot.body = Body::Static(Arc::new(Content::Error(
-                "could not start the live preview".into(),
-            )));
-        }
-        true
+        let step = slot.follow(
+            Wanted::Editor {
+                id: snapshot_id(doc),
+                bytes: doc.buffer.len_bytes(),
+                buffer: &doc.buffer,
+            },
+            &cx,
+        );
+        self.take_step(pane, step)
     }
 
     /// Opens (or reuses) a Content pane that follows editor `src` live; focus stays in
@@ -227,6 +118,13 @@ impl Session {
                 p
             }
         };
+        self.follow_editor(follower, src)?;
+        self.layout.focus_pane(src)?;
+        Ok(follower)
+    }
+
+    /// Makes Content pane `follower` a live preview of editor `src`.
+    pub(crate) fn follow_editor(&mut self, follower: PaneId, src: PaneId) -> Result<(), FmError> {
         if !self.live_source_ok(follower, src) {
             return Err(FmError::InvalidParams(
                 "this pane cannot show a live preview of that editor".into(),
@@ -236,10 +134,9 @@ impl Session {
             st.content_source = ContentSource::Editor(src);
         }
         if let Some(slot) = self.contents.slots.get_mut(&follower) {
-            slot.live = None;
+            slot.source_changed();
         }
-        self.layout.focus_pane(src)?;
-        Ok(follower)
+        Ok(())
     }
 }
 
@@ -278,8 +175,14 @@ pub fn specs() -> Vec<CommandSpec> {
 #[cfg(test)]
 mod tests {
     #![allow(clippy::expect_used, clippy::unwrap_used)]
+    use std::sync::Arc;
+    use std::time::Duration;
+
     use super::*;
+    use crate::content_cmds::Body;
+    use fm_content::Content;
     use fm_testkit::MemFs;
+    use fm_vfs::VfsUri;
     use serde_json::json;
 
     fn settle(s: &mut Session, what: &str, until: impl Fn(&Session) -> bool) {
@@ -292,7 +195,7 @@ mod tests {
     }
 
     fn markdown_heading(s: &Session, pane: PaneId) -> Option<String> {
-        match &s.contents.slot(pane)?.body {
+        match s.contents.slot(pane)?.body() {
             Body::Static(p) => match &**p {
                 Content::Markdown(doc) => Some(format!("{doc:?}")),
                 _ => None,
@@ -346,6 +249,91 @@ mod tests {
     }
 
     #[test]
+    fn the_new_content_pane_shortcut_opens_another_live_preview_from_an_editor() {
+        let mem = MemFs::new();
+        let file = VfsUri::parse("/w/README.md").expect("uri");
+        mem.put_file(&file, b"# Title\n").expect("put");
+        let mut s = Session::new().expect("session");
+        s.backends.register(Arc::new(mem));
+        s.dispatch("editor.open", &json!({ "uri": file.to_string() }))
+            .expect("open");
+        let editor = s.layout.focused();
+        settle(&mut s, "load", |s| {
+            s.editor(editor).is_some_and(|d| d.phase == Phase::Ready)
+        });
+        let followers = |s: &Session| {
+            s.layout
+                .panes()
+                .into_iter()
+                .filter(|p| {
+                    s.layout.state(*p).map(|st| st.content_source)
+                        == Some(ContentSource::Editor(editor))
+                })
+                .count()
+        };
+        s.dispatch("editor.open_live_preview", &json!(null))
+            .expect("live");
+        assert_eq!(followers(&s), 1);
+        let before = s.layout.panes().len();
+        s.dispatch("view.content.toggle", &json!(null))
+            .expect("new pane");
+        assert_eq!(s.layout.panes().len(), before + 1, "always a new pane");
+        assert_eq!(followers(&s), 2, "the new pane is a live preview too");
+        assert_eq!(s.layout.focused(), editor, "the editor keeps focus");
+        assert!(s.editor(editor).is_some(), "still editing");
+    }
+
+    #[test]
+    fn an_unpinned_live_preview_keeps_following_the_editor_and_pins_to_it_again() {
+        let mem = MemFs::new();
+        let file = VfsUri::parse("/w/a.md").expect("uri");
+        mem.put_file(&file, b"# Saved\n").expect("put");
+        let mut s = Session::new().expect("session");
+        s.backends.register(Arc::new(mem));
+        s.dispatch("editor.open", &json!({ "uri": file.to_string() }))
+            .expect("open");
+        let editor = s.layout.focused();
+        settle(&mut s, "load", |s| {
+            s.editor(editor).is_some_and(|d| d.phase == Phase::Ready)
+        });
+        let follower = s.open_live_preview(editor).expect("live");
+        s.poll();
+        s.dispatch(
+            "pane.content.source",
+            &json!({"source": "focus", "pane": follower}),
+        )
+        .expect("unpin");
+        assert_eq!(
+            s.layout.state(follower).expect("st").content_source,
+            ContentSource::Follow
+        );
+        assert_eq!(
+            s.layout.content_editor_source(follower),
+            Some(editor),
+            "the editor had focus last: the follower still shows it"
+        );
+        s.dispatch(
+            "editor.input",
+            &json!({"op": "insert", "text": "# Draft\n", "pane": editor}),
+        )
+        .expect("type");
+        settle(&mut s, "live render while unpinned", |s| {
+            markdown_heading(s, follower).is_some_and(|d| d.contains("Draft"))
+        });
+        let shown = s.layout.content_shown(follower).expect("shown");
+        assert_eq!(shown, editor);
+        s.dispatch(
+            "pane.content.source",
+            &json!({"source": shown, "pane": follower}),
+        )
+        .expect("pin again");
+        assert_eq!(
+            s.layout.state(follower).expect("st").content_source,
+            ContentSource::Editor(editor)
+        );
+    }
+
+    #[test]
     fn the_command_needs_an_editor_and_takes_only_pane() {
         let mut s = Session::new().expect("session");
         assert!(
@@ -356,7 +344,5 @@ mod tests {
             s.dispatch("editor.open_live_preview", &json!({"bogus": 1})),
             Err(FmError::InvalidParams(_))
         ));
-        assert_eq!(debounce(0), BASE_DEBOUNCE);
-        assert!(debounce(4 << 20) > debounce(1 << 20));
     }
 }

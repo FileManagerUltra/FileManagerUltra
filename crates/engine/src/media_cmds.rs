@@ -1199,20 +1199,19 @@ mod tests {
         let pane = s.layout.focused();
         s.dispatch("pane.kind.set", &json!({"kind": "content"}))
             .expect("content");
-        let mut slot = crate::content_cmds::ContentSlot::new();
-        slot.body = crate::content_cmds::Body::Static(Arc::new(fm_content::Content::Meta(
-            fm_content::MetaDoc {
-                rows: vec![],
-                hint: None,
-                poster: None,
-                video: None,
-                audio: Some(fm_content::audio::AudioDoc {
-                    path: "/nonexistent-fm-media-tests/content.mp3".into(),
-                    duration: Some(60.0),
+        s.slot_fixture(pane)
+            .body(crate::content_cmds::Body::Static(Arc::new(
+                fm_content::Content::Meta(fm_content::MetaDoc {
+                    rows: vec![],
+                    hint: None,
+                    poster: None,
+                    video: None,
+                    audio: Some(fm_content::audio::AudioDoc {
+                        path: "/nonexistent-fm-media-tests/content.mp3".into(),
+                        duration: Some(60.0),
+                    }),
                 }),
-            },
-        )));
-        s.contents.slots.insert(pane, slot);
+            )));
         s.audio_content_tick();
         s.dispatch("content.audio.play", &json!({"pane": pane, "on": true}))
             .expect("preview play");
@@ -1220,13 +1219,7 @@ mod tests {
         assert_eq!(s.audio_owner, AudioOwner::ContentAudio(pane));
         s.dispatch("media.toggle", &Params::Null)
             .expect("media resume");
-        assert!(
-            !s.contents.slots[&pane]
-                .audio
-                .as_ref()
-                .expect("audio")
-                .playing
-        );
+        assert!(!s.contents.slots[&pane].audio().expect("audio").playing);
         assert!(s.media.playing);
         assert_eq!(s.audio_owner, AudioOwner::Media);
 

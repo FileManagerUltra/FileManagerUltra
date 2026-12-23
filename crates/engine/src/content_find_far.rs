@@ -111,6 +111,7 @@ impl crate::Session {
         hit: FarHit,
     ) -> Result<(), fm_vfs::FmError> {
         use crate::content_cmds::{Body, ContentHub, Msg};
+        use crate::content_slot::ShownFile;
         use fm_content::{Content, StructDoc};
         use fm_vfs::FmError;
         let slot = self
@@ -118,12 +119,8 @@ impl crate::Session {
             .slots
             .get(&pane)
             .ok_or(FmError::Unsupported("no loaded content"))?;
-        let entry = slot
-            .single_subject()
-            .cloned()
-            .ok_or(FmError::Unsupported("no file to read"))?;
         // What the part is shown as: the same kind of preview as now.
-        let shape = match &slot.body {
+        let shape = match slot.body() {
             Body::Static(p) => match p.as_ref() {
                 Content::Text(doc) => Some((doc.lang.clone(), None)),
                 Content::Structured(doc) => Some((doc.raw.lang.clone(), Some(doc.format))),
@@ -134,45 +131,44 @@ impl crate::Session {
         let (lang, format) = shape.ok_or(FmError::Unsupported(
             "only a text preview holds part of a file",
         ))?;
-        let token = slot.token;
-        let vfs = self.backends.require(&entry.uri)?;
+        let token = slot.token();
+        let ShownFile { vfs, entry, lane } = self.shown_file(pane)?;
         let inbox = self.contents.inbox.clone();
         let limits = self.contents.limits();
         // The match in the middle of the part, where the file allows.
         let from = hit
             .line_start
             .saturating_sub(limits.text_view_bytes as u64 / 2);
-        self.jobs
-            .submit(crate::backends::lane_for(entry.uri.scheme()), move |_ctx| {
-                let content = match fm_content::text::read_part(
-                    &*vfs,
-                    &entry,
-                    &limits,
-                    &lang,
-                    from,
-                    (hit.line_start, hit.line),
-                ) {
-                    Ok(raw) => match format {
-                        Some(format) => Content::Structured(StructDoc {
-                            format,
-                            raw,
-                            pretty: Err("the file is too large for Pretty".into()),
-                            pretty_note: None,
-                        }),
-                        None => Content::Text(raw),
-                    },
-                    Err(e) => Content::Error(e.to_string()),
-                };
-                ContentHub::push(
-                    &inbox,
-                    Msg::Rendered {
-                        pane,
-                        token,
-                        content: Box::new(content),
-                    },
-                );
-                Ok(())
-            });
+        self.jobs.submit(lane, move |_ctx| {
+            let content = match fm_content::text::read_part(
+                &*vfs,
+                &entry,
+                &limits,
+                &lang,
+                from,
+                (hit.line_start, hit.line),
+            ) {
+                Ok(raw) => match format {
+                    Some(format) => Content::Structured(StructDoc {
+                        format,
+                        raw,
+                        pretty: Err("the file is too large for Pretty".into()),
+                        pretty_note: None,
+                    }),
+                    None => Content::Text(raw),
+                },
+                Err(e) => Content::Error(e.to_string()),
+            };
+            ContentHub::push(
+                &inbox,
+                Msg::Rendered {
+                    pane,
+                    token,
+                    content: Box::new(content),
+                },
+            );
+            Ok(())
+        });
         Ok(())
     }
 }

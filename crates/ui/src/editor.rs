@@ -212,7 +212,7 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> bool
     }
     // The pane's zoom (header button, Ctrl+= / Ctrl+-) scales the text, like the rendered
     // preview's content; the bars above keep their size.
-    let scale = s.content_slot(pane).map_or(1.0, |slot| slot.scale);
+    let scale = s.content_slot(pane).map_or(1.0, |slot| slot.pane().scale);
     let mut text_tokens = *tokens;
     if scale.is_finite() && scale > 0.0 && (scale - 1.0).abs() > f32::EPSILON {
         text_tokens.font_size = (tokens.font_size * scale).max(4.0);
@@ -350,7 +350,10 @@ fn toolbar(ui: &mut Ui, s: &Session, pane: PaneId, tokens: &Tokens, actions: &mu
             .clicked();
         }
     };
+    let mut pin_actions = Vec::new();
     let mut context = |ui: &mut Ui| {
+        // The pin sits where it does in the preview; unsaved edits show it held.
+        crate::content::pin_toggle(ui, s, pane, &mut pin_actions);
         // The mode (Editing / Read-only) is the chip in the pane header.
         ui.add_space(4.0);
         if doc.dirty() {
@@ -362,6 +365,7 @@ fn toolbar(ui: &mut Ui, s: &Session, pane: PaneId, tokens: &Tokens, actions: &mu
         }
     };
     let clicks = pane_bar::show(ui, tokens, &mut context, &common, &mut pinned, &mut tools);
+    actions.extend(pin_actions);
     actions.extend(tool_actions);
     if save {
         actions.push(("editor.save", p.clone()));

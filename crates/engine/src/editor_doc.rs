@@ -134,6 +134,11 @@ pub struct EditorDoc {
     pub plain_reason: Option<String>,
     /// Buffer version that equals the file on disk.
     pub clean_version: u64,
+    /// The undo state of that text: undo or redo back to it makes the buffer clean
+    /// again. `None` when no undo step leads back (the encoding changed).
+    pub clean_state: Option<u64>,
+    /// The undo state of the text a save in flight writes.
+    pub saving_state: Option<u64>,
     pub caret: usize,
     pub anchor: usize,
     /// The word or line a double- or triple-click selected: a drag that follows extends
@@ -190,8 +195,6 @@ pub struct EditorDoc {
     pub made_for: Option<fm_layout::PaneId>,
     /// What to do once the buffer is saved or its edits are discarded.
     pub pending: Option<Pending>,
-    /// A file the user chose to stay away from (Cancel in the leave warning).
-    pub(crate) declined: Option<VfsUri>,
     /// Buffer version whose autosave failed: no new attempt until the text changes.
     pub(crate) autosave_failed: Option<u64>,
     /// The file may have changed on disk: look at it on the next poll.
@@ -250,6 +253,8 @@ impl EditorDoc {
             read_only: None,
             plain_reason: None,
             clean_version: 0,
+            clean_state: Some(0),
+            saving_state: None,
             caret: 0,
             anchor: 0,
             unit_anchor: None,
@@ -281,7 +286,6 @@ impl EditorDoc {
             activated: false,
             made_for: None,
             pending: None,
-            declined: None,
             autosave_failed: None,
             check_due: false,
             disk: None,
@@ -297,6 +301,21 @@ impl EditorDoc {
 
     pub fn dirty(&self) -> bool {
         self.buffer.version() != self.clean_version
+    }
+
+    /// The buffer as it is now equals the file on disk. The next edit starts a new undo
+    /// step, so one undo returns to this text.
+    pub fn mark_clean(&mut self) {
+        self.clean_version = self.buffer.version();
+        self.clean_state = Some(self.undo.state());
+        self.undo.break_run();
+    }
+
+    /// After an undo or redo: back at the saved text means nothing is unsaved.
+    fn sync_clean(&mut self) {
+        if self.clean_state == Some(self.undo.state()) {
+            self.clean_version = self.buffer.version();
+        }
     }
 
     /// The pane must stay on this file: unsaved work, a save in flight or a pending decision.
@@ -627,6 +646,7 @@ impl EditorDoc {
                 if let Some(last) = recs.last() {
                     self.after_edit(last.start_char + last.inserted.chars().count());
                 }
+                self.sync_clean();
                 Ok(())
             }
             Ok(None) => Ok(()),
@@ -644,6 +664,7 @@ impl EditorDoc {
                 if let Some(last) = recs.last() {
                     self.after_edit(last.start_char + last.inserted.chars().count());
                 }
+                self.sync_clean();
                 Ok(())
             }
             Ok(None) => Ok(()),
@@ -971,7 +992,7 @@ mod tests {
     fn doc(text: &str) -> EditorDoc {
         let mut d = EditorDoc::new(VfsUri::parse("/tmp/a.rs").expect("uri"), 100);
         d.buffer.append(text);
-        d.clean_version = d.buffer.version();
+        d.mark_clean();
         d.phase = Phase::Ready;
         d.lang = Some(Lang::Rust);
         d

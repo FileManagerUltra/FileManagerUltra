@@ -27,6 +27,7 @@ egui_extras.workspace = true
 jiff.workspace = true
 
 [dev-dependencies]
+fm-engine = { workspace = true, features = ["slot-fixture"] }
 fm-pdf = { workspace = true, features = ["fixtures"] }
 egui_kittest.workspace = true
 flate2 = { workspace = true, features = ["rust_backend"] }

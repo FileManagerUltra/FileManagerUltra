@@ -424,8 +424,8 @@ impl Session {
             let subject = self
                 .contents
                 .slot(pane)
-                .filter(|slot| slot.subjects.len() <= 1)
-                .and_then(|slot| slot.subject.clone())
+                .filter(|slot| slot.subjects().len() <= 1)
+                .and_then(|slot| slot.subject().cloned())
                 .filter(|e| e.kind == EntryKind::File && e.uri.scheme() == Scheme::File);
             let path = subject
                 .as_ref()
@@ -541,10 +541,10 @@ impl Session {
     /// its selection is unchanged, else exactly two selected files.
     fn pair_target(&mut self, pane: PaneId) -> Option<(VfsUri, VfsUri)> {
         let slot = self.contents.slot(pane)?;
-        let selection: Vec<VfsUri> = if slot.subjects.is_empty() {
-            slot.subject.iter().map(|e| e.uri.clone()).collect()
+        let selection: Vec<VfsUri> = if slot.subjects().is_empty() {
+            slot.subject().iter().map(|e| e.uri.clone()).collect()
         } else {
-            slot.subjects.iter().map(|e| e.uri.clone()).collect()
+            slot.subjects().iter().map(|e| e.uri.clone()).collect()
         };
         if let Some(pin) = self.diffs.pins.get_mut(&pane) {
             let armed = pin.anchor.is_some();
@@ -563,7 +563,7 @@ impl Session {
                 self.diffs.pins.remove(&pane);
             }
         }
-        let [a, b] = slot.subjects.as_slice() else {
+        let [a, b] = slot.subjects() else {
             return None;
         };
         let comparable =

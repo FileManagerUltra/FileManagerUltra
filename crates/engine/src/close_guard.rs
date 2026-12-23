@@ -309,7 +309,7 @@ impl Session {
                 }
                 for (pane, _) in &prompt.editors {
                     if let Some(doc) = self.editor_mut(*pane) {
-                        doc.clean_version = doc.buffer.version();
+                        doc.mark_clean();
                         doc.leave_prompt = false;
                         doc.pending = None;
                     }

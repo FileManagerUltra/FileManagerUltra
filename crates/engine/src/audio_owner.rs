@@ -24,12 +24,12 @@ impl Session {
         }
         for (pane, slot) in &mut self.contents.slots {
             let keep_audio = owner == AudioOwner::ContentAudio(*pane);
-            if !keep_audio && let Some(audio) = &mut slot.audio {
+            if !keep_audio && let Some(audio) = slot.audio_mut() {
                 audio.pause();
             }
             let keep_video = owner == AudioOwner::ContentVideo(*pane);
             if !keep_video
-                && let Some(video) = &mut slot.video
+                && let Some(video) = slot.video_mut()
                 && video.playing
             {
                 video.playing = false;
@@ -54,13 +54,13 @@ impl Session {
                 .contents
                 .slots
                 .get(&pane)
-                .and_then(|slot| slot.audio.as_ref())
+                .and_then(|slot| slot.audio())
                 .is_some_and(|audio: &AudioState| audio.playing),
             AudioOwner::ContentVideo(pane) => self
                 .contents
                 .slots
                 .get(&pane)
-                .and_then(|slot| slot.video.as_ref())
+                .and_then(|slot| slot.video())
                 .is_some_and(|video| video.playing),
         };
         if !owner_alive {
