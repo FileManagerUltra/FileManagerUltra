@@ -130,6 +130,7 @@ pub mod prefs;
 pub mod prefs_cmds;
 pub mod props;
 pub mod props_cmds;
+pub mod reach;
 pub mod registry;
 pub mod remote;
 pub mod remote_cmds;

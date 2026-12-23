@@ -498,8 +498,8 @@ impl eframe::App for App {
         if let Some(wake) = self.session.playback_wake() {
             ctx.request_repaint_after(wake);
         }
-        // Discovery results arrive without input: keep frames flowing while Network shows.
-        if self.session.shows_network() {
+        // Discovery results, and whether a typed server answers, arrive without input.
+        if self.session.shows_network() || self.session.reach.is_busy() {
             ctx.request_repaint_after(std::time::Duration::from_millis(250));
         }
         // Remote panes refresh on a timer and when the window regains focus.

@@ -28,6 +28,8 @@ pub enum SuggestionKind {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Suggestion {
     pub text: String,
+    /// The name of the server `text` is the address of, shown next to it.
+    pub name: Option<String>,
     pub kind: SuggestionKind,
 }
 
@@ -43,12 +45,14 @@ pub struct PathEdit {
     pub focus_pending: bool,
     /// Programmatic text change: the UI moves the caret to the end once.
     pub caret_to_end: bool,
+    /// The address that could not be reached and why, shown while it is not changed.
+    pub(crate) unreachable: Option<(String, String)>,
     computed_for: Option<String>,
     complete: bool,
 }
 
 impl PathEdit {
-    fn new(pane: PaneId, text: String) -> Self {
+    pub fn new(pane: PaneId, text: String) -> Self {
         Self {
             pane,
             text,
@@ -56,6 +60,7 @@ impl PathEdit {
             selected: None,
             focus_pending: true,
             caret_to_end: true,
+            unreachable: None,
             computed_for: None,
             complete: false,
         }
@@ -65,6 +70,12 @@ impl PathEdit {
     /// has been read).
     pub fn is_complete(&self) -> bool {
         self.complete && self.computed_for.as_deref() == Some(self.text.as_str())
+    }
+
+    /// Why the server typed here cannot be reached.
+    pub fn problem(&self) -> Option<&str> {
+        let (text, why) = self.unreachable.as_ref()?;
+        (*text == self.text).then_some(why.as_str())
     }
 
     /// Replace the text from code (accepting a suggestion).
@@ -162,6 +173,11 @@ pub fn resolve_with(
     {
         return Ok(uri);
     }
+    match text {
+        "sftp://" | "sftp:///" => return Ok(VfsUri::servers()),
+        "smb://" | "smb:///" => return Ok(VfsUri::network()),
+        _ => {}
+    }
     if is_anchored(text) {
         return VfsUri::parse(text);
     }
@@ -202,6 +218,61 @@ fn unc_to_smb(text: &str) -> Result<Option<VfsUri>, FmError> {
         uri = uri.join(seg)?;
     }
     Ok(Some(uri))
+}
+
+/// A row of the Servers or Network page.
+struct Listed {
+    name: String,
+    uri: VfsUri,
+}
+
+impl Listed {
+    /// The name without "(found on network)" or "(File Sharing)".
+    fn short_name(&self) -> &str {
+        self.name.rsplit_once(" (").map_or(&self.name, |(n, _)| n)
+    }
+}
+
+/// `nas`, `NAS` and `nas.local` are one computer.
+fn same_host(a: &str, b: &str) -> bool {
+    let short = |h: &str| {
+        let h = h.trim_end_matches('.').to_lowercase();
+        h.strip_suffix(".local").map(str::to_string).unwrap_or(h)
+    };
+    short(a) == short(b)
+}
+
+/// `folder` below `uri`; `None` when a part of it cannot be a folder name.
+fn join_all(uri: VfsUri, folder: &str) -> Option<VfsUri> {
+    folder
+        .split(is_sep)
+        .filter(|s| !s.is_empty())
+        .try_fold(uri, |at, seg| at.join(seg).ok())
+}
+
+/// `[user@]host[:port][/folder]` as an address. The error never repeats the text: someone
+/// may have typed a password in it.
+fn parse_server(scheme: Scheme, text: &str) -> Result<VfsUri, FmError> {
+    let refused = || {
+        FmError::InvalidParams(
+            "This is not a server name or address. Type for example nas, 192.168.0.50 or \
+             me@files.example.com:22"
+                .to_string(),
+        )
+    };
+    let address = format!("{}://{}", scheme.as_str(), text.replace('\\', "/"));
+    let uri = VfsUri::parse(&address).map_err(|_| refused())?;
+    let auth = uri.authority();
+    let host_ok = auth.host.chars().any(char::is_alphanumeric)
+        && auth
+            .host
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '.'));
+    if host_ok && auth.user.as_deref() != Some("") {
+        Ok(uri)
+    } else {
+        Err(refused())
+    }
 }
 
 /// Split typed text into the directory part (including the trailing separator) and the
@@ -273,10 +344,130 @@ impl Session {
         match recent {
             Some(uri) => Ok(uri.clone()),
             None => {
+                if let Some(server) = self.typed_server(base, text) {
+                    return server;
+                }
                 let uri = self.resolve_typed(base, text)?;
                 Ok(crate::archive_cmds::enter_typed(self, uri))
             }
         }
+    }
+
+    /// Text that names a server instead of a folder: anything but a full path on the Servers
+    /// (SFTP) and Network (SMB) pages, and what follows `sftp://`, `smb://`,
+    /// `servers:///` or `network:///`. A listed server is meant by its address, or by its name typed alone:
+    /// what follows a prefix is always an address. `None` when the text is a path.
+    fn typed_server(&self, base: &VfsUri, text: &str) -> Option<Result<VfsUri, FmError>> {
+        let text = text.trim();
+        let prefixed = [
+            ("sftp://", Scheme::Servers),
+            ("servers://", Scheme::Servers),
+            ("smb://", Scheme::Network),
+            ("network://", Scheme::Network),
+        ]
+        .into_iter()
+        .find_map(|(prefix, page)| Some((text.strip_prefix(prefix)?, page)));
+        let (server, page) = match prefixed {
+            Some(found) => found,
+            None if is_anchored(text)
+                || text.starts_with(['~', '.'])
+                || windows_shortcut(text, cfg!(windows)).is_some() =>
+            {
+                return None;
+            }
+            None => (text, base.scheme()),
+        };
+        let scheme = match page {
+            Scheme::Servers => Scheme::Sftp,
+            Scheme::Network => Scheme::Smb,
+            _ => return None,
+        };
+        let server = server.trim_matches(is_sep);
+        if server.is_empty() {
+            return None;
+        }
+        let listed = self.listed_servers(scheme);
+        let by_name = listed.iter().find(|l| {
+            [l.name.as_str(), l.short_name()]
+                .iter()
+                .any(|n| n.to_lowercase() == server.to_lowercase())
+        });
+        if prefixed.is_none()
+            && let Some(l) = by_name
+        {
+            return Some(Ok(l.uri.clone()));
+        }
+        Some(parse_server(scheme, server).map(|typed| {
+            let auth = typed.authority();
+            // The name a device announces stands for its address, also when that address is a
+            // saved server's (the page then hides the announced row).
+            let announced = self.announced(scheme, &auth.host);
+            let same = listed.iter().find(|l| {
+                let known = l.uri.authority();
+                let by_announced = announced.iter().any(|a| a.authority().host == known.host);
+                (by_announced || same_host(&known.host, &auth.host))
+                    && (known.port == auth.port || by_announced && auth.port.is_none())
+                    && (auth.user.is_none() || known.user == auth.user)
+            });
+            // The listed address brings its user along, so an open connection is reused.
+            let found = same.map(|l| l.uri.clone()).or_else(|| {
+                let plain = auth.user.is_none() && auth.port.is_none();
+                announced.into_iter().next().filter(|_| plain)
+            });
+            found
+                .and_then(|uri| join_all(uri, typed.path_str()))
+                .unwrap_or(typed)
+        }))
+    }
+
+    /// The devices that announced themselves as `name` with the service of `scheme`, by
+    /// address. What discovery found so far; asking does not start it.
+    fn announced(&self, scheme: Scheme, name: &str) -> Vec<VfsUri> {
+        let found = self.backends.network().map(|net| net.hosts().snapshot());
+        found
+            .unwrap_or_default()
+            .iter()
+            .filter(|h| same_host(&h.name, name))
+            .filter_map(|h| {
+                let (port, usual) = match scheme {
+                    Scheme::Smb => (h.smb?, 445),
+                    _ => (h.sftp?, 22),
+                };
+                let port = if port == usual {
+                    String::new()
+                } else {
+                    format!(":{port}")
+                };
+                VfsUri::parse(&format!("{}://{}{port}/", scheme.as_str(), h.addr)).ok()
+            })
+            .collect()
+    }
+
+    /// The servers the Servers (SFTP) or Network (SMB) page lists.
+    fn listed_servers(&self, scheme: Scheme) -> Vec<Listed> {
+        if scheme == Scheme::Sftp {
+            return self.remote.servers.lock().map_or_else(
+                |_| Vec::new(),
+                |list| {
+                    list.iter()
+                        .map(|s| Listed {
+                            name: s.name.clone(),
+                            uri: s.uri.clone(),
+                        })
+                        .collect()
+                },
+            );
+        }
+        let entries = self.dirs.state(&VfsUri::network()).entries();
+        entries.map_or_else(Vec::new, |all| {
+            all.iter()
+                .filter(|e| e.uri.scheme() == scheme)
+                .map(|e| Listed {
+                    name: e.name.clone(),
+                    uri: e.uri.clone(),
+                })
+                .collect()
+        })
     }
 
     /// Recompute the suggestions for the open path edit when its text changed or the
@@ -328,6 +519,32 @@ impl Session {
             };
             if let Ok(dir) = dir {
                 match self.dirs.state(&dir).entries() {
+                    // Listed servers are offered by address: their names are no part of one.
+                    Some(entries) if matches!(dir.scheme(), Scheme::Servers | Scheme::Network) => {
+                        let lower = prefix.to_lowercase();
+                        let wanted = entries.iter().filter(|e| {
+                            e.name.to_lowercase().starts_with(&lower)
+                                || e.uri.authority().host.to_lowercase().starts_with(&lower)
+                                || e.uri
+                                    .authority()
+                                    .to_string()
+                                    .to_lowercase()
+                                    .starts_with(&lower)
+                        });
+                        out.extend(wanted.take(MAX_DIR_SUGGESTIONS).map(|e| {
+                            let shown = display_path(&e.uri);
+                            let end = if shown.ends_with(is_sep) {
+                                String::new()
+                            } else {
+                                sep_of(&e.uri).to_string()
+                            };
+                            Suggestion {
+                                text: format!("{shown}{end}"),
+                                name: Some(e.name.clone()),
+                                kind: SuggestionKind::Dir,
+                            }
+                        }));
+                    }
                     Some(entries) => {
                         let lower = prefix.to_lowercase();
                         let want_hidden = self.show_hidden || prefix.starts_with('.');
@@ -347,6 +564,7 @@ impl Session {
                         let sep = sep_of(&dir);
                         out.extend(names.into_iter().map(|n| Suggestion {
                             text: format!("{dir_text}{n}{sep}"),
+                            name: None,
                             kind: SuggestionKind::Dir,
                         }));
                     }
@@ -380,6 +598,7 @@ impl Session {
             if matches && !dup && shown.as_str() != text.trim_end_matches(is_sep) {
                 out.push(Suggestion {
                     text: shown,
+                    name: None,
                     kind: SuggestionKind::History,
                 });
                 taken += 1;
@@ -461,6 +680,21 @@ pub(crate) fn normalise_typed(text: &str) -> Result<String, FmError> {
 }
 
 impl Session {
+    /// Follow a typed address without a connection: the focused pane goes there and the
+    /// sign-in window opens. The address is no longer edited.
+    pub(crate) fn sign_in_to_typed(&mut self, target: &VfsUri) {
+        let focused = self.layout.focused();
+        if let Some(state) = self.layout.state_mut(focused)
+            && state.kind.is_files()
+        {
+            state.navigate(target.clone());
+        }
+        if !self.needs_login(target) {
+            self.needs_sftp_login(target);
+        }
+        self.path_edit = None;
+    }
+
     /// A read of the location a typed path pointed at failed because it is a file: show its
     /// folder with the file selected. Any other outcome, or a pane that has moved on,
     /// leaves things alone.
@@ -522,20 +756,14 @@ pub fn commit() -> CommandSpec {
                 .map(|p| p.location.clone())
                 .ok_or_else(|| FmError::NotFound("focused pane".to_string()))?;
             let target = s.resolve_committed(&base, &raw)?;
-            // A typed `sftp://` or `smb://` address with no connection yet asks in the sign-in popup.
+            // A typed `sftp://` or `smb://` address with no connection yet asks in the sign-in
+            // popup, once the server turns out to be there.
             if matches!(target.scheme(), Scheme::Smb | Scheme::Sftp)
                 && s.backends.require(&target).is_err()
             {
-                let focused = s.layout.focused();
-                if let Some(state) = s.layout.state_mut(focused)
-                    && state.kind.is_files()
-                {
-                    state.navigate(target.clone());
+                if !s.check_reachable(&target, &raw) {
+                    s.sign_in_to_typed(&target);
                 }
-                if !s.needs_login(&target) {
-                    s.needs_sftp_login(&target);
-                }
-                s.path_edit = None;
                 return Ok(());
             }
             s.dispatch("nav.open", &Params::String(target.as_str()))?;

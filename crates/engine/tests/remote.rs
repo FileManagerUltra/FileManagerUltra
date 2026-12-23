@@ -706,12 +706,14 @@ fn remote_delete_is_permanent_only() {
 #[test]
 fn typed_sftp_address_opens_the_popup_for_that_server() {
     let mut s = Session::new().unwrap();
+    s.reach.set_probe(|_, _| Ok(()));
     s.dispatch("nav.goto", &json!(null)).unwrap();
     s.dispatch(
         "nav.goto.commit",
         &json!({"path": "sftp://bob@example.test:2222/srv/data"}),
     )
     .unwrap();
+    pump(&mut s, "server check", |s| !s.reach.is_busy());
     let prompt = s.remote.sftp_prompt.clone().expect("popup");
     assert_eq!(
         (prompt.host.as_str(), prompt.port),

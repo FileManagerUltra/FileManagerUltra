@@ -601,7 +601,7 @@ pub fn native_path(path: &str, windows: bool) -> Option<String> {
 /// How `uri` is shown to the user on an OS (`windows`), one form per location:
 /// local paths in OS form (`C:\x`, `\\server\share`, `/home/x`), in-app SMB as UNC
 /// (`\\host\share\dir`) on Windows when it names no user or port (UNC cannot), every
-/// other location as its uri. The Windows drive list (`file:///`) comes back as `/`; the
+/// other location as its uri (the Servers folder as `sftp://`, Network as `smb://`). The Windows drive list (`file:///`) comes back as `/`; the
 /// engine labels it.
 pub fn display_form(uri: &VfsUri, windows: bool) -> String {
     match uri.scheme {
@@ -616,6 +616,9 @@ pub fn display_form(uri: &VfsUri, windows: bool) -> String {
                 format!("\\\\{}\\{rest}", uri.authority.host)
             }
         }
+        // The lists of servers: what is typed after it is an address.
+        Scheme::Servers => "sftp://".to_string(),
+        Scheme::Network => "smb://".to_string(),
         _ => uri.to_string(),
     }
 }
@@ -726,8 +729,8 @@ mod tests {
                 form("sftp://bob@host:2222/", windows),
                 "sftp://bob@host:2222/"
             );
-            assert_eq!(form("network:///", windows), "network:///");
-            assert_eq!(form("servers:///", windows), "servers:///");
+            assert_eq!(form("network:///", windows), "smb://");
+            assert_eq!(form("servers:///", windows), "sftp://");
         }
     }
 

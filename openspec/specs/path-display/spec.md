@@ -13,7 +13,8 @@ Every location SHALL have exactly one display form, decided by the OS the app ru
 | SMB through the app's connection | `\\host\share\dir`, server root `\\host` | `smb://host/share/dir` |
 | SMB with a user or non-default port | `smb://alice@host:1445/share/dir` | same |
 | SFTP | `sftp://user@host/dir` (`:port` when not 22) | same |
-| Network, Servers | `network:///`, `servers:///` | same |
+| Network | `smb://` | same |
+| Servers | `sftp://` | same |
 
 #### Scenario: Local path on Windows
 - **WHEN** the app runs on Windows and a pane shows `file:///C:/Users/alice`
@@ -30,6 +31,10 @@ Every location SHALL have exactly one display form, decided by the OS the app ru
 #### Scenario: SMB address UNC cannot express
 - **WHEN** the app runs on Windows and a pane shows `smb://alice@nas/media`
 - **THEN** its display form is `smb://alice@nas/media`
+
+#### Scenario: The Servers and Network pages
+- **WHEN** a pane shows the list of saved servers or the Network page
+- **THEN** its location reads `sftp://` or `smb://`, and an address can be typed right after it
 
 ### Requirement: Every shown location uses the display form
 The location bar, the location editor's starting text and suggestions, recent locations, the Find Files folder field, result folders, status line and recent searches, bookmark default names and Places/tree/listing/preview hover texts, Properties, Copy Path and device labels SHALL show locations in their display form. Canonical uris (`file://`, `smb://` on Windows) SHALL NOT appear in these places except where the table above says so.

@@ -177,6 +177,8 @@ pub fn show_editor(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) 
                 .frame(egui::Frame::NONE)
                 .desired_width(f32::INFINITY),
         );
+        ui.ctx()
+            .accesskit_node_builder(id, |node| node.set_label("Address"));
         if focus_pending {
             response.request_focus();
         }
@@ -229,7 +231,22 @@ pub fn show_editor(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) 
         return;
     }
 
-    let clicked_row = show_popup(&ctx, s, pane, tokens, edit_rect);
+    let status = match s.reach.looking_for(pane) {
+        Some(host) => Some(Status::Looking(host.to_string())),
+        None => s
+            .path_edit
+            .as_ref()
+            .and_then(|e| e.problem())
+            .map(|why| Status::Problem(why.to_string())),
+    };
+    let clicked_row = match status {
+        Some(status) => {
+            let rect = show_status(&ctx, &status, pane, tokens, edit_rect);
+            ctx.data_mut(|d| d.insert_temp(popup_rect_id(pane), rect));
+            None
+        }
+        None => show_popup(&ctx, s, pane, tokens, edit_rect),
+    };
 
     let over_popup = ctx
         .data(|d| d.get_temp::<egui::Rect>(popup_rect_id(pane)))
@@ -299,6 +316,51 @@ pub(crate) fn step_highlight(selected: Option<usize>, len: usize, delta: isize) 
         .flatten()
 }
 
+/// What became of the server typed last.
+enum Status {
+    Looking(String),
+    Problem(String),
+}
+
+/// The search for a typed server, or why it failed, in the place of the suggestions: Enter
+/// visibly did something. Returns where it is.
+fn show_status(
+    ctx: &egui::Context,
+    status: &Status,
+    pane: PaneId,
+    tokens: &Tokens,
+    anchor: egui::Rect,
+) -> egui::Rect {
+    let text = |t: String| RichText::new(t).font(tokens.font());
+    egui::Area::new(popup_rect_id(pane).with("status"))
+        .order(egui::Order::Foreground)
+        .fixed_pos(anchor.left_bottom() + egui::vec2(0.0, 2.0))
+        .show(ctx, |ui| {
+            egui::Frame::popup(ui.style())
+                .inner_margin(egui::Margin::symmetric(10, 8))
+                .show(ui, |ui| {
+                    ui.set_width((anchor.width() - 22.0).max(160.0));
+                    match status {
+                        Status::Looking(host) => {
+                            ui.horizontal_wrapped(|ui| {
+                                ui.add(crate::spinner::Spinner::new());
+                                ui.label(text(format!("Looking for {host}…")).color(tokens.text));
+                                ui.label(text("Esc to stop".into()).color(tokens.text_muted));
+                            });
+                        }
+                        Status::Problem(why) => {
+                            let said = ui.label(text(why.clone()).color(tokens.error));
+                            ui.ctx().accesskit_node_builder(said.id, |node| {
+                                node.set_live(egui::accesskit::Live::Polite);
+                            });
+                        }
+                    }
+                });
+        })
+        .response
+        .rect
+}
+
 /// The suggestion list under the editor. Returns the row clicked this frame, if any.
 fn show_popup(
     ctx: &egui::Context,
@@ -350,9 +412,13 @@ pub(crate) fn suggestion_list(
                 ui.set_min_width(anchor.width().max(160.0));
                 ui.set_max_width(anchor.width().max(160.0));
                 for (i, sug) in suggestions.iter().enumerate().skip(first).take(MAX_ROWS) {
+                    let shown = match &sug.name {
+                        Some(name) => format!("{}  –  {name}", sug.text),
+                        None => sug.text.clone(),
+                    };
                     let label = match sug.kind {
-                        SuggestionKind::Dir => RichText::new(&sug.text).font(tokens.font()),
-                        SuggestionKind::History => RichText::new(&sug.text)
+                        SuggestionKind::Dir => RichText::new(shown).font(tokens.font()),
+                        SuggestionKind::History => RichText::new(shown)
                             .font(tokens.font())
                             .color(tokens.text_muted),
                     };

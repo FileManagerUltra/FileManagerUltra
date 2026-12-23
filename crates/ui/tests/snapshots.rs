@@ -4631,13 +4631,62 @@ fn saved_servers_pane_dark_light() {
             assert!(Instant::now() < deadline, "found host never listed");
             std::thread::sleep(Duration::from_millis(5));
         }
+        let edit = std::rc::Rc::new(std::cell::Cell::new(false));
+        let start = edit.clone();
+        let look = std::rc::Rc::new(std::cell::Cell::new(false));
+        let enter = look.clone();
+        let (answer, wait) = std::sync::mpsc::channel::<()>();
+        let wait = std::sync::Mutex::new(wait);
+        session.reach.set_probe(move |host, _| {
+            if !host.ends_with(".local") {
+                let _ = wait.lock().map(|w| w.recv());
+            }
+            Err(fm_engine::reach::Unreachable::UnknownName)
+        });
         let mut harness = Harness::builder().renderer(renderer).build_ui(move |ui| {
+            ui.ctx().set_theme(if tokens.dark {
+                egui::Theme::Dark
+            } else {
+                egui::Theme::Light
+            });
             theme::apply_to(ui.ctx(), &tokens);
+            if start.take() {
+                session.path_edit = Some(fm_engine::goto_cmds::PathEdit::new(1, "sftp://".into()));
+            }
+            if enter.take() {
+                let commit = fm_engine::goto_cmds::commit();
+                (commit.run)(
+                    &mut session,
+                    &serde_json::json!({"path": "sftp://unknown123"}),
+                )
+                .expect("looks for it");
+            }
+            if session.reach.is_busy() {
+                session.poll();
+            }
             let _ = pane::show(ui, &mut session, 1, &tokens);
         });
         harness.set_size(egui::vec2(640.0, 460.0));
         harness.run();
         harness.snapshot(format!("pane_saved_servers_{theme}"));
+        // The address field with its suggestions: addresses, names beside them.
+        edit.set(true);
+        harness.run();
+        harness.snapshot(format!("pane_saved_servers_address_{theme}"));
+        // Enter: the server is looked for, right under the address.
+        look.set(true);
+        harness.run_steps(3);
+        harness.snapshot(format!("pane_saved_servers_looking_{theme}"));
+        // Not found: the reason takes its place.
+        answer.send(()).expect("still looking");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while harness.query_by_label_contains("No server named").is_none() {
+            assert!(Instant::now() < deadline, "no reason shown");
+            std::thread::sleep(Duration::from_millis(5));
+            harness.run_steps(1);
+        }
+        harness.run();
+        harness.snapshot(format!("pane_saved_servers_unreachable_{theme}"));
         results.extend_harness(&mut harness);
     }
 }
