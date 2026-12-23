@@ -45,19 +45,6 @@ jobs:
           7z x -y -o"$RUNNER_TEMP/ffmpeg" "$RUNNER_TEMP/ffmpeg.zip" > /dev/null
           bin=$(dirname "$(find "$RUNNER_TEMP/ffmpeg" -name ffmpeg.exe | head -1)")
           cygpath -w "$bin" >> "$GITHUB_PATH"
-      - name: Crash dumps on, debugger present
-        shell: pwsh
-        run: |
-          $cdb = "C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe"
-          "cdb present: $(Test-Path $cdb)"
-          New-Item -ItemType Directory -Force C:\dumps | Out-Null
-          $wer = "HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting"
-          New-Item -Path "$wer\LocalDumps" -Force | Out-Null
-          Set-ItemProperty $wer -Name Disabled -Value 0 -Type DWord
-          Set-ItemProperty $wer -Name DontShowUI -Value 1 -Type DWord
-          Set-ItemProperty "$wer\LocalDumps" -Name DumpFolder -Value "C:\dumps" -Type ExpandString
-          Set-ItemProperty "$wer\LocalDumps" -Name DumpType -Value 2 -Type DWord
-          Set-ItemProperty "$wer\LocalDumps" -Name DumpCount -Value 5 -Type DWord
       - name: Build the engine tests
         shell: pwsh
         run: |
@@ -67,39 +54,35 @@ jobs:
             ForEach-Object { $_.executable } | Select-Object -Last 1 | Set-Content exe.txt
           Get-Content exe.txt
           if (-not (Get-Content exe.txt)) { exit 1 }
-      - name: Repeat until it crashes three times (at most 30 minutes)
+      # Under the debugger (-hd: the normal heap), four at a time as in the crashing runs.
+      # On the crash it prints every thread's stack; nothing is uploaded.
+      - name: Run under the debugger until it crashes twice (at most 25 minutes)
         shell: pwsh
         working-directory: crates/engine
         run: |
+          $cdb = "C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe"
           $exe = Get-Content ../../exe.txt
+          $env:_NT_SYMBOL_PATH = "$(Split-Path $exe);srv*C:\symbols*https://msdl.microsoft.com/download/symbols"
+          ".echo ==== STOPPED", ".lastevent", "kn 60", ".echo ==== ALL THREADS", "~*kn 30", ".echo ==== END", "q" |
+            Set-Content -Encoding ascii after.txt
+          $after = (Resolve-Path after.txt).Path
           $tests = "every_command_survives_hostile_params", "commands_never_panic_on_garbage_params_even_without_caps"
-          $end = (Get-Date).AddMinutes(30); $runs = 0; $bad = 0
-          while ((Get-Date) -lt $end -and $bad -lt 3) {
+          $end = (Get-Date).AddMinutes(25); $runs = 0; $bad = 0
+          while ((Get-Date) -lt $end -and $bad -lt 2) {
             $ps = 0..3 | ForEach-Object {
-              $p = Start-Process $exe -PassThru -NoNewWindow -RedirectStandardOutput "out$_.txt" -RedirectStandardError "err$_.txt" `
-                -ArgumentList "--exact", "commands::tests::$($tests[$_ % 2])", "--nocapture"
+              $p = Start-Process $cdb -PassThru -NoNewWindow -RedirectStandardOutput "out$_.txt" -RedirectStandardError "err$_.txt" `
+                -ArgumentList "-hd", "-lines", "-c", "`"g; `$`$<$after`"", "`"$exe`"", "--exact", "commands::tests::$($tests[$_ % 2])", "--nocapture"
               $null = $p.Handle; $p
             }
             foreach ($n in 0..3) {
-              $p = $ps[$n]; $p.WaitForExit(); $runs++
-              if ($p.ExitCode -ne 0) {
-                $bad++
-                "run ${runs}: $($tests[$n % 2]) exit 0x$('{0:X8}' -f $p.ExitCode)"
-                Get-Content "out$n.txt" -Tail 5; Get-Content "err$n.txt" -Tail 15
+              if (-not $ps[$n].WaitForExit(300000)) { "run $n hangs"; $ps[$n].Kill() }
+              $runs++
+              $last = (Select-String -Path "out$n.txt" -Pattern "Last event:" | Select-Object -Last 1).Line
+              "run ${runs}: $last"
+              if ($runs -eq 1 -or $last -notmatch "Exit process") {
+                if ($last -notmatch "Exit process") { $bad++ }
+                Get-Content "out$n.txt" | Where-Object { $_ -notmatch "^ModLoad" } | Select-Object -Last 700
               }
             }
           }
-          "$runs runs, $bad crashes"
-          Get-ChildItem C:\dumps | Select-Object Name, Length | Format-Table
-      # Only stacks are printed. The dumps stay on the machine: they hold its memory.
-      - name: Stacks from the dumps
-        shell: pwsh
-        run: |
-          $cdb = "C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe"
-          $pdb = Split-Path (Get-Content exe.txt)
-          foreach ($d in Get-ChildItem C:\dumps\*.dmp | Select-Object -First 3) {
-            "==== $($d.Name)"
-            & $cdb -z $d.FullName -y "$pdb;srv*C:\symbols*https://msdl.microsoft.com/download/symbols" -lines `
-              -c ".ecxr; kn 60; .echo ==== ALL THREADS; ~*kn 30; .echo ==== MODULES; lm1m; q" 2>&1 |
-              Select-Object -First 900
-          }
+          "$runs runs, $bad stops"
