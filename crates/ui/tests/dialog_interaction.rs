@@ -1025,7 +1025,7 @@ fn a_file_that_changed_while_waiting_says_so() {
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
     };
-    until(&mut h, "File exists");
+    until(&mut h, "This file already exists");
     h.run_steps(2);
     let said = "You or another program changed this file while the job waited, so it was not \
                 overwritten.";
@@ -1035,7 +1035,7 @@ fn a_file_that_changed_while_waiting_says_so() {
     until(&mut h, said);
     h.run_steps(2);
     assert!(h.query_by_label("File exists").is_none());
-    assert!(h.query_by_label("File changed while waiting").is_some());
+    assert!(h.query_by_label("1 file changed while waiting").is_some());
     assert!(h.query_by_label_contains("Was 3 B").is_some());
     assert!(h.query_by_label("6 B").is_some());
     let status = "1 file needs your answer again: changed while waiting, so not overwritten";
@@ -1088,7 +1088,9 @@ fn existing_files_are_asked_about_one_by_one_at_the_end() {
             s,
         );
     h.run_steps(3);
+    assert!(h.query_by_label("3 files already exist").is_some());
     assert!(h.query_by_label("1 of 3").is_some());
+    assert!(h.query_by_label("/src").is_some(), "where it comes from");
     assert!(h.query_by_label("3 files need your answer").is_some());
     h.get_by_label("Overwrite").click();
     h.run_steps(3);

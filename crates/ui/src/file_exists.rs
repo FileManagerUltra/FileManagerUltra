@@ -27,7 +27,7 @@ pub(crate) fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
     let more = position.is_none_or(|(n, total)| n < total);
     let before = conflict.changed_from.as_deref();
     let title = if before.is_some() {
-        "File changed while waiting"
+        "File changed"
     } else {
         "File exists"
     };
@@ -43,7 +43,7 @@ pub(crate) fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
         .show(ctx, |ui| {
             style::apply(ui, tokens);
             ui.set_width(width);
-            header(ui, tokens, &conflict.existing, position);
+            header(ui, tokens, position, before.is_some());
             if before.is_some() {
                 changed_notice(ui, tokens);
             }
@@ -94,37 +94,30 @@ fn muted(tokens: &Tokens, text: impl Into<String>) -> RichText {
         .color(tokens.text_muted)
 }
 
-/// The file's icon, name and folder, with "1 of 3" at the right.
-fn header(ui: &mut Ui, tokens: &Tokens, file: &ConflictSide, position: Option<(usize, usize)>) {
-    let name = file.uri.file_name().unwrap_or("item");
-    egui::Sides::new().shrink_left().truncate().show(
-        ui,
-        |ui| {
-            let size = tokens.font_size * 2.2;
-            let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(size), egui::Sense::hover());
-            let kind = filetype::kind_of_name(name);
-            let color = tokens.kind.of(kind);
-            filetype::paint(ui.painter(), kind, rect.center(), size, color);
-            ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing.y = 3.0;
-                let heading = RichText::new(name)
-                    .font(FontId::proportional(tokens.font_size + 4.0))
-                    .color(tokens.text)
-                    .strong();
-                ui.add(egui::Label::new(heading).truncate());
-                if let Some(folder) = file.uri.parent() {
-                    let folder = fm_engine::item_cmds::display_path(&folder);
-                    let text = muted(tokens, format!("Already in {folder}"));
-                    ui.add(egui::Label::new(text).truncate());
-                }
-            });
-        },
-        |ui| {
-            if let Some((n, total)) = position.filter(|(_, total)| *total > 1) {
-                ui.label(muted(tokens, format!("{n} of {total}")));
-            }
-        },
-    );
+/// How many files need an answer, and which of them this is.
+fn header(ui: &mut Ui, tokens: &Tokens, position: Option<(usize, usize)>, changed: bool) {
+    let heading = match (position, changed) {
+        (Some((_, 1)), true) => "1 file changed while waiting".to_string(),
+        (Some((_, total)), true) => format!("{total} files changed while waiting"),
+        (Some((_, total)), false) if total > 1 => format!("{total} files already exist"),
+        // A job that asks on the spot does not know how many will follow.
+        _ => "This file already exists".to_string(),
+    };
+    ui.horizontal(|ui| {
+        let heading = RichText::new(heading)
+            .font(FontId::proportional(tokens.font_size + 6.0))
+            .color(tokens.text)
+            .strong();
+        ui.label(heading);
+        if let Some((n, total)) = position.filter(|(_, total)| *total > 1) {
+            boxed(tokens, tokens.accent, 0.10)
+                .inner_margin(egui::Margin::symmetric(10, 3))
+                .show(ui, |ui| {
+                    let text = format!("{n} of {total}");
+                    ui.label(RichText::new(text).color(tokens.accent_text));
+                });
+        }
+    });
 }
 
 /// Why the user is asked a second time.
@@ -168,13 +161,23 @@ fn sides(
     before: Option<&ConflictSide>,
 ) {
     let arrow = tokens.font_size * 1.4;
+    let folder = |file: &ConflictSide| {
+        let parent = file.uri.parent();
+        parent.map_or_else(String::new, |p| fm_engine::item_cmds::display_path(&p))
+    };
+    // Something being saved comes from no folder.
+    let from = if incoming.uri == existing.uri {
+        "Being saved now".to_string()
+    } else {
+        folder(incoming)
+    };
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 12.0;
         let card = (ui.available_width() - arrow - 24.0) / 2.0;
         let newer = |a: &ConflictSide, b: &ConflictSide| {
             matches!((a.modified, b.modified), (Some(a), Some(b)) if a > b)
         };
-        let first = side(ui, tokens, card, "Incoming", incoming, newer(incoming, existing), |ui| {
+        let first = side(ui, tokens, card, Card { caption: "Incoming", file: incoming, folder: from, newer: newer(incoming, existing) }, |ui| {
             // As tall as its neighbour.
             if before.is_some() {
                 ui.allocate_space(egui::vec2(0.0, detail_height(ui, tokens)));
@@ -183,7 +186,7 @@ fn sides(
         let (rect, _) =
             ui.allocate_exact_size(egui::vec2(arrow, first.height()), egui::Sense::hover());
         kit::paint(ui.painter(), Glyph::Forward, rect.center(), arrow, tokens.accent);
-        side(ui, tokens, card, "In the destination", existing, newer(existing, incoming), |ui| {
+        side(ui, tokens, card, Card { caption: "In the destination", file: existing, folder: folder(existing), newer: newer(existing, incoming) }, |ui| {
             if let Some(before) = before {
                 // Times are shown to the minute: two equal lines would deny the change.
                 let text = if facts(before) == facts(existing) {
@@ -215,16 +218,71 @@ fn facts(side: &ConflictSide) -> (String, String) {
     )
 }
 
-/// One file: what it is, its size and its date.
+fn name_and_folder(ui: &mut Ui, tokens: &Tokens, file: &ConflictSide, folder: String) {
+    let name = file.uri.file_name().unwrap_or("item");
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        let size = tokens.font_size * 1.4;
+        let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(size), egui::Sense::hover());
+        let kind = filetype::kind_of_name(name);
+        let color = tokens.kind.of(kind);
+        filetype::paint(ui.painter(), kind, rect.center(), size, color);
+        let name = RichText::new(name).color(tokens.text).strong();
+        ui.add(egui::Label::new(name).truncate());
+    });
+    let font = FontId::proportional(tokens.font_size - 1.0);
+    let room = ui.available_width();
+    let short = keep_end(&folder, |text| {
+        let galley = ui
+            .painter()
+            .layout_no_wrap(text.to_string(), font.clone(), tokens.text_muted);
+        galley.size().x <= room
+    });
+    let label = ui.add(egui::Label::new(muted(tokens, short.as_str())).truncate());
+    if short != folder {
+        label.on_hover_text(folder);
+    }
+}
+
+/// `path` without its first folders if it does not fit: the last ones tell two apart.
+fn keep_end(path: &str, fits: impl Fn(&str) -> bool) -> String {
+    if fits(path) {
+        return path.to_string();
+    }
+    let mut rest = path;
+    while let Some((_, tail)) = rest.split_once(['/', '\\']) {
+        rest = tail;
+        let short = format!("…/{rest}");
+        if !rest.is_empty() && fits(&short) {
+            return short;
+        }
+    }
+    // Even the last folder is too long: its end is cut off.
+    format!("…/{rest}")
+}
+
+/// What one of the two cards says.
+struct Card<'a> {
+    caption: &'a str,
+    file: &'a ConflictSide,
+    folder: String,
+    newer: bool,
+}
+
+/// One file: its name and folder, its size and its date.
 fn side(
     ui: &mut Ui,
     tokens: &Tokens,
     width: f32,
-    caption: &str,
-    file: &ConflictSide,
-    newer: bool,
+    card: Card<'_>,
     more: impl FnOnce(&mut Ui),
 ) -> egui::Rect {
+    let Card {
+        caption,
+        file,
+        folder,
+        newer,
+    } = card;
     let (size, when) = facts(file);
     let frame = boxed(tokens, tokens.text, 0.04);
     let inner = width - frame.total_margin().sum().x;
@@ -244,6 +302,7 @@ fn side(
                     }
                 },
             );
+            name_and_folder(ui, tokens, file, folder);
             let size = RichText::new(size)
                 .font(FontId::proportional(tokens.font_size + 3.0))
                 .color(tokens.text)
@@ -319,4 +378,20 @@ fn buttons(ui: &mut Ui, changed: bool, at_end: bool, more: bool, wrap: bool) -> 
         answer = Some(Answer::Later);
     }
     answer
+}
+
+#[cfg(test)]
+mod tests {
+    use super::keep_end;
+
+    #[test]
+    fn a_long_folder_keeps_its_end() {
+        let fits = |max: usize| move |s: &str| s.chars().count() <= max;
+        let path = "/home/me/code/tests/text (2)";
+        assert_eq!(keep_end(path, fits(40)), path);
+        assert_eq!(keep_end(path, fits(20)), "…/tests/text (2)");
+        assert_eq!(keep_end(path, fits(3)), "…/text (2)");
+        assert_eq!(keep_end("C:\\Users\\me", fits(5)), "…/me");
+        assert_eq!(keep_end("", fits(0)), "");
+    }
 }

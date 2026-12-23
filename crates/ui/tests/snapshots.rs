@@ -959,6 +959,8 @@ fn dialogs_dark_light() {
 /// Existing files a copy set aside: the question with its count, and the Activity entry.
 #[test]
 fn file_exists_dark_light() {
+    // Longer than a card is wide.
+    const DST: &str = "/home/alice/code/personal/projects/samples/text (2)";
     let _gpu = lock_gpu();
     let mut results = SnapshotResults::new();
     let at = std::time::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
@@ -972,7 +974,7 @@ fn file_exists_dark_light() {
         };
         let fs = MemFs::new();
         for name in ["notes.txt", "photo.jpg", "plan.md"] {
-            for (dir, bytes) in [("/src", &b"a newer one"[..]), ("/dst", b"older")] {
+            for (dir, bytes) in [("/src", &b"a newer one"[..]), (DST, b"older")] {
                 fs.mkdirs_str(dir).expect("folder");
                 let uri = VfsUri::parse(&format!("{dir}/{name}")).expect("uri");
                 fs.put_file_at(&uri, bytes, at).expect("put");
@@ -984,7 +986,7 @@ fn file_exists_dark_light() {
         session
             .dispatch(
                 "file.copy",
-                &serde_json::json!({"sources": sources, "dest": "/dst"}),
+                &serde_json::json!({"sources": sources, "dest": DST}),
             )
             .expect("copy");
         let deadline = Instant::now() + Duration::from_secs(10);
@@ -994,7 +996,7 @@ fn file_exists_dark_light() {
             std::thread::sleep(Duration::from_millis(2));
         }
         if case == "changed" {
-            let uri = VfsUri::parse("/dst/notes.txt").expect("uri");
+            let uri = VfsUri::parse(&format!("{DST}/notes.txt")).expect("uri");
             let later = at + Duration::from_secs(600);
             fs.put_file_at(&uri, b"edited", later).expect("edit");
             let id = session.fileops.jobs()[0].id;

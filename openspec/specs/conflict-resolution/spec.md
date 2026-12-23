@@ -48,7 +48,7 @@ A job that waits for an answer SHALL observe cancellation, and SHALL NOT keep ot
 - **THEN** the second copy runs and finishes without the first being answered
 
 ### Requirement: Existing files are set aside and asked about at the end
-A copy, move or duplicate under `Ask` SHALL set aside each file whose destination exists, write nothing for it, and go on with the other items. When those are done, the job SHALL ask about the set-aside files, showing the position and the total. Jobs that write into an archive, extract, join parts or write one file SHALL ask at once instead.
+A copy, move or duplicate under `Ask` SHALL set aside each file whose destination exists, write nothing for it, and go on with the other items. When those are done, the job SHALL ask about the set-aside files, with the number of files that exist as the heading, the position ("1 of 3") beside it, and the name, folder, size and time of the incoming and the existing file. Jobs that write into an archive, extract, join parts or write one file SHALL ask at once instead.
 
 #### Scenario: The rest is copied without an answer
 - **WHEN** 100 files are copied, 3 of them already exist and nobody answers
@@ -63,7 +63,7 @@ Before carrying out an answer the job SHALL read the source and the existing fil
 
 #### Scenario: Changed while waiting
 - **WHEN** the user chooses Overwrite for a file that another program changed after it was set aside
-- **THEN** the file is not overwritten, and a question titled "File changed while waiting" says so and shows the old and the new size and time
+- **THEN** the file is not overwritten, and a question with the heading "1 file changed while waiting" says so and shows the old and the new size and time
 
 ### Requirement: A move keeps originals until answered
 A move SHALL keep the original of every set-aside file until its answer has been carried out and the copy verified. A skipped file and the folders that hold it SHALL stay at the source.
