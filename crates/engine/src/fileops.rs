@@ -349,7 +349,13 @@ impl OpRequest {
             Self::Compress { target, .. } => add(target.parent()),
             Self::Join { first, target } => add(target.as_ref().unwrap_or(first).parent()),
             Self::ArchiveSave(t) => add(t.dest_dir()),
-            Self::Undo(record) => undo_uris(record).iter().for_each(|u| add(u.parent())),
+            Self::Undo(record) => {
+                undo_uris(record).iter().for_each(|u| add(u.parent()));
+                if let UndoRecord::Moved { merged, .. } = record {
+                    let folders = merged.dirs.iter().flat_map(|d| [&d.from, &d.to]);
+                    dirs.extend(folders.cloned());
+                }
+            }
         }
         dirs
     }
@@ -358,9 +364,11 @@ impl OpRequest {
 fn undo_uris(record: &UndoRecord) -> Vec<VfsUri> {
     match record {
         UndoRecord::Trashed { originals } => originals.clone(),
-        UndoRecord::Moved { pairs } => pairs
+        UndoRecord::Moved { pairs, merged } => pairs
             .iter()
-            .flat_map(|(a, b)| [a.clone(), b.clone()])
+            .cloned()
+            .chain(merged.roots())
+            .flat_map(|(a, b)| [a, b])
             .collect(),
         UndoRecord::Renamed { from, to } => vec![from.clone(), to.clone()],
         UndoRecord::Created { uris } => uris.clone(),
@@ -905,13 +913,7 @@ fn run(
                 ..OpReport::default()
             }
         }
-        OpRequest::Undo(record) => {
-            fm_ops::undo::apply(backends, record)?;
-            OpReport {
-                done: 1,
-                ..OpReport::default()
-            }
-        }
+        OpRequest::Undo(record) => fm_ops::undo::apply(backends, record, &mut octx)?,
         OpRequest::Chmod {
             sources,
             mode,
@@ -1465,6 +1467,19 @@ impl Session {
         };
         if let (Some(kind), Some(report)) = (kind, report.as_ref()) {
             self.undo.push_report(kind, report);
+        }
+        let lost = report.as_ref().map_or(0, |r| {
+            let replaced = |(_, why): &&(VfsUri, String)| why == fm_ops::undo::REPLACED;
+            r.left_out.iter().filter(replaced).count()
+        });
+        if lost > 0 {
+            let what = match lost {
+                1 => "1 file it had overwritten".to_string(),
+                n => format!("{n} files it had overwritten"),
+            };
+            self.notice = Some(format!(
+                "The move was undone, but {what} cannot be restored"
+            ));
         }
         for dir in touched {
             self.dir_changed(&dir);

@@ -33,7 +33,7 @@ mkdir and rename SHALL use input dialogs (prefilled name for rename) that valida
 
 #### Scenario: Rename dialog
 - **WHEN** F2 is pressed on one selected item
-- **THEN** a dialog opens with its name selected and Enter dispatches `file.rename`
+- **THEN** a dialog opens with its name selected, for a file without the extension, so typing replaces it, and Enter dispatches `file.rename`
 
 ### Requirement: File activation is a command
 Double-clicking or pressing Enter on an entry SHALL resolve to an activation plan and dispatch engine commands only: a directory runs `nav.open`, a document runs `file.open {uri, mode: "default", confirm: true}`, and a program asks first. `file.open` SHALL validate params (`uri` string, `mode` one of `default`/`run`, `confirm` boolean) before touching the filesystem and SHALL reject special files.

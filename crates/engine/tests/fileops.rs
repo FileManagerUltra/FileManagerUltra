@@ -1046,3 +1046,76 @@ fn quitting_lists_a_move_that_waits_for_answers() {
         assert!(fs.exists(&uri(&format!("/src/{n}"))));
     }
 }
+
+/// Moving a folder onto one with the same name merges them. Undo takes back what was moved,
+/// not what was there before.
+#[test]
+fn undoing_a_merged_move_leaves_files_that_were_there_already() {
+    let fs = MemFs::new();
+    fs.put_str("/src/photos/moved.jpg", b"moved").expect("put");
+    fs.put_str("/dst/photos/there-before.jpg", b"mine")
+        .expect("put");
+    let mut s = session_on(Arc::new(fs.clone()));
+    let params = json!({"sources": ["/src/photos"], "dest": "/dst"});
+    dispatch(&mut s, "file.move", params).expect("move");
+    let id = only_job(&s.fileops);
+    assert_eq!(finish(&mut s, id), OpState::Finished);
+    assert!(fs.exists(&uri("/dst/photos/moved.jpg")), "merged");
+    assert!(fs.exists(&uri("/dst/photos/there-before.jpg")), "merged");
+    assert!(!fs.exists(&uri("/src/photos")), "moved away");
+
+    dispatch(&mut s, "edit.undo", Params::Null).expect("undo");
+    let undo = only_job(&s.fileops);
+    assert_eq!(finish(&mut s, undo), OpState::Finished);
+    let places = [
+        "/src/photos/moved.jpg",
+        "/src/photos/there-before.jpg",
+        "/dst/photos/moved.jpg",
+        "/dst/photos/there-before.jpg",
+    ];
+    let found: Vec<_> = places.into_iter().filter(|p| fs.exists(&uri(p))).collect();
+    assert_eq!(
+        found,
+        ["/src/photos/moved.jpg", "/dst/photos/there-before.jpg"],
+        "only the moved file goes back"
+    );
+}
+
+/// Also when files were asked about at the end, and one of them was overwritten.
+#[test]
+fn undoing_a_merged_move_after_answers_says_what_is_lost() {
+    let fs = MemFs::new();
+    for n in ["a", "b", "new"] {
+        fs.put_str(&format!("/src/t/{n}"), b"moved").expect("put");
+    }
+    for n in ["a", "b", "mine"] {
+        fs.put_str(&format!("/dst/t/{n}"), b"old").expect("put");
+    }
+    let mut s = session_on(Arc::new(fs.clone()));
+    let params = json!({"sources": ["/src/t"], "dest": "/dst"});
+    let id = waiting(&mut s, "file.move", params);
+    answer(&mut s, id, "overwrite", false);
+    answer(&mut s, id, "skip", false);
+    assert_eq!(finish(&mut s, id), OpState::Finished);
+    assert_eq!(s.undo.len(), 1, "one step, though a file was skipped");
+
+    dispatch(&mut s, "edit.undo", Params::Null).expect("undo");
+    let undo = only_job(&s.fileops);
+    assert_eq!(finish(&mut s, undo), OpState::Finished);
+    for n in ["a", "b", "new"] {
+        assert_eq!(fs.get_str(&format!("/src/t/{n}")).expect(n), b"moved");
+    }
+    assert_eq!(fs.get_str("/dst/t/b").expect("b"), b"old");
+    assert_eq!(fs.get_str("/dst/t/mine").expect("mine"), b"old");
+    assert_eq!(fs.read_dir(&uri("/dst/t")).expect("dst").len(), 2);
+    let sum = s.fileops.get(undo).and_then(|j| j.summary.clone());
+    let sum = sum.expect("summary");
+    assert_eq!((sum.done, sum.failed_count), (2, 0));
+    assert_eq!(sum.left_out.len(), 1);
+    let lost = fm_engine::item_cmds::display_path(&uri("/dst/t/a"));
+    assert_eq!(sum.left_out[0].0, lost);
+    assert_eq!(
+        s.notice.as_deref(),
+        Some("The move was undone, but 1 file it had overwritten cannot be restored")
+    );
+}

@@ -3181,3 +3181,58 @@ fn saved_servers_plus_opens_connect_with_a_name() {
     );
     assert!(!prompt.editing);
 }
+
+/// F2 and typing is enough: the old name is selected, a file keeps its extension.
+#[test]
+fn typing_in_the_rename_dialog_replaces_the_name() {
+    for (name, folder, typed) in [
+        ("notes.txt", false, "report.txt"),
+        ("photos.2024", true, "report"),
+    ] {
+        let fs = fm_testkit::MemFs::new();
+        if folder {
+            fs.mkdirs_str(&format!("/d/{name}")).expect("folder");
+        } else {
+            fs.put_str(&format!("/d/{name}"), b"x").expect("file");
+        }
+        let mut s = Session::new().expect("session");
+        s.backends.register(std::sync::Arc::new(fs.clone()));
+        let dir = VfsUri::parse("/d").expect("uri");
+        let pane = s.layout.focused();
+        let state = s.layout.state_mut(pane).expect("pane");
+        state.navigate(dir.clone());
+        state.listing.select_only(Some(name), 0);
+        s.ensure_read(dir.clone()).expect("read");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !s.dirs.state(&dir).is_ready() {
+            s.poll();
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        let mut dialogs = Dialogs::default();
+        dialogs.request(fm_ui::dialogs::dialog_for("file.rename", &s).expect("dialog"));
+        let tokens = Tokens::dark();
+        let mut h = Harness::builder()
+            .with_size(egui::vec2(900.0, 700.0))
+            .build_ui_state(
+                move |ui, s: &mut Session| {
+                    s.poll();
+                    dialogs.show(ui.ctx(), s, &tokens);
+                },
+                s,
+            );
+        h.run_steps(3);
+        for c in "report".chars() {
+            h.event(egui::Event::Text(c.to_string()));
+            h.step();
+        }
+        h.key_press(egui::Key::Enter);
+        h.run_steps(2);
+        let new = VfsUri::parse(&format!("/d/{typed}")).expect("uri");
+        while !fs.exists(&new) {
+            h.run_steps(1);
+            assert!(std::time::Instant::now() < deadline, "{name}: not {typed}");
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    }
+}

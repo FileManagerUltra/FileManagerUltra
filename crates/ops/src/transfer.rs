@@ -2,7 +2,7 @@
 //! through a bounded buffer into a temp name, commit by rename, never leave partial
 //! files, never delete a move source before the copy is verified.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io::{Read, Write};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -14,6 +14,7 @@ use crate::ctx::{Backends, Choice, Conflict, ConflictSide, ItemEvent, OpCtx, OpR
 use crate::names::keep_both_name;
 use crate::plan::{MAX_LEFT_OUT, Plan, PlanItem, PlanKind, PlanLimits, Top, plan_transfer};
 use crate::symlink::retarget;
+use crate::undo::{MergedDir, MergedFile};
 
 const BUF_BYTES: usize = 1024 * 1024;
 /// Why a set-aside file was not copied when the job stopped before its answer.
@@ -350,7 +351,14 @@ impl<'a, 'b> Runner<'a, 'b> {
             self.report.created.extend(created.clone());
         }
         if moving {
-            match self.remove_verified(&item, &placed) {
+            // A single file under a free name is undone as a whole.
+            let note = (!single || created.is_none())
+                .then(|| self.merged_file(&item, &placed, created.is_none()));
+            let removed = self.remove_verified(&item, &placed);
+            if removed.is_ok() {
+                self.report.merged.files.extend(note);
+            }
+            match removed {
                 Ok(()) | Err(FmError::NotFound(_)) => {
                     if single {
                         self.report.moved.push((top.src.clone(), placed));
@@ -404,6 +412,8 @@ impl<'a, 'b> Runner<'a, 'b> {
         let first_aside = self.aside.files.len();
         // Where an item went when not to its planned name (Keep both).
         let mut placed: HashMap<usize, VfsUri> = HashMap::new();
+        // Items this job brought into existence, as opposed to merged into or overwritten.
+        let mut fresh: HashSet<usize> = HashSet::new();
         let mut failed_dirs: Vec<&VfsUri> = Vec::new();
         // Directory attributes (mtime above all) are applied after their children are
         // written, or the children would bump them again.
@@ -430,6 +440,9 @@ impl<'a, 'b> Runner<'a, 'b> {
                     done_idx.push(i);
                     if item.kind == PlanKind::Dir {
                         dir_attrs.push(item);
+                    }
+                    if created.is_some() {
+                        fresh.insert(i);
                     }
                     if let Some(at) = created.as_ref().filter(|at| **at != item.dst) {
                         placed.insert(i, at.clone());
@@ -493,7 +506,21 @@ impl<'a, 'b> Runner<'a, 'b> {
             self.copy_attrs(&item.src, &item.dst);
         }
         if moving {
-            let removed = self.delete_sources(items, &done_idx, &placed);
+            // Moved into or over something that was there: undo needs every item.
+            let merging = done_idx.first() == Some(&0) && !fresh.contains(&0);
+            if merging {
+                for (i, item) in done_idx.iter().filter_map(|&i| Some((i, items.get(i)?))) {
+                    if item.kind == PlanKind::Dir {
+                        self.report.merged.dirs.push(MergedDir {
+                            from: item.src.clone(),
+                            to: item.dst.clone(),
+                            made: fresh.contains(&i),
+                        });
+                    }
+                }
+            }
+            let fresh = merging.then_some(&fresh);
+            let removed = self.delete_sources(items, &done_idx, &placed, fresh);
             if waiting {
                 if let Some(kept) = self.aside.tops.last_mut() {
                     kept.clean = clean && removed;
@@ -863,12 +890,14 @@ impl<'a, 'b> Runner<'a, 'b> {
     }
 
     /// Remove verified sources: files first, then directories bottom-up.
-    /// Returns true when the whole top-level source is gone.
+    /// Returns true when the whole top-level source is gone. `merging`: the top-level item
+    /// existed already; each file is noted for undo, with the items that are new.
     fn delete_sources(
         &mut self,
         items: &[PlanItem],
         done_idx: &[usize],
         placed: &HashMap<usize, VfsUri>,
+        merging: Option<&HashSet<usize>>,
     ) -> bool {
         // Set-aside items are judged by the second pass.
         let mut all_gone = done_idx.len() == items.len() || !self.aside.files.is_empty();
@@ -884,8 +913,13 @@ impl<'a, 'b> Runner<'a, 'b> {
             if self.ctx.cancel.is_cancelled() {
                 return false;
             }
-            match self.remove_verified(item, placed.get(&i).unwrap_or(&item.dst)) {
-                Ok(()) | Err(FmError::NotEmpty(_)) | Err(FmError::NotFound(_)) => {}
+            let at = placed.get(&i).unwrap_or(&item.dst);
+            let note = merging
+                .filter(|_| item.kind != PlanKind::Dir)
+                .map(|fresh| self.merged_file(item, at, !fresh.contains(&i)));
+            match self.remove_verified(item, at) {
+                Ok(()) => self.report.merged.files.extend(note),
+                Err(FmError::NotEmpty(_)) | Err(FmError::NotFound(_)) => {}
                 Err(e) => {
                     all_gone = false;
                     self.report.failed.push((item.src.clone(), e));
@@ -893,6 +927,25 @@ impl<'a, 'b> Runner<'a, 'b> {
             }
         }
         all_gone
+    }
+
+    /// What undo needs to return `item`, read while its original is still there.
+    fn merged_file(&self, item: &PlanItem, at: &VfsUri, replaced: bool) -> MergedFile {
+        let link = if item.kind == PlanKind::Symlink {
+            let entry = self.backends.vfs(&item.src).and_then(|v| v.stat(&item.src));
+            entry.ok().and_then(|e| match e.kind {
+                EntryKind::Symlink { target } => Some(target),
+                _ => None,
+            })
+        } else {
+            None
+        };
+        MergedFile {
+            from: item.src.clone(),
+            to: at.clone(),
+            replaced,
+            link,
+        }
     }
 
     /// Remove the original of `item` once the copy at `placed` is as long as it.
@@ -910,6 +963,38 @@ impl<'a, 'b> Runner<'a, 'b> {
             }
         }
         src_vfs.remove(&item.src)
+    }
+}
+
+/// Move one file to exactly `to`, where nothing may be: copy, verify, remove.
+pub(crate) fn move_file(
+    backends: &dyn Backends,
+    from: &VfsUri,
+    to: &VfsUri,
+    ctx: &mut OpCtx<'_>,
+) -> Result<(), FmError> {
+    let entry = backends.vfs(from)?.stat(from)?;
+    if !entry.is_file() {
+        return Err(FmError::InvalidParams(format!(
+            "{from} is no longer a file"
+        )));
+    }
+    let plan = Plan::default();
+    let mut runner = Runner::new(backends, &plan, ctx);
+    let item = PlanItem {
+        src: from.clone(),
+        dst: to.clone(),
+        kind: PlanKind::File,
+        size: entry.size.unwrap_or(0),
+    };
+    match runner.transfer_item(&item) {
+        Outcome::Done { .. } => runner.remove_verified(&item, to),
+        Outcome::Failed(e) => Err(e),
+        Outcome::Cancelled => Err(FmError::Cancelled),
+        // The caller's policy is Skip.
+        Outcome::Skipped | Outcome::SetAside(_) | Outcome::LeftOut(_) => {
+            Err(FmError::AlreadyExists(to.to_string()))
+        }
     }
 }
 
