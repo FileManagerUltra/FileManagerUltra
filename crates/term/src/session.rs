@@ -506,8 +506,9 @@ mod tests {
         assert!(wait_for(&mut s, "ready"));
         // Raw input, so the pty keeps every byte; then nothing reads for two seconds while
         // 120 kB arrive one small write at a time, more than the pty itself holds.
+        // (`tr`: macOS pads the count with spaces.)
         s.write(
-            b"stty -icanon -echo; printf 'ra%s\\n' w; sleep 2; head -c 120000 | wc -c | sed 's/^/got=/'; stty sane\r",
+            b"stty -icanon -echo; printf 'ra%s\\n' w; sleep 2; head -c 120000 | wc -c | tr -d ' ' | sed 's/^/got=/'; stty sane\r",
         )
         .expect("write");
         // Not the echo of the line: that shows before `stty` ran, while the pty still edits
