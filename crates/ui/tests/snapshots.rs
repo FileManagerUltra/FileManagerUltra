@@ -4631,13 +4631,22 @@ fn saved_servers_pane_dark_light() {
             assert!(Instant::now() < deadline, "found host never listed");
             std::thread::sleep(Duration::from_millis(5));
         }
+        let edit = std::rc::Rc::new(std::cell::Cell::new(false));
+        let start = edit.clone();
         let mut harness = Harness::builder().renderer(renderer).build_ui(move |ui| {
             theme::apply_to(ui.ctx(), &tokens);
+            if start.take() {
+                session.path_edit = Some(fm_engine::goto_cmds::PathEdit::new(1, "sftp://".into()));
+            }
             let _ = pane::show(ui, &mut session, 1, &tokens);
         });
         harness.set_size(egui::vec2(640.0, 460.0));
         harness.run();
         harness.snapshot(format!("pane_saved_servers_{theme}"));
+        // The address field with its suggestions: addresses, names beside them.
+        edit.set(true);
+        harness.run();
+        harness.snapshot(format!("pane_saved_servers_address_{theme}"));
         results.extend_harness(&mut harness);
     }
 }

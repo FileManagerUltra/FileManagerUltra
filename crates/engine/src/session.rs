@@ -91,6 +91,8 @@ pub struct Session {
     pub show_link_targets: bool,
     /// The pane location being edited (`nav.goto`), with its suggestions.
     pub path_edit: Option<crate::goto_cmds::PathEdit>,
+    /// Whether the server typed there answers, asked before its sign-in window opens.
+    pub reach: crate::reach::Reach,
     /// A typed location that may name a file: if reading it fails with "not a directory",
     /// that pane moves to the parent folder with the file selected (`goto-file-path`).
     pub(crate) file_goto: Option<(PaneId, VfsUri)>,
@@ -257,6 +259,7 @@ impl Default for Session {
             show_hidden: false,
             show_link_targets: true,
             path_edit: None,
+            reach: Default::default(),
             file_goto: None,
             path_history: Vec::new(),
             last_files_dir: None,
@@ -577,6 +580,7 @@ impl Session {
         changed |= self.pump_phone_links();
         changed |= self.pump_local_volumes();
         changed |= self.pump_remote_lost();
+        changed |= self.pump_reach();
         changed |= self.pump_trash();
         changed |= self.pump_image_clip();
         changed |= self.pump_firewall();

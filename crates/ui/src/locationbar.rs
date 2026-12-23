@@ -177,6 +177,8 @@ pub fn show_editor(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) 
                 .frame(egui::Frame::NONE)
                 .desired_width(f32::INFINITY),
         );
+        ui.ctx()
+            .accesskit_node_builder(id, |node| node.set_label("Address"));
         if focus_pending {
             response.request_focus();
         }
@@ -350,9 +352,13 @@ pub(crate) fn suggestion_list(
                 ui.set_min_width(anchor.width().max(160.0));
                 ui.set_max_width(anchor.width().max(160.0));
                 for (i, sug) in suggestions.iter().enumerate().skip(first).take(MAX_ROWS) {
+                    let shown = match &sug.name {
+                        Some(name) => format!("{}  –  {name}", sug.text),
+                        None => sug.text.clone(),
+                    };
                     let label = match sug.kind {
-                        SuggestionKind::Dir => RichText::new(&sug.text).font(tokens.font()),
-                        SuggestionKind::History => RichText::new(&sug.text)
+                        SuggestionKind::Dir => RichText::new(shown).font(tokens.font()),
+                        SuggestionKind::History => RichText::new(shown)
                             .font(tokens.font())
                             .color(tokens.text_muted),
                     };

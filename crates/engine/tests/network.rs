@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use fm_discovery::{HostList, NetworkFs, Service};
+use fm_engine::reach::Unreachable;
 use fm_engine::{DirState, Session};
 use fm_layout::PaneKind;
 use fm_vfs::{Scheme, VfsUri};
@@ -29,7 +30,14 @@ fn session() -> Session {
     hosts.upsert("b", "pi", "10.9.9.8".parse().unwrap(), Service::Sftp, 22);
     let mut s = Session::new().unwrap();
     s.backends.register(Arc::new(NetworkFs::fixed(hosts)));
+    // No test asks the network whether a typed server is there.
+    s.reach.set_probe(|_, _| Ok(()));
     s
+}
+
+/// Wait for the answer whether the typed server is there.
+fn answered(s: &mut Session) {
+    pump(s, "the server check", |s| !s.reach.is_busy());
 }
 
 fn smb_host() -> VfsUri {
@@ -198,6 +206,7 @@ fn typed_smb_host_opens_the_popup() {
     s.dispatch("nav.goto", &json!(null)).unwrap();
     s.dispatch("nav.goto.commit", &json!({"path": "smb://10.9.9.9/"}))
         .unwrap();
+    answered(&mut s);
     let prompt = s.remote.login_prompt.clone().expect("popup");
     assert_eq!(prompt.host, "10.9.9.9");
     assert!(prompt.navigate, "the focused pane is on the host");
@@ -439,7 +448,9 @@ fn save_server(s: &mut Session, name: &str, host: &str, port: u16) {
 
 fn go(s: &mut Session, text: &str) -> Result<(), fm_vfs::FmError> {
     s.dispatch("nav.goto", &json!(null)).unwrap();
-    s.dispatch("nav.goto.commit", &json!({ "path": text }))
+    s.dispatch("nav.goto.commit", &json!({ "path": text }))?;
+    answered(s);
+    Ok(())
 }
 
 #[test]
@@ -447,6 +458,7 @@ fn a_server_typed_on_the_servers_page_opens_the_connection_window() {
     for (typed, host, user, port, folder) in [
         ("192.168.0.50", "192.168.0.50", "", None, "/"),
         ("servers:///192.168.0.50/", "192.168.0.50", "", None, "/"),
+        ("sftp://192.168.0.50", "192.168.0.50", "", None, "/"),
         ("somewhere", "somewhere", "", None, "/"),
         ("files.example.com", "files.example.com", "", None, "/"),
         ("me@box:2222/srv/www", "box", "me", Some(2222), "/srv/www"),
@@ -478,7 +490,7 @@ fn a_listed_server_is_found_by_name_and_by_address() {
     for typed in [
         "office",
         "Office",
-        "servers:///Office/",
+        "sftp://10.1.1.1:2200",
         "10.1.1.1:2200",
         "me@10.1.1.1:2200",
     ] {
@@ -498,6 +510,8 @@ fn a_server_typed_on_the_network_page_opens_the_smb_sign_in() {
     for (typed, host) in [
         ("10.0.0.7", "10.0.0.7"),
         ("network:///10.0.0.7", "10.0.0.7"),
+        ("smb://10.0.0.7", "10.0.0.7"),
+        ("smb://nas", "nas"),
         ("NAS", "10.9.9.9"),
     ] {
         let mut s = session();
@@ -518,6 +532,7 @@ fn text_that_is_no_server_keeps_the_editor_open() {
     s.open_servers(pane).unwrap();
     for bad in [
         "my server",
+        "sftp://my server",
         "me:hunter2@box",
         "box:99999",
         "fe80::1",
@@ -555,4 +570,162 @@ fn folders_keep_reading_names_as_folders_and_completion_does_not_connect() {
     s.refresh_suggestions();
     s.poll();
     assert!(s.remote.sftp_prompt.is_none(), "nothing was committed");
+}
+
+/// The Servers page reads `sftp://`: an address is typed right after it, and its suggestions
+/// lead to the listed servers.
+#[test]
+fn the_servers_page_is_shown_as_sftp_and_its_suggestions_open() {
+    let mut s = session();
+    save_server(&mut s, "Youwe FS", "10.1.1.1", 22);
+    let pane = s.layout.focused();
+    s.open_servers(pane).unwrap();
+    pump(&mut s, "servers listing", |s| {
+        s.dirs.state(&VfsUri::servers()).is_ready()
+    });
+    s.dispatch("nav.goto", &json!(null)).unwrap();
+    assert_eq!(s.path_edit.as_ref().unwrap().text, "sftp://");
+    s.path_edit.as_mut().unwrap().set_text("sftp://you".into());
+    s.refresh_suggestions();
+    let first = s.path_edit.as_ref().unwrap().suggestions[0].clone();
+    let offered = first.text;
+    assert_eq!(
+        offered, "sftp://me@10.1.1.1/",
+        "an address, not the saved name"
+    );
+    assert_eq!(first.name.as_deref(), Some("Youwe FS"));
+    s.dispatch(
+        "nav.goto.commit",
+        &json!({ "path": format!("{offered}srv/www") }),
+    )
+    .unwrap();
+    answered(&mut s);
+    let prompt = s.remote.sftp_prompt.clone().expect("window");
+    assert_eq!(
+        (prompt.save_as.as_str(), prompt.host.as_str()),
+        ("Youwe FS", "10.1.1.1")
+    );
+    assert_eq!(prompt.landing.unwrap().path_str(), "/srv/www");
+    s.dispatch("remote.connect.cancel", &json!(null)).unwrap();
+
+    // The prefix alone is the page itself, from any folder.
+    s.layout
+        .state_mut(pane)
+        .unwrap()
+        .navigate(VfsUri::root_file());
+    go(&mut s, "sftp://").unwrap();
+    assert_eq!(s.layout.state(pane).unwrap().location, VfsUri::servers());
+}
+
+/// A saved name is no address: after `sftp://` it is read as a host.
+#[test]
+fn a_saved_name_after_the_prefix_is_a_host_name() {
+    for typed in ["sftp://office", "servers:///office"] {
+        let mut s = session();
+        save_server(&mut s, "Office", "10.1.1.1", 22);
+        let pane = s.layout.focused();
+        s.open_servers(pane).unwrap();
+        go(&mut s, typed).unwrap();
+        let prompt = s.remote.sftp_prompt.clone().expect(typed);
+        assert_eq!(
+            (prompt.host.as_str(), prompt.save_as.as_str()),
+            ("office", "")
+        );
+    }
+}
+
+#[test]
+fn the_network_page_is_shown_as_smb_and_suggests_addresses() {
+    let mut s = session();
+    let pane = s.layout.focused();
+    s.dispatch("network.open", &json!(null)).unwrap();
+    pump(&mut s, "network listing", |s| {
+        s.dirs.state(&VfsUri::network()).is_ready()
+    });
+    s.dispatch("nav.goto", &json!(null)).unwrap();
+    assert_eq!(s.path_edit.as_ref().unwrap().text, "smb://");
+    s.path_edit.as_mut().unwrap().set_text("smb://na".into());
+    s.refresh_suggestions();
+    let first = s.path_edit.as_ref().unwrap().suggestions[0].clone();
+    let address = if cfg!(windows) {
+        "\\\\10.9.9.9\\"
+    } else {
+        "smb://10.9.9.9/"
+    };
+    assert_eq!(first.text, address);
+    assert_eq!(first.name.as_deref(), Some("nas (File Sharing)"));
+    s.dispatch("nav.goto.commit", &json!({ "path": first.text }))
+        .unwrap();
+    answered(&mut s);
+    assert_eq!(s.remote.login_prompt.clone().unwrap().host, "10.9.9.9");
+    s.dispatch("network.login.cancel", &json!(null)).unwrap();
+
+    s.layout
+        .state_mut(pane)
+        .unwrap()
+        .navigate(VfsUri::root_file());
+    go(&mut s, "smb://").unwrap();
+    assert_eq!(s.layout.state(pane).unwrap().location, VfsUri::network());
+}
+
+/// No sign-in window for a server that is not there: the pane stays, the address can be
+/// corrected and the message says what is wrong.
+#[test]
+fn an_unreachable_server_is_reported_instead_of_asking_to_sign_in() {
+    for (why, says) in [
+        (Unreachable::UnknownName, "No server named"),
+        (Unreachable::Refused, "port 445"),
+        (Unreachable::NoAnswer, "does not answer"),
+    ] {
+        let mut s = session();
+        s.reach.set_probe(move |_, _| Err(why));
+        s.dispatch("network.open", &json!(null)).unwrap();
+        go(&mut s, "smb://unknown123").unwrap();
+        assert!(s.remote.login_prompt.is_none(), "{why:?}");
+        let notice = s.notice.clone().expect("a message");
+        assert!(
+            notice.contains(says) && notice.contains("unknown123"),
+            "{notice}"
+        );
+        assert_eq!(s.path_edit.as_ref().unwrap().text, "smb://unknown123");
+        let pane = s.layout.focused();
+        assert_eq!(s.layout.state(pane).unwrap().location, VfsUri::network());
+    }
+}
+
+/// The app goes on while a server is looked for, and Esc or editing the address ends it.
+#[test]
+fn looking_for_a_server_does_not_block_and_can_be_stopped() {
+    for edited in [true, false] {
+        let mut s = session();
+        let (go_on, wait) = std::sync::mpsc::channel::<()>();
+        let wait = std::sync::Mutex::new(wait);
+        s.reach.set_probe(move |_, _| {
+            let _ = wait.lock().unwrap().recv();
+            Ok(())
+        });
+        let pane = s.layout.focused();
+        s.open_servers(pane).unwrap();
+        s.dispatch("nav.goto", &json!(null)).unwrap();
+        s.dispatch("nav.goto.commit", &json!({"path": "slowbox"}))
+            .unwrap();
+        s.poll();
+        assert!(s.reach.is_busy() && s.remote.sftp_prompt.is_none());
+        assert!(s.info.as_ref().unwrap().0.contains("slowbox"));
+        if edited {
+            s.path_edit.as_mut().unwrap().set_text("sftp://o".into());
+        } else {
+            s.dispatch("nav.goto.cancel", &json!(null)).unwrap();
+        }
+        s.poll();
+        assert!(!s.reach.is_busy());
+        go_on.send(()).unwrap();
+        std::thread::sleep(Duration::from_millis(50));
+        s.poll();
+        assert!(
+            s.remote.sftp_prompt.is_none(),
+            "no window for a dropped address"
+        );
+        assert_eq!(s.layout.state(pane).unwrap().location, VfsUri::servers());
+    }
 }

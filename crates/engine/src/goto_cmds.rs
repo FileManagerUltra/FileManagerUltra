@@ -28,6 +28,8 @@ pub enum SuggestionKind {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Suggestion {
     pub text: String,
+    /// The name of the server `text` is the address of, shown next to it.
+    pub name: Option<String>,
     pub kind: SuggestionKind,
 }
 
@@ -48,7 +50,7 @@ pub struct PathEdit {
 }
 
 impl PathEdit {
-    fn new(pane: PaneId, text: String) -> Self {
+    pub fn new(pane: PaneId, text: String) -> Self {
         Self {
             pane,
             text,
@@ -162,6 +164,11 @@ pub fn resolve_with(
     {
         return Ok(uri);
     }
+    match text {
+        "sftp://" | "sftp:///" => return Ok(VfsUri::servers()),
+        "smb://" | "smb:///" => return Ok(VfsUri::network()),
+        _ => {}
+    }
     if is_anchored(text) {
         return VfsUri::parse(text);
     }
@@ -202,6 +209,14 @@ fn unc_to_smb(text: &str) -> Result<Option<VfsUri>, FmError> {
         uri = uri.join(seg)?;
     }
     Ok(Some(uri))
+}
+
+/// `folder` below `uri`; `None` when a part of it cannot be a folder name.
+fn join_all(uri: VfsUri, folder: &str) -> Option<VfsUri> {
+    folder
+        .split(is_sep)
+        .filter(|s| !s.is_empty())
+        .try_fold(uri, |at, seg| at.join(seg).ok())
 }
 
 /// `[user@]host[:port][/folder]` as an address. The error never repeats the text: someone
@@ -308,12 +323,15 @@ impl Session {
     }
 
     /// Text that names a server instead of a folder: anything but a full path on the Servers
-    /// (SFTP) and Network (SMB) pages, and what follows `servers:///` or `network:///`. A
-    /// listed server is meant by its name or address. `None` when the text is a path.
+    /// (SFTP) and Network (SMB) pages, and what follows `sftp://`, `smb://`,
+    /// `servers:///` or `network:///`. A listed server is meant by its address, or by its name typed alone:
+    /// what follows a prefix is always an address. `None` when the text is a path.
     fn typed_server(&self, base: &VfsUri, text: &str) -> Option<Result<VfsUri, FmError>> {
         let text = text.trim();
         let prefixed = [
+            ("sftp://", Scheme::Servers),
             ("servers://", Scheme::Servers),
+            ("smb://", Scheme::Network),
             ("network://", Scheme::Network),
         ]
         .into_iter()
@@ -344,7 +362,9 @@ impl Session {
                 .iter()
                 .any(|n| n.to_lowercase() == server.to_lowercase())
         });
-        if let Some((_, uri)) = by_name {
+        if prefixed.is_none()
+            && let Some((_, uri)) = by_name
+        {
             return Some(Ok(uri.clone()));
         }
         Some(parse_server(scheme, server).map(|typed| {
@@ -356,14 +376,8 @@ impl Session {
                     && (auth.user.is_none() || known.user == auth.user)
             });
             // The listed address brings its user along, so an open connection is reused.
-            same.and_then(|(_, uri)| {
-                typed
-                    .path_str()
-                    .split('/')
-                    .filter(|s| !s.is_empty())
-                    .try_fold(uri.clone(), |at, seg| at.join(seg).ok())
-            })
-            .unwrap_or(typed)
+            same.and_then(|(_, uri)| join_all(uri.clone(), typed.path_str()))
+                .unwrap_or(typed)
         }))
     }
 
@@ -437,6 +451,32 @@ impl Session {
             };
             if let Ok(dir) = dir {
                 match self.dirs.state(&dir).entries() {
+                    // Listed servers are offered by address: their names are no part of one.
+                    Some(entries) if matches!(dir.scheme(), Scheme::Servers | Scheme::Network) => {
+                        let lower = prefix.to_lowercase();
+                        let wanted = entries.iter().filter(|e| {
+                            e.name.to_lowercase().starts_with(&lower)
+                                || e.uri.authority().host.to_lowercase().starts_with(&lower)
+                                || e.uri
+                                    .authority()
+                                    .to_string()
+                                    .to_lowercase()
+                                    .starts_with(&lower)
+                        });
+                        out.extend(wanted.take(MAX_DIR_SUGGESTIONS).map(|e| {
+                            let shown = display_path(&e.uri);
+                            let end = if shown.ends_with(is_sep) {
+                                String::new()
+                            } else {
+                                sep_of(&e.uri).to_string()
+                            };
+                            Suggestion {
+                                text: format!("{shown}{end}"),
+                                name: Some(e.name.clone()),
+                                kind: SuggestionKind::Dir,
+                            }
+                        }));
+                    }
                     Some(entries) => {
                         let lower = prefix.to_lowercase();
                         let want_hidden = self.show_hidden || prefix.starts_with('.');
@@ -456,6 +496,7 @@ impl Session {
                         let sep = sep_of(&dir);
                         out.extend(names.into_iter().map(|n| Suggestion {
                             text: format!("{dir_text}{n}{sep}"),
+                            name: None,
                             kind: SuggestionKind::Dir,
                         }));
                     }
@@ -489,6 +530,7 @@ impl Session {
             if matches && !dup && shown.as_str() != text.trim_end_matches(is_sep) {
                 out.push(Suggestion {
                     text: shown,
+                    name: None,
                     kind: SuggestionKind::History,
                 });
                 taken += 1;
@@ -570,6 +612,21 @@ pub(crate) fn normalise_typed(text: &str) -> Result<String, FmError> {
 }
 
 impl Session {
+    /// Follow a typed address without a connection: the focused pane goes there and the
+    /// sign-in window opens. The address is no longer edited.
+    pub(crate) fn sign_in_to_typed(&mut self, target: &VfsUri) {
+        let focused = self.layout.focused();
+        if let Some(state) = self.layout.state_mut(focused)
+            && state.kind.is_files()
+        {
+            state.navigate(target.clone());
+        }
+        if !self.needs_login(target) {
+            self.needs_sftp_login(target);
+        }
+        self.path_edit = None;
+    }
+
     /// A read of the location a typed path pointed at failed because it is a file: show its
     /// folder with the file selected. Any other outcome, or a pane that has moved on,
     /// leaves things alone.
@@ -631,20 +688,14 @@ pub fn commit() -> CommandSpec {
                 .map(|p| p.location.clone())
                 .ok_or_else(|| FmError::NotFound("focused pane".to_string()))?;
             let target = s.resolve_committed(&base, &raw)?;
-            // A typed `sftp://` or `smb://` address with no connection yet asks in the sign-in popup.
+            // A typed `sftp://` or `smb://` address with no connection yet asks in the sign-in
+            // popup, once the server turns out to be there.
             if matches!(target.scheme(), Scheme::Smb | Scheme::Sftp)
                 && s.backends.require(&target).is_err()
             {
-                let focused = s.layout.focused();
-                if let Some(state) = s.layout.state_mut(focused)
-                    && state.kind.is_files()
-                {
-                    state.navigate(target.clone());
+                if !s.check_reachable(&target, &raw) {
+                    s.sign_in_to_typed(&target);
                 }
-                if !s.needs_login(&target) {
-                    s.needs_sftp_login(&target);
-                }
-                s.path_edit = None;
                 return Ok(());
             }
             s.dispatch("nav.open", &Params::String(target.as_str()))?;
