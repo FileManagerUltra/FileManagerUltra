@@ -11,7 +11,7 @@ use fm_ops::{
     SingleBackend,
 };
 use fm_testkit::{FaultFs, MemFs};
-use fm_vfs::{AttrSet, FmError, Vfs, VfsUri};
+use fm_vfs::{AttrSet, Vfs, VfsUri};
 
 fn uri(s: &str) -> VfsUri {
     VfsUri::parse(s).expect("uri")
@@ -398,7 +398,7 @@ fn leaving_all_files_alone_needs_no_disk() {
 /// Real files: folder times survive the second pass, links are asked about too.
 #[cfg(unix)]
 #[test]
-fn folder_times_and_links_on_a_real_disk() -> Result<(), FmError> {
+fn folder_times_and_links_on_a_real_disk() -> Result<(), fm_vfs::FmError> {
     use fm_vfs::Attrs;
     for moving in [false, true] {
         let tmp = tempfile::tempdir().expect("tmp");
