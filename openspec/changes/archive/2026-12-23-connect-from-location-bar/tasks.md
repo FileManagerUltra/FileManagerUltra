@@ -14,4 +14,4 @@
 
 ## 3. Finish
 - [x] 3.1 Changelog; engine suites, clippy, layers, brand, fmt; devlog
-- [ ] 3.2 Tried in the app by the user
+- [x] 3.2 Tried in the app by the user
