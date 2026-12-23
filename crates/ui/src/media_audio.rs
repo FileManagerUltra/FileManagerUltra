@@ -44,7 +44,15 @@ pub(crate) fn equalizer_window(ui: &Ui, s: &Session, actions: &mut Actions) {
     if !open {
         return;
     }
-    crate::dialog_style::close_on_escape(ui.ctx(), &mut open);
+    // A panel, not a dialog: the player keys keep working beside it.
+    if !crate::dialog_style::dialog_open(ui.ctx())
+        && !egui::Popup::is_any_open(ui.ctx())
+        && ui
+            .ctx()
+            .input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+    {
+        open = false;
+    }
     egui::Window::new("Equalizer")
         .id(egui::Id::NULL.with("media-eq-window"))
         .open(&mut open)

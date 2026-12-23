@@ -21,9 +21,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Hovering a Content pane's pin shows a large pin on the pane it will be pinned to.
 - Recursive folder summaries that take more than a moment (a quarter of a second) are kept until you close the app, for up to 1024 folders: selecting the folder again shows the last scan at once, with when it was made. When something changes inside, the summary says so instead of scanning the whole folder again; the button at the end of the Subfolders line scans again.
 - With *Autosave on focus loss* off, clicking another pane or file no longer asks to save: the editor keeps your unsaved edits. You are still asked when you close the pane, leave Edit mode or quit.
+- A question from a running copy, move or extraction no longer opens over a dialog you are using. The status bar and the Activity panel say "Waiting for your answer"; click that to answer right away, or the question opens once you close the dialog.
+- Synchronize Folders now keeps the keyboard while it is open, like other dialogs. Minimize it to use pane shortcuts.
 
 ### Fixed
 
+- Keys pressed while a dialog is open no longer reach the pane behind it: Enter on "File exists" could open the selected file, and Delete could ask to delete it.
+- One press of Esc now closes only the dialog opened last. It could cancel a running copy and close Preferences at the same time.
 - Leaving an archive that is still opening now stops reading it right away on slow shares too; it could go on for many seconds.
 - Screen readers no longer read out the rest of a pasted terminal command that wraps onto a second row.
 - Two panes showing the same kind of content (such as two CSV files) no longer mix up their toolbar menus and scroll positions.

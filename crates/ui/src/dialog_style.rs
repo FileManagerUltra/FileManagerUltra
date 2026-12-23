@@ -1,27 +1,134 @@
-//! Shared dialog chrome and typography. See `docs/style-guide.md`.
+//! Shared dialog chrome and typography, and who has the keyboard. See `docs/style-guide.md`.
+//!
+//! A floating window is a **dialog** ([`window`], [`sign_in_window`]) or a **panel**
+//! ([`panel_at`]). Building a dialog records it as open, so it has the keyboard
+//! ([`dialog_open`]) without being listed anywhere. The dialog opened last is on top: only it
+//! gets Esc ([`escape`]) and Enter ([`enter`]).
 
-use egui::{Context, FontFamily, FontId, RichText, Ui, Window};
+use egui::{Context, FontFamily, FontId, Id, Key, Modifiers, RichText, Ui, Window};
 
 use crate::theme::Tokens;
 
+/// The dialogs on screen. Panes and shortcuts are handled before dialogs are drawn, so they
+/// ask about the last finished frame.
+#[derive(Clone, Default)]
+struct Dialogs {
+    /// The frame `drawn` belongs to.
+    frame: u64,
+    /// Dialogs drawn in `frame`, each with whether a menu was open when it was built.
+    drawn: Vec<(Id, bool)>,
+    /// Dialogs of the frame before, in the order they were opened.
+    open: Vec<Id>,
+}
+
+impl Dialogs {
+    /// Start frame `now`: what was drawn in the frame before is what is open.
+    fn advance(&mut self, now: u64) {
+        if now == self.frame {
+            return;
+        }
+        let drawn = std::mem::take(&mut self.drawn);
+        if now != self.frame.wrapping_add(1) {
+            // Nothing asked or drew in between: those dialogs are gone.
+            self.open.clear();
+        } else {
+            self.open.retain(|id| drawn.iter().any(|(d, _)| d == id));
+            for (id, _) in drawn {
+                if !self.open.contains(&id) {
+                    self.open.push(id);
+                }
+            }
+        }
+        self.frame = now;
+    }
+}
+
+fn dialogs<R>(ctx: &Context, f: impl FnOnce(&mut Dialogs) -> R) -> R {
+    let now = ctx.cumulative_frame_nr();
+    ctx.data_mut(|d| {
+        let open = d.get_temp_mut_or_default::<Dialogs>(Id::NULL.with("fm-open-dialogs"));
+        open.advance(now);
+        f(open)
+    })
+}
+
+/// Record that dialog `id` is on screen this frame. [`window`] does this; only a dialog that
+/// builds its own window calls it.
+pub fn register(ctx: &Context, id: Id) {
+    let menu = egui::Popup::is_any_open(ctx);
+    dialogs(ctx, |d| {
+        if !d.drawn.iter().any(|(known, _)| *known == id) {
+            d.drawn.push((id, menu));
+        }
+    });
+}
+
+/// A dialog is open, so it has the keyboard: panes and pane shortcuts leave every key alone.
+pub fn dialog_open(ctx: &Context) -> bool {
+    dialogs(ctx, |d| !d.open.is_empty())
+}
+
+/// Dialog `id` was opened last. False in the frame it appears, so the key press that opened
+/// it does not answer it.
+pub fn is_top(ctx: &Context, id: Id) -> bool {
+    dialogs(ctx, |d| d.open.last() == Some(&id))
+}
+
+/// Whether a dialog nobody asked for just now may appear: it is on screen already, or no other
+/// dialog is.
+pub fn may_appear(ctx: &Context, id: Id) -> bool {
+    dialogs(ctx, |d| {
+        d.open.contains(&id) || (d.open.is_empty() && d.drawn.iter().all(|(other, _)| *other == id))
+    })
+}
+
+/// Esc was pressed for dialog `id`: it is on top and no menu inside it needs the key first.
+/// Takes the key, so one press answers one dialog.
+pub fn escape(ctx: &Context, id: Id) -> bool {
+    let menu = egui::Popup::is_any_open(ctx)
+        || dialogs(ctx, |d| {
+            d.drawn.iter().any(|(known, menu)| *known == id && *menu)
+        });
+    !menu && is_top(ctx, id) && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
+}
+
+/// Enter was pressed for dialog `id`. The key stays, so a focused button still gets it.
+pub fn enter(ctx: &Context, id: Id) -> bool {
+    is_top(ctx, id) && ctx.input(|i| i.key_pressed(Key::Enter))
+}
+
+/// A dialog: it asks something or holds a form, and has the keyboard while it is drawn.
+///
 /// Center initially, but retain the user's dragged position afterwards, until the app
 /// window changes size (another screen, maximize, restore): then the dialog is centered
 /// again instead of staying where the old layout put it.
-pub fn window<'a>(ctx: &Context, tokens: &Tokens, title: &str, open: &'a mut bool) -> Window<'a> {
+pub fn window<'a>(
+    ctx: &Context,
+    tokens: &Tokens,
+    id: Id,
+    title: &str,
+    open: &'a mut bool,
+) -> Window<'a> {
+    register(ctx, id);
     let center = ctx.content_rect().center();
-    window_at(
-        ctx,
-        tokens,
-        title,
-        open,
-        egui::Align2::CENTER_CENTER,
-        center,
-    )
+    let pivot = egui::Align2::CENTER_CENTER;
+    build(ctx, tokens, title, open, pivot, center).id(id)
 }
 
-/// [`window`] with its `pivot` point at `home` (instead of its center at the screen's
-/// center): it opens there and returns there when the app window changes size.
-pub fn window_at<'a>(
+/// A panel: a window open beside the work, which leaves the keyboard to the panes. Its `pivot`
+/// point is at `home`: it opens there and returns there when the app window changes size.
+pub fn panel_at<'a>(
+    ctx: &Context,
+    tokens: &Tokens,
+    title: &str,
+    open: &'a mut bool,
+    pivot: egui::Align2,
+    home: egui::Pos2,
+) -> Window<'a> {
+    build(ctx, tokens, title, open, pivot, home)
+}
+
+fn build<'a>(
     ctx: &Context,
     tokens: &Tokens,
     title: &str,
@@ -50,7 +157,7 @@ pub fn window_at<'a>(
 /// Whether the app window's size differs from the last frame `title` was shown (kept with
 /// the saved window positions, so it also holds across restarts). Records the new size.
 fn screen_changed(ctx: &Context, title: &str, size: egui::Vec2) -> bool {
-    let key = egui::Id::NULL.with("fm-dialog-screen").with(title);
+    let key = Id::NULL.with("fm-dialog-screen").with(title);
     let now = (size.x.round(), size.y.round());
     let before = ctx.data_mut(|d| d.get_persisted::<(f32, f32)>(key));
     if before != Some(now) {
@@ -59,13 +166,9 @@ fn screen_changed(ctx: &Context, title: &str, size: egui::Vec2) -> bool {
     before.is_some_and(|b| b != now)
 }
 
-/// Esc closes the dialog (clearing `open`), unless an open drop-down or menu needs the key
-/// first. The key is consumed so a dialog underneath is not closed by the same press.
-pub fn close_on_escape(ctx: &Context, open: &mut bool) -> bool {
-    if !*open || egui::Popup::is_any_open(ctx) {
-        return false;
-    }
-    let pressed = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+/// Esc closes dialog `id` (clearing `open`); see [`escape`].
+pub fn close_on_escape(ctx: &Context, id: Id, open: &mut bool) -> bool {
+    let pressed = *open && escape(ctx, id);
     if pressed {
         *open = false;
     }
@@ -77,15 +180,16 @@ pub fn close_on_escape(ctx: &Context, open: &mut bool) -> bool {
 pub fn sign_in_window<'a>(
     ctx: &Context,
     tokens: &Tokens,
+    id: Id,
     title: &str,
     open: &'a mut bool,
 ) -> Window<'a> {
-    window(ctx, tokens, title, open).order(egui::Order::Foreground)
+    window(ctx, tokens, id, title, open).order(egui::Order::Foreground)
 }
 
 /// Call every frame with whether the dialog `window_id` is showing: when it appears it goes
 /// in front of whatever opened it (a chooser that was already on screen keeps its layer).
-pub fn raise_on_open(ctx: &Context, window_id: egui::Id, shown: bool) {
+pub fn raise_on_open(ctx: &Context, window_id: Id, shown: bool) {
     let flag = window_id.with("raise-seen");
     let was = ctx.data(|d| d.get_temp::<bool>(flag)).unwrap_or(false);
     if shown && !was {
@@ -232,33 +336,133 @@ mod tests {
         ));
     }
 
-    fn run_with_escape(open: &mut bool) {
-        let ctx = Context::default();
+    /// One frame with `keys` pressed; `f` stands for the app's frame.
+    fn frame(ctx: &Context, keys: &[Key], f: impl FnMut(&Context)) {
         let mut input = egui::RawInput::default();
-        input.events.push(egui::Event::Key {
-            key: egui::Key::Escape,
-            physical_key: None,
-            pressed: true,
-            repeat: false,
-            modifiers: egui::Modifiers::NONE,
-        });
-        let mut out = ctx.run_ui(input, |ui| {
-            close_on_escape(ui.ctx(), open);
-        });
+        for key in keys {
+            input.events.push(egui::Event::Key {
+                key: *key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            });
+        }
+        let mut f = f;
+        let mut out = ctx.run_ui(input, |ui| f(ui.ctx()));
         out.textures_delta.clear();
     }
 
-    #[test]
-    fn escape_closes_an_open_dialog() {
-        let mut open = true;
-        run_with_escape(&mut open);
-        assert!(!open);
+    fn ids() -> (Id, Id) {
+        (Id::NULL.with("form"), Id::NULL.with("chooser"))
     }
 
     #[test]
-    fn escape_leaves_a_closed_dialog_alone() {
-        let mut open = false;
-        run_with_escape(&mut open);
-        assert!(!open);
+    fn escape_closes_only_the_dialog_opened_last() {
+        let ctx = Context::default();
+        let (form, chooser) = ids();
+        frame(&ctx, &[], |c| register(c, form));
+        // Drawn first, yet opened later: the order of drawing does not matter.
+        frame(&ctx, &[], |c| {
+            register(c, chooser);
+            register(c, form);
+        });
+        let (mut a, mut b) = (true, true);
+        frame(&ctx, &[Key::Escape], |c| {
+            close_on_escape(c, form, &mut a);
+            close_on_escape(c, chooser, &mut b);
+            register(c, form);
+        });
+        assert_eq!((a, b), (true, false));
+        // The chooser is gone, so the next press is for the form.
+        frame(&ctx, &[Key::Escape], |c| {
+            close_on_escape(c, form, &mut a);
+        });
+        assert!(!a);
+    }
+
+    #[test]
+    fn the_press_that_opens_a_dialog_does_not_answer_it() {
+        let ctx = Context::default();
+        let (form, _) = ids();
+        frame(&ctx, &[Key::Enter, Key::Escape], |c| {
+            register(c, form);
+            assert!(!enter(c, form));
+            assert!(!escape(c, form));
+        });
+        frame(&ctx, &[Key::Enter], |c| {
+            assert!(enter(c, form));
+            register(c, form);
+        });
+    }
+
+    #[test]
+    fn a_dialog_has_the_keyboard_until_the_frame_after_it_closes() {
+        let ctx = Context::default();
+        let (form, _) = ids();
+        frame(&ctx, &[], |c| {
+            assert!(!dialog_open(c));
+            register(c, form);
+        });
+        frame(&ctx, &[], |c| assert!(dialog_open(c)));
+        frame(&ctx, &[], |c| assert!(!dialog_open(c)));
+        // Frames in which nobody asks do not bring it back.
+        frame(&ctx, &[], |c| register(c, form));
+        frame(&ctx, &[], |_| {});
+        frame(&ctx, &[], |c| assert!(!dialog_open(c)));
+    }
+
+    #[test]
+    fn a_frame_of_two_passes_counts_once() {
+        let ctx = Context::default();
+        let (form, _) = ids();
+        let mut passes = 0;
+        frame(&ctx, &[], |c| {
+            passes += 1;
+            assert!(!dialog_open(c), "opened in this frame");
+            register(c, form);
+            if passes == 1 {
+                c.request_discard("test");
+            }
+        });
+        assert_eq!(passes, 2);
+        frame(&ctx, &[], |c| assert!(is_top(c, form)));
+    }
+
+    #[test]
+    fn an_unasked_dialog_waits_for_the_others() {
+        let ctx = Context::default();
+        let (form, question) = ids();
+        frame(&ctx, &[], |c| register(c, form));
+        frame(&ctx, &[], |c| assert!(!may_appear(c, question)));
+        frame(&ctx, &[], |c| {
+            assert!(may_appear(c, question));
+            register(c, question);
+        });
+        // Once shown it stays, also when another dialog opens over it.
+        frame(&ctx, &[], |c| {
+            register(c, question);
+            register(c, form);
+        });
+        frame(&ctx, &[], |c| {
+            assert!(may_appear(c, question));
+            assert!(is_top(c, form));
+        });
+    }
+
+    #[test]
+    fn a_panel_leaves_the_keyboard_alone() {
+        let ctx = Context::default();
+        let tokens = Tokens::dark();
+        for _ in 0..2 {
+            frame(&ctx, &[], |c| {
+                assert!(!dialog_open(c));
+                let mut open = true;
+                let (pivot, home) = (egui::Align2::RIGHT_BOTTOM, egui::pos2(100.0, 100.0));
+                panel_at(c, &tokens, "Activity", &mut open, pivot, home).show(c, |ui| {
+                    ui.label("job");
+                });
+            });
+        }
     }
 }

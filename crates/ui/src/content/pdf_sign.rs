@@ -130,59 +130,58 @@ pub(super) fn dialog(
         Some(f) => format!("Sign “{f}”"),
         None => "Signature".to_string(),
     };
-    crate::dialog_style::window(ctx, tokens, &title, &mut open)
-        .id(Id::NULL.with(("pv-pdf-sign-window", pane)))
-        .show(ctx, |ui| {
-            crate::dialog_style::apply(ui, tokens);
-            ui.horizontal(|ui| {
-                for (t, label) in [
-                    (Tab::Draw, "Draw"),
-                    (Tab::Type, "Type"),
-                    (Tab::Image, "Image"),
-                    (Tab::Saved, "Remembered"),
-                    (Tab::Digital, "Digital"),
-                ] {
-                    if ui
-                        .add(egui::Button::selectable(st.tab == t, label))
-                        .clicked()
-                    {
-                        st.tab = t;
-                        if t == Tab::Saved && s.pdf_saved.is_empty() && !s.pdf_saved_loading {
-                            actions.push(("pdf.sign.saved.load", json!({})));
-                        }
+    let id = Id::NULL.with(("pv-pdf-sign-window", pane));
+    crate::dialog_style::window(ctx, tokens, id, &title, &mut open).show(ctx, |ui| {
+        crate::dialog_style::apply(ui, tokens);
+        ui.horizontal(|ui| {
+            for (t, label) in [
+                (Tab::Draw, "Draw"),
+                (Tab::Type, "Type"),
+                (Tab::Image, "Image"),
+                (Tab::Saved, "Remembered"),
+                (Tab::Digital, "Digital"),
+            ] {
+                if ui
+                    .add(egui::Button::selectable(st.tab == t, label))
+                    .clicked()
+                {
+                    st.tab = t;
+                    if t == Tab::Saved && s.pdf_saved.is_empty() && !s.pdf_saved_loading {
+                        actions.push(("pdf.sign.saved.load", json!({})));
                     }
                 }
-            });
-            ui.separator();
-            let visual = match st.tab {
-                Tab::Draw => draw_tab(ui, tokens, &mut st),
-                Tab::Type => type_tab(ui, tokens, &mut st),
-                Tab::Image => image_tab(ui, s, tokens, &mut st, actions),
-                Tab::Saved => saved_tab(ui, s, tokens, &mut st, actions),
-                Tab::Digital => {
-                    if digital_tab(ui, s, tokens, view, &mut st, actions) {
-                        close = true;
-                    }
-                    None
-                }
-            };
-            if let Some(v) = visual {
-                actions.push(("pdf.sign.visual", v));
-                match st.field.clone() {
-                    Some(field) => ctx.data_mut(|d| {
-                        d.insert_temp(pending_key(pane), field);
-                    }),
-                    None => ctx.data_mut(|d| {
-                        d.insert_temp(Id::NULL.with(("pv-pdf", pane, "placing")), true);
-                    }),
-                }
-                close = true;
-            }
-            if let Some(e) = &fill.error {
-                ui.label(RichText::new(e).color(tokens.error));
             }
         });
-    if !open || close || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+        ui.separator();
+        let visual = match st.tab {
+            Tab::Draw => draw_tab(ui, tokens, &mut st),
+            Tab::Type => type_tab(ui, tokens, &mut st),
+            Tab::Image => image_tab(ui, s, tokens, &mut st, actions),
+            Tab::Saved => saved_tab(ui, s, tokens, &mut st, actions),
+            Tab::Digital => {
+                if digital_tab(ui, s, tokens, view, &mut st, actions) {
+                    close = true;
+                }
+                None
+            }
+        };
+        if let Some(v) = visual {
+            actions.push(("pdf.sign.visual", v));
+            match st.field.clone() {
+                Some(field) => ctx.data_mut(|d| {
+                    d.insert_temp(pending_key(pane), field);
+                }),
+                None => ctx.data_mut(|d| {
+                    d.insert_temp(Id::NULL.with(("pv-pdf", pane, "placing")), true);
+                }),
+            }
+            close = true;
+        }
+        if let Some(e) = &fill.error {
+            ui.label(RichText::new(e).color(tokens.error));
+        }
+    });
+    if !open || close || crate::dialog_style::escape(ctx, id) {
         st.password.clear();
         ctx.data_mut(|d| d.insert_temp::<Option<State>>(key(), None));
     } else {

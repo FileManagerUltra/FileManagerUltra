@@ -49,8 +49,9 @@ pub fn dialog_with_version(
     if !*open {
         return;
     }
-    crate::dialog_style::close_on_escape(ctx, open);
-    crate::dialog_style::window(ctx, tokens, "About", open).show(ctx, |ui| {
+    let id = Id::NULL.with("fm-about");
+    crate::dialog_style::close_on_escape(ctx, id, open);
+    crate::dialog_style::window(ctx, tokens, id, "About", open).show(ctx, |ui| {
         crate::dialog_style::apply(ui, tokens);
         ui.set_width(WIDTH);
         identity(ui, tokens, version);
@@ -75,14 +76,13 @@ pub fn licenses_dialog(ctx: &Context, tokens: &Tokens, open: &mut bool) {
     if !*open {
         return;
     }
-    crate::dialog_style::close_on_escape(ctx, open);
-    crate::dialog_style::window(ctx, tokens, "Third-party Licences", open)
-        .id(Id::NULL.with("fm-licenses-window"))
-        .show(ctx, |ui| {
-            crate::dialog_style::apply(ui, tokens);
-            ui.set_width(WIDTH);
-            third_party(ui, tokens);
-        });
+    let id = Id::NULL.with("fm-licenses-window");
+    crate::dialog_style::close_on_escape(ctx, id, open);
+    crate::dialog_style::window(ctx, tokens, id, "Third-party Licences", open).show(ctx, |ui| {
+        crate::dialog_style::apply(ui, tokens);
+        ui.set_width(WIDTH);
+        third_party(ui, tokens);
+    });
 }
 
 fn identity(ui: &mut Ui, tokens: &Tokens, version: &str) {

@@ -16,3 +16,9 @@ Names for the concepts in this codebase. Behaviour is specified in `openspec/spe
   view, wrap. On another file Pretty and source view turn off, and wrap follows the preference
   again. A workspace restores file settings only when the pane opens on the same file. A file
   and its editor snapshot are the same file.
+- **Dialog**: a window that asks something or holds a form. While one is open it has the
+  keyboard: no key reaches the panes. Find Files, Properties and Synchronize Folders are
+  dialogs.
+- **Panel**: a floating window that is open beside the work and leaves the keyboard to the
+  panes, except while one of its own fields is being typed in. The Activity panel and the
+  Equalizer are panels.

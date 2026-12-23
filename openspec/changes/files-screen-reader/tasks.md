@@ -30,7 +30,7 @@
 
 ## 5. Dialogs
 
-- [ ] 5.1 `dialog_style::window` marks every window a modal `Dialog` named by its title; a body-text description hook for confirmations (delete, overwrite, unmount, close archive)
+- [ ] 5.1 `dialog_style::window` marks every dialog (not panels, `panel_at`) a modal `Dialog` named by its title; a body-text description hook for confirmations (delete, overwrite, unmount, close archive)
 - [ ] 5.2 Focus: first field or default button on open, previous focus restored on close, fallback to the pane's list; Tab stays inside (existing `focus_nav` tests green)
 - [ ] 5.3 Audit and fix unnamed fields in New folder, New file, Rename, Select pattern, Destination, Playlist, Compress, Open with, SFTP, archive password, sync wizard, Preferences, Properties
 - [ ] 5.4 Validation and operation errors via `field_error`: invalid state, linked text, assertive announcement once per change

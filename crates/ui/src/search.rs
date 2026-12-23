@@ -171,12 +171,12 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
     draft.hint_keys(ctx);
     let mut close_requested = false;
     let mut filter_change: Option<String> = None;
-    if crate::dialog_style::close_on_escape(ctx, &mut open) {
+    let id = Id::NULL.with("fm-search");
+    if crate::dialog_style::close_on_escape(ctx, id, &mut open) {
         close_requested = true;
     }
-    crate::dialog_style::window(ctx, tokens, "Find Files", &mut open)
-        .id(Id::NULL.with("fm-search"))
-        .resizable(true)
+    crate::dialog_style::window(ctx, tokens, id, "Find Files", &mut open)
+                .resizable(true)
         .default_width(680.0)
         .title_bar(false)
         .show(ctx, |ui| {

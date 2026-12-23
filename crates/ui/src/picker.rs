@@ -46,6 +46,11 @@ fn shown(uri: &VfsUri) -> String {
     fm_engine::item_cmds::display_path(uri)
 }
 
+/// The dialog of the chooser with `depth` choosers parked under it.
+fn depth_id(depth: usize) -> Id {
+    Id::NULL.with(("fm-picker-depth", depth))
+}
+
 /// Render the window while `s.picker` is open. Call once per frame.
 pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
     let Some(picker) = s.picker.clone() else {
@@ -92,9 +97,15 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
     } else {
         egui::Order::Middle
     };
-    crate::dialog_style::window(ctx, tokens, &title, &mut open)
-        .order(layer)
+    // One window shows every chooser, but each depth is a dialog of its own: the parked ones
+    // keep their place under the form that opened this one.
+    for depth in 0..s.parked_pickers.len() {
+        crate::dialog_style::register(ctx, depth_id(depth));
+    }
+    let id = depth_id(s.parked_pickers.len());
+    crate::dialog_style::window(ctx, tokens, id, &title, &mut open)
         .id(Id::NULL.with("fm-picker"))
+        .order(layer)
         .resizable(false)
         .fixed_size([780.0, 480.0])
         .show(ctx, |ui| {
@@ -352,7 +363,7 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
                 });
             });
         });
-    if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+    if crate::dialog_style::escape(ctx, id) {
         escape_used = true;
     }
     // Escape (or the row's Cancel) closes the new-folder row first, then the picker.

@@ -625,9 +625,8 @@ fn leave_prompt(
     let before = actions.len();
     let mut open = true;
     let mut to_prefs = false;
-    crate::dialog_style::window(&ctx, tokens, "Save changes?", &mut open)
-        .id(id)
-        .order(egui::Order::Foreground)
+    crate::dialog_style::window(&ctx, tokens, id, "Save changes?", &mut open)
+                .order(egui::Order::Foreground)
         .show(&ctx, |ui| {
             crate::dialog_style::apply(ui, tokens);
             ui.set_max_width(440.0);
@@ -694,9 +693,7 @@ fn leave_prompt(
                 }
             });
         });
-    if (!open || to_prefs || ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)))
-        && actions.len() == before
-    {
+    if (!open || to_prefs || crate::dialog_style::escape(&ctx, id)) && actions.len() == before {
         actions.push(resolve("cancel"));
     }
     if actions.len() > before {
@@ -944,7 +941,9 @@ fn text_area(
     }
     let has_focus = response.has_focus();
     note_keyboard(ui.ctx(), has_focus);
-    if has_focus {
+    // A dialog has the keyboard while it is open; the editor keeps its focus for afterwards.
+    let has_keys = has_focus && !crate::dialog_style::dialog_open(ui.ctx());
+    if has_keys {
         ui.memory_mut(|m| {
             m.set_focus_lock_filter(
                 id,
@@ -975,7 +974,7 @@ fn text_area(
     // Wrapped, lines break at this many characters (rows of a long line are laid out alone).
     let cols_fit = ((text_w / char_w).floor() as usize).max(1);
     // Keyboard first, so this frame shows its result.
-    if has_focus {
+    if has_keys {
         keyboard(ui, s, pane, rows_fit);
     }
     // Wheel.

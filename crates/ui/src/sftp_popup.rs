@@ -129,16 +129,16 @@ pub fn sftp_prompt_dialog(ctx: &Context, s: &mut Session, tokens: &Tokens) {
     {
         form.key_path = path;
     }
-    let mut cancel = ctx.input(|i| i.key_pressed(Key::Escape));
+    let mut cancel = crate::dialog_style::escape(ctx, id.with("window"));
     let title = if prompt.editing {
         "Edit Saved Server"
     } else {
         "Connect to Server"
     };
     let mut open = true;
-    crate::dialog_style::sign_in_window(ctx, tokens, title, &mut open)
-        .id(id.with("window"))
-        .show(ctx, |ui| {
+    crate::dialog_style::sign_in_window(ctx, tokens, id.with("window"), title, &mut open).show(
+        ctx,
+        |ui| {
             crate::dialog_style::apply(ui, tokens);
             crate::dialog_style::body(ui, |ui| {
                 egui::Grid::new(id.with("grid"))
@@ -231,18 +231,15 @@ pub fn sftp_prompt_dialog(ctx: &Context, s: &mut Session, tokens: &Tokens) {
                     cancel = true;
                 }
             });
-        });
+        },
+    );
     if let Some(start) = browse {
         s.dispatch_or_notice(
             "picker.open",
             &json!({"purpose": KEY_PURPOSE, "kind": "file", "title": "Choose Key File", "start": start}),
         );
     }
-    // Escape closes the chooser first, not the whole popup.
     let key_chooser_open = s.picker.as_ref().is_some_and(|p| p.purpose == KEY_PURPOSE);
-    if key_chooser_open {
-        cancel = false;
-    }
     // When the key chooser closes, an earlier chooser reappears; this form goes back in front.
     if form.key_chooser_open && !key_chooser_open {
         ctx.move_to_top(egui::LayerId::new(

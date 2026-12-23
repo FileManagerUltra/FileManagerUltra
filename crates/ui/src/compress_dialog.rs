@@ -135,6 +135,10 @@ fn fm_ops_name_check(name: &str) -> Result<(), String> {
     Ok(())
 }
 
+pub(crate) fn window_id() -> Id {
+    Id::NULL.with("fm-compress-dialog")
+}
+
 /// Render the dialog; returns whether it stays open.
 pub fn show(
     ctx: &Context,
@@ -152,115 +156,116 @@ pub fn show(
         [one] => format!("Compress {}", one.file_name().unwrap_or("the selection")),
         many => format!("Compress {} items", many.len()),
     };
-    crate::dialog_style::window(ctx, tokens, &title, &mut open)
-        .id(Id::NULL.with("fm-compress-dialog"))
-        .show(ctx, |ui| {
-            crate::dialog_style::apply(ui, tokens);
-            egui::Grid::new("fm-compress-grid")
-                .num_columns(2)
-                .spacing([12.0, 8.0])
-                .show(ui, |ui| {
-                    ui.label("Name");
-                    ui.horizontal(|ui| {
-                        let edit =
-                            ui.add(egui::TextEdit::singleline(&mut form.stem).desired_width(220.0));
-                        if focus {
-                            edit.request_focus();
-                        }
-                        ui.label(RichText::new(form.choice().suffix).color(tokens.text_muted));
-                    });
-                    ui.end_row();
-
-                    ui.label("Format");
-                    egui::ComboBox::from_id_salt("fm-compress-format")
-                        .selected_text(form.choice().label)
-                        .show_ui(ui, |ui| {
-                            for (i, f) in FORMATS.iter().enumerate() {
-                                ui.selectable_value(&mut form.format, i, f.label)
-                                    .on_hover_text("Use this archive format");
-                            }
-                        });
-                    ui.end_row();
-
-                    ui.label("Compression");
-                    ui.horizontal(|ui| {
-                        for (i, (_, label)) in LEVELS.iter().enumerate() {
-                            ui.radio_value(&mut form.level, i, *label);
-                        }
-                    });
-                    ui.end_row();
-
-                    ui.label("Password");
-                    ui.add_enabled_ui(form.choice().password, |ui| {
-                        ui.checkbox(&mut form.encrypt, "Encrypt with a password")
-                            .on_disabled_hover_text(
-                                "tar archives cannot be encrypted; choose Zip or 7z",
-                            );
-                    });
-                    ui.end_row();
-
-                    if form.encrypt && form.choice().password {
-                        ui.label("");
-                        ui.add(
-                            egui::TextEdit::singleline(&mut form.password.0)
-                                .password(true)
-                                .hint_text("Password")
-                                .desired_width(220.0),
-                        );
-                        ui.end_row();
-                        ui.label("");
-                        ui.add(
-                            egui::TextEdit::singleline(&mut form.confirm.0)
-                                .password(true)
-                                .hint_text("Type it again")
-                                .desired_width(220.0),
-                        );
-                        ui.end_row();
-                        if form.choice().id == "7z" {
-                            ui.label("");
-                            ui.checkbox(&mut form.encrypt_names, "Also hide the file names");
-                            ui.end_row();
-                        } else {
-                            ui.label("");
-                            ui.label(
-                                RichText::new(
-                                    "Zip encrypts contents with AES-256; names stay visible.",
-                                )
-                                .color(tokens.text_muted),
-                            );
-                            ui.end_row();
-                        }
+    crate::dialog_style::window(ctx, tokens, window_id(), &title, &mut open).show(ctx, |ui| {
+        crate::dialog_style::apply(ui, tokens);
+        egui::Grid::new("fm-compress-grid")
+            .num_columns(2)
+            .spacing([12.0, 8.0])
+            .show(ui, |ui| {
+                let caption = ui.label("Name").id;
+                ui.horizontal(|ui| {
+                    let edit = ui
+                        .add(egui::TextEdit::singleline(&mut form.stem).desired_width(220.0))
+                        .labelled_by(caption);
+                    if focus {
+                        edit.request_focus();
                     }
-
-                    ui.label("Split");
-                    ui.horizontal(|ui| {
-                        ui.checkbox(&mut form.split, "Into parts of");
-                        ui.add_enabled(
-                            form.split,
-                            egui::TextEdit::singleline(&mut form.part_mib).desired_width(70.0),
-                        );
-                        ui.label("MiB");
-                    });
-                    ui.end_row();
+                    ui.label(RichText::new(form.choice().suffix).color(tokens.text_muted));
                 });
-            if let Err(message) = &verdict {
-                ui.colored_label(tokens.error, message);
-            }
-            ui.separator();
-            ui.horizontal(|ui| {
-                go = crate::kit::primary(
-                    ui,
-                    verdict.is_ok(),
-                    crate::kit::Glyph::Save,
-                    "Compress",
-                    "Create the archive from the selected items (Enter)",
-                )
-                .clicked();
-                cancel =
-                    crate::kit::cancel(ui, "Cancel", "Close without creating an archive (Esc)")
-                        .clicked();
+                ui.end_row();
+
+                let caption = ui.label("Format").id;
+                egui::ComboBox::from_id_salt("fm-compress-format")
+                    .selected_text(form.choice().label)
+                    .show_ui(ui, |ui| {
+                        for (i, f) in FORMATS.iter().enumerate() {
+                            ui.selectable_value(&mut form.format, i, f.label)
+                                .on_hover_text("Use this archive format");
+                        }
+                    })
+                    .response
+                    .labelled_by(caption);
+                ui.end_row();
+
+                ui.label("Compression");
+                ui.horizontal(|ui| {
+                    for (i, (_, label)) in LEVELS.iter().enumerate() {
+                        ui.radio_value(&mut form.level, i, *label);
+                    }
+                });
+                ui.end_row();
+
+                ui.label("Password");
+                ui.add_enabled_ui(form.choice().password, |ui| {
+                    ui.checkbox(&mut form.encrypt, "Encrypt with a password")
+                        .on_disabled_hover_text(
+                            "tar archives cannot be encrypted; choose Zip or 7z",
+                        );
+                });
+                ui.end_row();
+
+                if form.encrypt && form.choice().password {
+                    ui.label("");
+                    ui.add(
+                        egui::TextEdit::singleline(&mut form.password.0)
+                            .password(true)
+                            .hint_text("Password")
+                            .desired_width(220.0),
+                    );
+                    ui.end_row();
+                    ui.label("");
+                    ui.add(
+                        egui::TextEdit::singleline(&mut form.confirm.0)
+                            .password(true)
+                            .hint_text("Type it again")
+                            .desired_width(220.0),
+                    );
+                    ui.end_row();
+                    if form.choice().id == "7z" {
+                        ui.label("");
+                        ui.checkbox(&mut form.encrypt_names, "Also hide the file names");
+                        ui.end_row();
+                    } else {
+                        ui.label("");
+                        ui.label(
+                            RichText::new(
+                                "Zip encrypts contents with AES-256; names stay visible.",
+                            )
+                            .color(tokens.text_muted),
+                        );
+                        ui.end_row();
+                    }
+                }
+
+                ui.label("Split");
+                ui.horizontal(|ui| {
+                    let caption = ui.checkbox(&mut form.split, "Into parts of").id;
+                    ui.add_enabled(
+                        form.split,
+                        egui::TextEdit::singleline(&mut form.part_mib).desired_width(70.0),
+                    )
+                    .labelled_by(caption);
+                    ui.label("MiB");
+                });
+                ui.end_row();
             });
+        if let Err(message) = &verdict {
+            ui.colored_label(tokens.error, message);
+        }
+        ui.separator();
+        ui.horizontal(|ui| {
+            go = crate::kit::primary(
+                ui,
+                verdict.is_ok(),
+                crate::kit::Glyph::Save,
+                "Compress",
+                "Create the archive from the selected items (Enter)",
+            )
+            .clicked();
+            cancel = crate::kit::cancel(ui, "Cancel", "Close without creating an archive (Esc)")
+                .clicked();
         });
+    });
     if !open || cancel || esc {
         return false;
     }

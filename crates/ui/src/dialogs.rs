@@ -3,7 +3,7 @@
 //! collect input; everything is dispatched as commands (`job.resolve_conflict`,
 //! `file.mkdir`, ...). Colours come from tokens.
 
-use egui::{Context, Id, Key, RichText};
+use egui::{Context, Id, RichText};
 use fm_engine::{Session, file_cmds};
 use fm_vfs::{Scheme, VfsUri};
 use serde_json::json;
@@ -81,6 +81,52 @@ pub enum Dialog {
     Compress(Box<crate::compress_dialog::CompressForm>),
 }
 
+impl Dialog {
+    /// The window that shows this dialog; Esc and Enter are asked for it.
+    fn window_id(&self) -> Id {
+        match self {
+            Dialog::Subtitle { .. }
+            | Dialog::Mkdir { .. }
+            | Dialog::NewFile { .. }
+            | Dialog::Rename { .. }
+            | Dialog::RenameWorkspace { .. }
+            | Dialog::RenameBookmark { .. }
+            | Dialog::Destination { .. }
+            | Dialog::Playlist { .. } => name_id(),
+            Dialog::SelectPattern { .. } => pattern_id(),
+            Dialog::ConfirmArchiveClose { .. } => archive_close_id(),
+            Dialog::ConfirmArchiveDiscard { .. } => archive_discard_id(),
+            Dialog::ConfirmDelete { .. } => delete_id(),
+            Dialog::ConfirmRun { .. } => run_id(),
+            Dialog::Compress(_) => crate::compress_dialog::window_id(),
+        }
+    }
+}
+
+fn name_id() -> Id {
+    Id::NULL.with("fm-name-dialog")
+}
+
+fn pattern_id() -> Id {
+    Id::NULL.with("fm-pattern-dialog")
+}
+
+fn archive_close_id() -> Id {
+    Id::NULL.with("fm-confirm-archive-close")
+}
+
+fn archive_discard_id() -> Id {
+    Id::NULL.with("fm-confirm-archive-discard")
+}
+
+fn delete_id() -> Id {
+    Id::NULL.with("fm-confirm-delete")
+}
+
+fn run_id() -> Id {
+    Id::NULL.with("fm-confirm-run")
+}
+
 /// Open-dialog state held by the app.
 #[derive(Default)]
 pub struct Dialogs {
@@ -96,40 +142,6 @@ fn queue_id() -> Id {
 /// [`Dialogs::show`].
 pub fn queue(ctx: &Context, dialog: Dialog) {
     ctx.data_mut(|d| d.insert_temp(queue_id(), Some(dialog)));
-}
-
-/// Session-owned windows take keyboard input before the pane underneath them.
-fn modal_id() -> Id {
-    Id::NULL.with("fm-dialog-modal-open")
-}
-
-/// A dialog of [`Dialogs`] was open at the end of the last frame: it owns the keyboard.
-pub fn dialog_owns_keyboard(ctx: &Context) -> bool {
-    ctx.data(|d| d.get_temp::<bool>(modal_id()))
-        .unwrap_or(false)
-}
-
-/// Something on top of the panes has the keyboard: a dialog or a session window.
-pub fn keyboard_taken(ctx: &Context, s: &Session) -> bool {
-    window_owns_keyboard(s) || dialog_owns_keyboard(ctx)
-}
-
-pub fn window_owns_keyboard(s: &Session) -> bool {
-    s.preferences_open
-        || s.about_open
-        || s.licenses_open
-        || s.open_with.is_some()
-        || s.compare.is_some()
-        || s.picker.is_some()
-        || s.search.is_some()
-        || s.properties.is_some()
-        || s.unsaved_prompt.is_some()
-        || s.remote.sftp_prompt.is_some()
-        || s.remote.login_prompt.is_some()
-        || matches!(
-            s.firewall.state(),
-            fm_engine::firewall::FirewallState::Confirming(_)
-        )
 }
 
 /// Ask for a subtitle file, starting in the current video's folder.
@@ -259,15 +271,10 @@ impl Dialogs {
 
     /// Render the open dialog and the conflict prompt. Call once per frame.
     pub fn show(&mut self, ctx: &Context, s: &mut Session, tokens: &Tokens) {
-        self.show_dialogs(ctx, s, tokens);
-        // Panes draw before the dialogs: tell them for the next frame that a dialog has
-        // the keyboard, so Enter confirms it instead of opening the selected file.
-        let open = self.open.is_some();
-        ctx.data_mut(|d| d.insert_temp(modal_id(), open));
-    }
-
-    fn show_dialogs(&mut self, ctx: &Context, s: &mut Session, tokens: &Tokens) {
         crate::archive_bar::changes_window(ctx, s, tokens);
+        if !s.question_waiting() {
+            s.question_wanted = false;
+        }
         conflict_dialog(ctx, s, tokens);
         question_dialog(ctx, s, tokens);
         archive_password_dialog(ctx, s, tokens);
@@ -280,9 +287,8 @@ impl Dialogs {
         let Some(mut dialog) = self.open.take() else {
             return;
         };
-        // The picker on top owns Esc and Enter.
-        let esc = ctx.input(|i| i.key_pressed(Key::Escape)) && s.picker.is_none();
-        let enter = ctx.input(|i| i.key_pressed(Key::Enter)) && s.picker.is_none();
+        let esc = crate::dialog_style::escape(ctx, dialog.window_id());
+        let enter = crate::dialog_style::enter(ctx, dialog.window_id());
         let focus = std::mem::take(&mut self.focus_next);
         let keep = match &mut dialog {
             Dialog::Subtitle { path } => {
@@ -627,68 +633,64 @@ fn name_dialog_browse(
 ) -> (bool, bool, bool) {
     let (mut go, mut cancel, mut browse) = (false, false, false);
     let mut open = true;
-    crate::dialog_style::window(ctx, tokens, title, &mut open)
-        .id(Id::NULL.with("fm-name-dialog"))
-        .show(ctx, |ui| {
-            crate::dialog_style::apply(ui, tokens);
-            let caption = ui.label(RichText::new(title).color(tokens.text));
-            let edit = ui
-                .horizontal(|ui| {
-                    let edit = ui.add(egui::TextEdit::singleline(text).desired_width(280.0));
-                    if can_browse
-                        && crate::kit::button(
-                            ui,
-                            crate::kit::Glyph::Folder,
-                            "Browse…",
-                            "Choose it from a list instead of typing it",
-                        )
-                        .clicked()
-                    {
-                        browse = true;
-                    }
-                    edit
-                })
-                .inner;
-            let edit = edit.labelled_by(caption.id);
-            if focus {
-                edit.request_focus();
-                if select_all {
-                    // Typing replaces the old name; arrow keys still keep it.
-                    let mut state =
-                        egui::text_edit::TextEditState::load(ui.ctx(), edit.id).unwrap_or_default();
-                    state
-                        .cursor
-                        .set_char_range(Some(egui::text::CCursorRange::select_all_str(text)));
-                    state.store(ui.ctx(), edit.id);
-                }
-            }
-            match verdict {
-                Ok(()) => {
-                    ui.label(" ");
-                }
-                Err(msg) => {
-                    ui.label(RichText::new(msg).color(tokens.error));
-                }
-            }
-            ui.horizontal(|ui| {
-                if crate::kit::primary(
-                    ui,
-                    verdict.is_ok(),
-                    crate::kit::Glyph::Check,
-                    "OK",
-                    "Confirm the name and continue (Enter)",
-                )
-                .clicked()
-                {
-                    go = true;
-                }
-                if crate::kit::cancel(ui, "Cancel", "Close without making any change (Esc)")
+    crate::dialog_style::window(ctx, tokens, name_id(), title, &mut open).show(ctx, |ui| {
+        crate::dialog_style::apply(ui, tokens);
+        let caption = ui.label(RichText::new(title).color(tokens.text));
+        let edit = ui
+            .horizontal(|ui| {
+                let edit = ui.add(egui::TextEdit::singleline(text).desired_width(280.0));
+                if can_browse
+                    && crate::kit::button(
+                        ui,
+                        crate::kit::Glyph::Folder,
+                        "Browse…",
+                        "Choose it from a list instead of typing it",
+                    )
                     .clicked()
                 {
-                    cancel = true;
+                    browse = true;
                 }
-            });
+                edit
+            })
+            .inner;
+        let edit = edit.labelled_by(caption.id);
+        if focus {
+            edit.request_focus();
+            if select_all {
+                // Typing replaces the old name; arrow keys still keep it.
+                let mut state =
+                    egui::text_edit::TextEditState::load(ui.ctx(), edit.id).unwrap_or_default();
+                state
+                    .cursor
+                    .set_char_range(Some(egui::text::CCursorRange::select_all_str(text)));
+                state.store(ui.ctx(), edit.id);
+            }
+        }
+        match verdict {
+            Ok(()) => {
+                ui.label(" ");
+            }
+            Err(msg) => {
+                ui.label(RichText::new(msg).color(tokens.error));
+            }
+        }
+        ui.horizontal(|ui| {
+            if crate::kit::primary(
+                ui,
+                verdict.is_ok(),
+                crate::kit::Glyph::Check,
+                "OK",
+                "Confirm the name and continue (Enter)",
+            )
+            .clicked()
+            {
+                go = true;
+            }
+            if crate::kit::cancel(ui, "Cancel", "Close without making any change (Esc)").clicked() {
+                cancel = true;
+            }
         });
+    });
     (go && open, cancel || !open, browse)
 }
 
@@ -703,9 +705,9 @@ fn pattern_dialog(
 ) -> (bool, bool) {
     let (mut go, mut cancel) = (false, false);
     let mut open = true;
-    crate::dialog_style::window(ctx, tokens, "Select by pattern", &mut open)
-        .id(Id::NULL.with("fm-pattern-dialog"))
-        .show(ctx, |ui| {
+    crate::dialog_style::window(ctx, tokens, pattern_id(), "Select by pattern", &mut open).show(
+        ctx,
+        |ui| {
             crate::dialog_style::apply(ui, tokens);
             let caption = ui.label(
                 RichText::new("Names matching (* ? [a-z], alternatives split by ;)")
@@ -755,7 +757,8 @@ fn pattern_dialog(
                     cancel = true;
                 }
             });
-        });
+        },
+    );
     (go && open, cancel || !open)
 }
 
@@ -801,119 +804,123 @@ fn unsaved_dialog(ctx: &Context, s: &mut Session, tokens: &Tokens) {
             crate::dialog_style::hint(ui, tokens, note);
         }
     };
-    crate::dialog_style::window(ctx, tokens, title, &mut open)
-        .id(Id::NULL.with("fm-unsaved-workspaces"))
-        .show(ctx, |ui| {
-            crate::dialog_style::apply(ui, tokens);
-            ui.set_max_width(480.0);
-            list(ui, "Workspaces with unsaved changes:", &prompt.names, None);
-            let pdfs: Vec<String> = prompt.pdfs.iter().map(|(_, n)| n.clone()).collect();
-            list(
-                ui,
-                "PDFs with filled-in fields or signatures not saved:",
-                &pdfs,
-                Some("Save writes a copy next to each original; the originals are not changed."),
-            );
-            let archives: Vec<String> = prompt.archives.iter().map(|(_, n)| n.clone()).collect();
-            list(ui, "Archives with unsaved changes:", &archives, None);
-            let edited: Vec<String> = prompt.editors.iter().map(|(_, n)| n.clone()).collect();
-            list(
-                ui,
-                "Files with unsaved edits:",
-                &edited,
-                Some("Autosave on focus loss is off; turn it on in Preferences › Editor."),
-            );
-            list(
-                ui,
-                "Still running:",
-                &prompt.busy,
-                Some(if quitting {
-                    "Quitting stops it: a copy keeps the files finished so far, keeping \
+    crate::dialog_style::window(
+        ctx,
+        tokens,
+        Id::NULL.with("fm-unsaved-workspaces"),
+        title,
+        &mut open,
+    )
+    .show(ctx, |ui| {
+        crate::dialog_style::apply(ui, tokens);
+        ui.set_max_width(480.0);
+        list(ui, "Workspaces with unsaved changes:", &prompt.names, None);
+        let pdfs: Vec<String> = prompt.pdfs.iter().map(|(_, n)| n.clone()).collect();
+        list(
+            ui,
+            "PDFs with filled-in fields or signatures not saved:",
+            &pdfs,
+            Some("Save writes a copy next to each original; the originals are not changed."),
+        );
+        let archives: Vec<String> = prompt.archives.iter().map(|(_, n)| n.clone()).collect();
+        list(ui, "Archives with unsaved changes:", &archives, None);
+        let edited: Vec<String> = prompt.editors.iter().map(|(_, n)| n.clone()).collect();
+        list(
+            ui,
+            "Files with unsaved edits:",
+            &edited,
+            Some("Autosave on focus loss is off; turn it on in Preferences › Editor."),
+        );
+        list(
+            ui,
+            "Still running:",
+            &prompt.busy,
+            Some(if quitting {
+                "Quitting stops it: a copy keeps the files finished so far, keeping \
                      folders in sync stops until you start it again, and programs running \
                      in terminals are ended."
+            } else {
+                "Closing ends the programs running in these terminals."
+            }),
+        );
+        if !prompt.names.is_empty() {
+            ui.add_space(4.0);
+            ui.checkbox(&mut remember, "Don't ask again for workspaces")
+                .on_hover_text("Remember Save or Don't save for later quits and closed tabs");
+            if remember {
+                crate::dialog_style::hint(
+                    ui,
+                    tokens,
+                    "Your answer is used from now on. Change it in Preferences › Workspaces.",
+                );
+            }
+        }
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            if unsaved {
+                let save = if quitting {
+                    "Save and quit"
                 } else {
-                    "Closing ends the programs running in these terminals."
-                }),
-            );
-            if !prompt.names.is_empty() {
-                ui.add_space(4.0);
-                ui.checkbox(&mut remember, "Don't ask again for workspaces")
-                    .on_hover_text("Remember Save or Don't save for later quits and closed tabs");
-                if remember {
-                    crate::dialog_style::hint(
-                        ui,
-                        tokens,
-                        "Your answer is used from now on. Change it in Preferences › Workspaces.",
-                    );
+                    "Save and close"
+                };
+                if crate::kit::primary(
+                    ui,
+                    true,
+                    crate::kit::Glyph::Save,
+                    save,
+                    "Save the unsaved workspaces first, then continue",
+                )
+                .clicked()
+                {
+                    choice = Some("save");
+                }
+                let skip = if quitting {
+                    "Quit without saving"
+                } else {
+                    "Close without saving"
+                };
+                if crate::kit::danger(
+                    ui,
+                    true,
+                    crate::kit::Glyph::Trash,
+                    skip,
+                    "Continue and lose the unsaved workspace changes",
+                )
+                .clicked()
+                {
+                    choice = Some("discard");
+                }
+                if crate::kit::cancel(ui, "Cancel", "Stay here and keep everything open (Esc)")
+                    .clicked()
+                {
+                    choice = Some("cancel");
+                }
+            } else {
+                let (keep_tip, go, go_tip) = if quitting {
+                    (
+                        "Do not quit; let the running jobs finish (Esc)",
+                        "Quit anyway",
+                        "Quit now and stop the running jobs",
+                    )
+                } else {
+                    (
+                        "Do not close; let the programs keep running (Esc)",
+                        "Close anyway",
+                        "Close now and end the programs running in these terminals",
+                    )
+                };
+                if crate::kit::button(ui, crate::kit::Glyph::Back, "Keep running", keep_tip)
+                    .clicked()
+                {
+                    choice = Some("cancel");
+                }
+                if crate::kit::danger(ui, true, crate::kit::Glyph::Cross, go, go_tip).clicked() {
+                    choice = Some("discard");
                 }
             }
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                if unsaved {
-                    let save = if quitting {
-                        "Save and quit"
-                    } else {
-                        "Save and close"
-                    };
-                    if crate::kit::primary(
-                        ui,
-                        true,
-                        crate::kit::Glyph::Save,
-                        save,
-                        "Save the unsaved workspaces first, then continue",
-                    )
-                    .clicked()
-                    {
-                        choice = Some("save");
-                    }
-                    let skip = if quitting {
-                        "Quit without saving"
-                    } else {
-                        "Close without saving"
-                    };
-                    if crate::kit::danger(
-                        ui,
-                        true,
-                        crate::kit::Glyph::Trash,
-                        skip,
-                        "Continue and lose the unsaved workspace changes",
-                    )
-                    .clicked()
-                    {
-                        choice = Some("discard");
-                    }
-                    if crate::kit::cancel(ui, "Cancel", "Stay here and keep everything open (Esc)")
-                        .clicked()
-                    {
-                        choice = Some("cancel");
-                    }
-                } else {
-                    let (keep_tip, go, go_tip) = if quitting {
-                        (
-                            "Do not quit; let the running jobs finish (Esc)",
-                            "Quit anyway",
-                            "Quit now and stop the running jobs",
-                        )
-                    } else {
-                        (
-                            "Do not close; let the programs keep running (Esc)",
-                            "Close anyway",
-                            "Close now and end the programs running in these terminals",
-                        )
-                    };
-                    if crate::kit::button(ui, crate::kit::Glyph::Back, "Keep running", keep_tip)
-                        .clicked()
-                    {
-                        choice = Some("cancel");
-                    }
-                    if crate::kit::danger(ui, true, crate::kit::Glyph::Cross, go, go_tip).clicked()
-                    {
-                        choice = Some("discard");
-                    }
-                }
-            });
         });
-    if !open || ctx.input(|i| i.key_pressed(Key::Escape)) {
+    });
+    if !open || crate::dialog_style::escape(ctx, Id::NULL.with("fm-unsaved-workspaces")) {
         choice = Some("cancel");
     }
     ctx.data_mut(|d| d.insert_temp(remember_id, remember));
@@ -947,9 +954,9 @@ fn confirm_archive_close(
 ) -> Option<&'static str> {
     let mut choice = None;
     let mut open = true;
-    crate::dialog_style::window(ctx, tokens, "Close archive", &mut open)
-        .id(Id::NULL.with("fm-confirm-archive-close"))
-        .show(ctx, |ui| {
+    crate::dialog_style::window(ctx, tokens, archive_close_id(), "Close archive", &mut open).show(
+        ctx,
+        |ui| {
             crate::dialog_style::apply(ui, tokens);
             let noun = if count == 1 { "change" } else { "changes" };
             ui.label(
@@ -986,7 +993,8 @@ fn confirm_archive_close(
                     choice = Some("cancel");
                 }
             });
-        });
+        },
+    );
     if !open {
         return Some("cancel");
     }
@@ -996,41 +1004,45 @@ fn confirm_archive_close(
 fn confirm_archive_discard(ctx: &Context, tokens: &Tokens, name: &str) -> (bool, bool) {
     let (mut go, mut cancel) = (false, false);
     let mut open = true;
-    crate::dialog_style::window(ctx, tokens, "Discard archive changes", &mut open)
-        .id(Id::NULL.with("fm-confirm-archive-discard"))
-        .show(ctx, |ui| {
-            crate::dialog_style::apply(ui, tokens);
-            ui.label(
-                RichText::new(format!("Discard the unsaved changes to {name}?")).color(tokens.text),
-            );
-            ui.label(
-                RichText::new("The archive goes back to how it is on disk.")
-                    .color(tokens.text_muted),
-            );
-            ui.horizontal(|ui| {
-                if crate::kit::danger(
-                    ui,
-                    true,
-                    crate::kit::Glyph::Restore,
-                    "Discard",
-                    "Throw away the unsaved changes and reload the archive from disk",
-                )
-                .clicked()
-                {
-                    go = true;
-                }
-                if crate::kit::button(
-                    ui,
-                    crate::kit::Glyph::Check,
-                    "Keep",
-                    "Keep the unsaved changes",
-                )
-                .clicked()
-                {
-                    cancel = true;
-                }
-            });
+    crate::dialog_style::window(
+        ctx,
+        tokens,
+        archive_discard_id(),
+        "Discard archive changes",
+        &mut open,
+    )
+    .show(ctx, |ui| {
+        crate::dialog_style::apply(ui, tokens);
+        ui.label(
+            RichText::new(format!("Discard the unsaved changes to {name}?")).color(tokens.text),
+        );
+        ui.label(
+            RichText::new("The archive goes back to how it is on disk.").color(tokens.text_muted),
+        );
+        ui.horizontal(|ui| {
+            if crate::kit::danger(
+                ui,
+                true,
+                crate::kit::Glyph::Restore,
+                "Discard",
+                "Throw away the unsaved changes and reload the archive from disk",
+            )
+            .clicked()
+            {
+                go = true;
+            }
+            if crate::kit::button(
+                ui,
+                crate::kit::Glyph::Check,
+                "Keep",
+                "Keep the unsaved changes",
+            )
+            .clicked()
+            {
+                cancel = true;
+            }
         });
+    });
     (go && open, cancel || !open)
 }
 
@@ -1047,55 +1059,51 @@ fn confirm_delete(
     } else {
         "Delete permanently"
     };
-    crate::dialog_style::window(ctx, tokens, title, &mut open)
-        .id(Id::NULL.with("fm-confirm-delete"))
-        .show(ctx, |ui| {
-            crate::dialog_style::apply(ui, tokens);
-            let noun = if count == 1 { "item" } else { "items" };
-            match archive {
-                Some(name) => {
-                    ui.label(
-                        RichText::new(format!("Remove {count} {noun} from {name}?"))
-                            .color(tokens.text),
-                    );
-                    ui.label(
-                        RichText::new(
-                            "They are removed from the archive when you save it; until then \
+    crate::dialog_style::window(ctx, tokens, delete_id(), title, &mut open).show(ctx, |ui| {
+        crate::dialog_style::apply(ui, tokens);
+        let noun = if count == 1 { "item" } else { "items" };
+        match archive {
+            Some(name) => {
+                ui.label(
+                    RichText::new(format!("Remove {count} {noun} from {name}?")).color(tokens.text),
+                );
+                ui.label(
+                    RichText::new(
+                        "They are removed from the archive when you save it; until then \
                              Discard brings them back. Nothing goes to the trash.",
-                        )
-                        .color(tokens.text_muted),
-                    );
-                }
-                None => {
-                    ui.label(
-                        RichText::new(format!("Permanently delete {count} {noun}?"))
-                            .color(tokens.text),
-                    );
-                    ui.label(
-                        RichText::new("This cannot be undone and bypasses the trash.")
-                            .color(tokens.error),
-                    );
-                }
+                    )
+                    .color(tokens.text_muted),
+                );
             }
-            ui.horizontal(|ui| {
-                let label = if archive.is_some() {
-                    "Remove"
-                } else {
-                    "Delete"
-                };
-                let tip = if archive.is_some() {
-                    "Remove the items from the archive when it is saved"
-                } else {
-                    "Delete the items for good, without using the trash"
-                };
-                if crate::kit::danger(ui, true, crate::kit::Glyph::Trash, label, tip).clicked() {
-                    go = true;
-                }
-                if crate::kit::cancel(ui, "Cancel", "Keep the items and close (Esc)").clicked() {
-                    cancel = true;
-                }
-            });
+            None => {
+                ui.label(
+                    RichText::new(format!("Permanently delete {count} {noun}?")).color(tokens.text),
+                );
+                ui.label(
+                    RichText::new("This cannot be undone and bypasses the trash.")
+                        .color(tokens.error),
+                );
+            }
+        }
+        ui.horizontal(|ui| {
+            let label = if archive.is_some() {
+                "Remove"
+            } else {
+                "Delete"
+            };
+            let tip = if archive.is_some() {
+                "Remove the items from the archive when it is saved"
+            } else {
+                "Delete the items for good, without using the trash"
+            };
+            if crate::kit::danger(ui, true, crate::kit::Glyph::Trash, label, tip).clicked() {
+                go = true;
+            }
+            if crate::kit::cancel(ui, "Cancel", "Keep the items and close (Esc)").clicked() {
+                cancel = true;
+            }
         });
+    });
     (go && open, cancel || !open)
 }
 
@@ -1117,50 +1125,48 @@ fn confirm_run(
 ) -> (Option<RunChoice>, bool) {
     let (mut choice, mut cancel) = (None, false);
     let mut open = true;
-    crate::dialog_style::window(ctx, tokens, "Run program?", &mut open)
-        .id(Id::NULL.with("fm-confirm-run"))
-        .show(ctx, |ui| {
-            crate::dialog_style::apply(ui, tokens);
-            ui.label(RichText::new(format!("\"{name}\" is a program.")).color(tokens.text));
-            ui.label(RichText::new("Only run programs you trust.").color(tokens.warning));
-            ui.horizontal(|ui| {
-                if crate::kit::danger(
+    crate::dialog_style::window(ctx, tokens, run_id(), "Run program?", &mut open).show(ctx, |ui| {
+        crate::dialog_style::apply(ui, tokens);
+        ui.label(RichText::new(format!("\"{name}\" is a program.")).color(tokens.text));
+        ui.label(RichText::new("Only run programs you trust.").color(tokens.warning));
+        ui.horizontal(|ui| {
+            if crate::kit::danger(
+                ui,
+                true,
+                crate::kit::Glyph::Play,
+                "Run",
+                "Start the program",
+            )
+            .clicked()
+            {
+                choice = Some(RunChoice::Run);
+            }
+            if crate::kit::button(
+                ui,
+                crate::kit::Glyph::External,
+                "Open",
+                "Open it with its default application",
+            )
+            .clicked()
+            {
+                choice = Some(RunChoice::Open);
+            }
+            if editable
+                && crate::kit::button(
                     ui,
-                    true,
-                    crate::kit::Glyph::Play,
-                    "Run",
-                    "Start the program",
+                    crate::kit::Glyph::Pencil,
+                    "Edit",
+                    "Edit it in the built-in editor",
                 )
                 .clicked()
-                {
-                    choice = Some(RunChoice::Run);
-                }
-                if crate::kit::button(
-                    ui,
-                    crate::kit::Glyph::External,
-                    "Open",
-                    "Open it with its default application",
-                )
-                .clicked()
-                {
-                    choice = Some(RunChoice::Open);
-                }
-                if editable
-                    && crate::kit::button(
-                        ui,
-                        crate::kit::Glyph::Pencil,
-                        "Edit",
-                        "Edit it in the built-in editor",
-                    )
-                    .clicked()
-                {
-                    choice = Some(RunChoice::Edit);
-                }
-                if crate::kit::cancel(ui, "Cancel", "Do not run anything (Esc)").clicked() {
-                    cancel = true;
-                }
-            });
+            {
+                choice = Some(RunChoice::Edit);
+            }
+            if crate::kit::cancel(ui, "Cancel", "Do not run anything (Esc)").clicked() {
+                cancel = true;
+            }
         });
+    });
     (if open { choice } else { None }, cancel || !open)
 }
 
@@ -1169,38 +1175,43 @@ fn kind_switch_dialog(ctx: &Context, s: &mut Session, tokens: &Tokens) {
     let Some((pane, kind)) = s.pending_kind else {
         return;
     };
-    let esc = ctx.input(|i| i.key_pressed(Key::Escape));
+    let esc = crate::dialog_style::escape(ctx, Id::NULL.with("fm-confirm-kind-switch"));
     let (mut go, mut cancel) = (false, esc);
     let mut open = true;
-    crate::dialog_style::window(ctx, tokens, "End running process?", &mut open)
-        .id(Id::NULL.with("fm-confirm-kind-switch"))
-        .show(ctx, |ui| {
-            crate::dialog_style::apply(ui, tokens);
-            ui.label(RichText::new("This terminal is running a command.").color(tokens.text));
-            ui.label(
-                RichText::new(format!(
-                    "Switching to {} ends the terminal and everything running in it.",
-                    kind.label()
-                ))
-                .color(tokens.error),
-            );
-            ui.horizontal(|ui| {
-                if crate::kit::danger(
-                    ui,
-                    true,
-                    crate::kit::Glyph::Check,
-                    "End and switch",
-                    "End the running command and switch the pane type",
-                )
-                .clicked()
-                {
-                    go = true;
-                }
-                if crate::kit::cancel(ui, "Cancel", "Keep the command running (Esc)").clicked() {
-                    cancel = true;
-                }
-            });
+    crate::dialog_style::window(
+        ctx,
+        tokens,
+        Id::NULL.with("fm-confirm-kind-switch"),
+        "End running process?",
+        &mut open,
+    )
+    .show(ctx, |ui| {
+        crate::dialog_style::apply(ui, tokens);
+        ui.label(RichText::new("This terminal is running a command.").color(tokens.text));
+        ui.label(
+            RichText::new(format!(
+                "Switching to {} ends the terminal and everything running in it.",
+                kind.label()
+            ))
+            .color(tokens.error),
+        );
+        ui.horizontal(|ui| {
+            if crate::kit::danger(
+                ui,
+                true,
+                crate::kit::Glyph::Check,
+                "End and switch",
+                "End the running command and switch the pane type",
+            )
+            .clicked()
+            {
+                go = true;
+            }
+            if crate::kit::cancel(ui, "Cancel", "Keep the command running (Esc)").clicked() {
+                cancel = true;
+            }
         });
+    });
     if !open || cancel {
         s.pending_kind = None;
     } else if go {
@@ -1212,10 +1223,28 @@ fn kind_switch_dialog(ctx: &Context, s: &mut Session, tokens: &Tokens) {
     }
 }
 
+/// The layer for a running job's question in window `id`, or `None` while it has to wait:
+/// a key meant for another open dialog must never answer it. A user who asks to see it
+/// (`job.question.show`) gets it at once, above everything else.
+fn question_layer(ctx: &Context, s: &Session, id: Id) -> Option<egui::Order> {
+    if s.question_wanted {
+        return Some(egui::Order::Foreground);
+    }
+    if crate::dialog_style::may_appear(ctx, id) {
+        return Some(egui::Order::Middle);
+    }
+    // Nothing else may draw a frame when the other dialog closes.
+    ctx.request_repaint_after(std::time::Duration::from_millis(100));
+    None
+}
+
 /// An Extract or Open job stopped because its archive needs a password: ask for it here;
 /// the job runs again once one is given. Cancel, Escape or closing drops the retry.
 fn archive_password_dialog(ctx: &Context, s: &mut Session, tokens: &Tokens) {
     let Some(ask) = s.archives.password_ask.clone() else {
+        return;
+    };
+    let Some(order) = question_layer(ctx, s, Id::NULL.with("fm-archive-password-dialog")) else {
         return;
     };
     let name = fm_engine::archive_cmds::container_of(&ask.uri)
@@ -1228,16 +1257,25 @@ fn archive_password_dialog(ctx: &Context, s: &mut Session, tokens: &Tokens) {
     };
     let mut open = true;
     let mut cancel = false;
-    crate::dialog_style::window(ctx, tokens, "Password needed", &mut open)
-        .id(Id::NULL.with("fm-archive-password-dialog"))
-        .show(ctx, |ui| {
-            crate::dialog_style::apply(ui, tokens);
-            crate::archive_password::prompt(ui, s, &ask.uri, &message, tokens);
-            if crate::kit::cancel(ui, "Cancel", "Stop trying to open the archive (Esc)").clicked() {
-                cancel = true;
-            }
-        });
-    if !open || cancel || ctx.input(|i| i.key_pressed(Key::Escape)) {
+    crate::dialog_style::window(
+        ctx,
+        tokens,
+        Id::NULL.with("fm-archive-password-dialog"),
+        "Password needed",
+        &mut open,
+    )
+    .order(order)
+    .show(ctx, |ui| {
+        crate::dialog_style::apply(ui, tokens);
+        crate::archive_password::prompt(ui, s, &ask.uri, &message, tokens);
+        if crate::kit::cancel(ui, "Cancel", "Stop trying to open the archive (Esc)").clicked() {
+            cancel = true;
+        }
+    });
+    if !open
+        || cancel
+        || crate::dialog_style::escape(ctx, Id::NULL.with("fm-archive-password-dialog"))
+    {
         s.dispatch_or_notice("archive.password.cancel", &json!(null));
     }
 }
@@ -1254,33 +1292,42 @@ fn question_dialog(ctx: &Context, s: &mut Session, tokens: &Tokens) {
     let Some(question) = job.question.clone() else {
         return;
     };
+    let Some(order) = question_layer(ctx, s, Id::NULL.with("fm-job-question")) else {
+        return;
+    };
     let id = job.id;
     let mut answer: Option<bool> = None;
     let mut open = true;
-    crate::dialog_style::window(ctx, tokens, "Continue?", &mut open)
-        .id(Id::NULL.with("fm-job-question"))
-        .show(ctx, |ui| {
-            crate::dialog_style::apply(ui, tokens);
-            ui.label(RichText::new(&job.label).color(tokens.text).strong());
-            ui.label(RichText::new(question).color(tokens.text));
-            ui.horizontal(|ui| {
-                if crate::kit::primary(
-                    ui,
-                    true,
-                    crate::kit::Glyph::Check,
-                    "Continue",
-                    "Answer yes and let the job continue",
-                )
-                .clicked()
-                {
-                    answer = Some(true);
-                }
-                if crate::kit::cancel(ui, "Cancel", "Answer no and stop the job (Esc)").clicked() {
-                    answer = Some(false);
-                }
-            });
+    crate::dialog_style::window(
+        ctx,
+        tokens,
+        Id::NULL.with("fm-job-question"),
+        "Continue?",
+        &mut open,
+    )
+    .order(order)
+    .show(ctx, |ui| {
+        crate::dialog_style::apply(ui, tokens);
+        ui.label(RichText::new(&job.label).color(tokens.text).strong());
+        ui.label(RichText::new(question).color(tokens.text));
+        ui.horizontal(|ui| {
+            if crate::kit::primary(
+                ui,
+                true,
+                crate::kit::Glyph::Check,
+                "Continue",
+                "Answer yes and let the job continue",
+            )
+            .clicked()
+            {
+                answer = Some(true);
+            }
+            if crate::kit::cancel(ui, "Cancel", "Answer no and stop the job (Esc)").clicked() {
+                answer = Some(false);
+            }
         });
-    if !open || ctx.input(|i| i.key_pressed(Key::Escape)) {
+    });
+    if !open || crate::dialog_style::escape(ctx, Id::NULL.with("fm-job-question")) {
         answer = Some(false);
     }
     if let Some(go) = answer {
@@ -1295,6 +1342,9 @@ fn conflict_dialog(ctx: &Context, s: &mut Session, tokens: &Tokens) {
     let Some(conflict) = job.conflict.clone() else {
         return;
     };
+    let Some(order) = question_layer(ctx, s, Id::NULL.with("fm-conflict-dialog")) else {
+        return;
+    };
     let id = job.id;
     let mut choice: Option<&'static str> = None;
     let mut all = ctx.data_mut(|d| {
@@ -1302,65 +1352,71 @@ fn conflict_dialog(ctx: &Context, s: &mut Session, tokens: &Tokens) {
             .unwrap_or(false)
     });
     let mut open = true;
-    crate::dialog_style::window(ctx, tokens, "File exists", &mut open)
-        .id(Id::NULL.with("fm-conflict-dialog"))
-        .show(ctx, |ui| {
-            crate::dialog_style::apply(ui, tokens);
-            let name = conflict.existing.uri.file_name().unwrap_or("item");
-            ui.label(
-                RichText::new(format!("\"{name}\" already exists in the destination."))
-                    .color(tokens.text),
-            );
-            for (label, side) in [
-                ("Existing", &conflict.existing),
-                ("Incoming", &conflict.incoming),
+    crate::dialog_style::window(
+        ctx,
+        tokens,
+        Id::NULL.with("fm-conflict-dialog"),
+        "File exists",
+        &mut open,
+    )
+    .order(order)
+    .show(ctx, |ui| {
+        crate::dialog_style::apply(ui, tokens);
+        let name = conflict.existing.uri.file_name().unwrap_or("item");
+        ui.label(
+            RichText::new(format!("\"{name}\" already exists in the destination."))
+                .color(tokens.text),
+        );
+        for (label, side) in [
+            ("Existing", &conflict.existing),
+            ("Incoming", &conflict.incoming),
+        ] {
+            let size = side
+                .size
+                .map(crate::listing::human_size)
+                .unwrap_or_else(|| "unknown size".to_string());
+            let when = side
+                .modified
+                .map(crate::listing::format_mtime)
+                .unwrap_or_default();
+            crate::dialog_style::hint(ui, tokens, format!("{label}: {size}  {when}"));
+        }
+        ui.checkbox(&mut all, "Apply to all");
+        ui.horizontal(|ui| {
+            use crate::kit::Glyph;
+            for (text, value, glyph, tip) in [
+                (
+                    "Overwrite",
+                    "overwrite",
+                    Glyph::Restore,
+                    "Replace the existing file with the incoming one",
+                ),
+                (
+                    "Keep both",
+                    "keep_both",
+                    Glyph::Copy,
+                    "Keep both files; the incoming one gets a new name",
+                ),
+                (
+                    "Skip",
+                    "skip",
+                    Glyph::Forward,
+                    "Leave the existing file and skip the incoming one",
+                ),
+                (
+                    "Cancel",
+                    "cancel",
+                    Glyph::Cross,
+                    "Stop the whole operation (Esc)",
+                ),
             ] {
-                let size = side
-                    .size
-                    .map(crate::listing::human_size)
-                    .unwrap_or_else(|| "unknown size".to_string());
-                let when = side
-                    .modified
-                    .map(crate::listing::format_mtime)
-                    .unwrap_or_default();
-                crate::dialog_style::hint(ui, tokens, format!("{label}: {size}  {when}"));
-            }
-            ui.checkbox(&mut all, "Apply to all");
-            ui.horizontal(|ui| {
-                use crate::kit::Glyph;
-                for (text, value, glyph, tip) in [
-                    (
-                        "Overwrite",
-                        "overwrite",
-                        Glyph::Restore,
-                        "Replace the existing file with the incoming one",
-                    ),
-                    (
-                        "Keep both",
-                        "keep_both",
-                        Glyph::Copy,
-                        "Keep both files; the incoming one gets a new name",
-                    ),
-                    (
-                        "Skip",
-                        "skip",
-                        Glyph::Forward,
-                        "Leave the existing file and skip the incoming one",
-                    ),
-                    (
-                        "Cancel",
-                        "cancel",
-                        Glyph::Cross,
-                        "Stop the whole operation (Esc)",
-                    ),
-                ] {
-                    if crate::kit::button(ui, glyph, text, tip).clicked() {
-                        choice = Some(value);
-                    }
+                if crate::kit::button(ui, glyph, text, tip).clicked() {
+                    choice = Some(value);
                 }
-            });
+            }
         });
-    if !open || ctx.input(|i| i.key_pressed(Key::Escape)) {
+    });
+    if !open || crate::dialog_style::escape(ctx, Id::NULL.with("fm-conflict-dialog")) {
         choice = Some("cancel");
     }
     ctx.data_mut(|d| d.insert_temp(Id::NULL.with("fm-conflict-all"), all));

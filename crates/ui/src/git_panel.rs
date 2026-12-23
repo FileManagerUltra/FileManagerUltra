@@ -440,7 +440,7 @@ fn filter_commands(
     }
     let keyboard_free = s.layout.focused() == pane
         && !ui.ctx().text_edit_focused()
-        && !crate::dialogs::keyboard_taken(ui.ctx(), s);
+        && !crate::dialog_style::dialog_open(ui.ctx());
     if !keyboard_free {
         return;
     }

@@ -330,7 +330,7 @@ pub(super) fn body(
 /// Escape clears it.
 fn keys(ui: &mut Ui, s: &Session, pane: PaneId, view: &PdfView, actions: &mut Vec<Action>) {
     let can = s.layout.focused() == pane
-        && !crate::dialogs::window_owns_keyboard(s)
+        && !crate::dialog_style::dialog_open(ui.ctx())
         && !ui.ctx().text_edit_focused()
         && ui.is_enabled()
         && ui.ctx().memory(|m| m.is_above_modal_layer(ui.layer_id()))
