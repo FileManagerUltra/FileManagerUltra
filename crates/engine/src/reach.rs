@@ -11,6 +11,7 @@ use crossbeam_channel::{Receiver, TryRecvError, bounded};
 use fm_layout::PaneId;
 use fm_vfs::{Scheme, VfsUri};
 
+use crate::console::Source;
 use crate::session::Session;
 
 /// The answer is given up on after this long (a name lookup has no time limit of its own).
@@ -74,6 +75,12 @@ impl Reach {
         self.pending.is_some()
     }
 
+    /// The server looked for from `pane`'s location bar.
+    pub fn looking_for(&self, pane: PaneId) -> Option<&str> {
+        let p = self.pending.as_ref().filter(|p| p.pane == pane)?;
+        Some(&p.target.authority().host)
+    }
+
     /// Answer checks with `probe` instead of the network (tests).
     pub fn set_probe(
         &mut self,
@@ -132,6 +139,32 @@ fn probe(host: &str, port: u16) -> Result<(), Unreachable> {
         }
     }
     Err(why)
+}
+
+fn source_of(target: &VfsUri) -> Source {
+    if target.scheme() == Scheme::Smb {
+        Source::Smb
+    } else {
+        Source::Sftp
+    }
+}
+
+/// What the search came to, for the Console.
+fn outcome(target: &VfsUri, answer: &Answer, took: Duration) -> String {
+    let (host, port) = (&target.authority().host, port_of(target));
+    let took = format!("{:.1} s", took.as_secs_f32());
+    match answer {
+        Ok(name) if name == host => format!("{host} answers on port {port} ({took})"),
+        Ok(name) => format!("{host} found as {name}, answers on port {port} ({took})"),
+        Err(Unreachable::UnknownName) if host.contains('.') => {
+            format!("{host} not found ({took})")
+        }
+        Err(Unreachable::UnknownName) => {
+            format!("{host} not found, nor {host}.local ({took})")
+        }
+        Err(Unreachable::Refused) => format!("{host} refuses port {port} ({took})"),
+        Err(Unreachable::NoAnswer) => format!("{host} does not answer on port {port} ({took})"),
+    }
 }
 
 fn explain(target: &VfsUri, why: Unreachable) -> String {
@@ -199,6 +232,14 @@ impl Session {
             format!("Looking for {}…", target.authority().host),
             Instant::now(),
         ));
+        self.console.info(
+            source_of(target),
+            &format!(
+                "Looking for {} (port {})",
+                target.authority().host,
+                port_of(target)
+            ),
+        );
         self.reach.pending = Some(Pending {
             target: target.clone(),
             pane,
@@ -229,6 +270,8 @@ impl Session {
             self.info = None;
         }
         if !wanted {
+            let text = format!("Stopped looking for {}", p.target.authority().host);
+            self.console.info(source_of(&p.target), &text);
             return true;
         }
         let answer = match p.answer.try_recv() {
@@ -239,12 +282,23 @@ impl Session {
             }
             Err(_) => Err(Unreachable::NoAnswer),
         };
+        let text = outcome(&p.target, &answer, p.since.elapsed());
+        match &answer {
+            Ok(_) => self.console.info(source_of(&p.target), &text),
+            Err(_) => self.console.warn(source_of(&p.target), &text),
+        }
         match answer {
             Ok(name) => {
                 let target = with_host(&p.target, &name).unwrap_or(p.target);
                 self.sign_in_to_typed(&target);
             }
-            Err(why) => self.notice = Some(explain(&p.target, why)),
+            Err(why) => {
+                let why = explain(&p.target, why);
+                // Shown under the address, which is still open: no message elsewhere.
+                if let Some(edit) = self.path_edit.as_mut() {
+                    edit.unreachable = Some((p.text, why));
+                }
+            }
         }
         true
     }

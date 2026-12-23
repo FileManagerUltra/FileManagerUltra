@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use fm_discovery::{HostList, NetworkFs, Service};
+use fm_engine::console::Source;
 use fm_engine::reach::Unreachable;
 use fm_engine::{DirState, Session};
 use fm_layout::PaneKind;
@@ -685,12 +686,16 @@ fn an_unreachable_server_is_reported_instead_of_asking_to_sign_in() {
         s.dispatch("network.open", &json!(null)).unwrap();
         go(&mut s, "smb://unknown123").unwrap();
         assert!(s.remote.login_prompt.is_none(), "{why:?}");
-        let notice = s.notice.clone().expect("a message");
-        assert!(
-            notice.contains(says) && notice.contains("unknown123"),
-            "{notice}"
-        );
+        assert!(s.notice.is_none(), "it is said under the address");
         assert_eq!(s.path_edit.as_ref().unwrap().text, "smb://unknown123");
+        let edit = s.path_edit.as_mut().unwrap();
+        let problem = edit.problem().expect("a message");
+        assert!(
+            problem.contains(says) && problem.contains("unknown123"),
+            "{problem}"
+        );
+        edit.text.push('4');
+        assert_eq!(edit.problem(), None, "another address");
         let pane = s.layout.focused();
         assert_eq!(s.layout.state(pane).unwrap().location, VfsUri::network());
     }
@@ -722,6 +727,8 @@ fn looking_for_a_server_does_not_block_and_can_be_stopped() {
         }
         s.poll();
         assert!(!s.reach.is_busy());
+        let last = s.console.entries().last().unwrap().text.clone();
+        assert_eq!(last, "Stopped looking for slowbox");
         go_on.send(()).unwrap();
         std::thread::sleep(Duration::from_millis(50));
         s.poll();
@@ -778,4 +785,38 @@ fn an_announced_name_works_for_sftp_and_finds_the_saved_server() {
             );
         }
     }
+}
+
+#[test]
+fn the_console_tells_what_was_looked_for_and_what_came_of_it() {
+    let lines = |s: &Session| -> Vec<String> {
+        s.console
+            .entries()
+            .filter(|e| matches!(e.source, Source::Sftp | Source::Smb))
+            .map(|e| e.text.clone())
+            .collect()
+    };
+    let mut s = session();
+    s.reach.set_probe(|host, _| match host {
+        "box.local" => Ok(()),
+        "off.example" => Err(Unreachable::NoAnswer),
+        _ => Err(Unreachable::UnknownName),
+    });
+    let pane = s.layout.focused();
+    s.open_servers(pane).unwrap();
+    go(&mut s, "smb://unknown123").unwrap();
+    go(&mut s, "sftp://me@off.example:2222").unwrap();
+    go(&mut s, "sftp://box").unwrap();
+    let said = lines(&s);
+    for (line, start) in said.iter().zip([
+        "Looking for unknown123 (port 445)",
+        "unknown123 not found, nor unknown123.local (",
+        "Looking for off.example (port 2222)",
+        "off.example does not answer on port 2222 (",
+        "Looking for box (port 22)",
+        "box found as box.local, answers on port 22 (",
+    ]) {
+        assert!(line.starts_with(start), "{line}");
+    }
+    assert_eq!(said.len(), 6, "{said:?}");
 }

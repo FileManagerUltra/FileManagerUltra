@@ -45,6 +45,8 @@ pub struct PathEdit {
     pub focus_pending: bool,
     /// Programmatic text change: the UI moves the caret to the end once.
     pub caret_to_end: bool,
+    /// The address that could not be reached and why, shown while it is not changed.
+    pub(crate) unreachable: Option<(String, String)>,
     computed_for: Option<String>,
     complete: bool,
 }
@@ -58,6 +60,7 @@ impl PathEdit {
             selected: None,
             focus_pending: true,
             caret_to_end: true,
+            unreachable: None,
             computed_for: None,
             complete: false,
         }
@@ -67,6 +70,12 @@ impl PathEdit {
     /// has been read).
     pub fn is_complete(&self) -> bool {
         self.complete && self.computed_for.as_deref() == Some(self.text.as_str())
+    }
+
+    /// Why the server typed here cannot be reached.
+    pub fn problem(&self) -> Option<&str> {
+        let (text, why) = self.unreachable.as_ref()?;
+        (*text == self.text).then_some(why.as_str())
     }
 
     /// Replace the text from code (accepting a suggestion).
