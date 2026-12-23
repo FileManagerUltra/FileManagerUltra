@@ -1090,7 +1090,9 @@ fn existing_files_are_asked_about_one_by_one_at_the_end() {
     h.run_steps(3);
     assert!(h.query_by_label("3 files already exist").is_some());
     assert!(h.query_by_label("1 of 3").is_some());
-    assert!(h.query_by_label("/src").is_some(), "where it comes from");
+    let from = VfsUri::parse("/src").expect("uri");
+    let from = fm_engine::item_cmds::display_path(&from);
+    assert!(h.query_by_label(&from).is_some(), "where it comes from");
     assert!(h.query_by_label("3 files need your answer").is_some());
     h.get_by_label("Overwrite").click();
     h.run_steps(3);
