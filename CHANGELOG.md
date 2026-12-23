@@ -27,6 +27,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Undoing a move that merged a folder into an existing one now returns only the files that were moved. It took the whole folder back, including files that were in the destination before. If the move had overwritten a file, a message says that one cannot be restored.
+- A merged move in which you skipped some files can now be undone too; Undo reversed the action before it instead.
 - Moving a file and choosing *Keep both* now checks the new copy before removing the original; it looked at the file that was already there, so the move could fail, and undo could move the wrong file back.
 - Keys pressed while a dialog is open no longer reach the pane behind it: Enter on "File exists" could open the selected file, and Delete could ask to delete it.
 - One press of Esc now closes only the dialog opened last. It could cancel a running copy and close Preferences at the same time.

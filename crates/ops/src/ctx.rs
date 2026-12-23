@@ -113,6 +113,8 @@ pub struct OpReport {
     pub created: Vec<VfsUri>,
     /// Top-level `(from, to)` pairs completed by a move (undo input).
     pub moved: Vec<(VfsUri, VfsUri)>,
+    /// What a move put into folders, or over files, that existed already (undo input).
+    pub merged: crate::undo::Merged,
     /// Originals now in the platform trash (undo input).
     pub trashed: Vec<VfsUri>,
     /// Destinations where a requested attribute could not be applied. The content is
@@ -147,6 +149,8 @@ impl OpReport {
         self.cancelled |= later.cancelled;
         self.created.extend(later.created);
         self.moved.extend(later.moved);
+        self.merged.files.extend(later.merged.files);
+        self.merged.dirs.extend(later.merged.dirs);
         self.trashed.extend(later.trashed);
         self.attr_incomplete.extend(later.attr_incomplete);
         self.left_out.extend(later.left_out);
