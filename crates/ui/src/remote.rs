@@ -22,13 +22,12 @@ pub fn host_key_dialog(ctx: &Context, s: &mut Session, tokens: &Tokens) {
     };
     crate::dialog_style::raise_on_open(ctx, window, true);
     let mut answer = None;
-    if ctx.input(|i| i.key_pressed(Key::Escape)) {
+    if crate::dialog_style::escape(ctx, window) {
         answer = Some(false);
     }
     let mut open = true;
-    crate::dialog_style::sign_in_window(ctx, tokens, "Unknown host key", &mut open)
-        .id(Id::NULL.with("fm-hostkey-dialog"))
-        .show(ctx, |ui| {
+    crate::dialog_style::sign_in_window(ctx, tokens, window, "Unknown host key", &mut open)
+                .show(ctx, |ui| {
             crate::dialog_style::apply(ui, tokens);
             ui.label(format!(
                 "The authenticity of {}:{} can't be established.",
@@ -105,16 +104,16 @@ pub fn login_dialog(ctx: &Context, s: &mut Session, tokens: &Tokens) {
         };
     }
     let mut connect = false;
-    let mut cancel = ctx.input(|i| i.key_pressed(Key::Escape));
+    let mut cancel = crate::dialog_style::escape(ctx, id.with("window"));
     let title = if prompt.manual {
         "Connect to SMB Server"
     } else {
         "Authentication Required"
     };
     let mut open = true;
-    crate::dialog_style::sign_in_window(ctx, tokens, title, &mut open)
-        .id(id.with("window"))
-        .show(ctx, |ui| {
+    crate::dialog_style::sign_in_window(ctx, tokens, id.with("window"), title, &mut open).show(
+        ctx,
+        |ui| {
             crate::dialog_style::apply(ui, tokens);
             crate::dialog_style::body(ui, |ui| {
                 if !prompt.manual {
@@ -252,7 +251,8 @@ pub fn login_dialog(ctx: &Context, s: &mut Session, tokens: &Tokens) {
                     connect = true;
                 }
             });
-        });
+        },
+    );
     if cancel || !open {
         ctx.data_mut(|d| d.remove::<LoginForm>(id));
         s.dispatch_or_notice("network.login.cancel", &Value::Null);
@@ -308,11 +308,11 @@ pub fn host_key_alert(ctx: &Context, s: &mut Session, tokens: &Tokens) {
         return;
     };
     crate::dialog_style::raise_on_open(ctx, window, true);
-    let mut dismiss = ctx.input(|i| i.key_pressed(Key::Escape));
+    let mut dismiss = crate::dialog_style::escape(ctx, window);
     let mut open = true;
-    crate::dialog_style::sign_in_window(ctx, tokens, "Host key changed", &mut open)
-        .id(Id::NULL.with("fm-hostkey-alert"))
-        .show(ctx, |ui| {
+    crate::dialog_style::sign_in_window(ctx, tokens, window, "Host key changed", &mut open).show(
+        ctx,
+        |ui| {
             crate::dialog_style::apply(ui, tokens);
             ui.label(
                 RichText::new("The server's identity changed")
@@ -333,7 +333,8 @@ pub fn host_key_alert(ctx: &Context, s: &mut Session, tokens: &Tokens) {
             {
                 dismiss = true;
             }
-        });
+        },
+    );
     if dismiss || !open {
         s.remote.host_key_alert = None;
     }

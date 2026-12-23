@@ -135,6 +135,9 @@ pub struct Session {
     pub text_copies: crate::content_text_copy::TextCopies,
     /// A pane-type switch waiting for the user to confirm ending a running terminal job.
     pub pending_kind: Option<(PaneId, fm_layout::PaneKind)>,
+    /// The user asked to see a waiting question now (`job.question.show`), over any open
+    /// dialog. The UI clears it once nothing waits.
+    pub question_wanted: bool,
     /// `app.about` raises this flag; the UI shows the dialog and clears it.
     pub about_open: bool,
     /// `app.licenses` raises this flag; the UI shows the third-party licences and clears it.
@@ -245,6 +248,7 @@ impl Default for Session {
             grid_selection: None,
             clipboard: None,
             clipboard_outbox: None,
+            question_wanted: false,
             running: true,
             notice: None,
             messages: Default::default(),
@@ -378,6 +382,13 @@ impl Session {
             Err(_) => format!("{known_id} (failed)"),
         });
         result
+    }
+
+    /// A file job needs an answer: an existing file, a yes/no question or an archive password.
+    pub fn question_waiting(&self) -> bool {
+        self.fileops.pending_conflict().is_some()
+            || self.fileops.pending_question().is_some()
+            || self.archives.password_ask.is_some()
     }
 
     /// Move a pending [`Session::notice`] into the message log; true when one was moved.

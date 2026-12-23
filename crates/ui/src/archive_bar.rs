@@ -63,12 +63,13 @@ pub fn changes_window(ctx: &egui::Context, s: &mut Session, tokens: &Tokens) {
     let mut open = true;
     let mut close = false;
     let mut act: Option<(&str, serde_json::Value)> = None;
-    if crate::dialog_style::close_on_escape(ctx, &mut open) {
+    let id = Id::NULL.with("fm-archive-changes-window");
+    if crate::dialog_style::close_on_escape(ctx, id, &mut open) {
         close = true;
     }
-    crate::dialog_style::window(ctx, tokens, &format!("Changes to {name}"), &mut open)
-        .id(Id::NULL.with("fm-archive-changes-window"))
-        .show(ctx, |ui| {
+    crate::dialog_style::window(ctx, tokens, id, &format!("Changes to {name}"), &mut open).show(
+        ctx,
+        |ui| {
             crate::dialog_style::apply(ui, tokens);
             ui.label(
                 RichText::new(format!(
@@ -139,7 +140,8 @@ pub fn changes_window(ctx: &egui::Context, s: &mut Session, tokens: &Tokens) {
                     close = true;
                 }
             });
-        });
+        },
+    );
     if close || !open {
         s.archives.changes_shown = None;
     }

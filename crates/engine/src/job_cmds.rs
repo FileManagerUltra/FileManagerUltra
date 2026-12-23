@@ -7,6 +7,7 @@ use fm_vfs::FmError;
 use crate::file_cmds::object;
 use crate::jobs::JobId;
 use crate::registry::{CommandSpec, Params};
+use crate::session::Session;
 
 fn job_id(params: &Params) -> Result<JobId, FmError> {
     object(params)?
@@ -93,6 +94,28 @@ pub fn answer() -> CommandSpec {
     }
 }
 
+/// `job.question.show` — show the question a job waits on now, over any open dialog.
+pub fn show_question() -> CommandSpec {
+    CommandSpec {
+        id: "job.question.show",
+        label: "Answer Waiting Question",
+        menu: &["Activity", "Answer Waiting Question"],
+        shortcut: None,
+        params: "none",
+        enabled: Session::question_waiting,
+        run: |s, params| {
+            if !params.is_null() {
+                return Err(FmError::InvalidParams("expected no params".to_string()));
+            }
+            if !s.question_waiting() {
+                return Err(FmError::Unsupported("no job is waiting for an answer"));
+            }
+            s.question_wanted = true;
+            Ok(())
+        },
+    }
+}
+
 /// `job.dismiss` — remove a finished job (and its report) from the panel.
 pub fn dismiss() -> CommandSpec {
     CommandSpec {
@@ -130,5 +153,28 @@ pub fn retry() -> CommandSpec {
 }
 
 pub fn specs() -> Vec<CommandSpec> {
-    vec![cancel(), resolve_conflict(), answer(), dismiss(), retry()]
+    vec![
+        cancel(),
+        resolve_conflict(),
+        answer(),
+        show_question(),
+        dismiss(),
+        retry(),
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{Value, json};
+
+    use super::*;
+
+    #[test]
+    fn showing_a_question_needs_one_that_waits() {
+        let mut s = Session::new().expect("session");
+        assert!(!s.command_enabled("job.question.show"));
+        assert!(s.dispatch("job.question.show", &Value::Null).is_err());
+        assert!(s.dispatch("job.question.show", &json!({"x": 1})).is_err());
+        assert!(!s.question_wanted);
+    }
 }

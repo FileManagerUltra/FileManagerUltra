@@ -155,8 +155,24 @@ pub fn indicator_text(s: &Session) -> String {
     }
 }
 
-/// The clickable indicator; toggles the panel.
-pub fn indicator(ui: &mut Ui, s: &Session, tokens: &Tokens) {
+/// Shown wherever a job waits for an answer; choosing it shows the question.
+const WAITING: &str = "Waiting for your answer";
+
+/// The clickable indicator; toggles the panel, or shows the question a job waits on.
+pub fn indicator(ui: &mut Ui, s: &mut Session, tokens: &Tokens) {
+    if s.question_waiting() {
+        let text = RichText::new(WAITING)
+            .color(tokens.warning)
+            .font(tokens.font());
+        if ui
+            .add(egui::Button::new(text).frame(false))
+            .on_hover_text("A file job needs your answer to go on; show the question now")
+            .clicked()
+        {
+            s.dispatch_or_notice("job.question.show", &serde_json::Value::Null);
+        }
+        return;
+    }
     let text = indicator_text(s);
     if text.is_empty() {
         return;
@@ -275,7 +291,10 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
         more_failed: usize,
         left_out: Vec<(String, String)>,
         retry: bool,
+        /// The job needs an answer to go on.
+        waiting: bool,
     }
+    let password_wanted = s.archives.password_ask.is_some();
     let rows: Vec<Row> = s
         .fileops
         .jobs()
@@ -322,6 +341,13 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
                 more_failed,
                 left_out,
                 retry: j.can_retry(),
+                waiting: if j.state.is_running() {
+                    j.conflict.is_some() || j.question.is_some()
+                } else {
+                    password_wanted
+                        && matches!(&j.state, OpState::Failed(m)
+                            if fm_engine::archive_cmds::is_password_message(m))
+                },
             }
         })
         .collect();
@@ -357,6 +383,7 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
     let mut cancel = Vec::new();
     let mut dismiss = Vec::new();
     let mut retry = Vec::new();
+    let mut show_question = false;
     struct Line {
         id: u64,
         text: String,
@@ -404,7 +431,7 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
     let held: Option<f32> = ctx.data(|d| d.get_temp(hold_id));
     let mut content_h = 0.0_f32;
     let home = ctx.content_rect().right_bottom() + egui::vec2(-8.0, -32.0);
-    let shown = crate::dialog_style::window_at(
+    let shown = crate::dialog_style::panel_at(
         ctx,
         tokens,
         "Activity",
@@ -616,6 +643,14 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
                     });
             }
             for row in &rows {
+                let mut answer = |ui: &mut Ui| {
+                    if card::primary(ui, tokens, WAITING, true)
+                        .on_hover_text("Show the question this job needs an answer to")
+                        .clicked()
+                    {
+                        show_question = true;
+                    }
+                };
                 let failed = row.status.starts_with("Failed") || !row.failures.is_empty();
                 let tone = if failed { Tone::Error } else { Tone::Info };
                 let mut closed = false;
@@ -630,6 +665,9 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
                         }
                         card::detail(ui, tokens, &row.current, None);
                         card::buttons(ui, |ui| {
+                            if row.waiting {
+                                answer(ui);
+                            }
                             if card::secondary(ui, "Cancel")
                                 .on_hover_text("Stop this job")
                                 .clicked()
@@ -660,6 +698,9 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
                                 &format!("Left out {item}: {why}"),
                                 Some(tokens.text_muted),
                             );
+                        }
+                        if row.waiting {
+                            card::buttons(ui, &mut answer);
                         }
                         if row.retry {
                             card::buttons(ui, |ui| {
@@ -695,6 +736,9 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
     if pointer_over && message_deadline(ctx).is_some() {
         let keep = shown_for(s);
         ctx.data_mut(|d| d.insert_temp(until_id(), std::time::Instant::now() + keep));
+    }
+    if show_question {
+        s.dispatch_or_notice("job.question.show", &serde_json::Value::Null);
     }
     if let Some((id, index)) = message_action
         && let Some(commands) = s.messages.use_action(id, index)

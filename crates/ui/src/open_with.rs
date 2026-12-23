@@ -48,8 +48,8 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
     let mut open = true;
     let mut launch: Option<String> = None;
     let mut cancel = false;
-    crate::dialog_style::window(ctx, tokens, "Open With", &mut open)
-        .id(Id::NULL.with("fm-open-with"))
+    let id = Id::NULL.with("fm-open-with");
+    crate::dialog_style::window(ctx, tokens, id, "Open With", &mut open)
         .resizable(true)
         .default_size([380.0, 440.0])
         .show(ctx, |ui| {
@@ -85,7 +85,7 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
                 .iter()
                 .filter(|c| needle.is_empty() || c.name.to_lowercase().contains(&needle))
                 .collect();
-            let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
+            let enter = crate::dialog_style::enter(ui.ctx(), id);
             // Buttons first, from the bottom up; the list then fills exactly what is left.
             // A list sized from a guessed footer height overflowed the window by a few
             // pixels each frame and the window grew until the whole list fit, past the
@@ -151,7 +151,7 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
                 });
             });
         });
-    if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+    if crate::dialog_style::escape(ctx, id) {
         cancel = true;
     }
     ctx.data_mut(|d| d.insert_temp(draft_id(), draft));

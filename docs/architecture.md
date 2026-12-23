@@ -360,6 +360,17 @@ close button. Each caller maps closing to its existing cancel/dismiss command,
 never to an affirmative action. See [the dialog style guide](style-guide.md).
 The main interface retains its existing typography.
 
+A floating window is a **dialog** (`window`, `sign_in_window`) or a **panel** (`panel_at`:
+Activity; the Equalizer builds its own). Building a dialog registers its id for the frame,
+so nothing has to list which dialogs exist. Panes and `menu.rs` run before dialogs are drawn
+and ask `dialog_style::dialog_open(ctx)`, which answers for the last finished frame: while it
+is true, no key reaches a pane or starts a pane command. Dialogs are kept in opening order;
+only the last one gets Esc (`escape`, which consumes the key) and Enter (`enter`), and none in
+the frame it appears. A job's conflict, yes/no or password question waits until no dialog is
+open; `job.question.show` (the "Waiting for your answer" button) sets
+`Session::question_wanted` and shows it at once. A test in `ui/tests/dialog_keyboard.rs` fails
+when a window is built outside `dialog_style`.
+
 ### Release checks
 
 `engine::Updates` owns one bounded-result worker for startup/manual GitHub release
@@ -455,7 +466,7 @@ UI thread (eframe)                 engine workers                backends
 - **Channels:** `crossbeam-channel` for job submission/events. The UI drains job events once per frame (`Session::poll()`), applies them to `Session`, then repaints if anything changed. Workers never touch egui.
 - **Read lane in use today:** directory reads (`ensure_read/submit_read/refresh_read`) run on the scheme's lane; the worker calls `Vfs::read_dir` and *stages* a `ReadOutcome` (entries or error) into the session inbox — only `poll()` writes the `DirCache`. One in-flight read per uri (dedup), `refresh_read` invalidates then re-reads.
 - **File jobs (landed, change 3):** `engine::fileops` holds a jobs table (`OpJob { id, label, state, progress, conflict, summary }`). `Session::submit_op(OpRequest)` queues a copy/move/trash/delete/mkdir/rename/undo job on the source's lane; the worker throttles progress (30 ms) into shared state and `poll()` copies it into the table — the UI never waits. Cancel is an `Arc<AtomicBool>` checked between chunks.
-- **Conflicts** are resolved *during* the job: the worker parks on a decision channel and the UI shows the dialog from `FileOps::pending_conflict()`, answering with `job.resolve_conflict {job, choice, apply_to_all?}`. Cancel (or a dropped channel) resolves as Cancel, so a parked worker is never leaked.
+- **Conflicts** are resolved *during* the job: the worker parks on a decision channel and the UI shows the dialog from `FileOps::pending_conflict()` (once no other dialog is open), answering with `job.resolve_conflict {job, choice, apply_to_all?}`. Cancel (or a dropped channel) resolves as Cancel, so a parked worker is never leaked.
 - **Undo/trash:** delete (F8) moves local entries to the platform trash and records an `UndoRecord` (created / moved / trashed / renamed); `edit.undo` replays it with an actionable error when stale. Remote URIs never fall back to a permanent delete; `file.delete_permanent` needs `confirm: true`. macOS cannot restore from trash (documented).
 - **UI contract:** dialogs and the Activity panel (`fm-ui::dialogs`, `fm-ui::jobs`) only dispatch command ids; dispatch failures set `Session::notice`, which `fm-ui::jobs::show` moves into the bounded `Session::messages` log (`engine::messages`, command `messages.clear`). A new message opens the Activity panel for 5 seconds (kept open while hovered); the status-bar icon (`jobs::icon_button`) reopens it. Short confirmations still use `Session::info` in the status bar.
 - **Thumbnails (`thumbnails-and-open`):** `engine::thumbs::ThumbService` owns its own pool (≤ 4 workers, *not* a job lane — a folder of images must not queue behind file copies) and a per-pane generation counter. The grid reports the visible window (`content.thumbs.visible`); the engine queues visible entries, then one screenful after and one before, and drops results whose generation is stale. Decoded RGBA lives in a 128 MiB LRU (configurable, `thumb_memory_mib`); PNGs go to `<cache>/thumbs` (cache parent configurable via `thumb_cache_dir`; 256 MiB default cap, configurable; `0600`/`0700`, temp + rename). Only `file://` entries are thumbnailed.

@@ -151,9 +151,8 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
     let mut close = false;
     let mut apply = None;
     // Sized to its content every frame, so hiding the panel shrinks it back.
-    let window = crate::dialog_style::window(ctx, tokens, "Properties", &mut open)
-        .id(window_id())
-        .auto_sized();
+    let window =
+        crate::dialog_style::window(ctx, tokens, window_id(), "Properties", &mut open).auto_sized();
     // Written into the stored state: a title-bar-dragged window ignores `current_pos`.
     if let Some(pos) = pinned_at
         && let Some(mut state) = egui::AreaState::load(ctx, window_id())
@@ -355,7 +354,7 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
     if toggled.get() || pin.is_some() {
         ctx.request_repaint();
     }
-    if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+    if crate::dialog_style::escape(ctx, window_id()) {
         close = true;
     }
     if let Some(request) = apply.filter(|_| open && !close) {

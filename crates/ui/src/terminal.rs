@@ -298,8 +298,7 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens, focused
     let exited = exit_code(s, pane);
     if focused
         && exited.is_none()
-        && s.pending_kind.is_none()
-        && !crate::dialogs::keyboard_taken(ui.ctx(), s)
+        && !crate::dialog_style::dialog_open(ui.ctx())
         && (!ui.ctx().text_edit_focused() || response.clicked())
     {
         if response.clicked() || !ui.ctx().text_edit_focused() {
@@ -398,7 +397,7 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens, focused
 }
 
 fn forward_input(ui: &Ui, s: &mut Session, pane: PaneId, snap: &Snapshot) {
-    if crate::dialogs::keyboard_taken(ui.ctx(), s) || ui.ctx().text_edit_focused() {
+    if crate::dialog_style::dialog_open(ui.ctx()) || ui.ctx().text_edit_focused() {
         return;
     }
     let (events, mods) = ui.input(|i| (i.events.clone(), i.modifiers));
@@ -1609,6 +1608,10 @@ mod tests {
         let ctx = egui::Context::default();
         let mut s = Session::default();
         s.preferences_open = true;
+        let mut output = ctx.run_ui(Default::default(), |ui| {
+            crate::preferences::show(ui.ctx(), &mut s, &Tokens::dark());
+        });
+        output.textures_delta.clear();
         let events = vec![
             Event::Copy,
             Event::Cut,

@@ -2632,7 +2632,7 @@ fn the_archive_password_dialog_needs_the_password_twice() {
     h.get_by_label("Change").click();
     h.run();
     assert!(dirty(&h), "staged");
-    assert!(!fm_ui::archive_lock::is_open(&ctx));
+    assert!(!fm_ui::dialog_style::dialog_open(&ctx));
 }
 
 /// The unsaved bar: Discard asks first (Keep leaves the changes), a second Discard drops

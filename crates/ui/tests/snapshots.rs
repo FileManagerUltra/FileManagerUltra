@@ -1417,6 +1417,7 @@ fn text_and_markdown_select_all_copy_includes_offscreen_rows() {
                 },
                 |ui| {
                     fm_ui::content::show(ui, s, pane, &tokens);
+                    fm_ui::preferences::show(ui.ctx(), s, &tokens);
                 },
             );
             out.textures_delta.clear();
@@ -1443,6 +1444,7 @@ fn text_and_markdown_select_all_copy_includes_offscreen_rows() {
         );
         assert!(fm_engine::content_text_cmds::selected(&s, pane));
         s.preferences_open = true;
+        frame(&mut s, vec![]);
         frame(&mut s, vec![egui::Event::Copy]);
         for _ in 0..20 {
             s.poll();
@@ -1450,6 +1452,7 @@ fn text_and_markdown_select_all_copy_includes_offscreen_rows() {
         }
         assert!(s.clipboard_out.is_none(), "Preferences owns copy");
         s.preferences_open = false;
+        frame(&mut s, vec![]);
         frame(&mut s, vec![egui::Event::Copy]);
         assert_eq!(copied(&mut s), expected);
         frame(
@@ -2597,6 +2600,7 @@ fn content_zoom_shortcuts_scale_each_renderer_without_changing_ui() {
                         ui.style().text_styles,
                         "zoom must not leak into other widgets"
                     );
+                    fm_ui::preferences::show(ui.ctx(), s, &Tokens::light());
                 },
             );
             let font = out
@@ -2635,6 +2639,7 @@ fn content_zoom_shortcuts_scale_each_renderer_without_changing_ui() {
         assert_eq!(s.prefs.zoom, global_zoom);
         assert_eq!(ctx.zoom_factor(), 1.0);
         s.preferences_open = true;
+        frame(&mut s, None);
         frame(&mut s, Some(egui::Key::Equals));
         assert_eq!(
             s.content_slot(pane).expect("slot").pane().scale,
@@ -2642,6 +2647,7 @@ fn content_zoom_shortcuts_scale_each_renderer_without_changing_ui() {
             "Preferences owns keyboard"
         );
         s.preferences_open = false;
+        frame(&mut s, None);
         frame(&mut s, Some(egui::Key::Minus));
         assert!((s.content_slot(pane).expect("slot").pane().scale - 1.0).abs() < 0.001);
         frame(&mut s, Some(egui::Key::Equals));

@@ -370,6 +370,7 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
     let active = s.workspaces.active;
     let mut clicked: Option<Action> = None;
     let col_w = tokens.font_size * 16.0;
+    crate::dialog_style::register(ctx, Id::NULL.with("fm-pane-switcher"));
     let modal = egui::Modal::new(Id::NULL.with("fm-pane-switcher"))
         .frame(crate::dialogs::frame(tokens))
         .show(ctx, |ui| {

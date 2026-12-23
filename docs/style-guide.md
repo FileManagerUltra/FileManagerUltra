@@ -17,12 +17,18 @@ not the narrow label width used by overview fields.
 
 ## Shared implementation
 
-Construct every floating dialog with `fm_ui::dialog_style::window`, passing an open
-flag, and call `dialog_style::apply` at the start of its content closure. Use a stable
+Construct every floating dialog with `fm_ui::dialog_style::window`, passing its window ID
+and an open flag, and call `dialog_style::apply` at the start of its content closure. Use a stable
 window ID. The shared constructor supplies the frame, proportional title, title-bar
 close button and initial centered placement. It must not be anchored: users can drag
 the title bar, and their position is retained across frames and viewport resizing.
 Jobs starts at the bottom right instead of the center.
+
+Decide first whether the window is a dialog or a panel. A dialog asks something or holds a
+form: `window` gives it the keyboard, so nothing typed reaches the pane behind it. A panel is
+open beside the work and leaves the keyboard to the panes: build it with `panel_at`. In a
+dialog, read Esc and Enter only through `dialog_style::escape`, `close_on_escape` and `enter`,
+never from the raw input: they answer only for the dialog opened last.
 
 ## Typography and hierarchy
 

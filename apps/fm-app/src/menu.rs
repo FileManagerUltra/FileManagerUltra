@@ -1397,14 +1397,14 @@ fn consume_shortcuts_inner(
     if fm_ui::pane_switcher::handle_keys(ctx, session) {
         return fired;
     }
-    // File and bare-key shortcuts (Backspace, Tab) must not fire while a dialog or text field owns the keyboard.
-    // The SFTP connect popup is a form too: Tab walks its fields instead of swapping panes.
-    let on_form = fm_ui::dialogs::window_owns_keyboard(session);
+    // File and bare-key shortcuts (Backspace, Tab) must not fire while a dialog or text field
+    // has the keyboard.
+    let in_dialog = fm_ui::dialog_style::dialog_open(ctx);
     // A focused editor types like a text field: bare keys (Backspace, Delete, Tab, F-keys)
     // and Ctrl+Z/C/V/A belong to it.
     let editor_keys =
         fm_ui::editor::owns_keyboard(ctx) && session.editor(session.layout.focused()).is_some();
-    let typing = dialogs.is_open() || ctx.text_edit_focused() || on_form || editor_keys;
+    let typing = in_dialog || ctx.text_edit_focused() || editor_keys;
     // Most modifiers first, so Cmd+Backspace wins over plain Backspace.
     let mut table = shortcuts();
     table.sort_by_key(|(_, sc)| std::cmp::Reverse(modifier_count(&sc.modifiers)));
@@ -1431,10 +1431,7 @@ fn consume_shortcuts_inner(
         {
             continue;
         }
-        if id == FIND_FILES
-            && session.focused_kind() == Some(PaneKind::Content)
-            && (dialogs.is_open() || on_form)
-        {
+        if id == FIND_FILES && session.focused_kind() == Some(PaneKind::Content) && in_dialog {
             continue;
         }
         if typing
@@ -1455,8 +1452,7 @@ fn consume_shortcuts_inner(
             // own find in Edit mode).
             let id = if id == FIND_FILES
                 && session.focused_kind() == Some(PaneKind::Content)
-                && !dialogs.is_open()
-                && !on_form
+                && !in_dialog
             {
                 if session.editor(session.layout.focused()).is_some() {
                     EDITOR_FIND
@@ -1507,12 +1503,12 @@ fn consume_shortcuts_inner(
             fired.push(id);
         }
     }
-    if !terminal && !dialogs.is_open() {
+    if !terminal {
         for id in fm_ui::media_keys::handle(ctx, session, typing) {
             fired.push(id);
         }
     }
-    if !terminal && !typing && !dialogs.is_open() {
+    if !terminal && !typing {
         for (ix, key) in take_digit_chords(ctx) {
             if key == egui::Key::Num0 && session.focused_kind() == Some(PaneKind::Content) {
                 dispatch(session, dialogs, CONTENT_SCALE_RESET);
@@ -1910,6 +1906,38 @@ mod tests {
         out.textures_delta.clear();
     }
 
+    /// One frame with a dialog on screen: shortcuts ask about the frame before theirs.
+    fn draw_dialog(ctx: &egui::Context) {
+        let mut out = ctx.run_ui(Default::default(), |ui| {
+            fm_ui::dialog_style::register(ui.ctx(), egui::Id::NULL.with("a dialog"));
+        });
+        out.textures_delta.clear();
+    }
+
+    /// A job's question is a dialog too: Delete must not reach the selection behind it.
+    #[test]
+    fn delete_and_other_file_keys_do_nothing_while_a_dialog_is_open() {
+        use egui::{Key, Modifiers};
+        let ctx = egui::Context::default();
+        let mut s = Session::new().expect("session");
+        let keys = [
+            (Key::Delete, Modifiers::NONE),
+            (Key::Delete, Modifiers::SHIFT),
+            (Key::F2, Modifiers::NONE),
+            (Key::Backspace, Modifiers::NONE),
+            (Key::Tab, Modifiers::NONE),
+        ];
+        let mut works = 0;
+        for (key, modifiers) in keys {
+            draw_dialog(&ctx);
+            let fired = chord(&ctx, &mut s, key, modifiers);
+            assert!(fired.is_empty(), "{key:?} fired {fired:?}");
+            // The frame above drew no dialog, so now the same key works.
+            works += chord(&ctx, &mut s, key, modifiers).len();
+        }
+        assert!(works >= 2, "the keys do something without a dialog");
+    }
+
     fn chord(
         ctx: &egui::Context,
         session: &mut Session,
@@ -1973,9 +2001,8 @@ mod tests {
             [CONTENT_FIND]
         );
         assert!(s.layout.state(1).expect("files").listing.filter.is_none());
-        s.preferences_open = true;
+        draw_dialog(&ctx);
         assert!(chord(&ctx, &mut s, egui::Key::F, egui::Modifiers::COMMAND).is_empty());
-        s.preferences_open = false;
         s.layout.focus_pane(1).expect("focus files");
         assert_eq!(
             chord(&ctx, &mut s, egui::Key::F, egui::Modifiers::COMMAND),
@@ -2119,10 +2146,9 @@ mod tests {
         s.layout.state_mut(pane).expect("pane").kind = PaneKind::Content;
         s.dispatch(CONTENT_SCALE_IN, &Params::Null).expect("zoom");
         let scale = s.content_slot(pane).expect("content").pane().scale;
-        s.preferences_open = true;
         let ctx = egui::Context::default();
+        draw_dialog(&ctx);
         assert!(chord(&ctx, &mut s, egui::Key::Num0, egui::Modifiers::COMMAND).is_empty());
-        s.preferences_open = false;
         let mut value = String::new();
         let mut out = ctx.run_ui(Default::default(), |ui| {
             ui.add(egui::TextEdit::singleline(&mut value))
@@ -2142,8 +2168,8 @@ mod tests {
         let mut session = Session::new().expect("session");
         let pane = session.layout.focused();
         session.layout.state_mut(pane).expect("pane").kind = PaneKind::Terminal;
-        session.preferences_open = true;
         let ctx = egui::Context::default();
+        draw_dialog(&ctx);
         let mut dialogs = Dialogs::default();
         let events = vec![
             egui::Event::Copy,
@@ -2350,8 +2376,8 @@ mod tests {
     fn dialogs_and_text_fields_keep_ctrl_tab() {
         let mut s = Session::new().expect("session");
         s.dispatch("workspace.new", &Params::Null).expect("new tab");
-        s.preferences_open = true;
         let ctx = egui::Context::default();
+        draw_dialog(&ctx);
         assert!(ctrl_frame(&ctx, &mut s, true, &[false]).is_empty());
         assert_eq!(s.workspaces.active, 1);
     }

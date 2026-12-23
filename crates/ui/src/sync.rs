@@ -355,11 +355,7 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
     let mut open = true;
     let mut close = false;
     let watching = state.watching();
-    // Read before drawing: a menu inside the window closes itself on Escape while it is
-    // drawn, and would otherwise let the same key close the whole window too.
-    let popup_was_open = egui::Popup::is_any_open(ctx);
-    crate::dialog_style::window(ctx, tokens, "Synchronize Folders", &mut open)
-        .id(Id::NULL.with("fm-sync"))
+    crate::dialog_style::window(ctx, tokens, main_id(), "Synchronize Folders", &mut open)
         .resizable(true)
         .title_bar(false)
         .default_size(egui::vec2(940.0, 560.0))
@@ -385,36 +381,28 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
             });
         });
     ctx.data_mut(|d| d.insert_temp(draft_id(), draft));
-    // Escape closes only the topmost layer: an open picker, menu or the large table goes first.
-    let mut esc = ctx.input(|i| i.key_pressed(egui::Key::Escape))
-        && s.picker.is_none()
-        && !popup_was_open
-        && !egui::Popup::is_any_open(ctx);
     if state.confirm {
         confirm_dialog(ctx, tokens, state, &mut commands);
-        if esc {
+        if crate::dialog_style::escape(ctx, confirm_id()) {
             commands.push(("sync.confirm.dismiss", Value::Null));
-            esc = false;
         }
     }
     if s.sync.close_prompt {
         close_dialog(ctx, tokens, state, &mut commands);
-        if esc {
+        if crate::dialog_style::escape(ctx, close_id()) {
             commands.push(("sync.close.cancel", Value::Null));
-            esc = false;
         }
     }
     if is_expanded(ctx) {
-        if esc {
+        if crate::dialog_style::escape(ctx, large_id()) {
             set_expanded(ctx, false);
-            esc = false;
         } else if !was_expanded {
             ctx.request_repaint();
         } else if let Some(state) = s.sync.current_state() {
             expanded_window(ctx, tokens, state, &mut commands);
         }
     }
-    if !open || close || esc {
+    if !open || close || crate::dialog_style::escape(ctx, main_id()) {
         // While keeping in sync, closing only hides the window so the sync keeps running
         // visibly in the Activity panel.
         commands.push((
@@ -431,6 +419,22 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
             s.notice = Some(e.to_string());
         }
     }
+}
+
+fn main_id() -> Id {
+    Id::NULL.with("fm-sync")
+}
+
+fn confirm_id() -> Id {
+    Id::NULL.with("fm-sync-confirm")
+}
+
+fn close_id() -> Id {
+    Id::NULL.with("fm-sync-close")
+}
+
+fn large_id() -> Id {
+    Id::NULL.with("fm-sync-large")
 }
 
 /// Everything below the title bar. The window grows to fit the page; a page that cannot fit
@@ -911,9 +915,9 @@ fn confirm_dialog(ctx: &Context, tokens: &Tokens, state: &SyncState, commands: &
         ("Delete many items?", "(a large share of the folder).")
     };
     let mut open = true;
-    crate::dialog_style::sign_in_window(ctx, tokens, title, &mut open)
-        .id(Id::NULL.with("fm-sync-confirm"))
-        .show(ctx, |ui| {
+    crate::dialog_style::sign_in_window(ctx, tokens, confirm_id(), title, &mut open).show(
+        ctx,
+        |ui| {
             crate::dialog_style::apply(ui, tokens);
             ui.set_width(420.0);
             ui.horizontal(|ui| {
@@ -949,7 +953,8 @@ fn confirm_dialog(ctx: &Context, tokens: &Tokens, state: &SyncState, commands: &
                     commands.push(("sync.run", json!({ "confirmed": true })));
                 }
             });
-        });
+        },
+    );
     if !open {
         commands.push(("sync.confirm.dismiss", Value::Null));
     }
@@ -958,8 +963,7 @@ fn confirm_dialog(ctx: &Context, tokens: &Tokens, state: &SyncState, commands: &
 /// Closing an unsaved sync: save it, discard it, or keep the window open.
 fn close_dialog(ctx: &Context, tokens: &Tokens, state: &SyncState, commands: &mut Vec<Command>) {
     let mut open = true;
-    crate::dialog_style::sign_in_window(ctx, tokens, "Save this sync?", &mut open)
-        .id(Id::NULL.with("fm-sync-close"))
+    crate::dialog_style::sign_in_window(ctx, tokens, close_id(), "Save this sync?", &mut open)
         .show(ctx, |ui| {
             crate::dialog_style::apply(ui, tokens);
             ui.set_width(440.0);
@@ -1149,8 +1153,7 @@ pub(crate) fn grid_reserving(
 /// The large window with the whole table, filters and status.
 fn expanded_window(ctx: &Context, tokens: &Tokens, state: &SyncState, commands: &mut Vec<Command>) {
     let mut open = true;
-    crate::dialog_style::window(ctx, tokens, "Changes", &mut open)
-        .id(Id::NULL.with("fm-sync-large"))
+    crate::dialog_style::window(ctx, tokens, large_id(), "Changes", &mut open)
         .resizable(true)
         .default_size(ctx.content_rect().size() * 0.9)
         .show(ctx, |ui| {

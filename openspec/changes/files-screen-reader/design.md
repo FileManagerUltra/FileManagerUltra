@@ -52,7 +52,7 @@ it. Cost: `announce` formats only when `Session.a11y_active` is true (set by the
 **3. Dialogs through one helper.** `fm-ui/a11y.rs::dialog(ctx, window_id, title, description)` sets
 `Role::Dialog`, `modal`, the label and description on the window's node (egui's `Window` is
 `Role::Window`; `accesskit_node_builder(window_id, ..)` may override the role). `dialog_style::window`
-calls it, so every dialog gets it from the shared builder (including Preferences, Properties, SFTP,
+calls it (`panel_at` does not: Activity and the Equalizer are panels, not modal), so every dialog gets it from the shared builder (including Preferences, Properties, SFTP,
 password prompts). Opening requests focus on the first field or default button once
 (`dialog_style::raise_on_open` already marks the open frame), and closing records the previous focus
 id (`Memory::focused()` at open) and restores it. Fields use `labelled_by(caption)`; the audit adds the

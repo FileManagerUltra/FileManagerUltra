@@ -1565,6 +1565,7 @@ mod tests {
                     egui::CentralPanel::default().show(ctx, |ui| {
                         let _ = show(ui, s, 1, &tokens);
                     });
+                    crate::preferences::show(ctx, s, &tokens);
                 },
             );
             out.textures_delta.clear();
@@ -1581,11 +1582,13 @@ mod tests {
         };
         let before = cursor(&s);
         s.preferences_open = true;
+        frame(&mut s, vec![]);
         for k in [egui::Key::ArrowDown, egui::Key::ArrowUp, egui::Key::End] {
             frame(&mut s, vec![key(k)]);
         }
         assert_eq!(cursor(&s), before, "Preferences owns the keys");
         s.preferences_open = false;
+        frame(&mut s, vec![]);
         frame(&mut s, vec![key(egui::Key::ArrowUp)]);
         assert_ne!(
             cursor(&s),

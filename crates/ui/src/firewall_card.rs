@@ -142,46 +142,51 @@ pub fn confirm_dialog(ctx: &Context, s: &mut Session, tokens: &Tokens) {
                    find this PC. Windows will ask for administrator approval.";
     let mut open = true;
     let mut answer: Option<&'static str> = None;
-    if crate::dialog_style::close_on_escape(ctx, &mut open) {
+    if crate::dialog_style::close_on_escape(ctx, id.with("window"), &mut open) {
         answer = Some("network.firewall.cancel");
     }
-    crate::dialog_style::window(ctx, tokens, "Make Network Private", &mut open)
-        .id(id.with("window"))
-        .show(ctx, |ui| {
-            crate::dialog_style::apply(ui, tokens);
-            crate::dialog_style::body(ui, |ui| {
-                let q = ui.label(egui::RichText::new(&question).font(tokens.font()));
-                crate::dialog_style::hint(ui, tokens, warning);
-                let description = format!("{question} {warning}");
-                let _ = ui.ctx().accesskit_node_builder(q.id, |node| {
-                    node.set_description(description);
-                });
-                ui.add_space(tokens.padding);
-                ui.horizontal(|ui| {
-                    if crate::kit::primary(
-                        ui,
-                        true,
-                        Glyph::Shield,
-                        "Make Private",
-                        "Ask Windows for administrator approval and make this network private",
-                    )
-                    .clicked()
-                    {
-                        answer = Some("network.firewall.make_private");
-                    }
-                    if crate::kit::button(
-                        ui,
-                        Glyph::Cross,
-                        "Cancel",
-                        "Keep the network as it is (Esc)",
-                    )
-                    .clicked()
-                    {
-                        answer = Some("network.firewall.cancel");
-                    }
-                });
+    crate::dialog_style::window(
+        ctx,
+        tokens,
+        id.with("window"),
+        "Make Network Private",
+        &mut open,
+    )
+    .show(ctx, |ui| {
+        crate::dialog_style::apply(ui, tokens);
+        crate::dialog_style::body(ui, |ui| {
+            let q = ui.label(egui::RichText::new(&question).font(tokens.font()));
+            crate::dialog_style::hint(ui, tokens, warning);
+            let description = format!("{question} {warning}");
+            let _ = ui.ctx().accesskit_node_builder(q.id, |node| {
+                node.set_description(description);
+            });
+            ui.add_space(tokens.padding);
+            ui.horizontal(|ui| {
+                if crate::kit::primary(
+                    ui,
+                    true,
+                    Glyph::Shield,
+                    "Make Private",
+                    "Ask Windows for administrator approval and make this network private",
+                )
+                .clicked()
+                {
+                    answer = Some("network.firewall.make_private");
+                }
+                if crate::kit::button(
+                    ui,
+                    Glyph::Cross,
+                    "Cancel",
+                    "Keep the network as it is (Esc)",
+                )
+                .clicked()
+                {
+                    answer = Some("network.firewall.cancel");
+                }
             });
         });
+    });
     if !open && answer.is_none() {
         answer = Some("network.firewall.cancel");
     }
