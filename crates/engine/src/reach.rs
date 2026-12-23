@@ -31,6 +31,8 @@ pub enum Unreachable {
     NoAnswer,
 }
 
+/// The name the server answers to, or why it does not.
+type Answer = Result<String, Unreachable>;
 type Probe = Arc<dyn Fn(&str, u16) -> Result<(), Unreachable> + Send + Sync>;
 
 struct Pending {
@@ -39,7 +41,7 @@ struct Pending {
     /// The address as typed: editing it drops the check.
     text: String,
     since: Instant,
-    answer: Receiver<Result<(), Unreachable>>,
+    answer: Receiver<Answer>,
 }
 
 /// The check of the address typed last, if it still runs.
@@ -84,6 +86,34 @@ impl Reach {
 fn port_of(uri: &VfsUri) -> u16 {
     let usual = if uri.scheme() == Scheme::Smb { 445 } else { 22 };
     uri.authority().port.unwrap_or(usual)
+}
+
+/// Try `host`, and a short name also as `name.local`: many systems only find a computer on
+/// the local network by that.
+fn look_for(host: &str, probe: impl Fn(&str) -> Result<(), Unreachable>) -> Answer {
+    let first = match probe(host) {
+        Ok(()) => return Ok(host.to_string()),
+        Err(why) => why,
+    };
+    if first != Unreachable::UnknownName || host.contains('.') {
+        return Err(first);
+    }
+    let local = format!("{host}.local");
+    probe(&local).map(|()| local)
+}
+
+/// `uri` on the server called `host`.
+fn with_host(uri: &VfsUri, host: &str) -> Option<VfsUri> {
+    let auth = fm_vfs::Authority {
+        host: host.to_string(),
+        ..uri.authority().clone()
+    };
+    VfsUri::parse(&format!(
+        "{}://{auth}{}",
+        uri.scheme().as_str(),
+        uri.path_str()
+    ))
+    .ok()
 }
 
 fn probe(host: &str, port: u16) -> Result<(), Unreachable> {
@@ -153,7 +183,7 @@ impl Session {
         let started = std::thread::Builder::new()
             .name("fm-reach".into())
             .spawn(move || {
-                let _ = tx.send(probe(&host, port));
+                let _ = tx.send(look_for(&host, |name| probe(name, port)));
                 running.fetch_sub(1, Ordering::Relaxed);
             });
         if started.is_err() {
@@ -210,7 +240,10 @@ impl Session {
             Err(_) => Err(Unreachable::NoAnswer),
         };
         match answer {
-            Ok(()) => self.sign_in_to_typed(&p.target),
+            Ok(name) => {
+                let target = with_host(&p.target, &name).unwrap_or(p.target);
+                self.sign_in_to_typed(&target);
+            }
             Err(why) => self.notice = Some(explain(&p.target, why)),
         }
         true
@@ -232,6 +265,27 @@ mod tests {
             probe("no-such-host.invalid", 22),
             Err(Unreachable::UnknownName)
         );
+    }
+
+    #[test]
+    fn a_short_name_is_also_looked_for_as_local() {
+        let only = |known: &'static str| {
+            move |name: &str| match name == known {
+                true => Ok(()),
+                false => Err(Unreachable::UnknownName),
+            }
+        };
+        assert_eq!(look_for("nas", only("nas")), Ok("nas".into()));
+        assert_eq!(look_for("nas", only("nas.local")), Ok("nas.local".into()));
+        let unknown = Err(Unreachable::UnknownName);
+        assert_eq!(look_for("nas", only("other.local")), unknown);
+        assert_eq!(look_for("a.example", only("a.example.local")), unknown);
+        // The computer was found, so no other one is tried.
+        let refused = |_: &str| Err(Unreachable::Refused);
+        assert_eq!(look_for("nas", refused), Err(Unreachable::Refused));
+        let uri = VfsUri::parse("sftp://me@nas:2222/srv/a b").expect("uri");
+        let there = with_host(&uri, "nas.local").expect("uri");
+        assert_eq!(there.to_string(), "sftp://me@nas.local:2222/srv/a b");
     }
 
     #[test]

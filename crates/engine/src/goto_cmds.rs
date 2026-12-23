@@ -211,6 +211,28 @@ fn unc_to_smb(text: &str) -> Result<Option<VfsUri>, FmError> {
     Ok(Some(uri))
 }
 
+/// A row of the Servers or Network page.
+struct Listed {
+    name: String,
+    uri: VfsUri,
+}
+
+impl Listed {
+    /// The name without "(found on network)" or "(File Sharing)".
+    fn short_name(&self) -> &str {
+        self.name.rsplit_once(" (").map_or(&self.name, |(n, _)| n)
+    }
+}
+
+/// `nas`, `NAS` and `nas.local` are one computer.
+fn same_host(a: &str, b: &str) -> bool {
+    let short = |h: &str| {
+        let h = h.trim_end_matches('.').to_lowercase();
+        h.strip_suffix(".local").map(str::to_string).unwrap_or(h)
+    };
+    short(a) == short(b)
+}
+
 /// `folder` below `uri`; `None` when a part of it cannot be a folder name.
 fn join_all(uri: VfsUri, folder: &str) -> Option<VfsUri> {
     folder
@@ -356,39 +378,73 @@ impl Session {
             return None;
         }
         let listed = self.listed_servers(scheme);
-        let by_name = listed.iter().find(|(name, _)| {
-            let short = name.rsplit_once(" (").map_or(name.as_str(), |(n, _)| n);
-            [name.as_str(), short]
+        let by_name = listed.iter().find(|l| {
+            [l.name.as_str(), l.short_name()]
                 .iter()
                 .any(|n| n.to_lowercase() == server.to_lowercase())
         });
         if prefixed.is_none()
-            && let Some((_, uri)) = by_name
+            && let Some(l) = by_name
         {
-            return Some(Ok(uri.clone()));
+            return Some(Ok(l.uri.clone()));
         }
         Some(parse_server(scheme, server).map(|typed| {
             let auth = typed.authority();
-            let same = listed.iter().find(|(_, uri)| {
-                let known = uri.authority();
-                known.host.eq_ignore_ascii_case(&auth.host)
-                    && known.port == auth.port
+            // The name a device announces stands for its address, also when that address is a
+            // saved server's (the page then hides the announced row).
+            let announced = self.announced(scheme, &auth.host);
+            let same = listed.iter().find(|l| {
+                let known = l.uri.authority();
+                let by_announced = announced.iter().any(|a| a.authority().host == known.host);
+                (by_announced || same_host(&known.host, &auth.host))
+                    && (known.port == auth.port || by_announced && auth.port.is_none())
                     && (auth.user.is_none() || known.user == auth.user)
             });
             // The listed address brings its user along, so an open connection is reused.
-            same.and_then(|(_, uri)| join_all(uri.clone(), typed.path_str()))
+            let found = same.map(|l| l.uri.clone()).or_else(|| {
+                let plain = auth.user.is_none() && auth.port.is_none();
+                announced.into_iter().next().filter(|_| plain)
+            });
+            found
+                .and_then(|uri| join_all(uri, typed.path_str()))
                 .unwrap_or(typed)
         }))
     }
 
-    /// The servers the Servers (SFTP) or Network (SMB) page lists, as `(name, address)`.
-    fn listed_servers(&self, scheme: Scheme) -> Vec<(String, VfsUri)> {
+    /// The devices that announced themselves as `name` with the service of `scheme`, by
+    /// address. What discovery found so far; asking does not start it.
+    fn announced(&self, scheme: Scheme, name: &str) -> Vec<VfsUri> {
+        let found = self.backends.network().map(|net| net.hosts().snapshot());
+        found
+            .unwrap_or_default()
+            .iter()
+            .filter(|h| same_host(&h.name, name))
+            .filter_map(|h| {
+                let (port, usual) = match scheme {
+                    Scheme::Smb => (h.smb?, 445),
+                    _ => (h.sftp?, 22),
+                };
+                let port = if port == usual {
+                    String::new()
+                } else {
+                    format!(":{port}")
+                };
+                VfsUri::parse(&format!("{}://{}{port}/", scheme.as_str(), h.addr)).ok()
+            })
+            .collect()
+    }
+
+    /// The servers the Servers (SFTP) or Network (SMB) page lists.
+    fn listed_servers(&self, scheme: Scheme) -> Vec<Listed> {
         if scheme == Scheme::Sftp {
             return self.remote.servers.lock().map_or_else(
                 |_| Vec::new(),
                 |list| {
                     list.iter()
-                        .map(|s| (s.name.clone(), s.uri.clone()))
+                        .map(|s| Listed {
+                            name: s.name.clone(),
+                            uri: s.uri.clone(),
+                        })
                         .collect()
                 },
             );
@@ -397,7 +453,10 @@ impl Session {
         entries.map_or_else(Vec::new, |all| {
             all.iter()
                 .filter(|e| e.uri.scheme() == scheme)
-                .map(|e| (e.name.clone(), e.uri.clone()))
+                .map(|e| Listed {
+                    name: e.name.clone(),
+                    uri: e.uri.clone(),
+                })
                 .collect()
         })
     }

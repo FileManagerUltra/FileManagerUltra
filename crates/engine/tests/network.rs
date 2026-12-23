@@ -29,7 +29,8 @@ fn session() -> Session {
     hosts.upsert("a", "nas", "10.9.9.9".parse().unwrap(), Service::Smb, 445);
     hosts.upsert("b", "pi", "10.9.9.8".parse().unwrap(), Service::Sftp, 22);
     let mut s = Session::new().unwrap();
-    s.backends.register(Arc::new(NetworkFs::fixed(hosts)));
+    s.backends
+        .register_network(Arc::new(NetworkFs::fixed(hosts)));
     // No test asks the network whether a typed server is there.
     s.reach.set_probe(|_, _| Ok(()));
     s
@@ -268,8 +269,8 @@ fn an_sftp_pane_without_a_connection_lists_the_saved_servers() {
         std::thread::sleep(Duration::from_millis(10));
     }
     let entries = s.dirs.entries(&VfsUri::servers()).expect("listed");
-    assert_eq!(entries.len(), 1);
-    assert_eq!(entries[0].name, "nas");
+    let names: Vec<_> = entries.iter().map(|e| e.name.as_str()).collect();
+    assert_eq!(names, ["nas", "pi (found on network)"]);
     assert_eq!(entries[0].uri.to_string(), "sftp://bob@10.9.9.7:2222/");
 }
 
@@ -511,7 +512,9 @@ fn a_server_typed_on_the_network_page_opens_the_smb_sign_in() {
         ("10.0.0.7", "10.0.0.7"),
         ("network:///10.0.0.7", "10.0.0.7"),
         ("smb://10.0.0.7", "10.0.0.7"),
-        ("smb://nas", "nas"),
+        ("smb://nas", "10.9.9.9"),
+        ("smb://nas.local/", "10.9.9.9"),
+        ("smb://other", "other"),
         ("NAS", "10.9.9.9"),
     ] {
         let mut s = session();
@@ -727,5 +730,52 @@ fn looking_for_a_server_does_not_block_and_can_be_stopped() {
             "no window for a dropped address"
         );
         assert_eq!(s.layout.state(pane).unwrap().location, VfsUri::servers());
+    }
+}
+
+/// A name only the local network knows: the window opens for `name.local`.
+#[test]
+fn a_short_name_found_as_local_is_signed_in_to_by_that_name() {
+    let mut s = session();
+    s.reach.set_probe(|host, _| match host {
+        "box.local" => Ok(()),
+        _ => Err(Unreachable::UnknownName),
+    });
+    save_server(&mut s, "Work", "box.local", 22);
+    let pane = s.layout.focused();
+    s.open_servers(pane).unwrap();
+    go(&mut s, "sftp://other").unwrap();
+    assert!(s.remote.sftp_prompt.is_none());
+    s.dispatch("nav.goto.cancel", &json!(null)).unwrap();
+    go(&mut s, "sftp://box/srv").unwrap();
+    let prompt = s.remote.sftp_prompt.clone().expect("window");
+    assert_eq!(
+        (prompt.host.as_str(), prompt.save_as.as_str()),
+        ("box.local", "Work"),
+        "the saved server with that address"
+    );
+}
+
+/// `pi` announces itself at 10.9.9.8. Its name leads there, and to the server saved with that
+/// address, although the page then hides the announced row.
+#[test]
+fn an_announced_name_works_for_sftp_and_finds_the_saved_server() {
+    for saved in [false, true] {
+        for typed in ["sftp://pi", "sftp://pi.local/", "PI"] {
+            let mut s = session();
+            if saved {
+                save_server(&mut s, "Attic", "10.9.9.8", 22);
+            }
+            let pane = s.layout.focused();
+            s.open_servers(pane).unwrap();
+            go(&mut s, typed).unwrap();
+            let prompt = s.remote.sftp_prompt.clone().expect(typed);
+            let user = if saved { "me" } else { "" };
+            assert_eq!(
+                (prompt.host.as_str(), prompt.user.as_str()),
+                ("10.9.9.8", user),
+                "{typed}, saved: {saved}"
+            );
+        }
     }
 }

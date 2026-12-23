@@ -4,6 +4,7 @@
 - [x] 1.3 Refuse text that is no server, without repeating it
 - [x] 1.4 Show the Servers page as `sftp://` and Network as `smb://`; accept it back; suggest listed servers by address
 - [x] 1.5 Look for a typed server before its sign-in window opens
+- [x] 1.6 Find short names of devices on the local network
 
 ## 2. Tests
 - [x] 2.1 Name, IP address, domain, user, port and folder open the right window prefilled

@@ -23,5 +23,8 @@
    a thread of its own; `poll()` applies the answer. A lookup cannot be interrupted, so it is given up
    on after 8 s and at most four run at once; beyond that the check is skipped. Rows of saved servers
    still open their window at once.
-7. **Accessibility.** The address field had no name; it is now "Address". The connection windows keep theirs; the error
+7. **Names on the local network.** Many systems find `nas` only as `nas.local`, while the app shows it
+   as `nas`. An announced name therefore leads to the announced address, and an unknown short name is
+   tried again with `.local`.
+8. **Accessibility.** The address field had no name; it is now "Address". The connection windows keep theirs; the error
    is a notice, which is already announced.
