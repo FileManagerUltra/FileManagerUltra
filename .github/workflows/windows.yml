@@ -1,5 +1,8 @@
 name: windows
 
+# DEBUG BRANCH, never merge: repeats the two engine fuzz tests whose process sometimes
+# crashes on exit (0xc0000409) and prints the stacks from the crash dump.
+
 # Manual Windows check of a branch: format, lint, layers and tests (with ffmpeg, so the
 # real video, subtitle and DVD tests run). Start it from the Actions tab or with
 # `gh workflow run windows.yml --ref <branch>`. For an installer to try by hand, run the
@@ -20,27 +23,15 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
-  # No debug info in CI test builds: much less to write and link (PDBs on Windows).
-  CARGO_PROFILE_DEV_DEBUG: 0
 
 jobs:
-  test:
-    name: test (windows-x64)
+  exit-crash:
+    name: exit crash (windows-x64)
     runs-on: windows-latest
-    timeout-minutes: 90
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy, rustfmt
-      - uses: Swatinem/rust-cache@v2
-        with:
-          key: windows-test
-          # Save the build even when a test fails, so the next run is not a cold build.
-          cache-on-failure: true
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-nextest
       # The same pinned, SHA-256-verified build the app downloads for Windows users
       # (read from Pin::WINDOWS, so a pin bump is tested automatically).
       - name: Install the app's pinned ffmpeg (real video, subtitle and DVD tests need it)
@@ -54,34 +45,61 @@ jobs:
           7z x -y -o"$RUNNER_TEMP/ffmpeg" "$RUNNER_TEMP/ffmpeg.zip" > /dev/null
           bin=$(dirname "$(find "$RUNNER_TEMP/ffmpeg" -name ffmpeg.exe | head -1)")
           cygpath -w "$bin" >> "$GITHUB_PATH"
-      - name: Tool versions
-        shell: bash
+      - name: Crash dumps on, debugger present
+        shell: pwsh
         run: |
-          rustc --version
-          ffmpeg -hide_banner -version | head -1
-          ffprobe -hide_banner -version | head -1
-      - name: Format
-        run: cargo fmt --all -- --check
-      - name: Clippy (Windows-only code paths included)
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - name: Layers and branding
+          $cdb = "C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe"
+          "cdb present: $(Test-Path $cdb)"
+          New-Item -ItemType Directory -Force C:\dumps | Out-Null
+          $wer = "HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting"
+          New-Item -Path "$wer\LocalDumps" -Force | Out-Null
+          Set-ItemProperty $wer -Name Disabled -Value 0 -Type DWord
+          Set-ItemProperty $wer -Name DontShowUI -Value 1 -Type DWord
+          Set-ItemProperty "$wer\LocalDumps" -Name DumpFolder -Value "C:\dumps" -Type ExpandString
+          Set-ItemProperty "$wer\LocalDumps" -Name DumpType -Value 2 -Type DWord
+          Set-ItemProperty "$wer\LocalDumps" -Name DumpCount -Value 5 -Type DWord
+      - name: Build the engine tests
+        shell: pwsh
         run: |
-          cargo xtask layers
-          cargo xtask brand-check
-      # One workspace build serves both test steps. Selecting a single package
-      # (`-p fm-ui`) resolves features differently and rebuilt ~350 crates.
-      - name: Tests (UI included, without pixel snapshots)
-        run: cargo nextest run --workspace --locked --no-fail-fast -E "not binary_id(fm-ui::snapshots) and not (binary_id(fm-ui::editor) and test(/_dark_light$|_snapshot$/))"
-      # Baselines are rendered on Linux; a different GPU/font rasterizer may differ by a
-      # few pixels, so this step reports without failing the run.
-      - name: UI pixel snapshots (informational)
-        continue-on-error: true
-        run: cargo test --workspace --locked --test snapshots --test editor
-      - name: Upload snapshot diffs
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: snapshot-diffs-windows
-          path: crates/ui/tests/snapshots/*.diff.png
-          if-no-files-found: ignore
-
+          cargo test -p fm-engine --lib --locked --no-run --message-format=json |
+            ForEach-Object { try { $_ | ConvertFrom-Json } catch {} } |
+            Where-Object { $_.executable -and $_.target.name -eq "fm_engine" } |
+            ForEach-Object { $_.executable } | Select-Object -Last 1 | Set-Content exe.txt
+          Get-Content exe.txt
+          if (-not (Get-Content exe.txt)) { exit 1 }
+      - name: Repeat until it crashes three times (at most 30 minutes)
+        shell: pwsh
+        working-directory: crates/engine
+        run: |
+          $exe = Get-Content ../../exe.txt
+          $tests = "every_command_survives_hostile_params", "commands_never_panic_on_garbage_params_even_without_caps"
+          $end = (Get-Date).AddMinutes(30); $runs = 0; $bad = 0
+          while ((Get-Date) -lt $end -and $bad -lt 3) {
+            $ps = 0..3 | ForEach-Object {
+              $p = Start-Process $exe -PassThru -NoNewWindow -RedirectStandardOutput "out$_.txt" -RedirectStandardError "err$_.txt" `
+                -ArgumentList "--exact", "commands::tests::$($tests[$_ % 2])", "--nocapture"
+              $null = $p.Handle; $p
+            }
+            foreach ($n in 0..3) {
+              $p = $ps[$n]; $p.WaitForExit(); $runs++
+              if ($p.ExitCode -ne 0) {
+                $bad++
+                "run ${runs}: $($tests[$n % 2]) exit 0x$('{0:X8}' -f $p.ExitCode)"
+                Get-Content "out$n.txt" -Tail 5; Get-Content "err$n.txt" -Tail 15
+              }
+            }
+          }
+          "$runs runs, $bad crashes"
+          Get-ChildItem C:\dumps | Select-Object Name, Length | Format-Table
+      # Only stacks are printed. The dumps stay on the machine: they hold its memory.
+      - name: Stacks from the dumps
+        shell: pwsh
+        run: |
+          $cdb = "C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe"
+          $pdb = Split-Path (Get-Content exe.txt)
+          foreach ($d in Get-ChildItem C:\dumps\*.dmp | Select-Object -First 3) {
+            "==== $($d.Name)"
+            & $cdb -z $d.FullName -y "$pdb;srv*C:\symbols*https://msdl.microsoft.com/download/symbols" -lines `
+              -c ".ecxr; kn 60; .echo ==== ALL THREADS; ~*kn 30; .echo ==== MODULES; lm1m; q" 2>&1 |
+              Select-Object -First 900
+          }
