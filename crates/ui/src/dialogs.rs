@@ -303,7 +303,7 @@ impl Dialogs {
                     path,
                     &verdict,
                     focus,
-                    false,
+                    0,
                     true,
                 );
                 if browse {
@@ -327,7 +327,7 @@ impl Dialogs {
                     "Load playlist (M3U, M3U8 or PLS)"
                 };
                 let (go, cancel, browse) =
-                    name_dialog_browse(ctx, tokens, title, path, &verdict, focus, false, !*save);
+                    name_dialog_browse(ctx, tokens, title, path, &verdict, focus, 0, !*save);
                 if browse {
                     open_picker(s, "dialog.playlist", "file", "Choose a playlist", path);
                 }
@@ -350,8 +350,7 @@ impl Dialogs {
             }
             Dialog::Mkdir { dir, name } => {
                 let verdict = file_cmds::validate_new_name(s, dir, name, None);
-                let (go, cancel) =
-                    name_dialog(ctx, tokens, "New folder", name, &verdict, focus, false);
+                let (go, cancel) = name_dialog(ctx, tokens, "New folder", name, &verdict, focus, 0);
                 if !cancel && !esc && (go || enter) && verdict.is_ok() {
                     s.dispatch_or_notice(
                         "file.mkdir",
@@ -364,8 +363,7 @@ impl Dialogs {
             }
             Dialog::NewFile { dir, name } => {
                 let verdict = file_cmds::validate_new_name(s, dir, name, None);
-                let (go, cancel) =
-                    name_dialog(ctx, tokens, "New file", name, &verdict, focus, false);
+                let (go, cancel) = name_dialog(ctx, tokens, "New file", name, &verdict, focus, 0);
                 if !cancel && !esc && (go || enter) && verdict.is_ok() {
                     s.dispatch_or_notice(
                         "file.newfile",
@@ -378,7 +376,13 @@ impl Dialogs {
             }
             Dialog::Rename { dir, current, name } => {
                 let verdict = file_cmds::validate_new_name(s, dir, name, Some(current));
-                let (go, cancel) = name_dialog(ctx, tokens, "Rename", name, &verdict, focus, false);
+                let select = if focus {
+                    chars_to_replace(name, is_folder(s, dir, current))
+                } else {
+                    0
+                };
+                let (go, cancel) =
+                    name_dialog(ctx, tokens, "Rename", name, &verdict, focus, select);
                 if !cancel && !esc && (go || enter) && verdict.is_ok() {
                     if name != current
                         && let Ok(uri) = dir.join(current)
@@ -397,8 +401,15 @@ impl Dialogs {
                 let verdict = fm_engine::workspace::clean_name(name)
                     .map(|_| ())
                     .map_err(|_| "1-40 characters, no control characters".to_string());
-                let (go, cancel) =
-                    name_dialog(ctx, tokens, "Rename workspace", name, &verdict, focus, true);
+                let (go, cancel) = name_dialog(
+                    ctx,
+                    tokens,
+                    "Rename workspace",
+                    name,
+                    &verdict,
+                    focus,
+                    usize::MAX,
+                );
                 if !cancel && !esc && (go || enter) && verdict.is_ok() {
                     s.dispatch_or_notice(
                         "workspace.rename",
@@ -417,8 +428,15 @@ impl Dialogs {
                 } else {
                     Ok(())
                 };
-                let (go, cancel) =
-                    name_dialog(ctx, tokens, "Rename bookmark", name, &verdict, focus, true);
+                let (go, cancel) = name_dialog(
+                    ctx,
+                    tokens,
+                    "Rename bookmark",
+                    name,
+                    &verdict,
+                    focus,
+                    usize::MAX,
+                );
                 if !cancel && !esc && (go || enter) && verdict.is_ok() {
                     s.dispatch_or_notice(
                         "bookmark.rename",
@@ -551,7 +569,7 @@ impl Dialogs {
                     "Move to"
                 };
                 let (go, cancel, browse) =
-                    name_dialog_browse(ctx, tokens, title, dest, &verdict, focus, false, true);
+                    name_dialog_browse(ctx, tokens, title, dest, &verdict, focus, 0, true);
                 if browse {
                     open_picker(
                         s,
@@ -605,6 +623,29 @@ fn open_picker(s: &mut Session, purpose: &str, kind: &str, title: &str, start: &
     );
 }
 
+fn is_folder(s: &Session, dir: &VfsUri, name: &str) -> bool {
+    let entries = s.dirs.state(dir).entries();
+    entries.is_some_and(|all| all.iter().any(|e| e.name == name && e.is_dir()))
+}
+
+/// How many characters of `name` a rename most likely replaces: a file keeps its extension.
+fn chars_to_replace(name: &str, folder: bool) -> usize {
+    let all = name.chars().count();
+    if folder {
+        return all;
+    }
+    match name.rsplit_once('.') {
+        // `.bashrc` and `Notes. Old` have no extension.
+        Some((stem, ext)) if !stem.is_empty() && !ext.is_empty() && !ext.contains(' ') => {
+            let base = stem.strip_suffix(".tar").filter(|b| !b.is_empty());
+            base.unwrap_or(stem).chars().count()
+        }
+        _ => all,
+    }
+}
+
+/// One line of text to confirm. When `focus` opens it, the first `select` characters are
+/// selected, so typing replaces them.
 fn name_dialog(
     ctx: &Context,
     tokens: &Tokens,
@@ -612,10 +653,10 @@ fn name_dialog(
     text: &mut String,
     verdict: &Result<(), String>,
     focus: bool,
-    select_all: bool,
+    select: usize,
 ) -> (bool, bool) {
     let (go, cancel, _) =
-        name_dialog_browse(ctx, tokens, title, text, verdict, focus, select_all, false);
+        name_dialog_browse(ctx, tokens, title, text, verdict, focus, select, false);
     (go, cancel)
 }
 
@@ -628,7 +669,7 @@ fn name_dialog_browse(
     text: &mut String,
     verdict: &Result<(), String>,
     focus: bool,
-    select_all: bool,
+    select: usize,
     can_browse: bool,
 ) -> (bool, bool, bool) {
     let (mut go, mut cancel, mut browse) = (false, false, false);
@@ -656,13 +697,17 @@ fn name_dialog_browse(
         let edit = edit.labelled_by(caption.id);
         if focus {
             edit.request_focus();
-            if select_all {
+            let end = select.min(text.chars().count());
+            if end > 0 {
                 // Typing replaces the old name; arrow keys still keep it.
                 let mut state =
                     egui::text_edit::TextEditState::load(ui.ctx(), edit.id).unwrap_or_default();
                 state
                     .cursor
-                    .set_char_range(Some(egui::text::CCursorRange::select_all_str(text)));
+                    .set_char_range(Some(egui::text::CCursorRange::two(
+                        egui::text::CCursor::new(0),
+                        egui::text::CCursor::new(end),
+                    )));
                 state.store(ui.ctx(), edit.id);
             }
         }
@@ -1332,5 +1377,31 @@ fn question_dialog(ctx: &Context, s: &mut Session, tokens: &Tokens) {
     }
     if let Some(go) = answer {
         s.dispatch_or_notice("job.answer", &json!({"job": id, "go": go}));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_rename_replaces_the_name_but_not_the_extension() {
+        for (name, selected) in [
+            ("notes.txt", "notes"),
+            ("été.2024.jpg", "été.2024"),
+            ("backup.tar.gz", "backup"),
+            (".bashrc", ".bashrc"),
+            ("Makefile", "Makefile"),
+            ("Notes. Old", "Notes. Old"),
+            ("ends.", "ends."),
+            (".tar.gz", ".tar"),
+        ] {
+            assert_eq!(
+                chars_to_replace(name, false),
+                selected.chars().count(),
+                "{name}"
+            );
+            assert_eq!(chars_to_replace(name, true), name.chars().count(), "{name}");
+        }
     }
 }
