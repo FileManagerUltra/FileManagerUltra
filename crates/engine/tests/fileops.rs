@@ -1112,11 +1112,8 @@ fn undoing_a_merged_move_after_answers_says_what_is_lost() {
     let sum = sum.expect("summary");
     assert_eq!((sum.done, sum.failed_count), (2, 0));
     assert_eq!(sum.left_out.len(), 1);
-    assert!(
-        sum.left_out[0].0.ends_with("/dst/t/a"),
-        "{:?}",
-        sum.left_out
-    );
+    let lost = fm_engine::item_cmds::display_path(&uri("/dst/t/a"));
+    assert_eq!(sum.left_out[0].0, lost);
     assert_eq!(
         s.notice.as_deref(),
         Some("The move was undone, but 1 file it had overwritten cannot be restored")
