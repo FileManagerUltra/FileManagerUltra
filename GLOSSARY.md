@@ -16,6 +16,9 @@ Names for the concepts in this codebase. Behaviour is specified in `openspec/spe
   view, wrap. On another file Pretty and source view turn off, and wrap follows the preference
   again. A workspace restores file settings only when the pane opens on the same file. A file
   and its editor snapshot are the same file.
+- **Set-aside file**: a file a copy, move or duplicate did not write because its destination
+  exists. The job goes on with the rest and asks about its set-aside files at the end; a move
+  keeps their originals until then.
 - **Dialog**: a window that asks something or holds a form. While one is open it has the
   keyboard: no key reaches the panes. Find Files, Properties and Synchronize Folders are
   dialogs.

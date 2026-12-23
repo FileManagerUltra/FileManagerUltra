@@ -29,8 +29,14 @@ stays open.
 is queued on the same lane after the last answer or Cancel. Cancel leaves the current and
 remaining files alone; answers already given are still carried out.
 
-**4. The second pass trusts nothing.** It reads both sides again. Destination gone: copy. Existing
-file changed in size or time: set aside again. Source gone: reported as failed. Overwrite still
+Later (`job.question.later`, also Esc and ×) hides the question of one job and keeps its answers:
+an open dialog has the keyboard, so without it nobody could type while files wait. It comes back
+only through `job.question.show`; another job's question still opens by itself.
+
+**4. The second pass trusts nothing.** It reads both sides again. Destination gone: copy, unless the
+answer was Skip or Cancel. Overwrite of a file changed in size or time: set aside again, with
+what it was before (`Conflict::changed_from`), so the dialog can say why it asks twice. Keep both
+does not touch the existing file, so it goes on. Source gone: reported as failed. Overwrite still
 writes a temporary file and renames it.
 
 **5. Folder steps come last.** Folder times are applied, and a moved folder's originals removed,

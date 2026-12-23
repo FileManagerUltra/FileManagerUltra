@@ -849,3 +849,200 @@ fn mkdir_shows_up_in_a_cached_directory_listing() {
         s.dirs.entries(&uri("/d")).is_some_and(|e| e.len() == 2)
     });
 }
+
+/// `/dst` has `a`, `b` and `c` already; `/src` has those and `new`.
+fn existing_files() -> (MemFs, serde_json::Value) {
+    let fs = MemFs::new();
+    for n in ["a", "b", "c", "new"] {
+        fs.put_str(&format!("/src/{n}"), b"incoming").expect("put");
+    }
+    for n in ["a", "b", "c"] {
+        fs.put_str(&format!("/dst/{n}"), b"old").expect("put");
+    }
+    let params = json!({"sources": ["/src/a", "/src/b", "/src/c", "/src/new"], "dest": "/dst"});
+    (fs, params)
+}
+
+fn waiting(s: &mut Session, command: &str, params: Params) -> JobId {
+    dispatch(s, command, params).expect("dispatch");
+    let id = only_job(&s.fileops);
+    assert_eq!(finish(s, id), OpState::Waiting);
+    id
+}
+
+fn answer(s: &mut Session, id: JobId, choice: &str, all: bool) {
+    let params = json!({"job": id, "choice": choice, "apply_to_all": all});
+    dispatch(s, "job.resolve_conflict", params).expect("answer");
+}
+
+#[test]
+fn the_rest_is_copied_and_other_jobs_run_while_files_wait_for_answers() {
+    let (fs, params) = existing_files();
+    let mut s = session_on(Arc::new(fs.clone()));
+    let id = waiting(&mut s, "file.copy", params);
+    assert_eq!(fs.get_str("/dst/new").expect("the rest"), b"incoming");
+    assert_eq!(fs.get_str("/dst/a").expect("a"), b"old");
+    let job = s.fileops.get(id).expect("job");
+    assert_eq!(job.files_to_answer(), 3);
+    assert_eq!(job.question_position(), Some((1, 3)));
+    assert_eq!(s.fileops.running(), 0, "no worker is held");
+    assert_eq!(s.undo.len(), 0, "undo comes when the job is over");
+    assert!(dispatch(&mut s, "job.dismiss", json!({"job": id})).is_err());
+
+    // The same lane is free.
+    fs.put_str("/other/x", b"x").expect("put");
+    let params = json!({"sources": ["/other/x"], "dest": "/dst"});
+    dispatch(&mut s, "file.copy", params).expect("second copy");
+    let second = only_job(&s.fileops);
+    assert_ne!(second, id);
+    assert_eq!(finish(&mut s, second), OpState::Finished);
+    assert_eq!(s.fileops.get(id).expect("job").state, OpState::Waiting);
+}
+
+#[test]
+fn both_passes_are_one_job_with_one_undo_step() {
+    let (fs, params) = existing_files();
+    let mut s = session_on(Arc::new(fs.clone()));
+    let id = waiting(&mut s, "file.move", params);
+    answer(&mut s, id, "keep_both", true);
+    assert_eq!(finish(&mut s, id), OpState::Finished);
+    assert_eq!(s.fileops.jobs().len(), 1);
+    let sum = s.fileops.get(id).and_then(|j| j.summary.clone());
+    assert_eq!(sum.map(|x| (x.done, x.skipped)), Some((4, 0)));
+    assert_eq!(fs.read_dir(&uri("/dst")).expect("dst").len(), 7);
+    assert_eq!(s.undo.len(), 1);
+    dispatch(&mut s, "edit.undo", Params::Null).expect("undo");
+    let undo = only_job(&s.fileops);
+    assert_eq!(finish(&mut s, undo), OpState::Finished);
+    for n in ["a", "b", "c"] {
+        assert_eq!(fs.get_str(&format!("/dst/{n}")).expect("old"), b"old");
+    }
+    assert_eq!(fs.read_dir(&uri("/dst")).expect("dst").len(), 3);
+    assert_eq!(fs.read_dir(&uri("/src")).expect("src").len(), 4, "all back");
+}
+
+#[test]
+fn answers_are_checked_and_cancel_leaves_the_rest_alone() {
+    let (fs, params) = existing_files();
+    let mut s = session_on(Arc::new(fs.clone()));
+    let id = waiting(&mut s, "file.move", params);
+    for bad in [
+        json!({"job": id}),
+        json!({"job": id, "choice": "maybe"}),
+        json!({"job": id, "choice": "skip", "apply_to_all": 1}),
+        json!({"job": 9999, "choice": "skip"}),
+    ] {
+        assert!(dispatch(&mut s, "job.resolve_conflict", bad).is_err());
+    }
+    assert_eq!(s.fileops.get(id).expect("job").files_to_answer(), 3);
+    answer(&mut s, id, "overwrite", false);
+    let job = s.fileops.get(id).expect("job");
+    assert_eq!(job.question_position(), Some((2, 3)));
+    assert_eq!(fs.get_str("/dst/a").expect("a"), b"old", "not yet");
+    answer(&mut s, id, "cancel", false);
+    assert_eq!(finish(&mut s, id), OpState::Finished);
+    assert_eq!(fs.get_str("/dst/a").expect("a"), b"incoming");
+    for n in ["b", "c"] {
+        assert_eq!(fs.get_str(&format!("/dst/{n}")).expect("old"), b"old");
+        assert!(fs.exists(&uri(&format!("/src/{n}"))), "original kept");
+    }
+    assert!(!fs.exists(&uri("/src/a")) && !fs.exists(&uri("/src/new")));
+    let again = json!({"job": id, "choice": "skip"});
+    assert!(dispatch(&mut s, "job.resolve_conflict", again).is_err());
+}
+
+#[test]
+fn skipping_every_file_ends_the_job_at_once() {
+    let (fs, params) = existing_files();
+    let mut s = session_on(Arc::new(fs));
+    let id = waiting(&mut s, "file.copy", params);
+    answer(&mut s, id, "skip", true);
+    let job = s.fileops.get(id).expect("job");
+    assert_eq!(job.state, OpState::Finished, "no second pass to wait for");
+    let sum = job.summary.clone().expect("summary");
+    assert_eq!((sum.done, sum.skipped, sum.failed_count), (1, 3, 0));
+    assert_eq!(s.undo.len(), 1, "for the file that was copied");
+}
+
+#[test]
+fn a_file_changed_before_the_answer_is_asked_about_again() {
+    let (fs, params) = existing_files();
+    let mut s = session_on(Arc::new(fs.clone()));
+    let id = waiting(&mut s, "file.copy", params);
+    fs.put_str("/dst/b", b"edited meanwhile").expect("edit");
+    answer(&mut s, id, "overwrite", true);
+    assert_eq!(finish(&mut s, id), OpState::Waiting);
+    assert_eq!(fs.get_str("/dst/a").expect("a"), b"incoming");
+    assert_eq!(fs.get_str("/dst/b").expect("b"), b"edited meanwhile");
+    let job = s.fileops.pending_conflict().expect("asks again");
+    let conflict = job.conflict.as_ref().expect("question");
+    assert_eq!(conflict.existing.uri, uri("/dst/b"));
+    assert_eq!(conflict.existing.size, Some(16), "the new size");
+    let before = conflict.changed_from.as_ref().expect("says why");
+    assert_eq!(before.size, Some(3), "the size asked about first");
+    let console: Vec<_> = s.console.entries().map(|e| format!("{e:?}")).collect();
+    assert!(console.concat().contains("b changed while waiting"));
+    answer(&mut s, id, "overwrite", false);
+    assert_eq!(finish(&mut s, id), OpState::Finished);
+    assert_eq!(fs.get_str("/dst/b").expect("b"), b"incoming");
+    let sum = s.fileops.get(id).and_then(|j| j.summary.clone());
+    assert_eq!(sum.map(|x| (x.done, x.skipped)), Some((4, 0)));
+}
+
+#[test]
+fn a_question_put_off_stays_away_until_asked_for() {
+    let (fs, params) = existing_files();
+    let mut s = session_on(Arc::new(fs.clone()));
+    let first = waiting(&mut s, "file.copy", params.clone());
+    answer(&mut s, first, "overwrite", false);
+    for bad in [json!(null), json!({"job": "1"}), json!({"job": 9999})] {
+        assert!(dispatch(&mut s, "job.question.later", bad).is_err());
+    }
+    dispatch(&mut s, "job.question.later", json!({"job": first})).expect("later");
+    assert!(!s.question_to_show());
+    assert!(s.question_waiting(), "the status bar still says so");
+    assert_eq!(s.fileops.get(first).expect("job").state, OpState::Waiting);
+
+    // Another job's question does come up, and leaves this one away.
+    let second = waiting(&mut s, "file.copy", params);
+    let shown = |s: &Session| s.fileops.conflict_to_show().map(|j| j.id);
+    assert_eq!(shown(&s), Some(second));
+    dispatch(&mut s, "job.question.later", json!({"job": second})).expect("later");
+    assert_eq!(shown(&s), None);
+    for bad in [json!({"job": 9999}), json!({"job": true}), json!([])] {
+        assert!(dispatch(&mut s, "job.question.show", bad).is_err());
+    }
+    dispatch(&mut s, "job.question.show", json!({"job": second})).expect("show");
+    assert_eq!(shown(&s), Some(second), "the one asked for");
+    answer(&mut s, second, "skip", true);
+    assert_eq!(shown(&s), None);
+
+    dispatch(&mut s, "job.question.show", Params::Null).expect("show");
+    assert_eq!(shown(&s), Some(first));
+    let job = s.fileops.get(first).expect("job");
+    assert_eq!(job.question_position(), Some((2, 3)), "answers are kept");
+    answer(&mut s, first, "skip", true);
+    assert_eq!(finish(&mut s, first), OpState::Finished);
+    assert_eq!(fs.get_str("/dst/a").expect("a"), b"incoming");
+    assert_eq!(fs.get_str("/dst/b").expect("b"), b"old");
+    let gone = json!({"job": first});
+    assert!(dispatch(&mut s, "job.question.later", gone.clone()).is_err());
+    assert!(dispatch(&mut s, "job.question.show", gone).is_err());
+}
+
+#[test]
+fn quitting_lists_a_move_that_waits_for_answers() {
+    let (fs, params) = existing_files();
+    let mut s = session_on(Arc::new(fs.clone()));
+    waiting(&mut s, "file.move", params);
+    let work = s.background_work();
+    assert_eq!(work.len(), 1);
+    assert!(work[0].ends_with(": 3 files need your answer"), "{work:?}");
+    dispatch(&mut s, "app.quit", Params::Null).expect("quit");
+    assert!(s.unsaved_prompt.is_some(), "asks first");
+    drop(s);
+    for n in ["a", "b", "c"] {
+        assert_eq!(fs.get_str(&format!("/dst/{n}")).expect("old"), b"old");
+        assert!(fs.exists(&uri(&format!("/src/{n}"))));
+    }
+}

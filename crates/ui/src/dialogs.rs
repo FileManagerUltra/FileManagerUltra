@@ -272,10 +272,10 @@ impl Dialogs {
     /// Render the open dialog and the conflict prompt. Call once per frame.
     pub fn show(&mut self, ctx: &Context, s: &mut Session, tokens: &Tokens) {
         crate::archive_bar::changes_window(ctx, s, tokens);
-        if !s.question_waiting() {
+        if !s.question_to_show() {
             s.question_wanted = false;
         }
-        conflict_dialog(ctx, s, tokens);
+        crate::file_exists::show(ctx, s, tokens);
         question_dialog(ctx, s, tokens);
         archive_password_dialog(ctx, s, tokens);
         crate::archive_lock::show(ctx, s, tokens);
@@ -1226,7 +1226,7 @@ fn kind_switch_dialog(ctx: &Context, s: &mut Session, tokens: &Tokens) {
 /// The layer for a running job's question in window `id`, or `None` while it has to wait:
 /// a key meant for another open dialog must never answer it. A user who asks to see it
 /// (`job.question.show`) gets it at once, above everything else.
-fn question_layer(ctx: &Context, s: &Session, id: Id) -> Option<egui::Order> {
+pub(crate) fn question_layer(ctx: &Context, s: &Session, id: Id) -> Option<egui::Order> {
     if s.question_wanted {
         return Some(egui::Order::Foreground);
     }
@@ -1283,7 +1283,7 @@ fn archive_password_dialog(ctx: &Context, s: &mut Session, tokens: &Tokens) {
 /// A yes/no question a running job is parked on (e.g. an archive with a bomb-like
 /// ratio). Escape or closing the window answers no, which cancels the job.
 fn question_dialog(ctx: &Context, s: &mut Session, tokens: &Tokens) {
-    if s.fileops.pending_conflict().is_some() {
+    if s.fileops.conflict_to_show().is_some() {
         return;
     }
     let Some(job) = s.fileops.pending_question() else {
@@ -1332,98 +1332,5 @@ fn question_dialog(ctx: &Context, s: &mut Session, tokens: &Tokens) {
     }
     if let Some(go) = answer {
         s.dispatch_or_notice("job.answer", &json!({"job": id, "go": go}));
-    }
-}
-
-fn conflict_dialog(ctx: &Context, s: &mut Session, tokens: &Tokens) {
-    let Some(job) = s.fileops.pending_conflict() else {
-        return;
-    };
-    let Some(conflict) = job.conflict.clone() else {
-        return;
-    };
-    let Some(order) = question_layer(ctx, s, Id::NULL.with("fm-conflict-dialog")) else {
-        return;
-    };
-    let id = job.id;
-    let mut choice: Option<&'static str> = None;
-    let mut all = ctx.data_mut(|d| {
-        d.get_temp::<bool>(Id::NULL.with("fm-conflict-all"))
-            .unwrap_or(false)
-    });
-    let mut open = true;
-    crate::dialog_style::window(
-        ctx,
-        tokens,
-        Id::NULL.with("fm-conflict-dialog"),
-        "File exists",
-        &mut open,
-    )
-    .order(order)
-    .show(ctx, |ui| {
-        crate::dialog_style::apply(ui, tokens);
-        let name = conflict.existing.uri.file_name().unwrap_or("item");
-        ui.label(
-            RichText::new(format!("\"{name}\" already exists in the destination."))
-                .color(tokens.text),
-        );
-        for (label, side) in [
-            ("Existing", &conflict.existing),
-            ("Incoming", &conflict.incoming),
-        ] {
-            let size = side
-                .size
-                .map(crate::listing::human_size)
-                .unwrap_or_else(|| "unknown size".to_string());
-            let when = side
-                .modified
-                .map(crate::listing::format_mtime)
-                .unwrap_or_default();
-            crate::dialog_style::hint(ui, tokens, format!("{label}: {size}  {when}"));
-        }
-        ui.checkbox(&mut all, "Apply to all");
-        ui.horizontal(|ui| {
-            use crate::kit::Glyph;
-            for (text, value, glyph, tip) in [
-                (
-                    "Overwrite",
-                    "overwrite",
-                    Glyph::Restore,
-                    "Replace the existing file with the incoming one",
-                ),
-                (
-                    "Keep both",
-                    "keep_both",
-                    Glyph::Copy,
-                    "Keep both files; the incoming one gets a new name",
-                ),
-                (
-                    "Skip",
-                    "skip",
-                    Glyph::Forward,
-                    "Leave the existing file and skip the incoming one",
-                ),
-                (
-                    "Cancel",
-                    "cancel",
-                    Glyph::Cross,
-                    "Stop the whole operation (Esc)",
-                ),
-            ] {
-                if crate::kit::button(ui, glyph, text, tip).clicked() {
-                    choice = Some(value);
-                }
-            }
-        });
-    });
-    if !open || crate::dialog_style::escape(ctx, Id::NULL.with("fm-conflict-dialog")) {
-        choice = Some("cancel");
-    }
-    ctx.data_mut(|d| d.insert_temp(Id::NULL.with("fm-conflict-all"), all));
-    if let Some(choice) = choice {
-        s.dispatch_or_notice(
-            "job.resolve_conflict",
-            &json!({"job": id, "choice": choice, "apply_to_all": all}),
-        );
     }
 }

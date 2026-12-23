@@ -40,6 +40,8 @@ pub struct Progress {
     pub items: TransferProgress,
     /// Display name of the item being processed.
     pub current: String,
+    /// Existing files set aside so far, to be asked about at the end.
+    pub set_aside: u64,
 }
 
 /// One side of a conflict, shown in the dialog.
@@ -55,6 +57,9 @@ pub struct ConflictSide {
 pub struct Conflict {
     pub incoming: ConflictSide,
     pub existing: ConflictSide,
+    /// Asked again, because the existing file changed before the answer was carried out: how
+    /// it was when the user was asked first.
+    pub changed_from: Option<Box<ConflictSide>>,
 }
 
 /// The user's answer to a conflict.
@@ -121,6 +126,9 @@ pub struct OpReport {
     /// answer or the job's policy): the destination written, or kept as it was for Skip.
     /// At most [`crate::plan::MAX_LEFT_OUT`] entries.
     pub resolved: Vec<(VfsUri, Choice)>,
+    /// Existing files nothing was written for yet: the caller asks about them and then runs
+    /// [`crate::transfer::run_answers`]. Only with [`OpCtx::set_aside`].
+    pub aside: Option<Box<crate::Aside>>,
 }
 
 impl OpReport {
@@ -129,6 +137,23 @@ impl OpReport {
         if choice != Choice::Cancel && self.resolved.len() < crate::plan::MAX_LEFT_OUT {
             self.resolved.push((uri.clone(), choice));
         }
+    }
+
+    /// Add what a second pass did, so both passes read as one job.
+    pub fn absorb(&mut self, later: OpReport) {
+        self.done += later.done;
+        self.skipped += later.skipped;
+        self.failed.extend(later.failed);
+        self.cancelled |= later.cancelled;
+        self.created.extend(later.created);
+        self.moved.extend(later.moved);
+        self.trashed.extend(later.trashed);
+        self.attr_incomplete.extend(later.attr_incomplete);
+        self.left_out.extend(later.left_out);
+        self.left_out.truncate(crate::plan::MAX_LEFT_OUT);
+        self.resolved.extend(later.resolved);
+        self.resolved.truncate(crate::plan::MAX_LEFT_OUT);
+        self.aside = later.aside;
     }
 
     pub fn is_clean(&self) -> bool {
@@ -172,6 +197,9 @@ pub struct OpCtx<'a> {
     pub attrs: AttrSet,
     /// Live per-item events (none: not reported).
     pub on_item: Option<&'a mut dyn FnMut(&ItemEvent<'_>)>,
+    /// Under [`ConflictPolicy::Ask`]: set existing files aside ([`OpReport::aside`]) and go
+    /// on, instead of calling `on_conflict` for each.
+    pub set_aside: bool,
 }
 
 impl<'a> OpCtx<'a> {
@@ -201,7 +229,14 @@ impl<'a> OpCtx<'a> {
             retarget_links: true,
             attrs: AttrSet::NONE,
             on_item: None,
+            set_aside: false,
         }
+    }
+
+    /// Ask about existing files at the end; see [`Self::set_aside`].
+    pub fn with_set_aside(mut self, set_aside: bool) -> Self {
+        self.set_aside = set_aside;
+        self
     }
 
     pub fn with_attrs(mut self, attrs: AttrSet) -> Self {

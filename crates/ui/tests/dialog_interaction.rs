@@ -962,7 +962,7 @@ fn connection_forms_keep_title_close_and_cancel_visible_in_small_windows() {
 }
 
 #[test]
-fn closing_conflict_cancels_the_copy_without_overwriting() {
+fn closing_the_question_puts_it_off() {
     for tokens in [Tokens::dark(), Tokens::light()] {
         let fs = fm_testkit::MemFs::new();
         fs.put_str("/src/a.txt", b"new").expect("source");
@@ -987,23 +987,144 @@ fn closing_conflict_cancels_the_copy_without_overwriting() {
         drag(&mut h, Id::NULL.with("fm-conflict-dialog"));
         h.get_by_label("Close window").click();
         h.run();
-        while h
-            .state()
-            .fileops
-            .jobs()
-            .iter()
-            .any(|j| j.state.is_running())
-        {
-            h.state_mut().poll();
-            assert!(std::time::Instant::now() < deadline);
-            std::thread::sleep(std::time::Duration::from_millis(1));
-        }
-        assert!(matches!(
-            h.state().fileops.jobs()[0].state,
-            fm_engine::OpState::Cancelled
-        ));
+        let job = &h.state().fileops.jobs()[0];
+        assert_eq!(job.state, fm_engine::OpState::Waiting, "not answered");
+        assert!(h.query_by_label("Overwrite").is_none(), "put off");
         assert_eq!(fs.get_str("/dst/a.txt").expect("unchanged"), b"old");
     }
+}
+
+/// The second question must not look like the first one asked twice.
+#[test]
+fn a_file_that_changed_while_waiting_says_so() {
+    let fs = fm_testkit::MemFs::new();
+    fs.put_str("/src/a.txt", b"new").expect("source");
+    fs.put_str("/dst/a.txt", b"old").expect("destination");
+    let mut s = Session::new().expect("session");
+    s.backends.register(std::sync::Arc::new(fs.clone()));
+    let params = json!({"sources": ["/src/a.txt"], "dest": "/dst"});
+    s.dispatch("file.copy", &params).expect("copy");
+    let tokens = Tokens::dark();
+    let mut dialogs = Dialogs::default();
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1000.0, 800.0))
+        .build_ui_state(
+            move |ui, s: &mut Session| {
+                s.poll();
+                fm_ui::theme::apply_to(ui.ctx(), &tokens);
+                dialogs.show(ui.ctx(), s, &tokens);
+                fm_ui::jobs::show(ui.ctx(), s, &tokens);
+            },
+            s,
+        );
+    let until = |h: &mut Harness<'_, Session>, label: &str| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while h.query_by_label(label).is_none() {
+            h.run_steps(1);
+            assert!(std::time::Instant::now() < deadline, "no {label:?}");
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    };
+    until(&mut h, "File exists");
+    h.run_steps(2);
+    let said = "You or another program changed this file while the job waited, so it was not \
+                overwritten.";
+    assert!(h.query_by_label(said).is_none());
+    fs.put_str("/dst/a.txt", b"edited").expect("edit");
+    h.get_by_label("Overwrite").click();
+    until(&mut h, said);
+    h.run_steps(2);
+    assert!(h.query_by_label("File exists").is_none());
+    assert!(h.query_by_label("File changed while waiting").is_some());
+    assert!(h.query_by_label_contains("Was 3 B").is_some());
+    assert!(h.query_by_label("6 B").is_some());
+    let status = "1 file needs your answer again: changed while waiting, so not overwritten";
+    assert!(h.query_by_label(status).is_some());
+    assert_eq!(fs.get_str("/dst/a.txt").expect("kept"), b"edited");
+    h.get_by_label("Overwrite anyway").click();
+    h.run_steps(2);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !h.state().fileops.jobs()[0].state.is_finished() {
+        h.run_steps(1);
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    assert_eq!(fs.get_str("/dst/a.txt").expect("a"), b"new");
+}
+
+/// Three existing files and one new: the count, and what the last button says.
+#[test]
+fn existing_files_are_asked_about_one_by_one_at_the_end() {
+    let fs = fm_testkit::MemFs::new();
+    for n in ["a", "b", "c", "d"] {
+        fs.put_str(&format!("/src/{n}"), b"new").expect("source");
+    }
+    for n in ["a", "b", "c"] {
+        fs.put_str(&format!("/dst/{n}"), b"old")
+            .expect("destination");
+    }
+    let mut s = Session::new().expect("session");
+    s.backends.register(std::sync::Arc::new(fs.clone()));
+    let params = json!({"sources": ["/src/a", "/src/b", "/src/c", "/src/d"], "dest": "/dst"});
+    s.dispatch("file.copy", &params).expect("copy");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while s.fileops.pending_conflict().is_none() {
+        s.poll();
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    assert_eq!(fs.get_str("/dst/d").expect("the rest"), b"new");
+    let tokens = Tokens::dark();
+    let mut dialogs = Dialogs::default();
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1000.0, 800.0))
+        .build_ui_state(
+            move |ui, s: &mut Session| {
+                s.poll();
+                fm_ui::theme::apply_to(ui.ctx(), &tokens);
+                dialogs.show(ui.ctx(), s, &tokens);
+                fm_ui::jobs::show(ui.ctx(), s, &tokens);
+            },
+            s,
+        );
+    h.run_steps(3);
+    assert!(h.query_by_label("1 of 3").is_some());
+    assert!(h.query_by_label("3 files need your answer").is_some());
+    h.get_by_label("Overwrite").click();
+    h.run_steps(3);
+    assert!(h.query_by_label("2 of 3").is_some());
+    assert!(h.query_by_label("2 files need your answer").is_some());
+    h.get_by_label("Apply to all").click();
+    h.run_steps(2);
+    h.get_by_label("Later").hover();
+    h.run_steps(60);
+    let tip = "Close this question and keep working";
+    assert!(
+        h.query_by_label_contains(tip).is_some(),
+        "says what it does"
+    );
+    h.get_by_label("Later").click();
+    h.run_steps(3);
+    assert!(h.query_by_label("2 of 3").is_none(), "out of the way");
+    assert!(h.query_by_label("2 files need your answer").is_some());
+    h.get_by_label("Waiting for your answer").click();
+    h.run_steps(3);
+    assert!(h.query_by_label("2 of 3").is_some(), "back where it was");
+    let all = Id::NULL.with("fm-conflict-all");
+    let ticked = h.ctx.data(|d| d.get_temp::<bool>(all));
+    assert_eq!(ticked, Some(false), "Apply to all is not remembered");
+    h.get_by_label("Leave the rest").click();
+    h.run_steps(2);
+    while !h.state().fileops.jobs()[0].state.is_finished() {
+        h.run_steps(1);
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    let sum = h.state().fileops.jobs()[0].summary.clone();
+    assert_eq!(sum.map(|x| (x.done, x.skipped)), Some((2, 2)));
+    assert_eq!(fs.get_str("/dst/a").expect("a"), b"new");
+    assert_eq!(fs.get_str("/dst/b").expect("b"), b"old");
+    assert_eq!(fs.get_str("/dst/c").expect("c"), b"old");
 }
 
 #[test]

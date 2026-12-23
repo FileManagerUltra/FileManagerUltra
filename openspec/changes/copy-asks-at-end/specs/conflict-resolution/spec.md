@@ -12,11 +12,11 @@ A copy, move or duplicate under `Ask` SHALL set aside each file whose destinatio
 - **THEN** nothing is asked and the set-aside files are listed as not copied
 
 ### Requirement: Answers are checked against the current files
-Before carrying out an answer the job SHALL read the source and the existing file again. If the existing file's size or modification time changed since it was set aside, it SHALL NOT be overwritten and SHALL be asked about again. If it is gone, the file SHALL be copied. If the source is gone, the item SHALL be reported as failed.
+Before carrying out an answer the job SHALL read the source and the existing file again. If the existing file's size or modification time changed since it was set aside, it SHALL NOT be overwritten and SHALL be asked about again. That question SHALL say that the file changed while the job waited and was not overwritten, and show its size and time before and now; it SHALL NOT look like the first question. If it is gone, Overwrite and Keep both SHALL copy the file; Skip and Cancel SHALL write nothing. If the source is gone, the item SHALL be reported as failed.
 
 #### Scenario: Changed while waiting
 - **WHEN** the user chooses Overwrite for a file that another program changed after it was set aside
-- **THEN** the file is not overwritten and the question is asked again with the new size and time
+- **THEN** the file is not overwritten, and a question titled "File changed while waiting" says so and shows the old and the new size and time
 
 ### Requirement: A move keeps originals until answered
 A move SHALL keep the original of every set-aside file until its answer has been carried out and the copy verified. A skipped file and the folders that hold it SHALL stay at the source.

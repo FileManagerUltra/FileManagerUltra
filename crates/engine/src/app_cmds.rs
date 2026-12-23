@@ -26,8 +26,12 @@ impl crate::session::Session {
             .fileops
             .jobs()
             .iter()
-            .filter(|j| j.state.is_running())
-            .map(|j| j.label.clone())
+            .filter(|j| !j.state.is_finished())
+            .map(|j| match j.files_to_answer() {
+                0 => j.label.clone(),
+                1 => format!("{}: 1 file needs your answer", j.label),
+                n => format!("{}: {n} files need your answer", j.label),
+            })
             .collect();
         for st in self.sync.states.values() {
             let name = if st.profile.name.trim().is_empty() {

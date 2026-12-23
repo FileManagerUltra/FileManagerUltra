@@ -54,7 +54,7 @@ pub fn panel_visible(ctx: &Context, s: &Session) -> bool {
                     .as_ref()
                     .is_some_and(|x| x.minimized && x.status().running)
                 || s.fileops.jobs().iter().any(|j| {
-                    j.state.is_running()
+                    !j.state.is_finished()
                         || matches!(j.state, OpState::Failed(_))
                         || j.summary.as_ref().is_some_and(|x| x.failed_count > 0)
                 })
@@ -147,10 +147,16 @@ pub fn indicator_text(s: &Session) -> String {
                 n => format!("{n} jobs need attention"),
             }
         }
-        [one] => match one.progress.bytes.fraction() {
-            Some(f) => format!("{} · {:.0}%", one.label, f * 100.0),
-            None => one.label.clone(),
-        },
+        [one] => {
+            let mut text = match one.progress.bytes.fraction() {
+                Some(f) => format!("{} · {:.0}%", one.label, f * 100.0),
+                None => one.label.clone(),
+            };
+            if one.files_to_answer() > 0 {
+                text = format!("{text} · {}", need_answer(one.files_to_answer()));
+            }
+            text
+        }
         many => format!("{} jobs", many.len()),
     }
 }
@@ -158,10 +164,28 @@ pub fn indicator_text(s: &Session) -> String {
 /// Shown wherever a job waits for an answer; choosing it shows the question.
 const WAITING: &str = "Waiting for your answer";
 
+/// `3 files need your answer`: existing files a copy or move set aside.
+fn need_answer(files: usize) -> String {
+    match files {
+        1 => "1 file needs your answer".into(),
+        n => format!("{n} files need your answer"),
+    }
+}
+
 /// The clickable indicator; toggles the panel, or shows the question a job waits on.
 pub fn indicator(ui: &mut Ui, s: &mut Session, tokens: &Tokens) {
     if s.question_waiting() {
-        let text = RichText::new(WAITING)
+        let jobs = s.fileops.jobs().iter();
+        let files: usize = jobs
+            .filter(|j| j.state == OpState::Waiting)
+            .map(fm_engine::OpJob::files_to_answer)
+            .sum();
+        let text = match files {
+            0 => WAITING.to_string(),
+            1 => format!("{WAITING}: 1 file"),
+            n => format!("{WAITING}: {n} files"),
+        };
+        let text = RichText::new(text)
             .color(tokens.warning)
             .font(tokens.font());
         if ui
@@ -312,6 +336,16 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
             let (status, failures) = match (&j.state, &j.summary) {
                 (OpState::Failed(msg), _) => (format!("Failed: {msg}"), Vec::new()),
                 (OpState::Cancelled, _) => ("Cancelled".to_string(), Vec::new()),
+                _ if j.files_to_answer() > 0 => {
+                    let mut text = need_answer(j.files_to_answer());
+                    if j.conflict
+                        .as_ref()
+                        .is_some_and(|c| c.changed_from.is_some())
+                    {
+                        text.push_str(" again: changed while waiting, so not overwritten");
+                    }
+                    (text, Vec::new())
+                }
                 (_, Some(sum)) => (
                     format!(
                         "{} done, {} skipped, {} failed",
@@ -324,7 +358,7 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
             Row {
                 id: j.id,
                 label: j.label.clone(),
-                running: j.state.is_running(),
+                running: !j.state.is_finished(),
                 fraction: j.progress.bytes.fraction().or(j.progress.items.fraction()),
                 current: j.progress.current.clone(),
                 rate: if j.state.is_running() {
@@ -341,7 +375,7 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
                 more_failed,
                 left_out,
                 retry: j.can_retry(),
-                waiting: if j.state.is_running() {
+                waiting: if !j.state.is_finished() {
                     j.conflict.is_some() || j.question.is_some()
                 } else {
                     password_wanted
@@ -383,7 +417,7 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
     let mut cancel = Vec::new();
     let mut dismiss = Vec::new();
     let mut retry = Vec::new();
-    let mut show_question = false;
+    let mut show_question: Option<serde_json::Value> = None;
     struct Line {
         id: u64,
         text: String,
@@ -648,7 +682,12 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
                         .on_hover_text("Show the question this job needs an answer to")
                         .clicked()
                     {
-                        show_question = true;
+                        // A password question belongs to a job that has ended: none to name.
+                        show_question = Some(if row.running {
+                            serde_json::json!({"job": row.id})
+                        } else {
+                            serde_json::Value::Null
+                        });
                     }
                 };
                 let failed = row.status.starts_with("Failed") || !row.failures.is_empty();
@@ -663,13 +702,25 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
                         if !row.rate.is_empty() {
                             card::detail(ui, tokens, &row.rate, None);
                         }
-                        card::detail(ui, tokens, &row.current, None);
+                        if row.waiting && !row.status.is_empty() {
+                            card::detail(ui, tokens, "Everything else is done.", None);
+                        } else {
+                            card::detail(ui, tokens, &row.current, None);
+                        }
+                        if !row.status.is_empty() {
+                            card::detail(ui, tokens, &row.status, None);
+                        }
                         card::buttons(ui, |ui| {
                             if row.waiting {
                                 answer(ui);
                             }
+                            let tip = if row.waiting && !row.status.is_empty() {
+                                "Leave these files alone; what was copied stays"
+                            } else {
+                                "Stop this job"
+                            };
                             if card::secondary(ui, "Cancel")
-                                .on_hover_text("Stop this job")
+                                .on_hover_text(tip)
                                 .clicked()
                             {
                                 cancel.push(row.id);
@@ -737,8 +788,8 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
         let keep = shown_for(s);
         ctx.data_mut(|d| d.insert_temp(until_id(), std::time::Instant::now() + keep));
     }
-    if show_question {
-        s.dispatch_or_notice("job.question.show", &serde_json::Value::Null);
+    if let Some(params) = show_question {
+        s.dispatch_or_notice("job.question.show", &params);
     }
     if let Some((id, index)) = message_action
         && let Some(commands) = s.messages.use_action(id, index)

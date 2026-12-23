@@ -956,6 +956,80 @@ fn dialogs_dark_light() {
     }
 }
 
+/// Existing files a copy set aside: the question with its count, and the Activity entry.
+#[test]
+fn file_exists_dark_light() {
+    let _gpu = lock_gpu();
+    let mut results = SnapshotResults::new();
+    let at = std::time::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+    let themes = [(Tokens::dark(), "dark"), (Tokens::light(), "light")];
+    let cases = themes
+        .into_iter()
+        .flat_map(|t| [(t, "exists"), (t, "changed"), (t, "narrow")]);
+    for ((tokens, theme), case) in cases {
+        let Some(renderer) = renderer_or_skip() else {
+            return;
+        };
+        let fs = MemFs::new();
+        for name in ["notes.txt", "photo.jpg", "plan.md"] {
+            for (dir, bytes) in [("/src", &b"a newer one"[..]), ("/dst", b"older")] {
+                fs.mkdirs_str(dir).expect("folder");
+                let uri = VfsUri::parse(&format!("{dir}/{name}")).expect("uri");
+                fs.put_file_at(&uri, bytes, at).expect("put");
+            }
+        }
+        let mut session = Session::new().expect("session");
+        session.backends.register(Arc::new(fs.clone()));
+        let sources = ["/src/notes.txt", "/src/photo.jpg", "/src/plan.md"];
+        session
+            .dispatch(
+                "file.copy",
+                &serde_json::json!({"sources": sources, "dest": "/dst"}),
+            )
+            .expect("copy");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while session.fileops.pending_conflict().is_none() {
+            session.poll();
+            assert!(Instant::now() < deadline, "never asked");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        if case == "changed" {
+            let uri = VfsUri::parse("/dst/notes.txt").expect("uri");
+            let later = at + Duration::from_secs(600);
+            fs.put_file_at(&uri, b"edited", later).expect("edit");
+            let id = session.fileops.jobs()[0].id;
+            let params =
+                serde_json::json!({"job": id, "choice": "overwrite", "apply_to_all": true});
+            session
+                .dispatch("job.resolve_conflict", &params)
+                .expect("answer");
+            while session.fileops.pending_conflict().is_none() {
+                session.poll();
+                assert!(Instant::now() < deadline, "never asked again");
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        }
+        let width = if case == "narrow" { 480.0 } else { 800.0 };
+        let mut dialogs = fm_ui::dialogs::Dialogs::default();
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(width, 1040.0))
+            .renderer(renderer)
+            .build_ui(move |ui| {
+                theme::apply_to(ui.ctx(), &tokens);
+                ui.ctx().set_theme(if tokens.dark {
+                    egui::Theme::Dark
+                } else {
+                    egui::Theme::Light
+                });
+                dialogs.show(ui.ctx(), &mut session, &tokens);
+                fm_ui::jobs::show(ui.ctx(), &mut session, &tokens);
+            });
+        harness.run_steps(6);
+        harness.snapshot(format!("dialog_file_{case}_{theme}"));
+        results.extend_harness(&mut harness);
+    }
+}
+
 #[test]
 fn about_dialog_dark_light() {
     use egui_kittest::kittest::Queryable;

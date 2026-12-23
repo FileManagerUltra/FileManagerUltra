@@ -27,6 +27,7 @@ mod diff_wrap;
 pub mod dnd;
 pub mod editor;
 pub mod ffmpeg_prompt;
+mod file_exists;
 pub mod filetype;
 mod find_bar;
 pub mod firewall_card;

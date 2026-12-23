@@ -391,6 +391,13 @@ impl Session {
             || self.archives.password_ask.is_some()
     }
 
+    /// [`Self::question_waiting`], without the questions the user chose to answer later.
+    pub fn question_to_show(&self) -> bool {
+        self.fileops.conflict_to_show().is_some()
+            || self.fileops.pending_question().is_some()
+            || self.archives.password_ask.is_some()
+    }
+
     /// Move a pending [`Session::notice`] into the message log; true when one was moved.
     pub fn drain_notices(&mut self) -> bool {
         match self.notice.take() {

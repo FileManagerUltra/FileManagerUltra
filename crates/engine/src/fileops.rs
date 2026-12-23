@@ -4,6 +4,11 @@
 //! The worker publishes progress and parked conflicts into a per-job shared slot; the
 //! UI-side [`Session::poll`] copies them into the job table without ever blocking, and on
 //! completion records the undo entry and invalidates every touched directory.
+//!
+//! A copy, move or duplicate does not park on existing files: it sets them aside and waits
+//! for answers without a worker once the rest is done (`answers`).
+
+mod answers;
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -365,6 +370,8 @@ fn undo_uris(record: &UndoRecord) -> Vec<VfsUri> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OpState {
     Running,
+    /// Everything else is done; files that exist already need an answer. Holds no worker.
+    Waiting,
     Finished,
     Cancelled,
     Failed(String),
@@ -373,6 +380,11 @@ pub enum OpState {
 impl OpState {
     pub fn is_running(&self) -> bool {
         matches!(self, Self::Running)
+    }
+
+    /// Over: it neither runs nor waits for answers.
+    pub fn is_finished(&self) -> bool {
+        !matches!(self, Self::Running | Self::Waiting)
     }
 }
 
@@ -508,6 +520,13 @@ pub struct OpJob {
     console_id: Option<u64>,
     /// Items were logged one by one, so the finished report adds nothing.
     streamed: bool,
+    /// The worker run this entry follows: the second pass gets an id of its own.
+    pass: JobId,
+    lane: crate::jobs::JobLane,
+    /// Files set aside until the end, and the answers so far.
+    open: Option<answers::Open>,
+    /// The user chose to answer later: the question stays away until asked for.
+    put_off: bool,
 }
 
 impl OpJob {
@@ -581,7 +600,7 @@ pub struct FileOps {
 impl FileOps {
     pub(crate) fn uses_volume(&self, mount: &VfsUri) -> bool {
         self.jobs.iter().any(|job| {
-            job.state.is_running()
+            !job.state.is_finished()
                 && job.uris.iter().any(|uri| {
                     mount.is_same_or_descendant_of(uri) || uri.is_same_or_descendant_of(mount)
                 })
@@ -607,7 +626,14 @@ impl FileOps {
     pub fn pending_conflict(&self) -> Option<&OpJob> {
         self.jobs
             .iter()
-            .find(|j| j.state.is_running() && j.conflict.is_some())
+            .find(|j| !j.state.is_finished() && j.conflict.is_some())
+    }
+
+    /// The first job whose conflict should be on screen: not one the user put off.
+    pub fn conflict_to_show(&self) -> Option<&OpJob> {
+        self.jobs
+            .iter()
+            .find(|j| !j.state.is_finished() && j.conflict.is_some() && !j.put_off)
     }
 
     /// The first job waiting on a yes/no question, if any.
@@ -617,17 +643,17 @@ impl FileOps {
             .find(|j| j.state.is_running() && j.question.is_some())
     }
 
-    /// Remove a finished job (dismissing its report). Running jobs stay.
+    /// Remove a finished job (dismissing its report). Running and waiting jobs stay.
     pub fn dismiss(&mut self, id: JobId) -> bool {
         let before = self.jobs.len();
-        self.jobs.retain(|j| j.id != id || j.state.is_running());
+        self.jobs.retain(|j| j.id != id || !j.state.is_finished());
         self.jobs.len() != before
     }
 
     fn trim(&mut self) {
-        let mut finished = self.jobs.iter().filter(|j| !j.state.is_running()).count();
+        let mut finished = self.jobs.iter().filter(|j| j.state.is_finished()).count();
         while finished > MAX_FINISHED {
-            let Some(pos) = self.jobs.iter().position(|j| !j.state.is_running()) else {
+            let Some(pos) = self.jobs.iter().position(|j| j.state.is_finished()) else {
                 break;
             };
             self.jobs.remove(pos);
@@ -775,6 +801,7 @@ fn run(
     let mut octx = OpCtx::new(policy, &mut on_progress, &mut on_conflict)
         .with_cancel(cancel)
         .with_retarget_links(retarget_links)
+        .with_set_aside(answers::asks_at_end(request))
         .with_item_log(&mut on_item);
 
     let report = match request {
@@ -940,6 +967,11 @@ fn run(
             return Ok(());
         }
     };
+    finish_report(report, shared)
+}
+
+/// Hand `report` to the UI side; the result says how the worker run ended.
+fn finish_report(report: OpReport, shared: &Mutex<Shared>) -> Result<(), FmError> {
     let cancelled = report.cancelled;
     // A full destination stopped the job: say so as the job's own failure.
     let full = report.failed.iter().find_map(|(item, e)| match e {
@@ -1136,6 +1168,10 @@ impl Session {
             failed_uris: Vec::new(),
             console_id,
             streamed: false,
+            pass: id,
+            lane,
+            open: None,
+            put_off: false,
         });
         Ok(id)
     }
@@ -1156,19 +1192,28 @@ impl Session {
 
     /// Request cooperative cancellation of a file job (also frees a parked worker).
     pub fn cancel_op(&mut self, id: JobId) -> Result<(), FmError> {
-        if self.fileops.get(id).is_none() {
-            return Err(FmError::NotFound(format!("job {id}")));
+        let job = self
+            .fileops
+            .get(id)
+            .ok_or_else(|| FmError::NotFound(format!("job {id}")))?;
+        if job.state == OpState::Waiting {
+            self.leave_files_alone(id, true);
+        } else {
+            self.jobs.cancel(job.pass);
         }
-        self.jobs.cancel(id);
         Ok(())
     }
 
-    /// Answer the conflict a parked job is waiting on.
+    /// Answer the conflict a job is waiting on.
     pub fn resolve_conflict(&mut self, id: JobId, decision: Decision) -> Result<(), FmError> {
         let job = self
             .fileops
             .get_mut(id)
             .ok_or_else(|| FmError::NotFound(format!("job {id}")))?;
+        if job.state == OpState::Waiting && job.conflict.is_some() {
+            self.answer_set_aside(id, decision);
+            return Ok(());
+        }
         if !job.state.is_running() || job.conflict.is_none() {
             return Err(FmError::InvalidParams(format!(
                 "job {id} is not waiting for a decision"
@@ -1184,6 +1229,7 @@ impl Session {
                 job.console_id,
                 &existing,
                 decision,
+                false,
             );
         }
         Ok(())
@@ -1251,6 +1297,7 @@ impl Session {
                         &mut self.console,
                         job.console_id,
                         &conflict.existing.uri,
+                        false,
                     );
                 }
             }
@@ -1308,10 +1355,10 @@ impl Session {
     /// then invalidate the touched directories so their panes re-read once.
     /// Returns `false` when `ev` does not belong to a file job.
     pub(crate) fn finish_op(&mut self, ev: &JobEvent) -> bool {
-        let id = ev.job_id();
-        let Some(job) = self.fileops.get_mut(id) else {
+        let Some(job) = self.fileops.jobs.iter_mut().find(|j| j.pass == ev.job_id()) else {
             return false;
         };
+        let id = job.id;
         let state = match ev {
             JobEvent::Done(_) => OpState::Finished,
             JobEvent::Cancelled(_) => OpState::Cancelled,
@@ -1339,6 +1386,26 @@ impl Session {
             }
         }
         job.progress = progress;
+        let (report, waits) = job.take_pass(report, &state);
+        if waits {
+            self.wait_for_answers(id);
+            return true;
+        }
+        self.settle(id, state, report, &tally);
+        true
+    }
+
+    /// A job is over: record the outcome and the undo entry, and re-read what it touched.
+    fn settle(
+        &mut self,
+        id: JobId,
+        state: OpState,
+        report: Option<OpReport>,
+        tally: &crate::console_feed::Tally,
+    ) {
+        let Some(job) = self.fileops.get_mut(id) else {
+            return;
+        };
         job.state = state;
         job.conflict = None;
         job.question = None;
@@ -1378,7 +1445,7 @@ impl Session {
         crate::console_feed::log_op(
             &mut self.console,
             job.console_id,
-            job.streamed.then_some(&tally),
+            job.streamed.then_some(tally),
             crate::console_feed::job_source(&job.uris),
             &job.label,
             &job.state,
@@ -1419,7 +1486,6 @@ impl Session {
             self.close_save_finished(&state);
         }
         self.fileops.trim();
-        true
     }
 
     /// Files panes showing a folder that was just renamed or moved (or a folder inside

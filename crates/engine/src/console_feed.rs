@@ -123,24 +123,31 @@ impl Tally {
 }
 
 /// A running job stopped to ask what to do with a destination that exists.
-pub(crate) fn log_conflict_asked(log: &mut ConsoleLog, id: Option<u64>, existing: &VfsUri) {
+/// `changed`: asked again, because the file changed before the answer was carried out.
+pub(crate) fn log_conflict_asked(
+    log: &mut ConsoleLog,
+    id: Option<u64>,
+    existing: &VfsUri,
+    changed: bool,
+) {
+    let what = if changed {
+        "changed while waiting and was not overwritten, waiting for a new answer"
+    } else {
+        "already exists, waiting for an answer"
+    };
     if let Some(id) = id {
-        log.append_detail(
-            id,
-            &[format!(
-                "{} already exists, waiting for an answer",
-                display_path(existing)
-            )],
-        );
+        log.append_detail(id, &[format!("{} {what}", display_path(existing))]);
     }
 }
 
 /// The answer given to that question (applies to the rest of the job when `apply_to_all`).
+/// `at_end`: the job had set the file aside, so Cancel stops nothing.
 pub(crate) fn log_conflict_answer(
     log: &mut ConsoleLog,
     id: Option<u64>,
     existing: &VfsUri,
     decision: Decision,
+    at_end: bool,
 ) {
     let Some(id) = id else {
         return;
@@ -149,6 +156,7 @@ pub(crate) fn log_conflict_answer(
         Choice::Overwrite => "replace",
         Choice::KeepBoth => "keep both",
         Choice::Skip => "skip",
+        Choice::Cancel if at_end => "leave it and the ones after it alone",
         Choice::Cancel => "cancel the job",
     };
     let all = if decision.apply_to_all {
@@ -342,7 +350,7 @@ mod tests {
             &[from, dest.clone()],
             Some(&dest),
         );
-        log_conflict_asked(&mut log, id, &uri("/tmp/out/x"));
+        log_conflict_asked(&mut log, id, &uri("/tmp/out/x"), false);
         log_conflict_answer(
             &mut log,
             id,
@@ -351,6 +359,7 @@ mod tests {
                 choice: Choice::Overwrite,
                 apply_to_all: true,
             },
+            false,
         );
         let lines = [
             item_line(&ItemEvent::Copied(&uri("/tmp/out/x/1.txt")), false),

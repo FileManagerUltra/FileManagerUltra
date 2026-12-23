@@ -3,6 +3,7 @@
 //! the `security` capability. Everything is synchronous and runtime-free: the engine's
 //! job worker supplies cancellation, progress and conflict callbacks through [`OpCtx`].
 
+pub mod aside;
 pub mod ctx;
 pub mod delete;
 pub mod names;
@@ -19,6 +20,7 @@ use std::io::Write;
 
 use fm_vfs::{FmError, VfsUri, WriteOpts};
 
+pub use aside::Aside;
 pub use ctx::{
     Backends, CancelFlag, Choice, Conflict, ConflictSide, Decision, ItemEvent, OpCtx, OpReport,
     Progress, SingleBackend,

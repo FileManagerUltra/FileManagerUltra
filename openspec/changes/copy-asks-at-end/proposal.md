@@ -16,6 +16,8 @@ longer, which makes both worse.
   about again, never overwritten on an old answer.
 - **Cancel** in "File exists" now means: leave this file and the ones after it alone. Everything
   else is already copied. Cancel in the Activity panel still stops a running copy.
+- **Later** (also Esc and ×) closes the question without an answer, so the panes have the keyboard
+  again. "Waiting for your answer" brings it back.
 - A move keeps the original of each set-aside file until it is answered.
 - Quitting with answers open lists them in the quit prompt.
 

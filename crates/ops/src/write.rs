@@ -190,6 +190,7 @@ fn decide(ctx: &mut OpCtx<'_>, dest: &VfsUri, size: u64, existing: &Entry) -> Ch
                     size: existing.size,
                     modified: existing.modified,
                 },
+                changed_from: None,
             };
             (ctx.on_conflict)(&conflict).choice
         }

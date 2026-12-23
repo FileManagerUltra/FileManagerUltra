@@ -436,6 +436,8 @@ fn waiting_conflict() -> Session {
     wait(&mut s, "conflict", |s| {
         s.fileops.pending_conflict().is_some()
     });
+    // The copy re-reads the folder; without its rows a pane takes no keys.
+    wait(&mut s, "rows", |s| s.dirs.state(&uri("/dst")).is_ready());
     s
 }
 
@@ -450,6 +452,9 @@ fn enter_does_not_open_the_row_behind_file_exists() {
         opened.lock().expect("lock").is_empty(),
         "Enter opened the row behind the dialog"
     );
+    let s = &h.state().1;
+    let at = &s.layout.state(s.layout.focused()).expect("pane").location;
+    assert_eq!(*at, uri("/dst"), "Enter went up behind the dialog");
     assert!(
         h.state().1.fileops.pending_conflict().is_some(),
         "still asks"
@@ -457,19 +462,35 @@ fn enter_does_not_open_the_row_behind_file_exists() {
 }
 
 #[test]
-fn one_escape_answers_one_dialog() {
+fn one_escape_closes_one_dialog() {
     let mut s = waiting_conflict();
     s.preferences_open = true;
     let (mut h, _) = over_files(Dialogs::default(), s);
     h.run_steps(3);
     h.key_press(Key::Escape);
     h.run_steps(3);
-    let answered = h.state().1.fileops.pending_conflict().is_none();
+    let put_off = h.state().1.fileops.conflict_to_show().is_none();
     let closed = !h.state().1.preferences_open;
     assert!(
-        answered != closed,
-        "one Esc: conflict answered {answered}, Preferences closed {closed}"
+        put_off != closed,
+        "one Esc: conflict put off {put_off}, Preferences closed {closed}"
     );
+}
+
+/// "Later" is for working on: the panes have the keyboard again.
+#[test]
+fn the_panes_have_the_keyboard_after_later() {
+    let (mut h, opened) = over_files(Dialogs::default(), waiting_conflict());
+    h.run_steps(3);
+    h.key_press(Key::Escape);
+    h.run_steps(3);
+    assert!(h.query_by_label("Overwrite").is_none(), "it is gone");
+    assert!(!fm_ui::dialog_style::dialog_open(&h.ctx));
+    h.key_press(Key::Enter);
+    h.run_steps(3);
+    assert_eq!(opened.lock().expect("lock").len(), 1, "Enter opens it");
+    assert!(h.query_by_label("Overwrite").is_none(), "and it stays away");
+    assert!(h.state().1.question_waiting());
 }
 
 /// Preferences first, then a copy that finds an existing file.
@@ -518,7 +539,8 @@ fn a_waiting_question_shows_at_once_when_asked_for() {
     h.key_press(Key::Escape);
     h.run_steps(3);
     let s = &h.state().1;
-    assert!(s.fileops.pending_conflict().is_none(), "Esc answers it");
+    assert!(s.fileops.conflict_to_show().is_none(), "Esc puts it off");
+    assert!(s.fileops.pending_conflict().is_some(), "without an answer");
     assert!(s.preferences_open, "and leaves Preferences open");
 }
 
@@ -533,7 +555,7 @@ fn the_status_bar_says_a_question_waits_and_shows_it() {
             waiting_conflict(),
         );
     h.run_steps(2);
-    h.get_by_label("Waiting for your answer").click();
+    h.get_by_label("Waiting for your answer: 1 file").click();
     h.run_steps(2);
     assert!(h.state().question_wanted);
 }

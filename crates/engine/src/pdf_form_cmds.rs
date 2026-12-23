@@ -790,7 +790,7 @@ impl Session {
                 self.notice = Some(format!("The PDF was not saved: {e}"));
                 self.close_save_failed();
             }
-            crate::fileops::OpState::Running => {}
+            crate::fileops::OpState::Running | crate::fileops::OpState::Waiting => {}
         }
     }
 
