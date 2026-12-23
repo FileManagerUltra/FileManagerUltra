@@ -172,6 +172,7 @@ pub use dnd_cmds::{
     DropAction, DropModifiers, DropOrigin, DropResolution, resolve_archive_drop, resolve_drop,
 };
 pub use fileops::{FileOps, OpJob, OpRequest, OpState, OpSummary, SpeedMeter};
+pub use fm_ops::ConflictSide;
 pub use jobs::{JobCtx, JobEvent, JobId, JobLane, JobQueue};
 pub use prefs::{
     DateFormat, Density, Prefs, REMOTE_KEEPALIVE_RANGE, REMOTE_POLL_RANGE, REMOTE_TIMEOUT_RANGE,

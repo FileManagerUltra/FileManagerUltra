@@ -360,6 +360,18 @@ close button. Each caller maps closing to its existing cancel/dismiss command,
 never to an affirmative action. See [the dialog style guide](style-guide.md).
 The main interface retains its existing typography.
 
+A floating window is a **dialog** (`window`, `sign_in_window`) or a **panel** (`panel_at`:
+Activity; the Equalizer builds its own). Building a dialog registers its id for the frame,
+so nothing has to list which dialogs exist. Panes and `menu.rs` run before dialogs are drawn
+and ask `dialog_style::dialog_open(ctx)`, which answers for the last finished frame: while it
+is true, no key reaches a pane or starts a pane command. Dialogs are kept in opening order;
+only the last one gets Esc (`escape`, which consumes the key) and Enter (`enter`), and none in
+the frame it appears. A job's conflict, yes/no or password question waits until no dialog is
+open; `job.question.show` (the "Waiting for your answer" button) sets
+`Session::question_wanted` and shows it at once. `job.question.later` hides the question about
+set-aside files (`FileOps::conflict_to_show` skips it) until `job.question.show`. A test in `ui/tests/dialog_keyboard.rs` fails
+when a window is built outside `dialog_style`.
+
 ### Release checks
 
 `engine::Updates` owns one bounded-result worker for startup/manual GitHub release
@@ -443,19 +455,20 @@ Splits are pure data: `Layout::split(pane, axis)` / `close(pane)` / `swap(a, b)`
 ```text
 UI thread (eframe)                 engine workers                backends
 ┌────────────────────┐   commands   ┌──────────────────┐
-│ read Session state │─────────────▶│ local lane (4 t) │──▶ std::fs
+│ read Session state │─────────────▶│ local lane (1 t) │──▶ std::fs
 │ dispatch(command)  │              │ smb   lane (1 t) │──▶ smb (blocking, pure Rust)
-│ poll JobQueue ─────│◀── events ───│ sftp  lane (2 t) │──▶ russh (tokio inside)
+│ poll JobQueue ─────│◀── events ───│ sftp  lane (1 t) │──▶ russh (tokio inside)
 │ request_repaint()  │              └──────────────────┘
 └────────────────────┘
 ```
 
-- **Lanes, not a shared pool:** `local` (4 threads), `smb` (2 threads), `sftp` (2 threads). A hung share blocks only the `smb` lane.
+- **Lanes, not a shared pool:** `local`, `smb`, `sftp` and `mtp` have one thread each, `archive` has three, and file jobs run on `Bulk*` lanes of their own (one thread each), so a long copy never delays a listing. A hung share blocks only its own lanes.
 - **Walks off the lanes:** Find Files and Properties folder sizes walk on a thread of their own (one thread for SFTP and SMB, up to 8 for native local), never on a job lane, so a long walk never delays directory reads or file jobs, and a hung server blocks only that walk. SMB shares are walked this way too: the SMB backend opens and closes a handle per call, so one extra sequential reader next to the two lane workers is safe.
 - **Channels:** `crossbeam-channel` for job submission/events. The UI drains job events once per frame (`Session::poll()`), applies them to `Session`, then repaints if anything changed. Workers never touch egui.
 - **Read lane in use today:** directory reads (`ensure_read/submit_read/refresh_read`) run on the scheme's lane; the worker calls `Vfs::read_dir` and *stages* a `ReadOutcome` (entries or error) into the session inbox — only `poll()` writes the `DirCache`. One in-flight read per uri (dedup), `refresh_read` invalidates then re-reads.
 - **File jobs (landed, change 3):** `engine::fileops` holds a jobs table (`OpJob { id, label, state, progress, conflict, summary }`). `Session::submit_op(OpRequest)` queues a copy/move/trash/delete/mkdir/rename/undo job on the source's lane; the worker throttles progress (30 ms) into shared state and `poll()` copies it into the table — the UI never waits. Cancel is an `Arc<AtomicBool>` checked between chunks.
-- **Conflicts** are resolved *during* the job: the worker parks on a decision channel and the UI shows the dialog from `FileOps::pending_conflict()`, answering with `job.resolve_conflict {job, choice, apply_to_all?}`. Cancel (or a dropped channel) resolves as Cancel, so a parked worker is never leaked.
+- **Existing files** (`copy-asks-at-end`): a copy, move or duplicate sets them aside (`fm_ops::Aside` in the report) and goes on. When the rest is done the job becomes `OpState::Waiting`: no worker is held, and `engine::fileops::answers` collects one `job.resolve_conflict` per file. The last answer queues `fm_ops::transfer::run_answers` as a second pass on the same lane; it reads both sides again and sets a file that changed aside once more instead of overwriting it. The `OpJob` keeps its id, Console entry, summary and single undo step over both passes; `OpJob::pass` is the worker run it follows. `is_running()` means a worker is busy; `is_finished()` is false while answers are open (dismissing, archives in use, device removal, quitting).
+- **Conflicts asked on the spot** (adding to an archive, extracting, saving one file): the worker parks on a decision channel and the UI shows the dialog from `FileOps::pending_conflict()` (once no other dialog is open), answering with `job.resolve_conflict {job, choice, apply_to_all?}`. Cancel (or a dropped channel) resolves as Cancel, so a parked worker is never leaked.
 - **Undo/trash:** delete (F8) moves local entries to the platform trash and records an `UndoRecord` (created / moved / trashed / renamed); `edit.undo` replays it with an actionable error when stale. Remote URIs never fall back to a permanent delete; `file.delete_permanent` needs `confirm: true`. macOS cannot restore from trash (documented).
 - **UI contract:** dialogs and the Activity panel (`fm-ui::dialogs`, `fm-ui::jobs`) only dispatch command ids; dispatch failures set `Session::notice`, which `fm-ui::jobs::show` moves into the bounded `Session::messages` log (`engine::messages`, command `messages.clear`). A new message opens the Activity panel for 5 seconds (kept open while hovered); the status-bar icon (`jobs::icon_button`) reopens it. Short confirmations still use `Session::info` in the status bar.
 - **Thumbnails (`thumbnails-and-open`):** `engine::thumbs::ThumbService` owns its own pool (≤ 4 workers, *not* a job lane — a folder of images must not queue behind file copies) and a per-pane generation counter. The grid reports the visible window (`content.thumbs.visible`); the engine queues visible entries, then one screenful after and one before, and drops results whose generation is stale. Decoded RGBA lives in a 128 MiB LRU (configurable, `thumb_memory_mib`); PNGs go to `<cache>/thumbs` (cache parent configurable via `thumb_cache_dir`; 256 MiB default cap, configurable; `0600`/`0700`, temp + rename). Only `file://` entries are thumbnailed.

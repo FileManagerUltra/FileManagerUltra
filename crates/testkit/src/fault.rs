@@ -153,6 +153,20 @@ impl<V: Vfs> Vfs for FaultFs<V> {
         }))
     }
 
+    /// Seeks like the real backends do: what lies before `offset` is not read, slowly or not.
+    fn open_read_at(&self, uri: &VfsUri, offset: u64) -> Result<Box<dyn Read + Send>, FmError> {
+        if self.is_vanished(uri) {
+            return Err(FmError::NotFound(uri.to_string()));
+        }
+        let inner = self.inner.open_read_at(uri, offset)?;
+        let faults = self.faults();
+        Ok(Box::new(FaultReader {
+            inner,
+            chunk: faults.read_chunk,
+            hook: faults.read_hook.clone(),
+        }))
+    }
+
     fn open_write(&self, uri: &VfsUri, opts: WriteOpts) -> Result<Box<dyn Write + Send>, FmError> {
         if self.faults().read_only.contains(uri) {
             return Err(FmError::PermissionDenied(uri.to_string()));
@@ -317,5 +331,26 @@ mod tests {
             Err(FmError::Unsupported(_))
         ));
         assert!(!fs.same_device(&uri("/a"), &uri("/b")));
+    }
+
+    #[test]
+    fn reading_from_an_offset_does_not_read_what_lies_before_it() {
+        let mem = MemFs::new();
+        mem.put_file(&uri("/f"), &[7u8; 100]).expect("put");
+        let fs = FaultFs::new(mem);
+        let ticks = Arc::new(AtomicUsize::new(0));
+        {
+            let t = ticks.clone();
+            let mut f = fs.faults();
+            f.read_chunk = Some(10);
+            f.read_hook = Some(Arc::new(move || {
+                t.fetch_add(1, Ordering::SeqCst);
+            }));
+        }
+        let mut r = fs.open_read_at(&uri("/f"), 90).expect("open");
+        assert_eq!(ticks.load(Ordering::SeqCst), 0, "opening reads nothing");
+        let mut out = Vec::new();
+        r.read_to_end(&mut out).expect("read");
+        assert_eq!(out.len(), 10);
     }
 }

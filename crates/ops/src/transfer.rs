@@ -2,18 +2,22 @@
 //! through a bounded buffer into a temp name, commit by rename, never leave partial
 //! files, never delete a move source before the copy is verified.
 
+use std::collections::{BTreeSet, HashMap};
 use std::io::{Read, Write};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use fm_vfs::{AttrFailKind, AttrReport, Entry, EntryKind, FmError, Scheme, Vfs, VfsUri, WriteOpts};
 
 use crate::ConflictPolicy;
+use crate::aside::{Aside, AsideFile, AsideTop};
 use crate::ctx::{Backends, Choice, Conflict, ConflictSide, ItemEvent, OpCtx, OpReport, Progress};
 use crate::names::keep_both_name;
 use crate::plan::{MAX_LEFT_OUT, Plan, PlanItem, PlanKind, PlanLimits, Top, plan_transfer};
 use crate::symlink::retarget;
 
 const BUF_BYTES: usize = 1024 * 1024;
+/// Why a set-aside file was not copied when the job stopped before its answer.
+pub(crate) const NOT_ASKED: &str = "already exists; the job stopped before it was answered";
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// Copy every top-level source in `plan`.
@@ -26,12 +30,30 @@ pub fn run_move(backends: &dyn Backends, plan: &Plan, ctx: &mut OpCtx<'_>) -> Op
     Runner::new(backends, plan, ctx).run(true)
 }
 
+/// Carry out `answers` (one per file of `aside`, in order; a missing one leaves the file
+/// alone) for the files a copy or move set aside. Both sides are read again first: an
+/// existing file that changed since is set aside once more rather than overwritten.
+pub fn run_answers(
+    backends: &dyn Backends,
+    aside: &Aside,
+    answers: &[Choice],
+    ctx: &mut OpCtx<'_>,
+) -> OpReport {
+    let plan = Plan::default();
+    let mut runner = Runner::new(backends, &plan, ctx);
+    runner.progress = aside.progress.clone();
+    runner.progress.set_aside = 0;
+    runner.run_answers(aside, answers)
+}
+
 enum Outcome {
     /// Written; `created` is the destination when this job brought it into existence.
     Done {
         created: Option<VfsUri>,
     },
     Skipped,
+    /// The destination exists: nothing written, to be asked about at the end.
+    SetAside(Box<Conflict>),
     /// Deliberately not written, with the reason listed in the summary (a symbolic link
     /// the destination cannot hold). Counts as skipped; a move keeps the source.
     LeftOut(String),
@@ -51,6 +73,15 @@ struct Runner<'a, 'b> {
     roots: Option<(String, String)>,
     /// The destination is full: nothing after this can be written.
     out_of_space: bool,
+    /// Second pass: the answer for the current item and the existing file it was given for.
+    answer: Option<(Choice, ConflictSide)>,
+    aside: Aside,
+}
+
+/// What the pipeline does about an existing destination.
+enum Verdict {
+    Act(Choice),
+    SetAside(Box<Conflict>),
 }
 
 impl<'a, 'b> Runner<'a, 'b> {
@@ -73,6 +104,8 @@ impl<'a, 'b> Runner<'a, 'b> {
             direct_write: false,
             roots: None,
             out_of_space: false,
+            answer: None,
+            aside: Aside::default(),
         }
     }
 
@@ -131,7 +164,205 @@ impl<'a, 'b> Runner<'a, 'b> {
                 break;
             }
         }
+        self.aside.moving = moving;
+        self.finish()
+    }
+
+    /// Hand over the set-aside files, or list them as not copied when the job stopped early:
+    /// then nothing is asked.
+    fn finish(mut self) -> OpReport {
+        if self.aside.files.is_empty() {
+            return self.report;
+        }
+        if self.report.cancelled || self.out_of_space {
+            for file in std::mem::take(&mut self.aside.files) {
+                self.leave_out(&file.item.src, NOT_ASKED);
+            }
+            return self.report;
+        }
+        self.aside.progress = self.progress.clone();
+        self.report.aside = Some(Box::new(std::mem::take(&mut self.aside)));
         self.report
+    }
+
+    fn leave_out(&mut self, src: &VfsUri, reason: &str) {
+        self.ctx.item(ItemEvent::LeftOut(src, reason));
+        self.report.skipped += 1;
+        if self.report.left_out.len() < MAX_LEFT_OUT {
+            self.report.left_out.push((src.clone(), reason.to_string()));
+        }
+    }
+
+    fn run_answers(mut self, aside: &Aside, answers: &[Choice]) -> OpReport {
+        self.emit();
+        self.aside.moving = aside.moving;
+        self.aside.tops = aside.tops.clone();
+        // Per top-level item: whether a file was written into it.
+        let mut wrote = vec![false; aside.tops.len()];
+        let mut stopped = false;
+        for (n, file) in aside.files.iter().enumerate() {
+            let choice = answers.get(n).copied().unwrap_or(Choice::Cancel);
+            if stopped || self.ctx.cancel.is_cancelled() {
+                self.report.cancelled |= !stopped;
+                stopped = true;
+                self.leave_out(&file.item.src, NOT_ASKED);
+                self.unclean(file.top);
+                continue;
+            }
+            let Some(top) = aside.tops.get(file.top) else {
+                continue;
+            };
+            self.progress.current = file.item.dst.file_name().unwrap_or_default().to_string();
+            let again = self.aside.files.len();
+            match self.answer_file(file, top, choice, aside.moving) {
+                Outcome::Done { .. } => {
+                    self.report.done += 1;
+                    if let Some(w) = wrote.get_mut(file.top) {
+                        *w = true;
+                    }
+                }
+                Outcome::Skipped => {
+                    self.report.skipped += 1;
+                    self.unclean(file.top);
+                }
+                Outcome::SetAside(conflict) => {
+                    self.aside.files.push(AsideFile {
+                        conflict: *conflict,
+                        ..file.clone()
+                    });
+                }
+                Outcome::LeftOut(reason) => {
+                    self.leave_out(&file.item.src, &reason);
+                    self.unclean(file.top);
+                }
+                Outcome::Failed(err) => {
+                    self.unclean(file.top);
+                    self.ctx
+                        .item(ItemEvent::Failed(&file.item.src, &err.to_string()));
+                    // Every later write would fail the same way.
+                    self.out_of_space |= err.is_no_space();
+                    stopped |= self.out_of_space;
+                    self.report.failed.push((file.item.src.clone(), err));
+                }
+                Outcome::Cancelled => {
+                    self.report.cancelled = true;
+                    stopped = true;
+                    self.leave_out(&file.item.src, NOT_ASKED);
+                    self.unclean(file.top);
+                }
+            }
+            if self.aside.files.len() > again {
+                self.progress.set_aside += 1;
+            } else {
+                self.progress.items.done += 1;
+            }
+            self.emit();
+        }
+        for (n, top) in aside.tops.iter().enumerate() {
+            if wrote.get(n).copied().unwrap_or(false) {
+                // Deepest first, like the first pass.
+                for (dst, attrs) in top.dir_attrs.iter().rev() {
+                    let set = self
+                        .backends
+                        .vfs(dst)
+                        .and_then(|v| v.set_attrs(dst, attrs, self.ctx.attrs));
+                    self.note_attrs(dst, set);
+                }
+            }
+            if aside.moving && !self.aside.files.iter().any(|f| f.top == n) {
+                self.finish_moved_top(n, top);
+            }
+        }
+        self.finish()
+    }
+
+    fn unclean(&mut self, top: usize) {
+        if let Some(top) = self.aside.tops.get_mut(top) {
+            top.clean = false;
+        }
+    }
+
+    /// Every file of a moved folder has its answer: remove the source folders left empty.
+    fn finish_moved_top(&mut self, n: usize, top: &AsideTop) {
+        let mut clean = self.aside.tops.get(n).is_some_and(|t| t.clean);
+        for dir in top.dirs.iter().rev() {
+            match self.backends.vfs(dir).and_then(|v| v.remove(dir)) {
+                Ok(()) | Err(FmError::NotFound(_)) => {}
+                // Skipped files, or something new, are still in it.
+                Err(FmError::NotEmpty(_)) => clean = false,
+                Err(e) => {
+                    clean = false;
+                    self.report.failed.push((dir.clone(), e));
+                }
+            }
+        }
+        // A single file reports its own move, with the name it really got.
+        if clean && !top.dirs.is_empty() {
+            self.report.moved.push((top.src.clone(), top.dst.clone()));
+        }
+    }
+
+    /// One set-aside file with its answer. For a move the original goes as soon as its copy
+    /// is verified.
+    fn answer_file(
+        &mut self,
+        file: &AsideFile,
+        top: &AsideTop,
+        choice: Choice,
+        moving: bool,
+    ) -> Outcome {
+        let mut item = file.item.clone();
+        if matches!(choice, Choice::Skip | Choice::Cancel) {
+            self.report.note_resolved(&item.dst, Choice::Skip);
+            self.ctx.item(ItemEvent::Skipped(&item.dst));
+            self.progress.bytes.done += item.size;
+            return Outcome::Skipped;
+        }
+        let source = match self.backends.vfs(&item.src).and_then(|v| v.stat(&item.src)) {
+            Ok(entry) => entry,
+            Err(e) => return Outcome::Failed(e),
+        };
+        if item.kind == PlanKind::File {
+            if !source.is_file() {
+                return Outcome::Failed(FmError::InvalidParams(
+                    "source is no longer a file".to_string(),
+                ));
+            }
+            let size = source.size.unwrap_or(item.size);
+            self.progress.bytes.total = self
+                .progress
+                .bytes
+                .total
+                .saturating_sub(item.size)
+                .saturating_add(size);
+            item.size = size;
+        }
+        self.roots = Some(roots(&top.src, &top.dst));
+        self.answer = Some((choice, file.conflict.existing.clone()));
+        let outcome = self.transfer_item(&item);
+        self.answer = None;
+        let Outcome::Done { created } = outcome else {
+            return outcome;
+        };
+        let single = item.dst == top.dst;
+        let placed = created.clone().unwrap_or_else(|| item.dst.clone());
+        if single {
+            self.report.created.extend(created.clone());
+        }
+        if moving {
+            match self.remove_verified(&item, &placed) {
+                Ok(()) | Err(FmError::NotFound(_)) => {
+                    if single {
+                        self.report.moved.push((top.src.clone(), placed));
+                    }
+                }
+                Err(e) => {
+                    self.unclean(file.top);
+                    self.report.failed.push((item.src.clone(), e));
+                }
+            }
+        }
+        Outcome::Done { created }
     }
 
     /// Same-authority, same-device, free destination → one `rename`, no bytes copied.
@@ -169,14 +400,10 @@ impl<'a, 'b> Runner<'a, 'b> {
     }
 
     fn transfer_top(&mut self, top: &Top, items: &[PlanItem], moving: bool) {
-        self.roots = Some((
-            top.src
-                .local_path_string()
-                .unwrap_or_else(|| top.src.path_str().to_string()),
-            top.dst
-                .local_path_string()
-                .unwrap_or_else(|| top.dst.path_str().to_string()),
-        ));
+        self.roots = Some(roots(&top.src, &top.dst));
+        let first_aside = self.aside.files.len();
+        // Where an item went when not to its planned name (Keep both).
+        let mut placed: HashMap<usize, VfsUri> = HashMap::new();
         let mut failed_dirs: Vec<&VfsUri> = Vec::new();
         // Directory attributes (mtime above all) are applied after their children are
         // written, or the children would bump them again.
@@ -204,6 +431,9 @@ impl<'a, 'b> Runner<'a, 'b> {
                     if item.kind == PlanKind::Dir {
                         dir_attrs.push(item);
                     }
+                    if let Some(at) = created.as_ref().filter(|at| **at != item.dst) {
+                        placed.insert(i, at.clone());
+                    }
                     if i == 0 {
                         self.report.created.extend(created);
                     }
@@ -212,12 +442,19 @@ impl<'a, 'b> Runner<'a, 'b> {
                     self.report.skipped += 1;
                     clean = false;
                 }
+                Outcome::SetAside(conflict) => {
+                    self.aside.files.push(AsideFile {
+                        top: self.aside.tops.len(),
+                        item: item.clone(),
+                        conflict: *conflict,
+                    });
+                    // Not done yet, so not counted as such.
+                    self.progress.set_aside += 1;
+                    self.emit();
+                    continue;
+                }
                 Outcome::LeftOut(reason) => {
-                    self.ctx.item(ItemEvent::LeftOut(&item.src, &reason));
-                    self.report.skipped += 1;
-                    if self.report.left_out.len() < MAX_LEFT_OUT {
-                        self.report.left_out.push((item.src.clone(), reason));
-                    }
+                    self.leave_out(&item.src, &reason);
                     clean = false;
                 }
                 Outcome::Failed(err) => {
@@ -245,15 +482,60 @@ impl<'a, 'b> Runner<'a, 'b> {
             self.progress.items.done += 1;
             self.emit();
         }
+        let waiting = self.aside.files.len() > first_aside;
+        if waiting {
+            // Read before the sources change: the second pass writes into these folders and
+            // sets their times again.
+            let kept = self.aside_top(top, &dir_attrs, first_aside);
+            self.aside.tops.push(kept);
+        }
         for item in dir_attrs.into_iter().rev() {
             self.copy_attrs(&item.src, &item.dst);
         }
         if moving {
-            let removed = self.delete_sources(items, &done_idx);
-            if clean && removed {
-                self.report.moved.push((top.src.clone(), top.dst.clone()));
+            let removed = self.delete_sources(items, &done_idx, &placed);
+            if waiting {
+                if let Some(kept) = self.aside.tops.last_mut() {
+                    kept.clean = clean && removed;
+                }
+            } else if clean && removed {
+                let to = placed.remove(&0).unwrap_or_else(|| top.dst.clone());
+                self.report.moved.push((top.src.clone(), to));
             }
         }
+    }
+
+    /// What the second pass needs about `top`: only the folders that hold a set-aside file.
+    fn aside_top(&self, top: &Top, dirs: &[&PlanItem], first_aside: usize) -> AsideTop {
+        let mut holding: BTreeSet<VfsUri> = BTreeSet::new();
+        for file in self.aside.files.iter().skip(first_aside) {
+            let mut at = file.item.src.parent();
+            while let Some(dir) = at.filter(|d| top.src.is_same_or_descendant_of(d)) {
+                at = dir.parent();
+                if !holding.insert(dir) {
+                    break;
+                }
+            }
+        }
+        let mut kept = AsideTop {
+            src: top.src.clone(),
+            dst: top.dst.clone(),
+            clean: true,
+            dirs: Vec::new(),
+            dir_attrs: Vec::new(),
+        };
+        for dir in dirs.iter().filter(|d| holding.contains(&d.src)) {
+            kept.dirs.push(dir.src.clone());
+            if !self.ctx.attrs.is_empty()
+                && let Ok(attrs) = self
+                    .backends
+                    .vfs(&dir.src)
+                    .and_then(|v| v.stat_full(&dir.src))
+            {
+                kept.dir_attrs.push((dir.dst.clone(), attrs));
+            }
+        }
+        kept
     }
 
     fn transfer_item(&mut self, item: &PlanItem) -> Outcome {
@@ -315,16 +597,17 @@ impl<'a, 'b> Runner<'a, 'b> {
         let mut overwrite = false;
         match dst_vfs.stat(&dst) {
             Ok(existing) => match self.decide(item, &existing, &src_entry) {
-                Choice::Skip => {
+                Verdict::SetAside(conflict) => return Outcome::SetAside(conflict),
+                Verdict::Act(Choice::Skip) => {
                     self.ctx.item(ItemEvent::Skipped(&dst));
                     return Outcome::Skipped;
                 }
-                Choice::Cancel => return Outcome::Cancelled,
-                Choice::Overwrite if existing.is_dir() => {
+                Verdict::Act(Choice::Cancel) => return Outcome::Cancelled,
+                Verdict::Act(Choice::Overwrite) if existing.is_dir() => {
                     return Outcome::Failed(FmError::AlreadyExists(dst.to_string()));
                 }
-                Choice::Overwrite => overwrite = true,
-                Choice::KeepBoth => {
+                Verdict::Act(Choice::Overwrite) => overwrite = true,
+                Verdict::Act(Choice::KeepBoth) => {
                     let Some(parent) = dst.parent() else {
                         return Outcome::Failed(FmError::NotADirectory(dst.to_string()));
                     };
@@ -361,34 +644,50 @@ impl<'a, 'b> Runner<'a, 'b> {
         }
     }
 
-    fn decide(&mut self, item: &PlanItem, existing: &Entry, src: &Entry) -> Choice {
-        if let Some(choice) = self.sticky {
-            return choice;
+    fn decide(&mut self, item: &PlanItem, existing: &Entry, src: &Entry) -> Verdict {
+        let conflict = || Conflict {
+            incoming: ConflictSide {
+                uri: item.src.clone(),
+                size: src.size,
+                modified: src.modified,
+            },
+            existing: ConflictSide {
+                uri: existing.uri.clone(),
+                size: existing.size,
+                modified: existing.modified,
+            },
+            changed_from: None,
+        };
+        if let Some((choice, seen)) = &self.answer {
+            let changed = (existing.size, existing.modified) != (seen.size, seen.modified);
+            // Keep both does not touch the existing file, changed or not.
+            return if *choice == Choice::Overwrite && changed {
+                Verdict::SetAside(Box::new(Conflict {
+                    changed_from: Some(Box::new(seen.clone())),
+                    ..conflict()
+                }))
+            } else {
+                Verdict::Act(*choice)
+            };
         }
-        match self.ctx.policy {
+        if let Some(choice) = self.sticky {
+            return Verdict::Act(choice);
+        }
+        Verdict::Act(match self.ctx.policy {
             ConflictPolicy::Overwrite => Choice::Overwrite,
             ConflictPolicy::KeepBoth => Choice::KeepBoth,
             ConflictPolicy::Skip => Choice::Skip,
+            ConflictPolicy::Ask if self.ctx.set_aside => {
+                return Verdict::SetAside(Box::new(conflict()));
+            }
             ConflictPolicy::Ask => {
-                let conflict = Conflict {
-                    incoming: ConflictSide {
-                        uri: item.src.clone(),
-                        size: src.size,
-                        modified: src.modified,
-                    },
-                    existing: ConflictSide {
-                        uri: existing.uri.clone(),
-                        size: existing.size,
-                        modified: existing.modified,
-                    },
-                };
-                let decision = (self.ctx.on_conflict)(&conflict);
+                let decision = (self.ctx.on_conflict)(&conflict());
                 if decision.apply_to_all {
                     self.sticky = Some(decision.choice);
                 }
                 decision.choice
             }
-        }
+        })
     }
 
     fn copy_file(&mut self, item: &PlanItem) -> Outcome {
@@ -405,7 +704,10 @@ impl<'a, 'b> Runner<'a, 'b> {
                     Ok(e) => e,
                     Err(e) => return Outcome::Failed(e),
                 };
-                let choice = self.decide(item, &existing, &src_entry);
+                let choice = match self.decide(item, &existing, &src_entry) {
+                    Verdict::Act(choice) => choice,
+                    Verdict::SetAside(conflict) => return Outcome::SetAside(conflict),
+                };
                 match choice {
                     Choice::Skip => {
                         self.report.note_resolved(&dst, choice);
@@ -466,12 +768,16 @@ impl<'a, 'b> Runner<'a, 'b> {
             (Ok(s), Ok(d)) => s.stat_full(src).and_then(|a| d.set_attrs(dst, &a, which)),
             (Err(e), _) | (_, Err(e)) => Err(e),
         };
+        self.note_attrs(dst, applied);
+    }
+
+    fn note_attrs(&mut self, dst: &VfsUri, applied: Result<AttrReport, FmError>) {
         match applied {
             Ok(r) if r.is_complete() => {}
             Ok(r) => self.report.attr_incomplete.push((dst.clone(), r)),
             Err(e) => {
                 let mut r = AttrReport::default();
-                for g in which.iter() {
+                for g in self.ctx.attrs.iter() {
                     r.fail(g, AttrFailKind::Other(e.to_string()));
                 }
                 self.report.attr_incomplete.push((dst.clone(), r));
@@ -558,17 +864,27 @@ impl<'a, 'b> Runner<'a, 'b> {
 
     /// Remove verified sources: files first, then directories bottom-up.
     /// Returns true when the whole top-level source is gone.
-    fn delete_sources(&mut self, items: &[PlanItem], done_idx: &[usize]) -> bool {
-        let mut all_gone = done_idx.len() == items.len();
-        let mut ordered: Vec<&PlanItem> = done_idx.iter().filter_map(|&i| items.get(i)).collect();
+    fn delete_sources(
+        &mut self,
+        items: &[PlanItem],
+        done_idx: &[usize],
+        placed: &HashMap<usize, VfsUri>,
+    ) -> bool {
+        // Set-aside items are judged by the second pass.
+        let mut all_gone = done_idx.len() == items.len() || !self.aside.files.is_empty();
+        let mut ordered: Vec<(usize, &PlanItem)> = done_idx
+            .iter()
+            .filter_map(|&i| Some((i, items.get(i)?)))
+            .collect();
         ordered.reverse();
-        let (dirs, files): (Vec<_>, Vec<_>) =
-            ordered.into_iter().partition(|i| i.kind == PlanKind::Dir);
-        for item in files.into_iter().chain(dirs) {
+        let (dirs, files): (Vec<_>, Vec<_>) = ordered
+            .into_iter()
+            .partition(|(_, i)| i.kind == PlanKind::Dir);
+        for (i, item) in files.into_iter().chain(dirs) {
             if self.ctx.cancel.is_cancelled() {
                 return false;
             }
-            match self.remove_verified(item) {
+            match self.remove_verified(item, placed.get(&i).unwrap_or(&item.dst)) {
                 Ok(()) | Err(FmError::NotEmpty(_)) | Err(FmError::NotFound(_)) => {}
                 Err(e) => {
                     all_gone = false;
@@ -579,11 +895,12 @@ impl<'a, 'b> Runner<'a, 'b> {
         all_gone
     }
 
-    fn remove_verified(&self, item: &PlanItem) -> Result<(), FmError> {
+    /// Remove the original of `item` once the copy at `placed` is as long as it.
+    fn remove_verified(&self, item: &PlanItem, placed: &VfsUri) -> Result<(), FmError> {
         let src_vfs = self.backends.vfs(&item.src)?;
         if item.kind == PlanKind::File {
-            let dst_vfs = self.backends.vfs(&item.dst)?;
-            let copied = dst_vfs.stat(&item.dst)?;
+            let dst_vfs = self.backends.vfs(placed)?;
+            let copied = dst_vfs.stat(placed)?;
             let original = src_vfs.stat(&item.src)?;
             if !copied.is_file() || copied.size.is_none() || copied.size != original.size {
                 return Err(FmError::backend(
@@ -594,6 +911,14 @@ impl<'a, 'b> Runner<'a, 'b> {
         }
         src_vfs.remove(&item.src)
     }
+}
+
+fn roots(src: &VfsUri, dst: &VfsUri) -> (String, String) {
+    let path = |uri: &VfsUri| {
+        uri.local_path_string()
+            .unwrap_or_else(|| uri.path_str().to_string())
+    };
+    (path(src), path(dst))
 }
 
 pub(crate) fn temp_name(prefix: &str) -> String {

@@ -35,7 +35,7 @@ pub struct LazyArchive {
     live: LiveIndex,
     done: AtomicU64,
     total: AtomicU64,
-    cancel: AtomicBool,
+    cancel: Arc<AtomicBool>,
     /// Set when the archive must not be opened at all (nested too deep): every open
     /// fails with this message, so the pane shows it instead of a listing.
     refusal: Option<&'static str>,
@@ -55,6 +55,9 @@ impl Drop for OpenGuard<'_> {
     fn drop(&mut self) {
         if let Ok(mut started) = self.0.started.lock() {
             *started = None;
+            // The opened archive reads through the same sources: a stop that came too late
+            // must not fail those reads.
+            self.0.cancel.store(false, Ordering::Relaxed);
         }
     }
 }
@@ -81,7 +84,7 @@ impl LazyArchive {
             live: LiveIndex::new(),
             done: AtomicU64::new(0),
             total: AtomicU64::new(0),
-            cancel: AtomicBool::new(false),
+            cancel: Arc::new(AtomicBool::new(false)),
             refusal: None,
         }
     }
@@ -172,9 +175,18 @@ impl LazyArchive {
         })
     }
 
-    /// Stop an index build in progress (leaving the location).
+    /// Stop an index build in progress (leaving the location); nothing when none runs.
     pub fn cancel(&self) {
-        self.cancel.store(true, Ordering::Relaxed);
+        if let Ok(started) = self.started.lock()
+            && started.is_some()
+        {
+            self.cancel.store(true, Ordering::Relaxed);
+        }
+    }
+
+    /// `uri` on the container's backend, read until the open is cancelled.
+    fn source(&self, uri: VfsUri) -> Result<VfsSource, FmError> {
+        Ok(VfsSource::open(self.container_vfs.clone(), uri)?.stopped_by(self.cancel.clone()))
     }
 
     /// Free the opened archive's memory but keep its passwords; the next use opens it
@@ -249,8 +261,7 @@ impl LazyArchive {
                 let mut sources = Vec::with_capacity(volumes.len());
                 for v in &volumes {
                     let uri = folder.join(v)?;
-                    let src: Arc<dyn Source> =
-                        Arc::new(VfsSource::open(self.container_vfs.clone(), uri)?);
+                    let src: Arc<dyn Source> = Arc::new(self.source(uri)?);
                     sources.push((v.clone(), src));
                 }
                 let (dir, first) = rar::spool(&sources, progress.report, progress.cancelled)?;
@@ -309,7 +320,7 @@ impl LazyArchive {
                 sources.push(file.clone());
             } else {
                 let uri = folder.join(part)?;
-                sources.push(Arc::new(VfsSource::open(self.container_vfs.clone(), uri)?));
+                sources.push(Arc::new(self.source(uri)?));
             }
         }
         if numbered {
@@ -348,7 +359,7 @@ impl LazyArchive {
             return Err(FmError::backend("archive", why));
         }
         let name = self.name();
-        let opened = VfsSource::open(self.container_vfs.clone(), self.container.clone())?;
+        let opened = self.source(self.container.clone())?;
         let stamp = (opened.len(), opened.modified());
         let file: Arc<dyn Source> = Arc::new(opened);
         let single = file.clone();
@@ -510,6 +521,75 @@ mod tests {
         assert_eq!(handle.join().expect("asker"), (true, false, None));
         drop(open);
         assert!(lazy.mount().is_ok());
+    }
+
+    #[test]
+    fn a_cancel_stops_the_open_within_a_block_and_a_late_one_does_no_harm() {
+        use std::io::{Read, Write};
+        use std::sync::OnceLock;
+        use std::sync::atomic::AtomicUsize;
+        // Noise does not compress, so the archive spans many small reads.
+        let mut seed = 1u32;
+        let noise: Vec<u8> = (0..600_000)
+            .map(|_| {
+                seed ^= seed << 13;
+                seed ^= seed >> 17;
+                seed ^= seed << 5;
+                seed.to_le_bytes()[0]
+            })
+            .collect();
+        let mut tar = tar::Builder::new(Vec::new());
+        let mut header = tar::Header::new_gnu();
+        header.set_size(noise.len() as u64);
+        header.set_mode(0o644);
+        header.set_cksum();
+        tar.append_data(&mut header, "noise.bin", &noise[..])
+            .expect("append");
+        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        Write::write_all(&mut gz, &tar.into_inner().expect("tar")).expect("gz");
+        let mem = fm_testkit::MemFs::new();
+        let uri = VfsUri::parse("/data/a.tar.gz").expect("uri");
+        mem.mkdirs_str("/data").expect("dir");
+        mem.put_file(&uri, &gz.finish().expect("gz")).expect("put");
+
+        let slow = fm_testkit::FaultFs::new(mem);
+        let root = VfsUri::archive_root(&crate::handle_for(&uri, 0, None)).expect("root");
+        let lazy = Arc::new(LazyArchive::new(
+            root.clone(),
+            uri,
+            Arc::new(slow.clone()),
+            None,
+            0,
+        ));
+        let reads = Arc::new(AtomicUsize::new(0));
+        let target: Arc<OnceLock<Arc<LazyArchive>>> = Arc::default();
+        {
+            let (reads, target) = (reads.clone(), target.clone());
+            let mut faults = slow.faults();
+            faults.read_chunk = Some(4096);
+            faults.read_hook = Some(Arc::new(move || {
+                if reads.fetch_add(1, Ordering::Relaxed) == 2
+                    && let Some(lazy) = target.get()
+                {
+                    lazy.cancel();
+                }
+            }));
+        }
+        assert!(target.set(lazy.clone()).is_ok());
+        assert!(lazy.mount().is_err());
+        assert_eq!(reads.load(Ordering::Relaxed), 3, "stopped inside the block");
+
+        let fs = lazy.mount().expect("opens again");
+        lazy.cancel();
+        let mut out = Vec::new();
+        Read::read_to_end(
+            &mut fs
+                .open_read(&root.join("noise.bin").expect("uri"))
+                .expect("open"),
+            &mut out,
+        )
+        .expect("reads after a late cancel");
+        assert_eq!(out, noise);
     }
 
     #[test]

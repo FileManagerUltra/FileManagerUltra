@@ -255,10 +255,10 @@ impl TimePicker {
         actions: &mut Vec<Action>,
     ) {
         let mut open = self.open;
-        crate::dialog_style::close_on_escape(ctx, &mut open);
-        crate::dialog_style::window(ctx, tokens, "Log time range", &mut open)
-            .id(Id::NULL.with(("pv-time", pane)))
-            .show(ctx, |ui| {
+        let id = Id::NULL.with(("pv-time", pane));
+        crate::dialog_style::close_on_escape(ctx, id, &mut open);
+        crate::dialog_style::window(ctx, tokens, id, "Log time range", &mut open)
+                        .show(ctx, |ui| {
                 crate::dialog_style::apply(ui, tokens);
                 crate::dialog_style::body(ui, |ui| {
                 ui.horizontal_top(|ui| {

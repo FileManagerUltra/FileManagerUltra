@@ -296,6 +296,7 @@ pub(crate) fn compress(
                 total: items,
             },
             current: current.to_string(),
+            ..Progress::default()
         });
     };
     let written = (|| -> Result<(), FmError> {
@@ -475,6 +476,7 @@ pub(crate) fn join(
                         total: set.names.len() as u64,
                     },
                     current: part.clone(),
+                    ..Progress::default()
                 });
             };
             let mut counted = Counting {
@@ -809,6 +811,7 @@ pub(crate) fn save(
                     bytes: TransferProgress { done, total },
                     items: TransferProgress::default(),
                     current: current.to_string(),
+                    ..Progress::default()
                 });
             };
             let file = std::fs::File::create(&temp.path)?;

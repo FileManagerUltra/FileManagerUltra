@@ -111,7 +111,8 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
     let popup_id = Id::NULL.with("fm-preferences-popup");
     let was_typing = ctx.data(|data| data.get_temp::<bool>(typing_id).unwrap_or(false));
     let had_popup = ctx.data(|data| data.get_temp::<bool>(popup_id).unwrap_or(false));
-    let mut close = ctx.input(|i| i.key_pressed(Key::Escape)) && !was_typing && !had_popup;
+    let id = Id::NULL.with("fm-preferences");
+    let mut close = !was_typing && !had_popup && crate::dialog_style::escape(ctx, id);
     let topic_id = Id::NULL.with("fm-preferences-topic");
     let mut topic = ctx.data_mut(|data| data.get_temp::<Topic>(topic_id).unwrap_or_default());
     let step = ctx.input_mut(|i| {
@@ -145,8 +146,7 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
     let width = available.x.clamp(260.0, 820.0);
     let height = (available.y - 110.0).clamp(120.0, 440.0);
     let mut open = true;
-    crate::dialog_style::window(ctx, tokens, "Preferences", &mut open)
-        .id(Id::NULL.with("fm-preferences"))
+    crate::dialog_style::window(ctx, tokens, id, "Preferences", &mut open)
         .default_width(width)
         .show(ctx, |ui| {
             crate::dialog_style::apply(ui, tokens);

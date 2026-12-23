@@ -91,7 +91,7 @@ fn handles_in_use(s: &Session) -> std::collections::HashSet<String> {
         s.fileops
             .jobs()
             .iter()
-            .filter(|j| j.state.is_running())
+            .filter(|j| !j.state.is_finished())
             .flat_map(|j| j.touched_uris()),
     );
     uris.extend(s.archives.password_ask.iter().map(|a| a.uri.clone()));

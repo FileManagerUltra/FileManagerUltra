@@ -615,7 +615,7 @@ impl eframe::App for App {
                     // Right to left: the jobs button, its progress text, then media controls.
                     fm_ui::jobs::icon_button(ui, &self.session, &tokens);
                     fm_ui::console::status_button(ui, &mut self.session, &tokens);
-                    fm_ui::jobs::indicator(ui, &self.session, &tokens);
+                    fm_ui::jobs::indicator(ui, &mut self.session, &tokens);
                     fm_ui::media::indicator(ui, &mut self.session, &tokens);
                     let label = if self.session.show_hidden {
                         "Hidden: shown (Ctrl+H)"
@@ -677,13 +677,11 @@ impl eframe::App for App {
         fm_ui::remote::login_dialog(&ctx, &mut self.session, &tokens);
         fm_ui::firewall_card::confirm_dialog(&ctx, &mut self.session, &tokens);
         fm_ui::sftp_popup::sftp_prompt_dialog(&ctx, &mut self.session, &tokens);
-        // After the dialogs that open it, so a nested chooser sits on top and gets Esc first.
         fm_ui::picker::show(&ctx, &mut self.session, &tokens);
         fm_ui::remote::host_key_alert(&ctx, &mut self.session, &tokens);
-        // Last, so it sits above every pane and dialog (it owns the keyboard while open).
+        // Last, so it sits above every pane and dialog.
         fm_ui::pane_switcher::show(&ctx, &mut self.session, &tokens);
 
-        // Licences first, so Esc closes it before the About window beneath it.
         fm_ui::about::licenses_dialog(&ctx, &tokens, &mut self.session.licenses_open);
         fm_ui::about::dialog(
             &ctx,

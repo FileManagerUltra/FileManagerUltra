@@ -126,6 +126,7 @@ fn apply(
                     total: 0,
                 },
                 current: uri.file_name().unwrap_or("").to_string(),
+                ..Progress::default()
             });
             match change(vfs.as_ref(), &uri, &kind, old, depth > 0) {
                 Ok(true) => report.done += 1,

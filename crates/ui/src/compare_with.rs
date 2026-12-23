@@ -61,8 +61,8 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
     let mut choose: Option<VfsUri> = None;
     let mut run = false;
     let mut cancel = false;
-    crate::dialog_style::window(ctx, tokens, "Compare With", &mut open)
-        .id(Id::NULL.with("fm-compare-with"))
+    let id = Id::NULL.with("fm-compare-with");
+    crate::dialog_style::window(ctx, tokens, id, "Compare With", &mut open)
         .resizable(true)
         .default_size([460.0, 480.0])
         .show(ctx, |ui| {
@@ -154,7 +154,7 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
                 }
             });
         });
-    if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+    if crate::dialog_style::escape(ctx, id) {
         cancel = true;
     }
     ctx.data_mut(|d| d.insert_temp(draft_id(), draft));

@@ -20,7 +20,9 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
         return;
     }
     let mut open = true;
-    window(ctx, tokens, "ffmpeg is needed to play video", &mut open).show(ctx, |ui| {
+    let id = egui::Id::NULL.with("fm-ffmpeg-prompt");
+    crate::dialog_style::close_on_escape(ctx, id, &mut open);
+    window(ctx, tokens, id, "ffmpeg is needed to play video", &mut open).show(ctx, |ui| {
         apply(ui, tokens);
         ui.set_max_width(420.0);
         ui.label("Video playback uses ffmpeg and ffprobe, which are not installed.");

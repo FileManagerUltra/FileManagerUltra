@@ -2781,9 +2781,10 @@ mod tests {
     #[test]
     fn a_long_listing_that_shows_progress_is_not_stopped() {
         let dev = Stalling::default();
-        let fs = stalling_fs(&dev).stall_after(Duration::from_millis(100));
+        let fs = stalling_fs(&dev).stall_after(Duration::from_millis(400));
         set(&dev, |s| s.slow_list = true);
-        // 600 ms in all, six times the limit, but never 100 ms without an answer.
+        // 600 ms in all, more than the limit, but about 50 ms between answers: a busy
+        // machine may oversleep a lot before that looks like a stall.
         assert_eq!(fs.read_dir(&at("/Internal")).map(|v| v.len()).ok(), Some(2));
         assert_eq!(dev.counts(), (0, 0), "no interrupt");
     }

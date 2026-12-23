@@ -371,6 +371,8 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
                         );
                     }
                     // egui turns Enter on a focused button into a click; Enter must only open.
+                    let has_keys =
+                        response.has_focus() && !crate::dialog_style::dialog_open(ui.ctx());
                     let enter = response.has_focus() && ui.input(|i| i.key_pressed(Key::Enter));
                     let clicked = response.clicked() && !enter;
                     let arrow_clicked = clicked
@@ -418,7 +420,7 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
                         .on_hover_text(fm_engine::item_cmds::display_path(
                             row.container.as_ref().unwrap_or(&row.uri),
                         ));
-                    if response.has_focus() {
+                    if has_keys {
                         // Left/Right belong to expand/collapse; without the lock egui moves
                         // widget focus sideways (into the listing) before we see the key.
                         ui.memory_mut(|m| {

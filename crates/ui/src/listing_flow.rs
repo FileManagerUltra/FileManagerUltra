@@ -385,7 +385,7 @@ pub(crate) fn show(
     let tree_active = s.layout.state(pane).is_some_and(|p| p.tree.active);
     if pane_focused
         && !tree_active
-        && !crate::dialogs::keyboard_taken(ui.ctx(), s)
+        && !crate::dialog_style::dialog_open(ui.ctx())
         && !ui.ctx().text_edit_focused()
         && !crate::content::grid_has_keyboard(ui.ctx())
     {
