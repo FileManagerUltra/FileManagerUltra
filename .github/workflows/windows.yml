@@ -55,34 +55,60 @@ jobs:
           Get-Content exe.txt
           if (-not (Get-Content exe.txt)) { exit 1 }
       # Under the debugger (-hd: the normal heap), four at a time as in the crashing runs.
-      # On the crash it prints every thread's stack; nothing is uploaded.
-      - name: Run under the debugger until it crashes twice (at most 25 minutes)
+      # It only saves a dump when the process stops; nothing is uploaded. A process that is
+      # still there after 150 s is looked at from outside.
+      - name: Run under the debugger until it crashes twice (at most 20 minutes)
         shell: pwsh
         working-directory: crates/engine
         run: |
           $cdb = "C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe"
           $exe = Get-Content ../../exe.txt
-          $env:_NT_SYMBOL_PATH = "$(Split-Path $exe);srv*C:\symbols*https://msdl.microsoft.com/download/symbols"
-          ".echo ==== STOPPED", ".lastevent", "kn 60", ".echo ==== ALL THREADS", "~*kn 30", ".echo ==== END", "q" |
-            Set-Content -Encoding ascii after.txt
-          $after = (Resolve-Path after.txt).Path
+          New-Item -ItemType Directory -Force C:\dumps | Out-Null
+          $env:_NT_SYMBOL_PATH = Split-Path $exe
           $tests = "every_command_survives_hostile_params", "commands_never_panic_on_garbage_params_even_without_caps"
-          $end = (Get-Date).AddMinutes(25); $runs = 0; $bad = 0
+          $end = (Get-Date).AddMinutes(20); $runs = 0; $bad = 0; $round = 0
           while ((Get-Date) -lt $end -and $bad -lt 2) {
+            $round++
             $ps = 0..3 | ForEach-Object {
+              $cmd = "g; .lastevent; .dump /ma C:\dumps\r$round-$_.dmp; q"
               $p = Start-Process $cdb -PassThru -NoNewWindow -RedirectStandardOutput "out$_.txt" -RedirectStandardError "err$_.txt" `
-                -ArgumentList "-hd", "-lines", "-c", "`"g; `$`$<$after`"", "`"$exe`"", "--exact", "commands::tests::$($tests[$_ % 2])", "--nocapture"
+                -ArgumentList "-hd", "-logo", "C:\dumps\r$round-$_.log", "-c", "`"$cmd`"", "`"$exe`"", "--exact", "commands::tests::$($tests[$_ % 2])", "--nocapture"
               $null = $p.Handle; $p
             }
+            $stop = (Get-Date).AddSeconds(150)
             foreach ($n in 0..3) {
-              if (-not $ps[$n].WaitForExit(300000)) { "run $n hangs"; $ps[$n].Kill() }
               $runs++
-              $last = (Select-String -Path "out$n.txt" -Pattern "Last event:" | Select-Object -Last 1).Line
-              "run ${runs}: $last"
-              if ($runs -eq 1 -or $last -notmatch "Exit process") {
-                if ($last -notmatch "Exit process") { $bad++ }
-                Get-Content "out$n.txt" | Where-Object { $_ -notmatch "^ModLoad" } | Select-Object -Last 700
+              $left = [math]::Max(1, ($stop - (Get-Date)).TotalMilliseconds)
+              if (-not $ps[$n].WaitForExit([int]$left)) {
+                "run ${runs}: still there"; $bad++
+                Get-Content "C:\dumps\r$round-$n.log" -Tail 25
+                $child = Get-CimInstance Win32_Process -Filter "ParentProcessId=$($ps[$n].Id) and Name like 'fm_engine%'"
+                if ($child) {
+                  $look = Start-Process $cdb -PassThru -NoNewWindow -RedirectStandardOutput look.txt `
+                    -ArgumentList "-pv", "-p", $child.ProcessId, "-lines", "-c", "`"~*kn 40; q`""
+                  if (-not $look.WaitForExit(60000)) { $look.Kill() }
+                  Get-Content look.txt | Where-Object { $_ -notmatch "^ModLoad" } | Select-Object -Last 400
+                  Stop-Process -Id $child.ProcessId -Force -ErrorAction SilentlyContinue
+                } else { "no test process left" }
+                $ps[$n].Kill(); continue
               }
+              $last = (Select-String -Path "C:\dumps\r$round-$n.log" -Pattern "Last event:" | Select-Object -Last 1).Line
+              "run ${runs}: $last"
+              if ($last -match "Exit process") { Remove-Item "C:\dumps\r$round-$n.dmp" -ErrorAction SilentlyContinue }
+              else { $bad++; Get-Content "C:\dumps\r$round-$n.log" -Tail 12 }
             }
           }
           "$runs runs, $bad stops"
+      - name: Stacks from the dumps
+        shell: pwsh
+        run: |
+          $cdb = "C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe"
+          $pdb = Split-Path (Get-Content exe.txt)
+          foreach ($d in Get-ChildItem C:\dumps\*.dmp | Select-Object -First 2) {
+            "==== $($d.Name) $($d.Length)"
+            $p = Start-Process $cdb -PassThru -NoNewWindow -RedirectStandardOutput stacks.txt `
+              -ArgumentList "-z", $d.FullName, "-y", "`"$pdb;srv*C:\symbols*https://msdl.microsoft.com/download/symbols`"", "-lines", `
+              "-logo", "C:\dumps\stacks.log", "-c", "`".lastevent; kn 60; .echo ==== ALL THREADS; ~*kn 30; .echo ==== END; q`""
+            if (-not $p.WaitForExit(300000)) { "reading the dump took too long"; $p.Kill() }
+            Get-Content C:\dumps\stacks.log | Select-Object -First 700
+          }
