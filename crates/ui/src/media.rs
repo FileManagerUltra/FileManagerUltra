@@ -627,11 +627,16 @@ fn playlist(
         .collect();
     let mut toggle = None;
     let mut row_slots: Vec<(egui::Rect, Value)> = Vec::new();
-    let output = ScrollArea::vertical()
+    let place = Id::NULL.with(("media-queue-top", pane));
+    let area = ScrollArea::vertical()
         .id_salt(("media-queue", pane))
         .vertical_scroll_offset(scroll)
-        .auto_shrink(false)
-        .show_rows(ui, row_height, rows.len(), |ui, range| {
+        .auto_shrink(false);
+    let output = crate::scrollkit::keep_top_row(ui, area, place, pitch).show_rows(
+        ui,
+        row_height,
+        rows.len(),
+        |ui, range| {
             for row_at in range {
                 let (index, grouped) = match rows.get(row_at) {
                     Some(&PlaylistRow::Item { index, grouped }) => (index, grouped),
@@ -954,7 +959,8 @@ fn playlist(
                     }
                 });
             }
-        });
+        },
+    );
     if let Some(id) = toggle {
         match collapsed.iter().position(|d| *d == id) {
             Some(at) => {
@@ -989,6 +995,7 @@ fn playlist(
     } else {
         order.get(pick.focused_row).copied()
     };
+    crate::scrollkit::remember_top_row(ui, place, pitch, &output);
     pick.queue_scroll = output.state.clamped_offset().y;
     let max = (output.content_size.y - output.inner_rect.height()).max(0.0);
     ui.data_mut(|d| d.insert_temp(Id::NULL.with(("media-queue-max", pane)), max));

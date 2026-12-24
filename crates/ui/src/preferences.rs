@@ -498,7 +498,7 @@ fn settings(ui: &mut egui::Ui, s: &mut Session, tokens: &Tokens, topic: Topic) {
             hint(
                 ui,
                 tokens,
-                "Row height of file lists, trees and tables. Line spacing below is for text.",
+                "How much room the rows of lists, trees and tables have. Line spacing below adds to it.",
             );
             ui.add_space(8.0);
             if let Some(minimal) = choose(
@@ -541,8 +541,8 @@ fn settings(ui: &mut egui::Ui, s: &mut Session, tokens: &Tokens, topic: Topic) {
             hint(
                 ui,
                 tokens,
-                "For previews, Markdown, diffs and the Console. The terminal and the editor can \
-                 follow it or have their own, on their own pages.",
+                "For file lists, trees, tables, previews, Markdown, diffs and the Console. The \
+                 terminal and the editor can follow it or have their own, on their own pages.",
             );
         }
         Topic::Files => {

@@ -979,9 +979,15 @@ fn ready_rows(
     // The pane state's offset is the source of truth: no ScrollArea is
     // rendered while a refresh shows "Loading…", so the stored position must
     // not depend on egui's state surviving that gap on its own.
+    let place = egui::Id::NULL.with(("fm-list-top", pane));
     let builder = match scroll_to {
         Some(offset) => builder.vertical_scroll_offset(offset),
-        None => builder.vertical_scroll_offset(saved_scroll),
+        None => crate::scrollkit::keep_top_row(
+            ui,
+            builder.vertical_scroll_offset(saved_scroll),
+            place,
+            pitch,
+        ),
     };
     let mut focus_parent = false;
     let marks = match s.layout.state(pane).map(|st| st.location.clone()) {
@@ -1043,6 +1049,7 @@ fn ready_rows(
             }
         }
     });
+    crate::scrollkit::remember_top_row(ui, place, pitch, &output);
     let rows_bottom = output.inner_rect.top() + total as f32 * pitch
         - ui.spacing().item_spacing.y
         - output.state.clamped_offset().y;
@@ -1739,7 +1746,7 @@ pub(crate) fn format_mtime(t: SystemTime) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use fm_layout::ListingState;
     use fm_testkit::MemFs;
@@ -1783,6 +1790,66 @@ mod tests {
         });
         // No renderer in tests: drop the font-atlas delta intentionally.
         output.textures_delta.clear();
+    }
+
+    /// Scrolls a view of a few hundred rows down, changes Line spacing and Density, and checks
+    /// that the row at the top is the same one. `scroll` is where the pane keeps its offset.
+    pub(crate) fn keeps_top_row(
+        s: Session,
+        mut show: impl FnMut(&mut Ui, &mut Session, &Tokens),
+        scroll: impl Fn(&mut Session) -> &mut f32,
+    ) {
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(500.0, 400.0))
+            .build_ui_state(
+                |ui, s: &mut Session| {
+                    let tokens = Tokens::resolve_with(&s.prefs, true);
+                    crate::theme::apply_to(ui.ctx(), &tokens);
+                    show(ui, s, &tokens);
+                },
+                s,
+            );
+        harness.run_steps(3);
+        let pitch = |s: &Session| {
+            let tokens = Tokens::resolve_with(&s.prefs, true);
+            tokens.row_height + tokens.padding
+        };
+        let start = 120.0 * pitch(harness.state());
+        *scroll(harness.state_mut()) = start;
+        harness.run_steps(3);
+        for density in [fm_engine::Density::Compact, fm_engine::Density::Normal] {
+            for pct in [200, 100, 170, 130] {
+                harness.state_mut().prefs.density = density;
+                harness.state_mut().prefs.line_spacing_pct = pct;
+                harness.run_steps(4);
+                let s = harness.state_mut();
+                let row = *scroll(s) / pitch(s);
+                assert!((row - 120.0).abs() < 0.1, "{density:?} {pct} %: row {row}");
+            }
+        }
+    }
+
+    /// Capability `theming`: another line spacing leaves the file at the top there.
+    #[test]
+    fn another_line_spacing_keeps_the_top_file_in_place() {
+        let mut s = Session::default();
+        let mem = MemFs::new();
+        for i in 0..300 {
+            mem.put_str(&format!("/d/file{i:03}.txt"), b"s")
+                .expect("put");
+        }
+        s.backends.register(Arc::new(mem));
+        let uri = VfsUri::parse("/d").expect("uri");
+        s.layout.state_mut(1).expect("pane").location = uri.clone();
+        s.submit_read(uri.clone()).expect("submit");
+        wait_ready(&mut s, &uri);
+        keeps_top_row(
+            s,
+            |ui, s, tokens| {
+                show(ui, s, 1, tokens, true);
+            },
+            |s| &mut s.layout.state_mut(1).expect("pane").listing.scroll,
+        );
     }
 
     #[test]

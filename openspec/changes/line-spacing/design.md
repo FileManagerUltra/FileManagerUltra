@@ -10,7 +10,7 @@ bundled monospace font's own line height is 1.164 × its size.
 **Goals:** one setting, one meaning of the percentage, the same look in every text view, and no
 loss of the terminal's and editor's own choice.
 
-**Non-Goals:** changing Density, letter or paragraph spacing, dialogs, PDF, subtitles.
+**Non-Goals:** letter or paragraph spacing, dialogs, PDF, subtitles.
 
 ## Decisions
 
@@ -33,6 +33,11 @@ loss of the terminal's and editor's own choice.
    The line at the top of the view stays there when the spacing changes.
 7. **Terminals resize once.** Dragging the Appearance slider goes through the same settling as the
    terminal's own slider: a preview while dragging, one resize of the shell after it.
+8. **Rows of lists scale from Density.** `row_height` is the density's height × spacing / 130 %,
+   at least the text's own height, set in one place (`Tokens::resolve_with`), so every list
+   follows and nothing changes at the default. What stands in a row (indents, buttons, marks) is
+   sized by `Tokens::row_unit`, which does not grow with it. The folder tree now takes its rows
+   from `row_height` as well; they were a few pixels lower than those of the file list.
 
 ## Risks / Trade-offs
 

@@ -814,11 +814,14 @@ impl Tokens {
             fm_engine::Density::Comfortable => (30.0, 8.0),
         };
         let scale = prefs.ui_font_size() / t.font_size;
-        t.row_height = (row * scale.max(1.0)).round();
+        t.line_spacing = prefs.line_spacing();
+        // Density sizes the rows of lists, trees and tables at the default line spacing;
+        // another spacing makes them higher or lower, never lower than their text.
+        let spaced = row * scale.max(1.0) * t.line_spacing / Self::ROW_SPACING;
+        t.row_height = spaced.round().max((prefs.ui_font_size() * 1.2).ceil());
         t.padding = pad;
         t.font_size = prefs.ui_font_size();
         t.term_font_size = prefs.term_font_size();
-        t.line_spacing = prefs.line_spacing();
         t.term_line_spacing = prefs.term_line_spacing();
         t.code = CodePalette::of(prefs.editor.scheme, t.dark);
         if prefs.editor.scheme == fm_engine::editor_prefs::EditorScheme::HighContrast {
@@ -843,6 +846,15 @@ impl Tokens {
     /// Terminal font.
     pub fn term_font(&self) -> FontId {
         FontId::monospace(self.term_font_size)
+    }
+
+    /// The line spacing at which rows have the height their density says (the default).
+    const ROW_SPACING: f32 = 1.3;
+
+    /// Size for what stands in a row (indents, buttons, marks): the row's height, but not
+    /// growing with rows that are only spaced wider.
+    pub fn row_unit(&self) -> f32 {
+        self.row_height.min(self.font_size * 1.72)
     }
 
     /// Height of a line of text in `font`, spaced by the Line spacing preference. Every text
@@ -1939,5 +1951,32 @@ mod tests {
             Tokens::dark().mermaid_palette(),
             Tokens::light().mermaid_palette()
         );
+    }
+
+    /// Capability `theming`: rows of lists, trees and tables follow Line spacing on top of
+    /// Density, keep today's height at the default and are never lower than their text.
+    #[test]
+    fn list_rows_follow_line_spacing_and_density() {
+        use fm_engine::Density;
+        let row = |density, pct, size| {
+            let prefs = fm_engine::Prefs {
+                density,
+                line_spacing_pct: pct,
+                font_size: size,
+                ..Default::default()
+            };
+            Tokens::resolve_with(&prefs, true).row_height
+        };
+        assert_eq!(row(Density::Compact, 130, 14.0), 20.0);
+        assert_eq!(row(Density::Normal, 130, 14.0), 24.0);
+        assert_eq!(row(Density::Comfortable, 130, 14.0), 30.0);
+        for density in [Density::Compact, Density::Normal, Density::Comfortable] {
+            for size in [9.0, 14.0, 24.0] {
+                let rows: Vec<f32> = (20..=40).map(|n| row(density, n * 5, size)).collect();
+                assert!(rows.windows(2).all(|w| w[0] <= w[1]), "{rows:?}");
+                assert!(rows[0] >= size * 1.164, "{density:?} {size}: {rows:?}");
+                assert!(rows[20] > rows[0] * 1.3, "{density:?} {size}: {rows:?}");
+            }
+        }
     }
 }

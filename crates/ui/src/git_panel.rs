@@ -373,12 +373,18 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) {
             // Only the room left above the commit box: egui's default minimum (64 px) would
             // run the rows over Amend and the message in a short pane.
             let room = ui.available_height().max(0.0);
-            egui::ScrollArea::vertical()
+            let place = egui::Id::NULL.with(("git-top-row", pane));
+            let pitch = row_h + ui.spacing().item_spacing.y;
+            let area = egui::ScrollArea::vertical()
                 .id_salt(("git-rows", pane))
                 .auto_shrink([false, false])
                 .min_scrolled_height(0.0)
-                .max_height(room)
-                .show_rows(ui, row_h, rows.len(), |ui, range| {
+                .max_height(room);
+            let output = crate::scrollkit::keep_top_row(ui, area, place, pitch).show_rows(
+                ui,
+                row_h,
+                rows.len(),
+                |ui, range| {
                     for row in rows.get(range).unwrap_or_default() {
                         paint_row(
                             ui,
@@ -393,7 +399,9 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) {
                             &mut toggled_dirs,
                         );
                     }
-                });
+                },
+            );
+            crate::scrollkit::remember_top_row(ui, place, pitch, &output);
         });
     });
 
@@ -1154,7 +1162,7 @@ fn tri_box(
             format!("Select {name}"),
         )
     });
-    let side = (rect.height() * 0.66).min(rect.width());
+    let side = (rect.height().min(tokens.row_unit()) * 0.66).min(rect.width());
     let square = Rect::from_center_size(rect.center(), vec2(side, side));
     let painter = ui.painter();
     let on = state != Tri::None;
@@ -1197,7 +1205,7 @@ fn paint_row(
     toggled_dirs: &mut Vec<(usize, String)>,
 ) {
     let row_h = tokens.row_height;
-    let indent = row_h * 0.9;
+    let indent = tokens.row_unit() * 0.9;
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), row_h), Sense::click());
     let (group, depth, key) = match row {
         Row::Header { group, .. } => (*group, 0, group.key().to_string()),
@@ -1235,7 +1243,7 @@ fn paint_row(
 
     let fold_arrow = |ui: &Ui, collapsed: bool| {
         let c = arrow_rect.center();
-        let r = row_h * 0.16;
+        let r = tokens.row_unit() * 0.16;
         let points = if collapsed {
             vec![
                 pos2(c.x - r, c.y - r * 1.4),

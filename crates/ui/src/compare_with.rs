@@ -93,7 +93,7 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
                     }
                 }
             });
-            let footer = tokens.row_height * 2.5;
+            let footer = tokens.row_height.max(tokens.font_size * 1.72) * 2.5;
             egui::ScrollArea::vertical()
                 .id_salt("fm-compare-with-list")
                 .max_height((ui.available_height() - footer).max(tokens.row_height * 4.0))

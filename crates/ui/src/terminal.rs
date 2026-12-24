@@ -1035,7 +1035,7 @@ fn cell_colors(tokens: &Tokens, cell: &fm_term::Cell) -> (Color32, Color32) {
 }
 
 fn banner(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens, rect: Rect, code: i32) {
-    let h = tokens.row_height + 2.0 * tokens.padding;
+    let h = tokens.row_height.max(tokens.font_size * 1.72) + 2.0 * tokens.padding;
     let strip = Rect::from_min_max(Pos2::new(rect.left(), rect.bottom() - h), rect.max);
     ui.painter().rect_filled(strip, 0.0, tokens.panel);
     let mut restart = false;

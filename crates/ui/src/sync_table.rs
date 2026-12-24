@@ -235,13 +235,19 @@ pub(crate) fn table(
     let mut picked: Option<u32> = None;
     // show_rows spaces rows by the outer item spacing; rows are drawn flush, so it must be zero.
     let spacing = std::mem::replace(&mut ui.spacing_mut().item_spacing.y, 0.0);
-    let out = egui::ScrollArea::vertical()
+    let place = Id::NULL.with("sync-top-row");
+    let pitch = row_h + ui.spacing().item_spacing.y;
+    let area = egui::ScrollArea::vertical()
         .auto_shrink([false, false])
         .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
         .max_height((room - detail_h).max(list_min))
         // egui's default (64) would overrule `list_min` and push the page past its room.
-        .min_scrolled_height(list_min)
-        .show_rows(ui, row_h, shown.len(), |ui, range| {
+        .min_scrolled_height(list_min);
+    let out = crate::scrollkit::keep_top_row(ui, area, place, pitch).show_rows(
+        ui,
+        row_h,
+        shown.len(),
+        |ui, range| {
             ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
             for n in range {
                 let Some((index, item)) = shown.get(n).and_then(|i| {
@@ -277,7 +283,9 @@ pub(crate) fn table(
                     picked = Some(index);
                 }
             }
-        });
+        },
+    );
+    crate::scrollkit::remember_top_row(ui, place, pitch, &out);
     ui.spacing_mut().item_spacing.y = spacing;
     if let Some(rel) = toggled
         && !view.collapsed.remove(&rel)

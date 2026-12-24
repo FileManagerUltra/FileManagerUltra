@@ -65,7 +65,7 @@ fn apply(s: &mut Session, groups: &[FilterGroup]) -> Result<(), String> {
 }
 
 fn row_height(tokens: &Tokens) -> f32 {
-    tokens.row_height.max(tokens.font_size + 10.0)
+    tokens.row_unit().max(tokens.font_size + 10.0)
 }
 
 pub(crate) fn show(ui: &mut Ui, s: &mut Session, tokens: &Tokens) {

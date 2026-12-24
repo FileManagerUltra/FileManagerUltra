@@ -319,9 +319,14 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) {
         );
     }
     let rows = build_rows(s);
-    egui::ScrollArea::both()
-        .auto_shrink([false, false])
-        .show_rows(ui, row_h, rows.len(), |ui, range| {
+    let place = Id::NULL.with("trash-top-row");
+    let pitch = row_h + ui.spacing().item_spacing.y;
+    let area = egui::ScrollArea::both().auto_shrink([false, false]);
+    let output = crate::scrollkit::keep_top_row(ui, area, place, pitch).show_rows(
+        ui,
+        row_h,
+        rows.len(),
+        |ui, range| {
             let ctrl = ui.input(|i| i.modifiers.command);
             for row in rows.get(range).unwrap_or_default() {
                 let (rect, resp) =
@@ -429,7 +434,9 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) {
                     }
                 }
             }
-        });
+        },
+    );
+    crate::scrollkit::remember_top_row(ui, place, pitch, &output);
 
     for (id, path, additive) in clicks {
         let child = !path.is_empty();

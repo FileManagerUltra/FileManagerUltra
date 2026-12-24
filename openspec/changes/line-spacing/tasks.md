@@ -14,10 +14,11 @@
 - [x] 2.5 Console
 - [x] 2.6 Editor and terminal take the application's value while following; the shell is resized once per change
 - [x] 2.7 The line at the top of the view stays there when the spacing changes
+- [x] 2.8 Rows of lists, trees and tables follow it on top of Density (user request); the row at the top stays there; pictures at 100 % and 200 %
 
 ## 3. Preferences
 
-- [x] 3.1 Appearance: labelled slider with percentage and sample lines; Density's hint says lists, trees and tables
+- [x] 3.1 Appearance: labelled slider with percentage and sample lines; the hints say how Density and Line spacing work together
 - [x] 3.2 Terminal and Editor: *Same as application* checkbox; slider disabled with the application's value while on
 - [x] 3.3 Kittest: found by name with value and state, changed by keyboard, disabled state exposed
 

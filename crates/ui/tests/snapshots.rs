@@ -627,6 +627,41 @@ fn listing_view_modes_dark_light() {
     }
 }
 
+/// Capability `theming`: file list and folder tree at the closest and widest line spacing.
+#[test]
+fn listing_line_spacing_dark_light() {
+    let _gpu = lock_gpu();
+    let mut results = SnapshotResults::new();
+    for (dark, theme) in [(true, "dark"), (false, "light")] {
+        for pct in [100, 200] {
+            let mut session = fixture_session();
+            session.prefs.line_spacing_pct = pct;
+            session.prefs.theme = if dark {
+                fm_engine::ThemePreference::Dark
+            } else {
+                fm_engine::ThemePreference::Light
+            };
+            let tokens = Tokens::resolve_with(&session.prefs, dark);
+            let Some(renderer) = renderer_or_skip() else {
+                return;
+            };
+            let mut harness = Harness::builder().renderer(renderer).build_ui(move |ui| {
+                theme::apply_to(ui.ctx(), &tokens);
+                ui.ctx().set_theme(if dark {
+                    egui::Theme::Dark
+                } else {
+                    egui::Theme::Light
+                });
+                let _ = pane::show(ui, &mut session, 1, &tokens);
+            });
+            harness.set_size(egui::vec2(760.0, 460.0));
+            harness.run();
+            harness.snapshot(format!("listing_spacing_{pct}_{theme}"));
+            results.extend_harness(&mut harness);
+        }
+    }
+}
+
 /// Details with photo columns (values seeded as if read), and the two header menus open.
 #[test]
 fn listing_details_menus_dark_light() {
@@ -1246,7 +1281,7 @@ fn preferences_dialog_dark_light() {
             if topic == "Appearance" {
                 harness.get_by_label("Text size").scroll_to_me();
                 harness
-                    .get_by_label_contains("For previews, Markdown")
+                    .get_by_label_contains("For file lists, trees")
                     .scroll_to_me();
                 harness.run_steps(3);
                 harness.snapshot(format!("dialog_preferences_line_spacing_{theme}"));

@@ -21,8 +21,10 @@ height, next to 130 % in the terminal and 145 % in the editor.
   - The terminal starts with it off and keeps its present spacing (75-200 %).
   - The editor starts with it on, unless the user had changed its spacing; that value stays.
     Its own slider starts at 145 %, what it was.
-- **Density stays what it is**: the row height of file lists, trees and tables. Its hint says so,
-  and points to Line spacing for text.
+- **Lists, trees and tables follow it too** (user decision after trying it, 2026-12-24): file
+  lists, the folder tree, places, Git, search results, sync, trash, the media queue and tables.
+  Density stays a choice of its own: it sets the row height at 130 %, and Line spacing makes the
+  rows higher or lower from there. At 130 % they look as before.
 - Fixed along the way: the terminal's spacing error says "100 to 150" while 75 to 200 is
   accepted, and the help text of `prefs.set` lists three settings it refuses and leaves out four
   that work.

@@ -10,11 +10,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Find in the terminal: Ctrl+F searches everything the terminal still holds, with *Match case*, *Whole words* and regular expressions. Matches are highlighted and marked on a strip beside the terminal. Ctrl+F no longer reaches the shell or the program running in it.
-- Line spacing for text, in Preferences › Appearance: 100 to 200 %, with sample lines. It applies at once to previews, Markdown, diffs and the Console, and the line at the top of a view stays there. The terminal and the editor can follow it with *Same as application* or keep their own.
+- Line spacing, in Preferences › Appearance: 100 to 200 %, with sample lines. It applies at once to file lists, the folder tree, the other panels, tables, previews, Markdown, diffs and the Console, and what is at the top of a view stays there. Density still sets how compact lists are; line spacing adds to it. The terminal and the editor can follow it with *Same as application* or keep their own.
 
 ### Changed
 
-- All text views now have the same line spacing, 130 %. Diffs are roomier than before; the Console, code blocks in Markdown and hex views are tighter. The editor goes from 145 % to 130 % unless you had changed it: turn off *Same as application* in Preferences › Editor to get 145 % back. Density is still for file lists, trees and tables.
+- All text views now have the same line spacing, 130 %. Diffs are roomier than before; the Console, code blocks in Markdown and hex views are tighter. The editor goes from 145 % to 130 % unless you had changed it: turn off *Same as application* in Preferences › Editor to get 145 % back. Rows in the folder tree are slightly higher, the same as in the file list.
 - Live preview works for files up to 64 MB (was 8 MB). A larger file shows as it is on disk until you edit it, and again once you save.
 - Content pane: when the shown file changes on disk, the old view stays until the new one is ready, instead of a loading indicator in between.
 - Content pane: Wrap set by hand now holds for the shown file only, like Pretty and the source view. Another file follows the Wrap preference again (Preferences), so turn that on to always wrap.

@@ -493,10 +493,13 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
                         });
                         return;
                     }
-                    egui::ScrollArea::vertical()
+                    let place = Id::NULL.with("search-top-row");
+                    let pitch = row_height + ui.spacing().item_spacing.y;
+                    let area = egui::ScrollArea::vertical()
                         .id_salt("fm-search-results")
                         .auto_shrink([false, false])
-                        .max_height(list_height)
+                        .max_height(list_height);
+                    let output = crate::scrollkit::keep_top_row(ui, area, place, pitch)
                         .show_rows(ui, row_height, shown, |ui, range| {
                             for i in range {
                                 let Some(entry) = search_result(s, i) else {
@@ -569,6 +572,7 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
                                 }
                             }
                         });
+                    crate::scrollkit::remember_top_row(ui, place, pitch, &output);
                 });
         });
     if close_requested {

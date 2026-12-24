@@ -274,236 +274,232 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
         .first()
         .is_some_and(|r| r.uri.scheme() == fm_vfs::Scheme::Servers);
     let max_chars = ((ui.available_width() / (tokens.font_size * 0.55)).max(8.0)) as usize;
-    let output = egui::ScrollArea::both()
+    let area = egui::ScrollArea::both()
         .id_salt(format!("fm-tree-{pane}"))
         .auto_shrink([false, true])
-        .vertical_scroll_offset(saved_scroll)
-        .show(ui, |ui| {
-            for row in &rows {
-                let selected = row.uri == location;
-                let indent = row.depth as f32 * (tokens.font_size + tokens.padding);
-                ui.horizontal(|ui| {
-                    ui.add_space(indent);
-                    let label = match row.state {
-                        RowState::Ready => {
-                            ellipsize(&row.name, max_chars.saturating_sub(row.depth))
-                        }
-                        RowState::Loading => format!("{} …", ellipsize(&row.name, max_chars)),
-                        RowState::Failed => format!("{} !", ellipsize(&row.name, max_chars)),
-                    };
-                    let marks = crate::git_marks::Marks::peek(s, &row.uri);
-                    let mark = marks.mark(&row.uri);
-                    let unsaved = unsaved_changes(s, row);
-                    let mut text = egui::RichText::new(format!("   {label}"));
-                    if !selected && unsaved.is_some() {
-                        // An opened archive with staged changes: the editing colour, as in
-                        // the file list and the editor.
-                        text = text.color(tokens.editing);
-                    } else if !selected && row.uri.scheme() == fm_vfs::Scheme::Archive {
-                        // Archives and everything inside them in their own colour.
-                        text = text.color(tokens.archive);
-                    } else if !selected && let Some(tint) = marks.tint_of(mark, tokens) {
-                        text = text.color(tint);
-                    }
-                    let mut response = ui.add(
-                        egui::Button::selectable(selected, text)
-                            .sense(egui::Sense::click_and_drag()),
-                    );
-                    if let Some(n) = unsaved {
-                        let noun = if n == 1 { "change" } else { "changes" };
-                        response = response.on_hover_text(format!(
-                            "{n} unsaved {noun}: right-click › Close Archive, or Save in the \
+        .vertical_scroll_offset(saved_scroll);
+    let place = egui::Id::NULL.with(("fm-tree-top", pane));
+    let pitch = tokens.row_height + ui.spacing().item_spacing.y;
+    let output = crate::scrollkit::keep_top_row(ui, area, place, pitch).show(ui, |ui| {
+        ui.spacing_mut().interact_size.y = tokens.row_height;
+        for row in &rows {
+            let selected = row.uri == location;
+            let indent = row.depth as f32 * (tokens.font_size + tokens.padding);
+            ui.horizontal(|ui| {
+                ui.add_space(indent);
+                let label = match row.state {
+                    RowState::Ready => ellipsize(&row.name, max_chars.saturating_sub(row.depth)),
+                    RowState::Loading => format!("{} …", ellipsize(&row.name, max_chars)),
+                    RowState::Failed => format!("{} !", ellipsize(&row.name, max_chars)),
+                };
+                let marks = crate::git_marks::Marks::peek(s, &row.uri);
+                let mark = marks.mark(&row.uri);
+                let unsaved = unsaved_changes(s, row);
+                let mut text = egui::RichText::new(format!("   {label}"));
+                if !selected && unsaved.is_some() {
+                    // An opened archive with staged changes: the editing colour, as in
+                    // the file list and the editor.
+                    text = text.color(tokens.editing);
+                } else if !selected && row.uri.scheme() == fm_vfs::Scheme::Archive {
+                    // Archives and everything inside them in their own colour.
+                    text = text.color(tokens.archive);
+                } else if !selected && let Some(tint) = marks.tint_of(mark, tokens) {
+                    text = text.color(tint);
+                }
+                // As high as the rows of the file list.
+                ui.spacing_mut().button_padding.y = 0.0;
+                let mut response = ui.add(
+                    egui::Button::selectable(selected, text)
+                        .min_size(egui::vec2(0.0, tokens.row_height))
+                        .sense(egui::Sense::click_and_drag()),
+                );
+                if let Some(n) = unsaved {
+                    let noun = if n == 1 { "change" } else { "changes" };
+                    response = response.on_hover_text(format!(
+                        "{n} unsaved {noun}: right-click › Close Archive, or Save in the \
                              bar inside the archive"
-                        ));
-                    }
-                    if reveal && selected {
-                        response.scroll_to_me(Some(egui::Align::Center));
-                        revealed = true;
-                    }
-                    if row.is_dir {
-                        paint_chevron(ui, response.rect, row.expanded, selected, tokens);
-                    }
-                    if let Some(m) = mark
-                        && marks.gutter
-                        && row.is_dir
-                        && m != fm_engine::git::Mark::Ignored
-                    {
-                        let d = tokens.font_size * 0.5;
-                        let (dot, _) =
-                            ui.allocate_exact_size(egui::vec2(d, d), egui::Sense::hover());
-                        ui.painter()
-                            .circle_filled(dot.center(), d * 0.4, tokens.git(m));
-                    }
-                    if unsaved.is_some() {
-                        let d = tokens.font_size * 0.5;
-                        let (dot, _) =
-                            ui.allocate_exact_size(egui::vec2(d, d), egui::Sense::hover());
-                        ui.painter()
-                            .circle_filled(dot.center(), d * 0.45, tokens.editing);
-                    }
-                    if is_connected_host(s, &row.uri) {
-                        // Beside the name, never over it.
-                        let d = tokens.font_size * 0.6;
-                        let (dot, _) =
-                            ui.allocate_exact_size(egui::vec2(d, d), egui::Sense::hover());
-                        ui.painter()
-                            .circle_filled(dot.center(), d * 0.5, tokens.success);
-                    }
-                    if response.drag_started() {
-                        response.dnd_set_drag_payload(crate::dnd::DragPayload {
-                            sources: vec![row.container.clone().unwrap_or_else(|| row.uri.clone())],
-                            origin: pane,
-                        });
-                    }
-                    // A folder takes the drop into it; a writable archive's row has the items
-                    // added to the archive file.
-                    let drop_dest = match &row.container {
-                        None if row.is_dir => Some(row.uri.clone()),
-                        Some(file) if s.is_archive_drop_target(file) => Some(file.clone()),
-                        _ => None,
-                    };
-                    if let Some(dest) = drop_dest {
-                        crate::dnd::register_zone(
-                            ui.ctx(),
-                            response.rect,
-                            dest,
-                            crate::dnd::ZONE_ROW,
-                        );
-                    }
-                    // egui turns Enter on a focused button into a click; Enter must only open.
-                    let has_keys =
-                        response.has_focus() && !crate::dialog_style::dialog_open(ui.ctx());
-                    let enter = response.has_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-                    let clicked = response.clicked() && !enter;
-                    let arrow_clicked = clicked
-                        && response.interact_pointer_pos().is_some_and(|pos| {
-                            pos.x < response.rect.left() + chevron_width(tokens)
-                        });
-                    if clicked {
-                        response.request_focus();
-                    }
-                    if clicked && let Some(state) = s.layout.state_mut(pane) {
-                        state.tree.active = true;
-                    }
-                    if response.has_focus()
-                        && !tree_active
-                        && let Some(state) = s.layout.state_mut(pane)
-                    {
-                        state.tree.active = true;
-                    }
-                    if clicked || response.has_focus() {
-                        // Focus moved to this node — remember it (pane state is
-                        // what survives the rows disappearing during a reload).
-                        if remembered.as_ref() != Some(&row.uri) {
-                            if !clicked {
-                                // Keyboard moved focus here: keep the row on screen.
-                                response.scroll_to_me(None);
-                            }
-                            remembered = Some(row.uri.clone());
-                            if let Some(state) = s.layout.state_mut(pane) {
-                                state.tree.focused = remembered.clone();
-                            }
-                        }
-                    } else if tree_active
-                        && egui_focused.is_none()
-                        && remembered.as_ref() == Some(&row.uri)
-                    {
-                        // Focus was dropped while this row was gone: take it back.
-                        response.request_focus();
-                        if scroll_focus {
+                    ));
+                }
+                if reveal && selected {
+                    response.scroll_to_me(Some(egui::Align::Center));
+                    revealed = true;
+                }
+                if row.is_dir {
+                    paint_chevron(ui, response.rect, row.expanded, selected, tokens);
+                }
+                if let Some(m) = mark
+                    && marks.gutter
+                    && row.is_dir
+                    && m != fm_engine::git::Mark::Ignored
+                {
+                    let d = tokens.font_size * 0.5;
+                    let (dot, _) = ui.allocate_exact_size(egui::vec2(d, d), egui::Sense::hover());
+                    ui.painter()
+                        .circle_filled(dot.center(), d * 0.4, tokens.git(m));
+                }
+                if unsaved.is_some() {
+                    let d = tokens.font_size * 0.5;
+                    let (dot, _) = ui.allocate_exact_size(egui::vec2(d, d), egui::Sense::hover());
+                    ui.painter()
+                        .circle_filled(dot.center(), d * 0.45, tokens.editing);
+                }
+                if is_connected_host(s, &row.uri) {
+                    // Beside the name, never over it.
+                    let d = tokens.font_size * 0.6;
+                    let (dot, _) = ui.allocate_exact_size(egui::vec2(d, d), egui::Sense::hover());
+                    ui.painter()
+                        .circle_filled(dot.center(), d * 0.5, tokens.success);
+                }
+                if response.drag_started() {
+                    response.dnd_set_drag_payload(crate::dnd::DragPayload {
+                        sources: vec![row.container.clone().unwrap_or_else(|| row.uri.clone())],
+                        origin: pane,
+                    });
+                }
+                // A folder takes the drop into it; a writable archive's row has the items
+                // added to the archive file.
+                let drop_dest = match &row.container {
+                    None if row.is_dir => Some(row.uri.clone()),
+                    Some(file) if s.is_archive_drop_target(file) => Some(file.clone()),
+                    _ => None,
+                };
+                if let Some(dest) = drop_dest {
+                    crate::dnd::register_zone(ui.ctx(), response.rect, dest, crate::dnd::ZONE_ROW);
+                }
+                // egui turns Enter on a focused button into a click; Enter must only open.
+                let has_keys = response.has_focus() && !crate::dialog_style::dialog_open(ui.ctx());
+                let enter = response.has_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+                let clicked = response.clicked() && !enter;
+                let arrow_clicked = clicked
+                    && response
+                        .interact_pointer_pos()
+                        .is_some_and(|pos| pos.x < response.rect.left() + chevron_width(tokens));
+                if clicked {
+                    response.request_focus();
+                }
+                if clicked && let Some(state) = s.layout.state_mut(pane) {
+                    state.tree.active = true;
+                }
+                if response.has_focus()
+                    && !tree_active
+                    && let Some(state) = s.layout.state_mut(pane)
+                {
+                    state.tree.active = true;
+                }
+                if clicked || response.has_focus() {
+                    // Focus moved to this node — remember it (pane state is
+                    // what survives the rows disappearing during a reload).
+                    if remembered.as_ref() != Some(&row.uri) {
+                        if !clicked {
+                            // Keyboard moved focus here: keep the row on screen.
                             response.scroll_to_me(None);
-                            scroll_focus_done = true;
+                        }
+                        remembered = Some(row.uri.clone());
+                        if let Some(state) = s.layout.state_mut(pane) {
+                            state.tree.focused = remembered.clone();
                         }
                     }
-                    response
-                        .clone()
-                        .on_hover_text(fm_engine::item_cmds::display_path(
-                            row.container.as_ref().unwrap_or(&row.uri),
-                        ));
-                    if has_keys {
-                        // Left/Right belong to expand/collapse; without the lock egui moves
-                        // widget focus sideways (into the listing) before we see the key.
-                        ui.memory_mut(|m| {
-                            m.set_focus_lock_filter(
-                                response.id,
-                                egui::EventFilter {
-                                    horizontal_arrows: true,
-                                    ..Default::default()
-                                },
-                            );
-                        });
-                        ui.input(|i| {
-                            for key in [Key::ArrowRight, Key::ArrowLeft, Key::Enter] {
-                                if !i.key_pressed(key) {
-                                    continue;
-                                }
-                                match handle_key(row, key) {
-                                    KeyOutcome::None => {}
-                                    KeyOutcome::Expand(uri) => expand.push(uri),
-                                    KeyOutcome::Left { collapse: c, focus } => {
-                                        collapse.extend(c);
-                                        if focus.is_some() {
-                                            move_focus_to = focus;
-                                        }
+                } else if tree_active
+                    && egui_focused.is_none()
+                    && remembered.as_ref() == Some(&row.uri)
+                {
+                    // Focus was dropped while this row was gone: take it back.
+                    response.request_focus();
+                    if scroll_focus {
+                        response.scroll_to_me(None);
+                        scroll_focus_done = true;
+                    }
+                }
+                response
+                    .clone()
+                    .on_hover_text(fm_engine::item_cmds::display_path(
+                        row.container.as_ref().unwrap_or(&row.uri),
+                    ));
+                if has_keys {
+                    // Left/Right belong to expand/collapse; without the lock egui moves
+                    // widget focus sideways (into the listing) before we see the key.
+                    ui.memory_mut(|m| {
+                        m.set_focus_lock_filter(
+                            response.id,
+                            egui::EventFilter {
+                                horizontal_arrows: true,
+                                ..Default::default()
+                            },
+                        );
+                    });
+                    ui.input(|i| {
+                        for key in [Key::ArrowRight, Key::ArrowLeft, Key::Enter] {
+                            if !i.key_pressed(key) {
+                                continue;
+                            }
+                            match handle_key(row, key) {
+                                KeyOutcome::None => {}
+                                KeyOutcome::Expand(uri) => expand.push(uri),
+                                KeyOutcome::Left { collapse: c, focus } => {
+                                    collapse.extend(c);
+                                    if focus.is_some() {
+                                        move_focus_to = focus;
                                     }
-                                    KeyOutcome::Open(uri) => open_key = Some(uri),
-                                    KeyOutcome::CollapseAll => collapse_all = true,
                                 }
+                                KeyOutcome::Open(uri) => open_key = Some(uri),
+                                KeyOutcome::CollapseAll => collapse_all = true,
                             }
-                        });
-                    }
-                    if move_focus_to.is_some() && response.has_focus() {
-                        // Dropping egui focus makes the "focus was dropped" branch hand it to
-                        // `tree.focused` (the parent) on the next frame.
-                        ui.memory_mut(|m| m.surrender_focus(response.id));
-                    }
-                    if clicked && row.is_dir {
-                        if arrow_clicked && row.expanded {
-                            collapse.push(row.uri.clone());
-                        } else {
-                            expand.push(row.uri.clone());
                         }
-                        if !arrow_clicked {
-                            // Clicking the folder the pane is already in moves the cursor to
-                            // its `.` row, so the Content pane shows the folder, not a file in it.
-                            if let Some(state) = s.layout.state_mut(pane)
-                                && state.location == row.uri
-                            {
-                                state.listing.focus_current();
-                            }
-                            open = Some(row.uri.clone());
-                        }
+                    });
+                }
+                if move_focus_to.is_some() && response.has_focus() {
+                    // Dropping egui focus makes the "focus was dropped" branch hand it to
+                    // `tree.focused` (the parent) on the next frame.
+                    ui.memory_mut(|m| m.surrender_focus(response.id));
+                }
+                if clicked && row.is_dir {
+                    if arrow_clicked && row.expanded {
+                        collapse.push(row.uri.clone());
+                    } else {
+                        expand.push(row.uri.clone());
                     }
-                    if response.double_clicked() && !arrow_clicked {
+                    if !arrow_clicked {
+                        // Clicking the folder the pane is already in moves the cursor to
+                        // its `.` row, so the Content pane shows the folder, not a file in it.
+                        if let Some(state) = s.layout.state_mut(pane)
+                            && state.location == row.uri
+                        {
+                            state.listing.focus_current();
+                        }
                         open = Some(row.uri.clone());
                     }
-                    if saved_servers
-                        && row.depth == 0
-                        && ui
-                            .with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                ui.add_space(tokens.padding);
-                                add_server_button(ui, tokens)
-                            })
-                            .inner
-                    {
-                        let _ = s.layout.focus_pane(pane);
-                        s.dispatch_or_notice("servers.add", &serde_json::Value::Null);
+                }
+                if response.double_clicked() && !arrow_clicked {
+                    open = Some(row.uri.clone());
+                }
+                if saved_servers
+                    && row.depth == 0
+                    && ui
+                        .with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.add_space(tokens.padding);
+                            add_server_button(ui, tokens)
+                        })
+                        .inner
+                {
+                    let _ = s.layout.focus_pane(pane);
+                    s.dispatch_or_notice("servers.add", &serde_json::Value::Null);
+                }
+                if saved_servers && row.depth == 1 {
+                    crate::context_menu::attach_server(
+                        &response, s, &row.name, &row.uri, &mut open,
+                    );
+                } else if row.uri.scheme() != fm_vfs::Scheme::Servers
+                    && row.uri.scheme() != fm_vfs::Scheme::Network
+                {
+                    crate::context_menu::attach_folder(&response, s, pane, Some(&row.uri));
+                    if response.secondary_clicked() {
+                        remembered = Some(row.uri.clone());
                     }
-                    if saved_servers && row.depth == 1 {
-                        crate::context_menu::attach_server(
-                            &response, s, &row.name, &row.uri, &mut open,
-                        );
-                    } else if row.uri.scheme() != fm_vfs::Scheme::Servers
-                        && row.uri.scheme() != fm_vfs::Scheme::Network
-                    {
-                        crate::context_menu::attach_folder(&response, s, pane, Some(&row.uri));
-                        if response.secondary_clicked() {
-                            remembered = Some(row.uri.clone());
-                        }
-                    }
-                });
-            }
-        });
+                }
+            });
+        }
+    });
+    crate::scrollkit::remember_top_row(ui, place, pitch, &output);
 
     // Persist the scroll offset — but never the value egui clamped while the
     // rows were missing: a refresh shrinks the tree to the root for a few
@@ -575,7 +571,7 @@ fn is_connected_host(s: &Session, uri: &VfsUri) -> bool {
 /// The "+" beside the Servers row, as on the Bookmarks heading: opens the connect popup
 /// for a new server. Returns `true` when clicked.
 fn add_server_button(ui: &mut Ui, tokens: &Tokens) -> bool {
-    let side = tokens.row_height * 0.8;
+    let side = tokens.row_unit() * 0.8;
     let (rect, response) = ui.allocate_exact_size(egui::vec2(side, side), egui::Sense::click());
     response
         .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Add saved server"));
@@ -1349,5 +1345,31 @@ mod tests {
         let pane = s.layout.state(1).expect("pane");
         assert!(pane.tree.is_expanded(&a), "parent stays open");
         assert_eq!(pane.tree.focused.as_ref(), Some(&a));
+    }
+
+    /// Capability `theming`: another line spacing leaves the folder at the top there.
+    #[test]
+    fn another_line_spacing_keeps_the_top_folder_in_place() {
+        let mut s = Session::default();
+        let mem = MemFs::new();
+        for i in 0..300 {
+            mem.mkdirs_str(&format!("/home/alice/dir{i:03}"))
+                .expect("mkdirs");
+        }
+        s.backends.register(Arc::new(mem));
+        let home = VfsUri::parse("/home/alice").expect("uri");
+        let pane = s.layout.state_mut(1).expect("pane");
+        pane.tree = fm_layout::TreeState::new(home.clone());
+        pane.location = home.clone();
+        s.submit_read(home.clone()).expect("submit");
+        wait_ready(&mut s, &home);
+
+        crate::listing::tests::keeps_top_row(
+            s,
+            |ui, s, tokens| {
+                show(ui, s, 1, tokens);
+            },
+            |s| &mut s.layout.state_mut(1).expect("pane").tree.scroll,
+        );
     }
 }
