@@ -1243,6 +1243,14 @@ fn preferences_dialog_dark_light() {
                 harness.get_by_label("Reset subtitle appearance").click();
                 harness.run_steps(3);
             }
+            if topic == "Appearance" {
+                harness.get_by_label("Text size").scroll_to_me();
+                harness
+                    .get_by_label_contains("For previews, Markdown")
+                    .scroll_to_me();
+                harness.run_steps(3);
+                harness.snapshot(format!("dialog_preferences_line_spacing_{theme}"));
+            }
             if topic == "Editor" {
                 harness.get_by_label("Opening files").scroll_to_me();
                 harness.run_steps(3);
@@ -6057,6 +6065,110 @@ fn diff_session(
         .slot_fixture(pane)
         .uri(VfsUri::parse("/home/alice/project/main.rs").expect("uri"));
     (session, pane)
+}
+
+/// Capability `theming`: text, Markdown and diffs at the closest and widest line spacing.
+#[test]
+fn line_spacing_extremes_dark_light() {
+    let _gpu = lock_gpu();
+    let mut results = SnapshotResults::new();
+    for (tokens, theme) in [(Tokens::dark(), "dark"), (Tokens::light(), "light")] {
+        for (pct, spacing) in [(100, 1.0), (200, 2.0)] {
+            for view in ["text", "markdown", "diff"] {
+                let Some(renderer) = renderer_or_skip() else {
+                    return;
+                };
+                let dir = tempfile::tempdir().expect("tmp");
+                let (session, pane) = match view {
+                    "text" => content_fixture(
+                        "main.rs",
+                        b"fn main() {\n    let gypsy = \"jq\";\n\n    println!(\"{gypsy}\");\n}\n",
+                        false,
+                    ),
+                    "markdown" => content_fixture(
+                        "read.md",
+                        b"# Heading\n\nA paragraph with `inline code` and **bold** text, long enough to wrap onto a second line in this pane.\n\n- one\n- two\n- [x] done\n\n```rust\nlet a = 1;\n\nlet b = 2;\n```\n\n| Item | Result |\n| --- | --- |\n| a | b |\n",
+                        false,
+                    ),
+                    _ => diff_session(
+                        dir.path(),
+                        "fn main() {\n    let x = 1;\n    old();\n}\n",
+                        "fn main() {\n    let x = 2;\n    added();\n    more();\n}\n",
+                        "split",
+                    ),
+                };
+                let mut look = tokens;
+                look.line_spacing = spacing;
+                let mut harness = Harness::builder()
+                    .with_size(egui::vec2(640.0, 460.0))
+                    .renderer(renderer)
+                    .build_ui_state(
+                        move |ui, s: &mut Session| {
+                            theme::apply_to(ui.ctx(), &look);
+                            ui.ctx().set_theme(if look.dark {
+                                egui::Theme::Dark
+                            } else {
+                                egui::Theme::Light
+                            });
+                            fm_ui::content::show(ui, s, pane, &look);
+                        },
+                        session,
+                    );
+                harness.run_steps(5);
+                harness.snapshot(format!("line_spacing_{view}_{pct}_{theme}"));
+                results.extend_harness(&mut harness);
+            }
+        }
+    }
+}
+
+/// A match far down a long file is shown at every line spacing: rows, Find and scrolling
+/// agree on the height of a line.
+#[test]
+fn find_reaches_a_far_match_at_any_line_spacing() {
+    let text: String = (0..5000)
+        .map(|n| {
+            if n == 4321 {
+                "a needle here\n".into()
+            } else {
+                format!("row {n}\n")
+            }
+        })
+        .collect();
+    for spacing in [1.0, 1.3, 2.0] {
+        let (mut s, pane) = content_fixture("far.txt", text.as_bytes(), false);
+        s.layout.focus_pane(pane).expect("focus preview");
+        s.dispatch("content.find.open", &serde_json::Value::Null)
+            .expect("open");
+        s.dispatch("content.find.set", &serde_json::json!({"query": "needle"}))
+            .expect("query");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while s.content_slot(pane).expect("slot").find().matches.is_none() {
+            fm_engine::content_find_cmds::prepare(&mut s, pane);
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let mut look = Tokens::dark();
+        look.line_spacing = spacing;
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(700.0, 500.0))
+            .build_ui_state(
+                move |ui, s: &mut Session| {
+                    theme::apply_to(ui.ctx(), &look);
+                    fm_ui::content::show(ui, s, pane, &look);
+                },
+                s,
+            );
+        harness.run_steps(4);
+        harness.key_press(egui::Key::F3);
+        harness.run_steps(6);
+        let y = harness.output().shapes.iter().find_map(|c| match &c.shape {
+            egui::Shape::Text(t) if t.galley.text() == "a needle here" => Some(t.pos.y),
+            _ => None,
+        });
+        let y = y.unwrap_or_else(|| panic!("the match is not drawn at {spacing}"));
+        assert!((40.0..480.0).contains(&y), "{spacing}: {y}");
+    }
 }
 
 fn settle_diff_find(harness: &mut Harness<'_, Session>, pane: fm_layout::PaneId) {

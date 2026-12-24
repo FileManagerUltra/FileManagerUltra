@@ -43,4 +43,4 @@
 
 - [x] 6.1 `CHANGELOG.md` `[Unreleased]`: Added: Line spacing setting for terminals (default 130 %); Changed: terminal rows are slightly roomier; box and block characters join at any spacing
 - [x] 6.2 `cargo test -p fm-engine -p fm-ui --lib --tests`, snapshots; clippy `-D warnings`; `cargo xtask layers`; `cargo xtask brand-check`; `cargo fmt --all -- --check`
-- [ ] 6.3 Append to `log/devlog.md`; archive (syncs the `terminal-pane` delta)
+- [x] 6.3 Append to `log/devlog.md`; archive (syncs the `terminal-pane` delta)

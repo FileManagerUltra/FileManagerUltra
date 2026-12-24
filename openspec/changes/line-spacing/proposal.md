@@ -3,21 +3,24 @@
 How far lines of text are apart matters for reading, most of all with low vision. Only the
 terminal and the editor let the user choose it. The preview, Markdown, diffs and the Console each
 have a fixed spacing of their own, and all of them differ: at the default text size a line takes
-112 % (diffs), 124 % (preview), 126 % (Console) or 129-135 % (Markdown) of the font's line
+112 % (diffs), 124 % (preview), 129-135 % (Markdown text), about 150 % (Markdown code blocks and
+hex) or about 165 % (Console, counting the gap between its rows) of the font's line
 height, next to 130 % in the terminal and 145 % in the editor.
 
 ## What Changes
 
 - **Appearance gets Line spacing**: 100-200 % of the font's line height in 5 % steps, default
-  **145 %** (the editor's present default), with a few sample lines that follow the slider. It
+  **130 %** (the terminal's present default), with a few sample lines that follow the slider. It
   applies live to text previews (code, plain text, logs, hex), Markdown, diffs and the Console.
-- **These views get roomier after the update.** About 16 % fewer lines fit in a text preview
-  and about 23 % fewer in a diff. 125 % brings the preview back to about what it was.
+- **After the update** diffs get visibly roomier (112 % to 130 %, about 14 % fewer lines) and the
+  preview a little; Markdown text hardly changes; the Console, hex and Markdown code blocks get
+  tighter, and an editor whose spacing was never changed goes from 145 % to 130 %.
 - **Terminal and editor can follow it.** Beside their own Line spacing slider comes a checkbox
   *Same as application*. While it is on, the slider is disabled and shows the application's
   value; switching it off brings back the own value.
   - The terminal starts with it off and keeps its present spacing (75-200 %).
   - The editor starts with it on, unless the user had changed its spacing; that value stays.
+    Its own slider starts at 145 %, what it was.
 - **Density stays what it is**: the row height of file lists, trees and tables. Its hint says so,
   and points to Line spacing for text.
 - Fixed along the way: the terminal's spacing error says "100 to 150" while 75 to 200 is

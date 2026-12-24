@@ -58,6 +58,8 @@ struct ViewUi {
     /// toggling wrap keeps that line in the middle.
     mid: Option<usize>,
     was_wrap: Option<bool>,
+    /// Height of a row last frame.
+    row_h: Option<f32>,
     /// This frame's top line, how many lines fit and the line count (the Find strip).
     shown: (usize, usize, usize),
 }
@@ -916,8 +918,13 @@ fn text_area(
     let font = mono(tokens);
     let (font_h, char_w) = ui.fonts_mut(|f| (f.row_height(&font), f.glyph_width(&font, '0')));
     let font_h = font_h.max(1.0);
-    // Roomier lines than the font's own height (Preferences > Editor > Line spacing).
-    let row_h = (font_h * s.prefs.editor.line_spacing()).round().max(font_h);
+    // The application's line spacing, or the editor's own (Preferences > Editor).
+    let row_h =
+        crate::theme::spaced_row(font_h, s.prefs.editor_line_spacing(), ui.pixels_per_point());
+    // Another spacing keeps the wrapped row at the top in place.
+    if let Some(was) = view.row_h.replace(row_h) {
+        view.sub *= row_h / was.max(1.0);
+    }
     let char_w = char_w.max(1.0);
     let response = ui.interact(rect, id, Sense::click_and_drag());
     let focused_pane = s.layout.focused() == pane;

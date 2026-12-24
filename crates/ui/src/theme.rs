@@ -119,7 +119,9 @@ pub struct Tokens {
     pub font_size: f32,
     /// Terminal text size.
     pub term_font_size: f32,
-    /// Terminal row height as a multiple of the font's line height (1.0-2.0).
+    /// Height of a line in text views as a multiple of the font's line height (1.0-2.0).
+    pub line_spacing: f32,
+    /// Terminal row height as a multiple of the font's line height (0.75-2.0).
     pub term_line_spacing: f32,
     /// Zoom of the pane being drawn (1.0 outside zoomed panes); fixed-size widgets such as
     /// icon buttons multiply their size by it. Set by [`Tokens::scaled`].
@@ -473,6 +475,7 @@ impl Tokens {
             border_width: 1.0,
             font_size: 14.0,
             term_font_size: 14.0,
+            line_spacing: 1.3,
             term_line_spacing: 1.3,
             zoom: 1.0,
             term_bg: Color32::from_rgb(0x05, 0x08, 0x10),
@@ -591,6 +594,7 @@ impl Tokens {
             border_width: 1.0,
             font_size: 14.0,
             term_font_size: 14.0,
+            line_spacing: 1.3,
             term_line_spacing: 1.3,
             zoom: 1.0,
             term_bg: Color32::from_rgb(0xfb, 0xf8, 0xf0),
@@ -814,6 +818,7 @@ impl Tokens {
         t.padding = pad;
         t.font_size = prefs.ui_font_size();
         t.term_font_size = prefs.term_font_size();
+        t.line_spacing = prefs.line_spacing();
         t.term_line_spacing = prefs.term_line_spacing();
         t.code = CodePalette::of(prefs.editor.scheme, t.dark);
         if prefs.editor.scheme == fm_engine::editor_prefs::EditorScheme::HighContrast {
@@ -840,6 +845,13 @@ impl Tokens {
         FontId::monospace(self.term_font_size)
     }
 
+    /// Height of a line of text in `font`, spaced by the Line spacing preference. Every text
+    /// view uses this, so a percentage looks the same in all of them.
+    pub fn text_row(&self, ui: &egui::Ui, font: &FontId) -> f32 {
+        let glyph = ui.fonts_mut(|f| f.row_height(font));
+        spaced_row(glyph, self.line_spacing, ui.pixels_per_point())
+    }
+
     /// Base font, sized from tokens.
     pub fn font(&self) -> FontId {
         FontId::monospace(self.font_size)
@@ -863,6 +875,19 @@ impl Tokens {
             .color(self.text_muted)
             .font(self.font())
     }
+}
+
+/// Row height in points for a font's line height and a spacing: whole physical pixels, never
+/// below the font's from 100 % up; below 100 % (tight terminals) rows are shorter than it.
+pub(crate) fn spaced_row(glyph: f32, spacing: f32, ppp: f32) -> f32 {
+    let ppp = ppp.max(0.1);
+    let spaced = (glyph * spacing.max(0.5) * ppp).round();
+    let least = if spacing >= 1.0 {
+        (glyph * ppp).ceil()
+    } else {
+        1.0
+    };
+    spaced.max(least).max(1.0) / ppp
 }
 
 fn luminance(color: Color32) -> f64 {
@@ -1558,6 +1583,7 @@ mod tests {
                 border_width,
                 font_size,
                 term_font_size,
+                line_spacing,
                 term_line_spacing,
                 zoom,
                 term_bg,
@@ -1636,6 +1662,7 @@ mod tests {
             }
             assert!(row_height > 0.0 && padding > 0.0 && font_size > 0.0);
             assert!(term_font_size > 0.0);
+            assert!((1.0..=2.0).contains(&line_spacing));
             assert!((0.75..=2.0).contains(&term_line_spacing));
             assert_eq!(zoom, 1.0);
             assert!(corner_radius >= 0.0 && border_width > 0.0);

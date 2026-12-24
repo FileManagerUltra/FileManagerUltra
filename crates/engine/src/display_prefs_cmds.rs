@@ -13,9 +13,9 @@ use crate::registry::CommandSpec;
 use crate::session::Session;
 
 const KEYS: &str = "accent (\"default\"|\"#rrggbb\"), density (compact|normal|comfortable), \
-    font_size 9-24, terminal_font_size 9-24, terminal_line_spacing_pct 75-200 (steps of 5), terminal_scroll_speed_pct 50-300, terminal_wheel_acceleration (bool), terminal_announce_output (bool), terminal_scrollback_rows 5000-1000000, size_units (binary|decimal|bytes), \
+    font_size 9-24, terminal_font_size 9-24, line_spacing_pct 100-200 (steps of 5), terminal_line_spacing_pct 75-200 (steps of 5), terminal_line_spacing_same (bool), terminal_scroll_speed_pct 50-300, terminal_wheel_acceleration (bool), terminal_announce_output (bool), terminal_scrollback_rows 5000-1000000, size_units (binary|decimal|bytes), \
     date_format (iso|isoseconds|us|eu), show_hidden, single_click_open, minimal_pane_headers, confirm_delete, \
-    confirm_run (bool), git_enabled, git_gutter, git_tint, preview_audio_autoplay, preview_video_autoplay, media_background_audio, media_gapless (bool), media_hardware_decoding (bool), media_autoplay_on_add (bool), diagnostics_log (bool), windows_renderer (direct3d|opengl), workspace_tab_order (recent|cycle), unsaved_workspaces (ask|save|discard), media_skip_back_secs 5-300, media_skip_forward_secs 5-300, thumb_memory_mib 32-2048, thumb_disk_mib 32-8192, thumb_cache_dir (\"default\"|absolute path), preview_time_secs 2-120, archives_rar_tool (\"\"|absolute path of 7-Zip or unrar), archives_patterns (\"cbz=zip, epub=zip\"), archives_spool_gib 1-1024";
+    confirm_run (bool), git_enabled, git_gutter, git_tint, content_audio_autoplay, content_video_autoplay, media_background_audio, media_gapless (bool), media_hardware_decoding (bool), media_autoplay_on_add (bool), diagnostics_log (bool), windows_renderer (direct3d|opengl), scroll_speed_pct 50-300, workspace_tab_order (recent|cycle), unsaved_workspaces (ask|save|discard), media_skip_back_secs 5-300, media_skip_forward_secs 5-300, thumb_memory_mib 32-2048, thumb_disk_mib 32-8192, thumb_cache_dir (\"default\"|absolute path), content_time_secs 2-120, archives_rar_tool (\"\"|absolute path of 7-Zip or unrar), archives_patterns (\"cbz=zip, epub=zip\"), archives_spool_gib 1-1024";
 
 fn bad(key: &str, expect: &str) -> FmError {
     FmError::InvalidParams(format!("{key} must be {expect}"))
@@ -38,6 +38,22 @@ fn ranged(key: &str, value: &Value, range: &std::ops::RangeInclusive<u64>) -> Re
         .as_u64()
         .filter(|n| range.contains(n))
         .ok_or_else(|| bad(key, &format!("{}-{}", range.start(), range.end())))
+}
+
+/// A line spacing in `range`, on a whole step.
+fn spacing(
+    key: &str,
+    value: &Value,
+    range: &std::ops::RangeInclusive<u64>,
+) -> Result<u64, FmError> {
+    let step = crate::prefs::LINE_SPACING_STEP;
+    value
+        .as_u64()
+        .filter(|n| range.contains(n) && n % step == 0)
+        .ok_or_else(|| {
+            let (lo, hi) = (range.start(), range.end());
+            bad(key, &format!("a multiple of {step} from {lo} to {hi}"))
+        })
 }
 
 fn choice<'a>(key: &str, value: &'a Value, allowed: &[&str]) -> Result<&'a str, FmError> {
@@ -73,11 +89,16 @@ pub fn set(s: &mut Session, key: &str, value: &Value) -> Result<(), FmError> {
             s.prefs.terminal_scrollback_rows = ranged(key, value, &(5_000..=1_000_000))?;
         }
         "terminal_line_spacing_pct" => {
-            let pct = ranged(key, value, &crate::prefs::TERMINAL_LINE_SPACING_RANGE)?;
-            if pct % crate::prefs::TERMINAL_LINE_SPACING_STEP != 0 {
-                return Err(bad(key, "a multiple of 5 from 100 to 150"));
-            }
-            s.prefs.terminal_line_spacing_pct = pct;
+            s.prefs.terminal_line_spacing_pct =
+                spacing(key, value, &crate::prefs::TERMINAL_LINE_SPACING_RANGE)?;
+            // An own value is what the user wants for terminals.
+            s.prefs.terminal_line_spacing_same = false;
+        }
+        "terminal_line_spacing_same" => {
+            s.prefs.terminal_line_spacing_same = boolean(key, value)?;
+        }
+        "line_spacing_pct" => {
+            s.prefs.line_spacing_pct = spacing(key, value, &crate::prefs::LINE_SPACING_RANGE)?;
         }
         "terminal_scroll_speed_pct" => {
             s.prefs.terminal_scroll_speed_pct =
@@ -489,6 +510,12 @@ mod tests {
             ("scroll_speed_pct", json!(10)),
             ("scroll_speed_pct", json!(1000)),
             ("scroll_speed_pct", json!("fast")),
+            ("line_spacing_pct", json!(95)),
+            ("line_spacing_pct", json!(205)),
+            ("line_spacing_pct", json!(112)),
+            ("line_spacing_pct", json!(1.5)),
+            ("line_spacing_pct", json!("wide")),
+            ("terminal_line_spacing_same", json!("yes")),
             ("terminal_line_spacing_pct", json!(70)),
             ("terminal_line_spacing_pct", json!(205)),
             ("terminal_line_spacing_pct", json!(112)),
@@ -542,6 +569,84 @@ mod tests {
             assert_eq!(prefs.term_line_spacing(), want, "{stored}");
             assert!((0.5..=3.0).contains(&prefs.term_scroll_speed()));
         }
+    }
+
+    #[test]
+    fn line_spacing_applies_to_views_that_follow_it() {
+        let mut s = Session::new().expect("session");
+        assert_eq!(s.prefs.line_spacing(), 1.3);
+        assert_eq!(s.prefs.editor_line_spacing(), 1.3, "the editor follows");
+        set_via(&mut s, "terminal_line_spacing_pct", json!(110)).expect("own");
+        set_via(&mut s, "line_spacing_pct", json!(160)).expect("spacing");
+        assert_eq!(s.prefs.line_spacing(), 1.6);
+        assert_eq!(s.prefs.editor_line_spacing(), 1.6);
+        assert_eq!(s.prefs.term_line_spacing(), 1.1, "terminals keep their own");
+        set_via(&mut s, "terminal_line_spacing_same", json!(true)).expect("follow");
+        assert_eq!(s.prefs.term_line_spacing(), 1.6);
+        set_via(&mut s, "terminal_line_spacing_same", json!(false)).expect("apart");
+        assert_eq!(s.prefs.term_line_spacing(), 1.1, "the own value comes back");
+        set_via(&mut s, "terminal_line_spacing_same", json!(true)).expect("follow");
+        set_via(&mut s, "terminal_line_spacing_pct", json!(75)).expect("own");
+        assert_eq!(
+            s.prefs.term_line_spacing(),
+            0.75,
+            "an own value sets it apart"
+        );
+        for (stored, want) in [(0, 1.0), (7, 1.0), (112, 1.1), (u64::MAX, 2.0)] {
+            let prefs = Prefs {
+                line_spacing_pct: stored,
+                ..Prefs::default()
+            };
+            assert_eq!(prefs.line_spacing(), want, "{stored}");
+        }
+        let old: Prefs = toml::from_str("terminal_line_spacing_pct = 110").expect("old file");
+        assert_eq!((old.line_spacing(), old.term_line_spacing()), (1.3, 1.1));
+    }
+
+    #[test]
+    fn a_refused_spacing_names_the_accepted_range() {
+        let mut s = Session::new().expect("session");
+        for (key, range) in [
+            ("terminal_line_spacing_pct", "from 75 to 200"),
+            ("line_spacing_pct", "from 100 to 200"),
+        ] {
+            for value in [json!(112), json!(300)] {
+                let err = set_via(&mut s, key, value)
+                    .expect_err("refused")
+                    .to_string();
+                assert!(err.contains(range), "{err}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_help_lists_exactly_the_accepted_keys() {
+        // The accepted keys are the arms of `set`'s match, read from this file.
+        let source = include_str!("display_prefs_cmds.rs");
+        let body = source.split_once("match key {").expect("match").1;
+        let body = body.split_once("\n        _ =>").expect("fallback arm").0;
+        let accepted: std::collections::BTreeSet<&str> = body
+            .lines()
+            .filter_map(|l| l.strip_prefix("        \"")?.split_once("\" =>"))
+            .map(|(key, _)| key)
+            .collect();
+        assert!(accepted.len() > 30, "{accepted:?}");
+        // The help without its parentheses: `key`, or `key range`, between commas.
+        let mut depth = 0;
+        let plain: String = KEYS
+            .chars()
+            .filter(|c| {
+                depth += i32::from(*c == '(');
+                let keep = depth == 0;
+                depth -= i32::from(*c == ')');
+                keep
+            })
+            .collect();
+        let listed: std::collections::BTreeSet<&str> = plain
+            .split(',')
+            .filter_map(|part| part.split_whitespace().next())
+            .collect();
+        assert_eq!(listed, accepted);
     }
 
     #[test]

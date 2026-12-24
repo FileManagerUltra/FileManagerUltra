@@ -16,6 +16,7 @@ use fm_layout::{ContentSource, PaneId, PaneKind};
 use serde_json::{Value, json};
 
 use crate::kit::{self, Glyph};
+use crate::scrollkit::{keep_top_row, remember_top_row};
 use crate::theme::Tokens;
 
 #[path = "content_find.rs"]
@@ -1362,9 +1363,11 @@ fn static_body(
             ui.label(e);
         }),
         Content::Log(doc) => {
-            let row_h = line_height(tokens);
+            let row_h = line_height(ui, tokens);
             tight_rows(ui);
-            let output = paged_scroll(ui, ScrollArea::both(), ("pv-log-card", pane)).show_rows(
+            let place = Id::NULL.with(("pv-log-card-top", pane));
+            let area = paged_scroll(ui, ScrollArea::both(), ("pv-log-card", pane));
+            let output = keep_top_row(ui, area, place, row_h).show_rows(
                 ui,
                 row_h,
                 doc.records.len(),
@@ -1384,6 +1387,7 @@ fn static_body(
                     }
                 },
             );
+            remember_top_row(ui, place, row_h, &output);
             remember_scroll(ui, &output);
         }
     }
@@ -1450,14 +1454,13 @@ fn scrolled(ui: &mut Ui, pane: PaneId, what: &str, add: impl FnOnce(&mut Ui)) {
     remember_scroll(ui, &output);
 }
 
-fn spans_job(tokens: &Tokens, spans: &[Span], wrap: bool, width: f32) -> LayoutJob {
+fn spans_job(tokens: &Tokens, spans: &[Span], row_h: f32) -> LayoutJob {
     let mut job = LayoutJob::default();
     for sp in spans {
         let mut format = TextFormat::simple(mono(tokens), tokens.syntax(sp.class));
-        format.line_height = Some(line_height(tokens));
+        format.line_height = Some(row_h);
         job.append(&sp.text, 0.0, format);
     }
-    job.wrap.max_width = if wrap { width } else { f32::INFINITY };
     job
 }
 
@@ -1474,9 +1477,10 @@ fn selection_job(ui: &Ui, tokens: &Tokens, mut job: LayoutJob) -> LayoutJob {
     job
 }
 
-/// Row height of the text preview: the font plus some air, built into each line's galley.
-fn line_height(tokens: &Tokens) -> f32 {
-    (tokens.font_size * 1.45).round()
+/// Row height of the text preview (Preferences > Appearance > Line spacing), built into each
+/// line's galley.
+fn line_height(ui: &Ui, tokens: &Tokens) -> f32 {
+    tokens.text_row(ui, &mono(tokens))
 }
 
 /// Lines sit flush against each other: egui's copy inserts a blank line wherever the gap
@@ -1508,7 +1512,7 @@ fn text_view(ui: &mut Ui, pane: PaneId, tokens: &Tokens, d: &TextDoc, wrap: bool
         )));
     }
     let gutter = d.last_file_line().to_string().len();
-    let row_h = line_height(tokens);
+    let row_h = line_height(ui, tokens);
     // A chosen code scheme brings its own background (the same as the editor's); the app
     // scheme keeps the pane's.
     if tokens.code.bg != tokens.bg {
@@ -1548,6 +1552,7 @@ fn text_view(ui: &mut Ui, pane: PaneId, tokens: &Tokens, d: &TextDoc, wrap: bool
         ScrollArea::both()
     };
     let area = paged_scroll(ui, area, ("pv-text", pane)).auto_shrink(false);
+    let place = Id::NULL.with(("pv-text-top-row", pane));
     // Edit mode closed at this line: open the preview there, as its top line.
     let reveal = ui
         .data_mut(|d| d.remove_temp::<(usize, usize)>(reveal_id(pane)))
@@ -1566,7 +1571,7 @@ fn text_view(ui: &mut Ui, pane: PaneId, tokens: &Tokens, d: &TextDoc, wrap: bool
     } else if !wrap && let Some(line) = rewrap {
         area.vertical_scroll_offset(unwrapped_offset(line, stride, view_h))
     } else {
-        area
+        keep_top_row(ui, area, place, row_h)
     };
     let mut mid = None;
     let mut top = None;
@@ -1596,7 +1601,7 @@ fn text_view(ui: &mut Ui, pane: PaneId, tokens: &Tokens, d: &TextDoc, wrap: bool
                     find::set_segment(ui, i);
                     ui.horizontal_top(|ui| {
                         gutter_label(ui, tokens, d, i, gutter, row_h);
-                        let mut job = spans_job(tokens, &d.spans(i), true, 0.0);
+                        let mut job = spans_job(tokens, &d.spans(i), row_h);
                         job.wrap.break_anywhere = true;
                         find::label_at(
                             ui,
@@ -1642,7 +1647,7 @@ fn text_view(ui: &mut Ui, pane: PaneId, tokens: &Tokens, d: &TextDoc, wrap: bool
                     find::label(
                         ui,
                         tokens,
-                        selection_job(ui, tokens, spans_job(tokens, &line, false, 0.0)),
+                        selection_job(ui, tokens, spans_job(tokens, &line, row_h)),
                         false,
                     );
                     // Scrolled to the end, the longest line stops short of the floating bar.
@@ -1670,6 +1675,7 @@ fn text_view(ui: &mut Ui, pane: PaneId, tokens: &Tokens, d: &TextDoc, wrap: bool
         let line = line.min(d.len().saturating_sub(1));
         ui.data_mut(|data| data.insert_temp(mid_id, (line, wrap)));
     }
+    remember_top_row(ui, place, row_h, &output);
     remember_scroll(ui, &output);
 }
 
@@ -1964,44 +1970,51 @@ fn content_scale(ui: &Ui) -> f32 {
 }
 
 fn hex(ui: &mut Ui, tokens: &Tokens, h: &HexDoc) {
-    let row_h = ui.fonts_mut(|f| f.row_height(&mono(tokens))) + 2.0;
+    let row_h = line_height(ui, tokens);
     let rows = h.bytes.len().div_ceil(16);
-    let output = paged_scroll(ui, ScrollArea::both(), "pv-hex")
-        .auto_shrink(false)
-        .show_rows(ui, row_h, rows, |ui, range| {
-            clear_of_bar(ui);
-            for r in range {
-                let chunk = h
-                    .bytes
-                    .get(r * 16..((r + 1) * 16).min(h.bytes.len()))
-                    .unwrap_or(&[]);
-                let hexs: String = (0..16)
-                    .map(|i| {
-                        chunk
-                            .get(i)
-                            .map_or("   ".to_string(), |b| format!("{b:02x} "))
-                    })
-                    .collect();
-                let ascii: String = chunk
-                    .iter()
-                    .map(|b| {
-                        if (0x20..0x7f).contains(b) {
-                            *b as char
-                        } else {
-                            '.'
-                        }
-                    })
-                    .collect();
-                // One line per 16 bytes, however narrow the pane: it scrolls sideways.
-                ui.add(
-                    egui::Label::new(
-                        RichText::new(format!("{:08x}  {hexs} {ascii}", r * 16)).font(mono(tokens)),
-                    )
-                    .extend(),
-                );
-            }
-            pad_for_bar(ui);
-        });
+    let spacing = ui.spacing().clone();
+    tight_rows(ui);
+    let place = ui.make_persistent_id("pv-hex-top");
+    let area = paged_scroll(ui, ScrollArea::both(), "pv-hex").auto_shrink(false);
+    let output = keep_top_row(ui, area, place, row_h).show_rows(ui, row_h, rows, |ui, range| {
+        tight_rows(ui);
+        clear_of_bar(ui);
+        for r in range {
+            let chunk = h
+                .bytes
+                .get(r * 16..((r + 1) * 16).min(h.bytes.len()))
+                .unwrap_or(&[]);
+            let hexs: String = (0..16)
+                .map(|i| {
+                    chunk
+                        .get(i)
+                        .map_or("   ".to_string(), |b| format!("{b:02x} "))
+                })
+                .collect();
+            let ascii: String = chunk
+                .iter()
+                .map(|b| {
+                    if (0x20..0x7f).contains(b) {
+                        *b as char
+                    } else {
+                        '.'
+                    }
+                })
+                .collect();
+            // One line per 16 bytes, however narrow the pane: it scrolls sideways.
+            ui.add(
+                egui::Label::new(
+                    RichText::new(format!("{:08x}  {hexs} {ascii}", r * 16))
+                        .font(mono(tokens))
+                        .line_height(Some(row_h)),
+                )
+                .extend(),
+            );
+        }
+        pad_for_bar(ui);
+    });
+    *ui.spacing_mut() = spacing;
+    remember_top_row(ui, place, row_h, &output);
     remember_scroll(ui, &output);
     if (h.bytes.len() as u64) < h.total {
         ui.label(tokens.muted(format!("First {} of {} bytes", h.bytes.len(), h.total)));
@@ -3675,11 +3688,14 @@ fn log_body(ui: &mut Ui, pane: PaneId, tokens: &Tokens, v: &LogView, actions: &m
         .map_or(shown, |rows| rows.last().map_or(0, |(_, end)| *end));
     let end_mark = doc.marks.contains(&(doc.base + total as i64));
     let count = body_rows + usize::from(end_mark);
-    let row_h = line_height(tokens);
+    let row_h = line_height(ui, tokens);
     tight_rows(ui);
 
     let area = ScrollArea::both().auto_shrink(false).stick_to_bottom(true);
-    let out = paged_scroll(ui, area, ("pv-log", pane)).show_rows(ui, row_h, count, |ui, range| {
+    let place = Id::NULL.with(("pv-log-top", pane));
+    let area = paged_scroll(ui, area, ("pv-log", pane));
+    let area = keep_top_row(ui, area, place, row_h);
+    let out = area.show_rows(ui, row_h, count, |ui, range| {
         clear_of_bar(ui);
         let stride = row_h + ui.spacing().item_spacing.y;
         keep::rows(ui, range, count, stride, |ui, i| {
@@ -3729,6 +3745,7 @@ fn log_body(ui: &mut Ui, pane: PaneId, tokens: &Tokens, v: &LogView, actions: &m
         });
         pad_for_bar(ui);
     });
+    remember_top_row(ui, place, row_h, &out);
     remember_scroll(ui, &out);
     if v.follow
         && (ui
@@ -3801,6 +3818,8 @@ fn log_row(
     let text = rec.text.lines().nth(line).unwrap_or("");
     ui.horizontal(|ui| {
         tight_rows(ui);
+        // The fold button must not make its row taller than the others.
+        ui.spacing_mut().button_padding.y = 0.0;
         if let Some(source) = source {
             ui.add_sized(
                 vec2(200.0, row_h),
@@ -3924,6 +3943,93 @@ mod tests {
                     .is_none(),
                 "a reveal is used once"
             );
+        }
+    }
+
+    /// Capability `theming`: another line spacing leaves the line at the top of the view there.
+    #[test]
+    fn another_line_spacing_keeps_the_top_line_in_place() {
+        let text: String = (0..6000).map(|n| format!("line {n}\n")).collect();
+        let plain = |line: &str| {
+            vec![Span {
+                text: line.to_owned(),
+                class: fm_content::highlight::Class::Plain,
+            }]
+        };
+        let doc = TextDoc::from_lines(text.lines().map(plain).collect(), "text", false, 0);
+        for wrap in [false, true] {
+            let spacing = std::rc::Rc::new(std::cell::Cell::new(1.3));
+            let shared = spacing.clone();
+            let mut harness = egui_kittest::Harness::builder()
+                .with_size(vec2(500.0, 300.0))
+                .build_ui(|ui| {
+                    let mut tokens = Tokens::dark();
+                    tokens.line_spacing = shared.get();
+                    text_view(ui, 1, &tokens, &doc, wrap);
+                });
+            harness.run();
+            // The last one is near the end: the taller content is needed to get there.
+            for line in [5000usize, 5970] {
+                harness
+                    .ctx
+                    .data_mut(|d| d.insert_temp(reveal_id(1), (line, 6000usize)));
+                harness.run();
+                for next in [2.0, 1.0, 1.7, 1.3] {
+                    spacing.set(next);
+                    harness.run_steps(4);
+                    let top = harness.ctx.data(|d| d.get_temp::<PreviewTop>(top_id(1)));
+                    assert_eq!(top, Some(PreviewTop::Line(line)), "wrap {wrap}, {next}");
+                }
+            }
+        }
+    }
+
+    /// The same for Markdown, whose blocks do not all grow alike.
+    #[test]
+    fn another_line_spacing_keeps_the_markdown_text_at_the_top() {
+        let source: String = (0..200)
+            .map(|n| format!("## Part {n}\n\nSome text of part {n}.\n\n```\na\nb\n```\n\n"))
+            .collect();
+        let doc = fm_content::markdown::MdDoc {
+            blocks: fm_content::markdown::parse(&source),
+            source: TextDoc::from_lines(Vec::new(), "markdown", false, 0),
+            truncated: false,
+            total_bytes: source.len() as u64,
+        };
+        let spacing = std::rc::Rc::new(std::cell::Cell::new(1.3));
+        let shared = spacing.clone();
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(vec2(500.0, 300.0))
+            .build_ui(|ui| {
+                let mut tokens = Tokens::dark();
+                tokens.line_spacing = shared.get();
+                let (mut link, mut want) = (None, markdown::MdWants::default());
+                let inputs = markdown::MdInputs::default();
+                markdown::show(ui, 1, &tokens, &doc, true, &mut link, inputs, &mut want);
+            });
+        harness.run_steps(4);
+        harness
+            .ctx
+            .data_mut(|d| d.insert_temp(reveal_id(1), (100usize, 200usize)));
+        harness.run_steps(4);
+        let first_part = |h: &egui_kittest::Harness| -> Option<String> {
+            let mut parts: Vec<(f32, String)> = Vec::new();
+            for shape in &h.output().shapes {
+                if let egui::Shape::Text(t) = &shape.shape
+                    && t.galley.text().starts_with("Part ")
+                    && t.pos.y >= -4.0
+                {
+                    parts.push((t.pos.y, t.galley.text().to_owned()));
+                }
+            }
+            parts.sort_by(|a, b| a.0.total_cmp(&b.0));
+            parts.into_iter().next().map(|(_, text)| text)
+        };
+        let before = first_part(&harness).expect("a heading in view");
+        for next in [2.0, 1.0, 1.3] {
+            spacing.set(next);
+            harness.run_steps(4);
+            assert_eq!(first_part(&harness).as_ref(), Some(&before), "{next}");
         }
     }
 

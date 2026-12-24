@@ -9,7 +9,7 @@ use fm_engine::term_cmds::{TermSelection, exit_code};
 use fm_layout::PaneId;
 use fm_term::{MouseAction, MouseButton, MouseEvent, Snapshot};
 
-use crate::theme::Tokens;
+use crate::theme::{Tokens, spaced_row};
 use crate::{terminal_a11y, terminal_find, terminal_glyphs, terminal_scroll};
 
 const PAD: f32 = 4.0;
@@ -135,21 +135,6 @@ struct Metrics {
     top: f32,
 }
 
-/// Row height for a glyph height and line spacing: whole physical pixels, never shorter than
-/// the glyph itself.
-/// Row height in points for a glyph height and line spacing: whole pixels, never below the
-/// glyph from 100 % up; below 100 % (tight spacing) rows are shorter than the glyph.
-fn row_height(glyph: f32, spacing: f32, ppp: f32) -> f32 {
-    let ppp = ppp.max(0.1);
-    let spaced = (glyph * spacing.max(0.5) * ppp).round();
-    let least = if spacing >= 1.0 {
-        (glyph * ppp).ceil()
-    } else {
-        1.0
-    };
-    spaced.max(least).max(1.0) / ppp
-}
-
 fn metrics(ui: &Ui, tokens: &Tokens) -> Metrics {
     let galley = ui
         .painter()
@@ -157,7 +142,7 @@ fn metrics(ui: &Ui, tokens: &Tokens) -> Metrics {
     let glyph = galley.size().y.max(1.0);
     Metrics {
         cw: galley.size().x.max(1.0),
-        ch: row_height(glyph, tokens.term_line_spacing, ui.ctx().pixels_per_point()),
+        ch: spaced_row(glyph, tokens.term_line_spacing, ui.ctx().pixels_per_point()),
         glyph,
         top: PAD,
     }
@@ -283,7 +268,7 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens, focused
     if pending {
         ctx.request_repaint_after(std::time::Duration::from_millis(60));
     }
-    let resize_ch = row_height(m.glyph, applied, ctx.pixels_per_point());
+    let resize_ch = spaced_row(m.glyph, applied, ctx.pixels_per_point());
     let cols = ((rect.width() - 2.0 * PAD) / m.cw).floor().max(2.0) as u16;
     let rows = ((rect.height() - 2.0 * PAD) / resize_ch).floor().max(2.0) as u16;
     // Restored workspaces carry terminal panes without a shell; start it on first render.
@@ -1885,7 +1870,7 @@ mod tests {
         for ppp in [1.0_f32, 1.25, 1.5, 1.75] {
             for spacing in [0.75_f32, 0.9, 1.0, 1.1, 1.3, 1.5, 2.0] {
                 let glyph = 15.3;
-                let ch = row_height(glyph, spacing, ppp);
+                let ch = spaced_row(glyph, spacing, ppp);
                 if spacing >= 1.0 {
                     assert!(ch >= glyph, "{ppp} {spacing}");
                 } else {
@@ -1901,13 +1886,13 @@ mod tests {
             }
         }
         // 100 % keeps the glyph height; 150 % is half as tall again, 200 % twice as tall.
-        assert_eq!(row_height(16.0, 1.0, 1.0), 16.0);
-        assert_eq!(row_height(16.0, 1.5, 1.0), 24.0);
-        assert_eq!(row_height(16.0, 2.0, 1.0), 32.0);
-        assert_eq!(row_height(16.0, 0.75, 1.0), 12.0);
+        assert_eq!(spaced_row(16.0, 1.0, 1.0), 16.0);
+        assert_eq!(spaced_row(16.0, 1.5, 1.0), 24.0);
+        assert_eq!(spaced_row(16.0, 2.0, 1.0), 32.0);
+        assert_eq!(spaced_row(16.0, 0.75, 1.0), 12.0);
         // Never taller at a smaller spacing.
         let heights: Vec<f32> = (15..=40)
-            .map(|pct| row_height(15.3, pct as f32 * 0.05, 1.25))
+            .map(|pct| spaced_row(15.3, pct as f32 * 0.05, 1.25))
             .collect();
         assert!(heights.windows(2).all(|w| w[0] <= w[1]), "{heights:?}");
     }
@@ -1916,7 +1901,7 @@ mod tests {
     fn rows_follow_the_spacing_and_hits_land_on_row_boundaries() {
         let height = 2.0 * PAD + 480.0;
         let rows_at = |spacing: f32| {
-            let ch = row_height(16.0, spacing, 1.0);
+            let ch = spaced_row(16.0, spacing, 1.0);
             ((height - 2.0 * PAD) / ch).floor() as u16
         };
         assert_eq!(rows_at(0.75), 40);
@@ -1926,7 +1911,7 @@ mod tests {
 
         let m = Metrics {
             cw: 8.0,
-            ch: row_height(16.0, 1.5, 1.0),
+            ch: spaced_row(16.0, 1.5, 1.0),
             glyph: 16.0,
             top: PAD,
         };

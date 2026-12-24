@@ -709,12 +709,13 @@ struct WrapCache {
 }
 
 /// The shown line at the top of the view and how far into it the view starts, so toggling
-/// wrapping or resizing keeps the reading position.
+/// wrapping, resizing or another line spacing keeps the reading position.
 #[derive(Clone)]
 struct Anchor {
     document: std::sync::Arc<Outcome>,
     unified: bool,
     width: Option<u32>,
+    row_h: f32,
     line: usize,
     fraction: f32,
     /// Restored this frame: restore again on the next, when the scroll area knows the new
@@ -785,7 +786,7 @@ fn rows(
     };
     let rows = &model.rows;
     let font = FontId::monospace(tokens.font_size);
-    let row_h = ui.fonts_mut(|f| f.row_height(&font)) + 2.0;
+    let row_h = tokens.text_row(ui, &font);
     // The scroll bars float over the text, so the view is as wide as the room here.
     let room = ui.available_width();
     let gutter = if unified { NUM_W + 16.0 } else { NUM_W };
@@ -903,14 +904,15 @@ fn rows(
         }
         None => d.remove::<(usize, u64)>(seen),
     });
-    // Wrapping toggled or the width changed: keep the line that was at the top in place.
+    // Wrapping toggled, or the width or line height changed: keep the line that was at the top in place.
     let anchor_id = ui.make_persistent_id(egui::IdSalt::new(("diff-anchor", pane)));
     let anchor: Option<Anchor> = ui.ctx().data(|d| d.get_temp(anchor_id));
+    let relaid = |a: &Anchor| a.width != width_key || (a.row_h - row_h).abs() > f32::EPSILON;
     let restore = anchor.filter(|a| {
         !jumped
             && std::sync::Arc::ptr_eq(&a.document, &document)
             && a.unified == unified
-            && (a.width != width_key || a.pending)
+            && (relaid(a) || a.pending)
     });
     let content_height = layout.total() as f32 * row_h;
     if let Some(a) = &restore {
@@ -1016,8 +1018,9 @@ fn rows(
         };
         ui.set_min_size(vec2(content_width, content_height));
         let anchor = match &restore {
-            Some(a) if a.width != width_key => Anchor {
+            Some(a) if relaid(a) => Anchor {
                 width: width_key,
+                row_h,
                 pending: true,
                 height: content_height,
                 ..a.clone()
@@ -1028,6 +1031,7 @@ fn rows(
                     document: document.clone(),
                     unified,
                     width: width_key,
+                    row_h,
                     line: top,
                     fraction: ((viewport.top() - y_of(top)) / height_of(top)).clamp(0.0, 1.0),
                     pending: false,
@@ -1634,7 +1638,7 @@ fn line_job(
     marks: &[(u32, u32)],
     finds: &[Found],
     word_bg: Color32,
-    font: &FontId,
+    (font, row_h): (&FontId, f32),
     tokens: &Tokens,
 ) -> LayoutJob {
     let mut job = LayoutJob::default();
@@ -1674,6 +1678,7 @@ fn line_job(
                 font_id: font.clone(),
                 color,
                 background: bg,
+                line_height: Some(row_h),
                 ..Default::default()
             },
         );
@@ -1712,7 +1717,7 @@ fn paint_text(
                 &l.marks,
                 finds,
                 word,
-                look.font,
+                (look.font, look.row_h),
                 look.tokens,
             ))
         });
@@ -1736,7 +1741,7 @@ fn paint_text(
             &l.marks,
             finds,
             word,
-            look.font,
+            (look.font, look.row_h),
             look.tokens,
         );
         let galley = ui.fonts_mut(|f| f.layout_job(job));
@@ -1745,7 +1750,7 @@ fn paint_text(
         if k > 0 {
             wrap_mark(
                 mark_painter,
-                egui::pos2(mark_x, top - 1.0),
+                egui::pos2(mark_x, top),
                 look.row_h,
                 look.tokens,
             );
@@ -1802,7 +1807,7 @@ fn side(
             paint_text(
                 ui,
                 &clipped,
-                rect.left_top() + vec2(NUM_W - look.x, 1.0),
+                rect.left_top() + vec2(NUM_W - look.x, 0.0),
                 (&painter, rect.left() + NUM_W - 12.0),
                 l,
                 finds,
@@ -1854,7 +1859,7 @@ fn unified_row(
         paint_text(
             ui,
             &clipped,
-            rect.left_top() + vec2(NUM_W + 16.0 - look.x, 1.0),
+            rect.left_top() + vec2(NUM_W + 16.0 - look.x, 0.0),
             (&painter, rect.left() + NUM_W + 4.0),
             l,
             finds,
@@ -2035,6 +2040,49 @@ mod tests {
         h.run();
         let after = h.state().pane_diff(pane).map(|d| d.state.left.clone());
         assert_ne!(before, after);
+    }
+
+    /// Capability `theming`: another line spacing leaves the line at the top of the view there.
+    #[test]
+    fn another_line_spacing_keeps_the_top_line_in_place() {
+        let (_dir, s, pane) = rig(&[0]);
+        let spacing = std::rc::Rc::new(std::cell::Cell::new(1.3));
+        let shared = spacing.clone();
+        let mut h = Harness::builder()
+            .with_size(vec2(800.0, 400.0))
+            .build_ui_state(
+                move |ui, s: &mut Session| {
+                    let mut tokens = Tokens::dark();
+                    tokens.line_spacing = shared.get();
+                    crate::theme::apply_to(ui.ctx(), &tokens);
+                    show(ui, s, pane, &tokens);
+                },
+                s,
+            );
+        h.run();
+        h.hover_at(egui::pos2(200.0, 200.0));
+        h.event(egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: vec2(0.0, -900.0),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
+            modifiers: egui::Modifiers::NONE,
+        });
+        h.run();
+        let glyph = h
+            .ctx
+            .fonts_mut(|f| f.row_height(&FontId::monospace(Tokens::dark().font_size)));
+        let rows = |h: &Harness<Session>, spacing: f32| {
+            offset(h) / crate::theme::spaced_row(glyph, spacing, h.ctx.pixels_per_point())
+        };
+        let before = rows(&h, 1.3);
+        assert!(before > 5.0, "scrolled: {before}");
+        for next in [2.0, 1.0, 1.3] {
+            spacing.set(next);
+            h.run_steps(4);
+            let now = rows(&h, next);
+            assert!((now - before).abs() < 0.1, "{next}: {before} -> {now}");
+        }
     }
 
     fn copied_after_drag(h: &mut Harness<Session>, start: egui::Pos2, end: egui::Pos2) -> String {
@@ -2240,6 +2288,8 @@ mod tests {
         let (_dir, s, pane, _) = rig_long();
         assert!(s.diff_shows_text(pane));
         let mut h = harness(s, pane);
+        // Room for the whole wrapped row and the line after it.
+        h.set_size(vec2(800.0, 600.0));
         h.run();
         let row = number_ys(&h, 3)[0] - number_ys(&h, 2)[0];
         assert!(row > 0.0);

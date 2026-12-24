@@ -510,6 +510,53 @@ fn terminal_line_spacing_slider_is_labelled_and_keyboard_operable() {
     }
 }
 
+/// Capability `theming`: the application's line spacing, and the terminal and the editor
+/// following it or not, by name, value, state and keyboard.
+#[test]
+fn line_spacing_is_set_in_appearance_and_followed_on_request() {
+    fn slider<'a>(h: &'a Harness<'_, Session>) -> egui_kittest::Node<'a> {
+        h.get_all_by_label("Line spacing")
+            .find(|n| n.accesskit_node().numeric_value().is_some())
+            .expect("slider")
+    }
+    let state = |h: &Harness<'_, Session>| {
+        let node = slider(h);
+        let node = node.accesskit_node();
+        (node.numeric_value(), node.is_disabled())
+    };
+    for tokens in [Tokens::dark(), Tokens::light()] {
+        let mut s = Session::new().expect("session");
+        s.preferences_open = true;
+        let mut h = harness(tokens, s, fm_ui::preferences::show);
+        h.get_by_label("Appearance").click();
+        h.run();
+        assert_eq!(state(&h), (Some(130.0), false));
+        slider(&h).focus();
+        h.run();
+        for _ in 0..4 {
+            h.key_press(egui::Key::ArrowRight);
+            h.run();
+        }
+        assert_eq!(h.state().prefs.line_spacing_pct, 150);
+        assert_eq!(state(&h), (Some(150.0), false));
+
+        for (topic, followed, own) in [("Terminal", false, 130.0), ("Editor", true, 145.0)] {
+            h.get_by_label(topic).click();
+            h.run();
+            let on = (Some(150.0), true);
+            let off = (Some(own), false);
+            assert_eq!(state(&h), if followed { on } else { off }, "{topic}");
+            for expected in [!followed, followed] {
+                h.get_by_label("Same as application").focus();
+                h.run();
+                h.key_press(egui::Key::Space);
+                h.run();
+                assert_eq!(state(&h), if expected { on } else { off }, "{topic}");
+            }
+        }
+    }
+}
+
 #[test]
 fn terminal_scroll_controls_are_labelled_and_keyboard_operable() {
     for tokens in [Tokens::dark(), Tokens::light()] {

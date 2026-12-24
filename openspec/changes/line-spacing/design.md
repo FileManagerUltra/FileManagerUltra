@@ -21,8 +21,9 @@ loss of the terminal's and editor's own choice.
    factor of its own. `Tokens` gets the spacing from the preferences as `term_line_spacing` does.
 3. **Following is stored beside the own value**, not instead of it, so switching it off restores
    what the user had. Terminal: `terminal_line_spacing_same`, default off. Editor: absent in
-   an older file means "on if the stored value is the old default of 145 %, else off". With both
-   defaults at 145 % nobody's editor changes on update.
+   an older file means "on if the stored value is the old default of 145 %, else off". An editor
+   that was never changed therefore goes from 145 % to the application's 130 % on update (user
+   decision on the default, 2026-12-24); switching following off brings 145 % back.
    *Alternative:* a special value (0 = follow). Rejected: it loses the own value.
 4. **Setting an own value stops following.** `prefs.set terminal_line_spacing_pct` and
    `prefs.editor_line_spacing {percent}` say what the user wants for that view.
@@ -35,7 +36,8 @@ loss of the terminal's and editor's own choice.
 
 ## Risks / Trade-offs
 
-- [Fewer lines on screen by default] → said in the changelog, with the value that restores it.
+- [Diffs show fewer lines and the untouched editor gets tighter] → said in the changelog, with
+  how to get the old look back.
 - [Rows in a preview, its Find highlights, the overview strip and line numbers must agree on the
   height] → all use the one function; a test checks a match far down a long file at 100 % and 200 %.
 - [Wrapped Markdown and diffs are laid out again on every step of the slider] → layouts are cached
