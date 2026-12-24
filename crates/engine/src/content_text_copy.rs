@@ -22,6 +22,19 @@ pub struct TextCopies {
     inbox: Arc<Mutex<Done>>,
 }
 
+impl TextCopies {
+    /// Whether a file is still being read or a result waits for the next `poll`. Every
+    /// running job holds the inbox, so one that ends without a result is not counted.
+    pub fn is_busy(&self) -> bool {
+        Arc::strong_count(&self.inbox) > 1
+            || !self
+                .inbox
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .is_empty()
+    }
+}
+
 /// What a copy of `content` reads from the file: `None` when the preview is not the file's
 /// text (rendered Markdown); else the format to re-indent it in, if Pretty is shown.
 pub(crate) fn from_file(content: &Content, pretty: bool) -> Option<Option<Format>> {
@@ -188,6 +201,20 @@ mod tests {
         let text = long_line_json(6_000_000);
         let (mut s, _) = previewing("put.json", text.as_bytes());
         assert_eq!(copy(&mut s).expect("copied"), text);
+    }
+
+    /// The app only keeps polling while the session is busy: without it a copy that takes a
+    /// moment would wait for the next mouse move.
+    #[test]
+    fn the_session_is_busy_until_a_copy_is_on_the_clipboard() {
+        let (mut s, _) = previewing("a.txt", b"some text\n");
+        assert!(!s.text_copies.is_busy());
+        for id in ["content.text.select_all", "content.text.copy"] {
+            s.dispatch(id, &serde_json::Value::Null).expect(id);
+        }
+        assert!(s.text_copies.is_busy() && s.is_busy());
+        wait(&mut s, |s| s.clipboard_out.is_some());
+        wait(&mut s, |s| !s.text_copies.is_busy());
     }
 
     #[test]

@@ -563,6 +563,8 @@ impl Session {
             || self.thumbs.is_busy()
             || self.pdf.is_busy()
             || self.image_clip.is_busy()
+            || self.text_copies.is_busy()
+            || self.trash.has_work()
             || self.firewall.is_busy()
             || self.fileops.jobs().iter().any(|j| j.state.is_running())
     }

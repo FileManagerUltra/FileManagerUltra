@@ -78,6 +78,21 @@ pub struct TrashState {
     child_slot: ChildSlotCell,
 }
 
+impl TrashState {
+    /// Whether a trash job is running or its result waits for the next `poll`. Every running
+    /// job holds its slot, so one that ends without a result is not counted.
+    pub(crate) fn has_work(&self) -> bool {
+        let (listed, children) = (&self.slot.0, &self.child_slot.0);
+        Arc::strong_count(listed) > 1
+            || Arc::strong_count(children) > 1
+            || listed.lock().unwrap_or_else(|p| p.into_inner()).is_some()
+            || !children
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .is_empty()
+    }
+}
+
 #[derive(Default)]
 struct SlotCell(Slot);
 
@@ -543,6 +558,30 @@ fn leave() -> CommandSpec {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// The app only keeps polling while the session is busy.
+    #[test]
+    fn the_session_is_busy_until_trash_results_are_taken() {
+        let mut s = Session::default();
+        let settled = |s: &mut Session| {
+            let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+            while s.trash.has_work() {
+                assert!(std::time::Instant::now() < end, "trash job never settled");
+                s.poll();
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        };
+        assert!(!s.trash.has_work());
+        s.trash_spawn(|| Outcome::Listed(Err("no trash here".into())))
+            .expect("spawn");
+        assert!(s.is_busy());
+        settled(&mut s);
+        assert!(!s.trash.busy && s.trash.loaded, "the result was taken");
+
+        s.trash_load_children("k".into(), "no-such-id".into(), Vec::new());
+        assert!(s.is_busy());
+        settled(&mut s);
+    }
 
     #[test]
     fn malformed_params_are_rejected() {

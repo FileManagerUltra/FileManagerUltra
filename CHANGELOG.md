@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Find in the terminal: Ctrl+F searches everything the terminal still holds, with *Match case*, *Whole words* and regular expressions. Matches are highlighted and marked on a strip beside the terminal. Ctrl+F no longer reaches the shell or the program running in it.
 - Line spacing, in Preferences › Appearance: 100 to 200 %, with sample lines. It applies at once to file lists, the folder tree, the other panels, tables, previews, Markdown, diffs and the Console, and what is at the top of a view stays there. Density still sets how compact lists are; line spacing adds to it. The terminal and the editor can follow it with *Same as application* or keep their own.
+- Double-click the zoom percentage in a pane's header to go back to 100 %.
 
 ### Changed
 
@@ -55,6 +56,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A pinned live preview goes back to the saved file when you leave the editor without saving, instead of keeping the discarded text, and no longer misses edits made after the editor read the file again.
 - Recursive folder summaries no longer count symlinks at their target's size, which made `/` look like 128 TiB (from `/dev/core`), and no longer walk into other filesystems mounted below the folder (`/proc`, `/dev`, USB disks); the summary says how many such folders it left out.
 - Undoing every change in the editor now clears the unsaved-changes marker, so you are no longer asked to save a file that is back as it was.
+- Copying all text of a file preview fills the clipboard as soon as the file is read, and the trash shows its contents as soon as they are listed. Both could take up to two seconds longer when you did not move the mouse.
 - Find in a very large diff no longer holds up the app while you type: it searches in the background, and an outdated search stops when you change the query.
 
 ## [0.6.0] - 2026-12-20

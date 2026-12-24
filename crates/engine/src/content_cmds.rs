@@ -283,6 +283,8 @@ impl Session {
             .slots
             .retain(|id, _| contents.contains(id) || parked.contains(id));
         changed |= before != self.contents.slots.len();
+        self.md_diagrams
+            .keep_panes(|id| contents.contains(id) || parked.contains(id));
         let now = Instant::now();
         for pane in contents {
             if let Some(src) = self.layout.content_editor_source(pane) {
