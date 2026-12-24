@@ -124,6 +124,10 @@ impl crate::Session {
 }
 
 fn fetch_latest() -> CheckResult {
+    // The fuzz tests run every command: no requests to GitHub from there.
+    if cfg!(test) {
+        return Err("Cannot check for updates from a test".into());
+    }
     let client = reqwest::blocking::Client::builder()
         .https_only(true)
         .redirect(reqwest::redirect::Policy::none())

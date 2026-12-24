@@ -336,6 +336,8 @@ impl Default for Ffmpeg {
         if let Some(dir) = &dir {
             fm_content::video::set_managed_tools_dir(dir.clone());
         }
+        // The fuzz tests run every command: they must not download into the user's folder.
+        let dir = dir.filter(|_| !cfg!(test));
         let installed = pin()
             .zip(dir.as_deref())
             .and_then(|(pin, dir)| installed_version(dir, pin));
