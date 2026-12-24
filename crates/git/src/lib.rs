@@ -28,7 +28,7 @@ pub const MAX_IGNORED: usize = 10_000;
 /// Maximum bytes of a single blob that is loaded (photos included).
 pub const MAX_BLOB: usize = 64 * 1024 * 1024;
 /// Maximum bytes of one side of a text diff; larger text is refused, binaries are not diffed.
-pub const MAX_TEXT_DIFF: usize = 2 * 1024 * 1024;
+pub const MAX_TEXT_DIFF: usize = 32 * 1024 * 1024;
 /// Maximum parent levels walked looking for a repository.
 const MAX_DEPTH: usize = 64;
 

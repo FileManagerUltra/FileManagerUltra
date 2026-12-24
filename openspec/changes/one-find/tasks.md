@@ -20,6 +20,13 @@
 - [x] 3.2 Painting, reveal and the overview strip read the new matches; stepping past 10 000 works in split and unified view
 - [x] 3.3 Snapshots in dark and light: options on, invalid pattern, narrow pane
 
+## 3a. Larger diffs (user request, 2026-12-24)
+
+- [x] 3a.1 Limits 32 MiB and 1 000 000 lines a side
+- [x] 3a.2 Large files compared on a thread of their own, one at a time, skipped when no pane waits; tests
+- [x] 3a.3 Wrapping skips measuring lines that clearly fit
+- [ ] 3a.4 Measure wrapping off the UI thread: toggling Wrap or resizing a wrapped 30 MiB diff takes about 0.15 s in an optimised build, over 1 s in a dev build
+
 ## 4. Wrap-up
 
 - [x] 4.1 Update `terminal-find` tasks where the module turned out differently than planned

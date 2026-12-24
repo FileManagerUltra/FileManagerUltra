@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A question from a running copy, move or extraction no longer opens over a dialog you are using. The status bar and the Activity panel say "Waiting for your answer"; click that to answer right away, or the question opens once you close the dialog.
 - Synchronize Folders now keeps the keyboard while it is open, like other dialogs. Minimize it to use pane shortcuts.
 - Location bar on the Servers and Network pages: type just a server's name, IP address or domain name, for example `nas`, `192.168.0.50` or `me@files.example.com:2222`, and the connection window opens with it filled in. A server in the list opens by its name. These pages now read `sftp://` and `smb://` instead of `servers:///` and `network:///`, and the suggestions show each server's address with its name beside it. If the server cannot be reached, you are told why instead of being asked for a password.
+- Diffs work for text files up to 32 MB and 1,000,000 lines (was 2 MB and 100,000).
 - Find in a diff now has *Whole words* and *Regular expression*, like the preview, and steps through every match instead of stopping at 10,000. An invalid pattern is explained in the Find bar, in one line.
 
 ### Fixed

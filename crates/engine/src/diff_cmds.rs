@@ -13,6 +13,7 @@ use fm_git::{MAX_BLOB, Mark, Rev};
 use fm_layout::{DiffMode, DiffSide, DiffState, PaneId, PaneKind};
 use fm_vfs::{EntryKind, FmError, Scheme, Vfs, VfsUri};
 
+mod large;
 mod patch;
 
 use crate::file_cmds::object;
@@ -113,6 +114,7 @@ pub struct DiffHub {
     pins: HashMap<PaneId, Pin>,
     pub(crate) finds: HashMap<PaneId, crate::diff_find_cmds::DiffFind>,
     done: Arc<Mutex<Done>>,
+    large: large::Large,
     refs_done: Arc<Mutex<RefsDone>>,
     patch_done: Arc<Mutex<patch::PatchDone>>,
 }
@@ -285,16 +287,23 @@ impl Session {
                         .unwrap_or(JobLane::Local);
                     let done = self.diffs.done.clone();
                     let job_key = key.clone();
+                    let waiting = self.diffs.large.clone();
+                    let asked = key.clone();
+                    waiting.want(pane, key.clone());
                     self.jobs.submit(lane, move |_ctx| {
-                        let result = load_source(&left).and_then(|l| {
-                            let r = load_source(&right)?;
-                            let outcome =
-                                fm_git::diff::diff(&l, &r, eol).map_err(|e| e.to_string())?;
-                            Ok((outcome, crate::diff_image_cmds::pair(&l, &r)))
-                        });
-                        done.lock()
-                            .unwrap_or_else(|p| p.into_inner())
-                            .push((pane, job_key, result));
+                        let finish = move |result| {
+                            done.lock()
+                                .unwrap_or_else(|p| p.into_inner())
+                                .push((pane, job_key, result));
+                        };
+                        let loaded = load_source(&left).and_then(|l| Ok((l, load_source(&right)?)));
+                        match loaded {
+                            Ok((l, r)) if large::is_large(&l, &r) => {
+                                waiting.compare(pane, asked, (l, r, eol), finish);
+                            }
+                            Ok((l, r)) => finish(large::compare(&l, &r, eol)),
+                            Err(e) => finish(Err(e)),
+                        }
                         Ok(())
                     });
                     DiffStatus::Loading
@@ -382,6 +391,8 @@ impl Session {
         self.diffs
             .views
             .retain(|pane, _| panes.get(pane).is_some_and(|d| d.active));
+        let views = &self.diffs.views;
+        self.diffs.large.keep(|pane| views.contains_key(pane));
         changed | crate::diff_find_cmds::pump(self)
     }
 

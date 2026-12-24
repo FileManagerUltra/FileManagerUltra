@@ -10,7 +10,7 @@ use similar::{ChangeTag, DiffOp, TextDiff};
 use crate::MAX_TEXT_DIFF;
 
 /// Most lines per side; beyond this the comparison is refused.
-pub const MAX_LINES: usize = 100_000;
+pub const MAX_LINES: usize = 1_000_000;
 /// Word-level highlighting is skipped for longer lines.
 const WORD_DIFF_MAX: usize = 1_000;
 const DEADLINE: Duration = Duration::from_secs(2);

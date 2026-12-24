@@ -9,6 +9,7 @@ Find is implemented three times (Content pane, diff, editor), and `terminal-find
 - **Find in a diff** moves onto it and gains Whole words and Regular expression, inline messages for a bad pattern, and stepping through all matches past 10 000. It no longer searches while drawing.
 - A search that is no longer wanted is stopped, instead of running to its end before the next one starts.
 - Find state of a closed Content pane's diff is released.
+- **Larger diffs** (user request while trying this change, 2026-12-24): text up to 32 MiB and 1 000 000 lines a side, was 2 MiB and 100 000. Large files are compared beside the job lanes.
 - `terminal-find` then becomes a third view on the same module. It stays its own change.
 
 Not in this change: the editor's find and replace (it searches from the caret in a text being edited, and has its own limits), the log's record filter, and the table's quick filter. Searching the rest of a very large file stays with the Content pane.
