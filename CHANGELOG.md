@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Find in the terminal: Ctrl+F searches everything the terminal still holds, with *Match case*, *Whole words* and regular expressions. Matches are highlighted and marked on a strip beside the terminal. Ctrl+F no longer reaches the shell or the program running in it.
+
 ### Changed
 
 - Live preview works for files up to 64 MB (was 8 MB). A larger file shows as it is on disk until you edit it, and again once you save.
@@ -30,6 +34,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The current Find match is easier to read in light themes.
 - Rename: the name is selected when the dialog opens, so you can type the new one right away. For a file the extension is left out of the selection; Ctrl+A selects everything.
 - Undoing a move that merged a folder into an existing one now returns only the files that were moved. It took the whole folder back, including files that were in the destination before. If the move had overwritten a file, a message says that one cannot be restored.
 - A merged move in which you skipped some files can now be undone too; Undo reversed the action before it instead.

@@ -104,6 +104,8 @@ pub struct Session {
     pub terminals: HashMap<PaneId, fm_term::TermSession>,
     /// Per terminal: what is new for screen readers (capability `accessibility`).
     pub(crate) announcers: HashMap<PaneId, crate::term_a11y_cmds::Announcer>,
+    /// Find in terminals (capability `terminal-pane`).
+    pub(crate) term_finds: HashMap<PaneId, crate::term_find_cmds::TermFind>,
     /// Current terminal text selection; cleared on scroll/resize.
     pub terminal_selection: Option<crate::term_cmds::TermSelection>,
     /// Content pane contents and their background jobs (capability `preview-pane`).
@@ -265,6 +267,7 @@ impl Default for Session {
             last_files_dir: None,
             terminals: HashMap::new(),
             announcers: HashMap::new(),
+            term_finds: HashMap::new(),
             terminal_selection: None,
             contents: Default::default(),
             editors: Default::default(),

@@ -122,6 +122,12 @@ pub trait Source: Clone + Debug + Send + 'static {
     /// Whether matches found in `other` are matches in this.
     fn same(&self, other: &Self) -> bool;
 
+    /// Whether this is `older` with more output: what was found stays until this text is
+    /// searched, the current match is kept (see [`Collector::mark`]) and nothing scrolls.
+    fn continues(&self, _older: &Self) -> bool {
+        false
+    }
+
     /// Reports every match to `out` in order. Asks [`Collector::stopped`] at least once per
     /// 256 pieces of text, and returns when it says so.
     fn search(
@@ -143,6 +149,9 @@ pub struct Matches<P, X = ()> {
     pub total: usize,
     /// Matches per strip position over the rows; empty when the source has no rows.
     pub buckets: Vec<u32>,
+    /// How many matches came before [`Collector::mark`] was last called: the last of them
+    /// becomes the current one.
+    pub marked: Option<usize>,
     pub extra: X,
 }
 
@@ -154,6 +163,7 @@ impl<P, X: Default> Default for Matches<P, X> {
             first: 0,
             total: 0,
             buckets: Vec::new(),
+            marked: None,
             extra: X::default(),
         }
     }
@@ -231,6 +241,11 @@ impl<P, X> Collector<P, X> {
         self.found.capped = true;
     }
 
+    /// Makes the last match so far the current one; without a mark it is the first.
+    pub fn mark(&mut self) {
+        self.found.marked = Some(self.found.total);
+    }
+
     /// Matches so far.
     pub fn total(&self) -> usize {
         self.found.total
@@ -292,6 +307,10 @@ pub struct Find<S: Source> {
     window: Option<(usize, usize)>,
     /// A match that is not in the text yet; see [`Self::await_match`].
     awaited: Option<usize>,
+    /// The text went on ([`Source::continues`]) and is not searched again yet.
+    refresh: bool,
+    /// The running search follows such a refresh: its result does not scroll the view.
+    quiet: bool,
 }
 
 impl<S: Source> Default for Find<S> {
@@ -310,6 +329,8 @@ impl<S: Source> Default for Find<S> {
             pending: None,
             window: None,
             awaited: None,
+            refresh: false,
+            quiet: false,
         }
     }
 }
@@ -393,6 +414,7 @@ impl<S: Source> Find<S> {
     /// Makes match `target` current, fetching the window that holds it if needed. No match
     /// before `lowest` can be listed.
     pub(crate) fn go(&mut self, target: usize, backward: bool, lowest: usize) {
+        self.quiet = false;
         let (first, count) = self
             .matches
             .as_ref()
@@ -435,6 +457,7 @@ impl<S: Source> Find<S> {
         match (self.window, &self.matches) {
             (Some((skip, _)), _) => Some(skip),
             (None, None) => Some(0),
+            (None, Some(m)) if self.refresh => Some(m.first),
             (None, Some(_)) => None,
         }
     }
@@ -448,8 +471,19 @@ impl<S: Source> Find<S> {
                 (None, None) => true,
                 _ => false,
             };
+        let grown = !same
+            && self.searched == self.options
+            && self.matches.is_some()
+            && match (&self.source, &source) {
+                (Some(old), Some(new)) => new.continues(old),
+                _ => false,
+            };
         self.source = source;
-        if !same {
+        if grown {
+            self.refresh = true;
+            self.quiet = self.window.is_none();
+        } else if !same {
+            (self.refresh, self.quiet) = (false, false);
             self.searched = self.options.clone();
             self.matches = None;
             self.error = None;
@@ -492,16 +526,27 @@ impl<S: Source> Find<S> {
         }
         match result {
             Ok(matches) => {
-                if let Some((_, target)) = self.window.take() {
+                self.refresh = false;
+                let asked = self.window.take().map(|(_, target)| target);
+                let marked = matches.marked.map(|n| n.saturating_sub(1));
+                if let Some(target) = asked.or(marked) {
+                    let listed = matches.hits.len();
                     self.current = target
                         .saturating_sub(matches.first)
-                        .min(matches.hits.len().saturating_sub(1));
+                        .min(listed.saturating_sub(1));
+                    let inside = (matches.first..matches.first + listed).contains(&target);
+                    if asked.is_none() && !inside && target < matches.total {
+                        // List the matches around it instead.
+                        self.window = Some((target.saturating_sub(MAX_MATCHES / 2), target));
+                    }
                 }
                 self.matches = Some(Arc::new(matches));
             }
             Err(error) => self.error = Some(error),
         }
-        self.reveal = self.reveal.wrapping_add(1);
+        if self.window.is_none() && !std::mem::take(&mut self.quiet) {
+            self.reveal = self.reveal.wrapping_add(1);
+        }
     }
 
     fn start(&mut self) {

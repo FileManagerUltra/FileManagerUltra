@@ -78,6 +78,7 @@ mod sync_table;
 mod sync_wizard;
 pub mod terminal;
 mod terminal_a11y;
+mod terminal_find;
 mod terminal_glyphs;
 mod terminal_scroll;
 pub mod theme;

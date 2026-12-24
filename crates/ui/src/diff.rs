@@ -1662,7 +1662,7 @@ fn line_job(
             .iter()
             .any(|&(x, y)| x as usize <= a && b <= y as usize);
         let (bg, color) = match found {
-            Some((_, _, true)) => (tokens.accent, tokens.bg),
+            Some((_, _, true)) => (tokens.accent, tokens.on_accent()),
             Some(_) => (tokens.selection_bg, tokens.selection_text),
             None if marked => (word_bg, tokens.text),
             None => (Default::default(), tokens.text),

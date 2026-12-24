@@ -107,6 +107,12 @@ fn context(spec: &CommandSpec) -> &'static str {
             "Files pane: edit the item under the cursor; Content pane: switch preview and Edit mode."
         }
         Group::Editor => "Content pane in Edit mode.",
+        Group::Terminal if spec.id == "term.find.open" => {
+            "Focused terminal; the shell does not receive this key."
+        }
+        Group::Terminal if spec.id.starts_with("term.find.") => {
+            "In the Find field; with the terminal focused the key goes to the shell."
+        }
         Group::Terminal => "Focused terminal; other control keys belong to the shell.",
         Group::TextAndDialogs => "Focused field or dialog.",
     }

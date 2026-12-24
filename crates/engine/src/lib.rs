@@ -151,6 +151,7 @@ pub mod term_a11y_cmds;
 #[cfg(test)]
 mod term_a11y_tests;
 pub mod term_cmds;
+pub mod term_find_cmds;
 pub mod term_link_cmds;
 pub mod term_mouse_cmds;
 pub mod term_zoom_cmds;

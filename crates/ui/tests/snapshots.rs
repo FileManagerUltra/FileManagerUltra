@@ -9336,6 +9336,87 @@ fn terminal_box_and_block_characters_join_at_largest_spacing() {
     );
 }
 
+/// Find in a terminal: the bar, a wrapped current match, other matches and the strip.
+#[cfg(unix)]
+#[test]
+fn terminal_find_bar_matches_and_strip() {
+    use fm_layout::PaneKind;
+    let _gpu = lock_gpu();
+    let mut results = SnapshotResults::new();
+    let tmp = tempfile::tempdir().expect("tmp");
+    let file = tmp.path().join("scene.txt");
+    let mut scene: String = (1..=60)
+        .map(|i| match i % 9 {
+            0 => format!("\x1b[31mwarning\x1b[0m: unused variable in step {i}\r\n"),
+            _ => format!("   Compiling step {i}\r\n"),
+        })
+        .collect();
+    scene.push_str(&format!(
+        "{} warning: a wrapped line\x1b[?25l",
+        "-".repeat(66)
+    ));
+    std::fs::write(&file, scene).expect("scene");
+    for (tokens, theme) in [(Tokens::dark(), "dark"), (Tokens::light(), "light")] {
+        let Some(renderer) = renderer_or_skip() else {
+            return;
+        };
+        let mut session = test_session();
+        session.registry = Session::new().expect("session").registry;
+        session.layout.state_mut(1).expect("pane").kind = PaneKind::Terminal;
+        session.ensure_terminal(1).expect("shell");
+        let mut harness = Harness::builder()
+            .renderer(renderer)
+            .with_accessibility_check(false)
+            .with_size(egui::vec2(640.0, 340.0))
+            .build_ui_state(
+                move |ui, s: &mut Session| {
+                    theme::apply_to(ui.ctx(), &tokens);
+                    ui.ctx().set_theme(if tokens.dark {
+                        egui::Theme::Dark
+                    } else {
+                        egui::Theme::Light
+                    });
+                    ui.visuals_mut().text_cursor.blink = false;
+                    fm_ui::terminal::show(ui, s, 1, &tokens, true);
+                },
+                session,
+            );
+        let command = format!("clear; cat '{}'; exec sleep 1000\n", file.display());
+        harness
+            .state_mut()
+            .dispatch_or_notice("term.input", &serde_json::json!({ "data": command }));
+        let deadline = Instant::now() + Duration::from_secs(10);
+        // Nothing is drawn before the scene is complete (see `terminal_scene`).
+        loop {
+            harness.state_mut().poll();
+            let snap = harness.state().terminal_snapshot(1).expect("terminal");
+            if snap.cursor.is_none() && snap.scrollback_len > 0 {
+                break;
+            }
+            assert!(Instant::now() < deadline, "scene never appeared");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        for (id, params) in [
+            ("term.find.open", serde_json::Value::Null),
+            ("term.find.set", serde_json::json!({"query": "warning"})),
+        ] {
+            harness.state_mut().dispatch(id, &params).expect("find");
+        }
+        loop {
+            harness.step();
+            let find = harness.state().terminal_find(1).expect("open").find();
+            if !find.busy && find.total() == 7 {
+                break;
+            }
+            assert!(Instant::now() < deadline, "found {}", find.total());
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        harness.run_steps(3);
+        harness.snapshot(format!("terminal_find_{theme}"));
+        results.extend_harness(&mut harness);
+    }
+}
+
 /// A terminal pane with a hundred lines of history, scrolled to `position` lines from the
 /// oldest row (fractions allowed), optionally with the pointer on the scroll bar, snapshot
 /// dark and light.

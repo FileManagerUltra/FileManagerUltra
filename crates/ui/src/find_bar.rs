@@ -1,4 +1,4 @@
-//! The one Find bar of the editor, the Preview and the Diff view: a query field, option chips
+//! The one Find bar of the editor, the Preview, the Diff view and the terminal: a query field, option chips
 //! (`Aa`, `W`, `.*`), the match count, previous/next arrows, an optional Replace toggle and a
 //! close button at the right, on the panel colour with a rule below. Each caller keeps its own
 //! state and commands; this only draws and reports what was asked for.
@@ -143,7 +143,11 @@ pub(crate) fn show(
                     }
                 }
                 ui.add_space(6.0);
-                ui.label(spec.status);
+                let status = ui.label(spec.status);
+                // Screen readers say the count, and which match is current, as it changes.
+                let _ = ui.ctx().accesskit_node_builder(status.id, |node| {
+                    node.set_live(egui::accesskit::Live::Polite);
+                });
                 out.previous |= icons::button(
                     ui,
                     tokens,

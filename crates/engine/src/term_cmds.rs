@@ -201,6 +201,7 @@ impl Session {
     pub fn drop_terminal(&mut self, pane: PaneId) {
         self.terminals.remove(&pane);
         self.announcers.remove(&pane);
+        self.term_finds.remove(&pane);
         if self.terminal_selection.is_some_and(|s| s.pane == pane) {
             self.terminal_selection = None;
         }

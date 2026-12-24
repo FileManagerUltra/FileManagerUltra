@@ -247,7 +247,7 @@ pub(super) fn format(ui: &Ui, tokens: &Tokens, mut job: LayoutJob) -> (LayoutJob
                     tokens.selection_bg
                 };
                 highlighted.format.color = if current {
-                    tokens.bg
+                    tokens.on_accent()
                 } else {
                     tokens.selection_text
                 };

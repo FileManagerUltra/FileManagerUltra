@@ -939,8 +939,10 @@ compiled pattern, one search thread per view, dropping outdated results, countin
 stepping. A view implements `find::Source`: when two texts are the same one (compared by
 the `Arc` it holds, never by a bare address) and a walk over its text that reports each
 match at a place of the view's own type. `content_find_cmds` (documents) and
-`diff_find_cmds` (comparisons) are the two sources; both are driven by the
-`content.find.*` commands. The editor's find and replace stays apart in `fm-editor`: it
+`diff_find_cmds` (comparisons) are two sources, driven by the `content.find.*` commands.
+`term_find_cmds` (`term.find.*`) is the third: `fm_term::TextCopy` copies the history once, a
+slice per frame, matches hold absolute rows, and new output is searched again without scrolling
+or losing the current match (`Source::continues`, `Collector::mark`). The editor's find and replace stays apart in `fm-editor`: it
 searches from the caret in text that changes.
 
 Queries cap at 1024 characters, compiled regex/DFA caches at 1 MiB each, and listed matches

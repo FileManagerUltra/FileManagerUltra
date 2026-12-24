@@ -877,6 +877,18 @@ fn luminance(color: Color32) -> f64 {
     0.2126 * linear(color.r()) + 0.7152 * linear(color.g()) + 0.0722 * linear(color.b())
 }
 
+impl Tokens {
+    /// Text on an `accent` background (the current Find match): whichever of the text and
+    /// background colours reads best there.
+    pub(crate) fn on_accent(&self) -> Color32 {
+        if contrast(self.text, self.accent) > contrast(self.bg, self.accent) {
+            self.text
+        } else {
+            self.bg
+        }
+    }
+}
+
 pub(crate) fn contrast(a: Color32, b: Color32) -> f64 {
     let a = luminance(a);
     let b = luminance(b);

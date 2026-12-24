@@ -10,7 +10,7 @@ use fm_layout::PaneId;
 use fm_term::{MouseAction, MouseButton, MouseEvent, Snapshot};
 
 use crate::theme::Tokens;
-use crate::{terminal_a11y, terminal_glyphs, terminal_scroll};
+use crate::{terminal_a11y, terminal_find, terminal_glyphs, terminal_scroll};
 
 const PAD: f32 = 4.0;
 pub const MENU_PASTE_REQUESTED: &str = "fm-terminal-menu-paste-requested";
@@ -246,8 +246,12 @@ fn scrolled_view(
 
 /// Render the pane's terminal and forward input. Call only for `PaneKind::Terminal`.
 pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens, focused: bool) {
+    let spacing_y = std::mem::take(&mut ui.spacing_mut().item_spacing.y);
+    terminal_find::bar(ui, s, pane, tokens);
     let size = ui.available_size();
-    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    let (mut rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    ui.spacing_mut().item_spacing.y = spacing_y;
+    rect.max.x = (rect.max.x - terminal_find::strip_room(s, pane)).max(rect.min.x);
     let id = Id::NULL.with(("fm-terminal", pane));
     let response = ui.interact(rect, id, Sense::click_and_drag());
     // This terminal's own text zoom (set from the pane header) scales its grid; the banner
@@ -346,6 +350,7 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens, focused
     if let Some(bar) = &bar {
         terminal_scroll::paint_bar(ui, rect, bar, tokens);
     }
+    terminal_find::strip(ui, s, pane, rect, &snap, &ui_tokens);
     if snap.scrollback_offset > 0 {
         let right = if bar.is_some() {
             crate::theme::SCROLL_BAR_WIDE
@@ -911,6 +916,18 @@ fn paint(
         }
     });
 
+    let marks = terminal_find::marks(s, pane, snap);
+    let mark = |row: u16, col: u16| {
+        let at = usize::from(row) * usize::from(snap.cols) + usize::from(col);
+        marks.get(at).copied().unwrap_or_default()
+    };
+    // Matches look as they do in every other view.
+    let colors = |row: u16, col: u16, cell: &fm_term::Cell| match mark(row, col) {
+        terminal_find::Mark::None => cell_colors(tokens, cell),
+        terminal_find::Mark::Match => (tokens.selection_text, tokens.selection_bg),
+        terminal_find::Mark::Current => (tokens.on_accent(), tokens.accent),
+    };
+
     let cell_rect = |row: u16, col: u16| {
         let (x, y) = (
             origin.x + f32::from(col) * m.cw,
@@ -927,7 +944,7 @@ fn paint(
             let Some(cell) = snap.cell(row, col) else {
                 continue;
             };
-            let (fg, bg) = cell_colors(tokens, cell);
+            let (fg, bg) = colors(row, col, cell);
             let rect = cell_rect(row, col);
             if bg != tokens.term_bg {
                 painter.rect_filled(rect, 0.0, bg);
@@ -993,7 +1010,7 @@ fn paint(
             let Some(cell) = snap.cell(row, col) else {
                 continue;
             };
-            let (fg, _) = cell_colors(tokens, cell);
+            let (fg, _) = colors(row, col, cell);
             if cell.wide_continuation {
                 continue;
             }
