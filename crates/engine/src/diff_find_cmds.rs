@@ -1,17 +1,16 @@
 //! Find inside a Content pane's Diff view. The `content.find.*` commands (Ctrl+F, F3) act on the
-//! diff while it is shown; matches are plain-text, bounded in query length and count.
+//! diff while it is shown; the searching itself is [`crate::find`].
 
 use std::{ops::Range, sync::Arc};
 
 use fm_layout::PaneId;
 use fm_vfs::FmError;
-use regex::RegexBuilder;
 use serde_json::Map;
 
 use crate::{
     Params, Session,
-    content_find_cmds::{MAX_MATCHES, MAX_QUERY},
     diff_cmds::{DiffStatus, Outcome, Row, Tag},
+    find::{Collector, Find, Pattern, Source},
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -22,19 +21,17 @@ pub struct Hit {
     pub bytes: Range<usize>,
 }
 
-#[derive(Debug, Default)]
-pub struct DiffFind {
-    pub open: bool,
-    pub query: String,
-    pub case_sensitive: bool,
-    pub hits: Vec<Hit>,
-    pub capped: bool,
-    pub current: usize,
-    /// UI focus and reveal requests; each is handled once by the pane's widgets.
-    pub focus: u64,
-    pub reveal: u64,
-    searched: Option<(usize, String, bool)>,
+/// A finished comparison, as Find searches it.
+#[derive(Clone)]
+pub struct DiffText(Arc<Outcome>);
+
+impl std::fmt::Debug for DiffText {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DiffText").finish_non_exhaustive()
+    }
 }
+
+pub type DiffFind = Find<DiffText>;
 
 pub(crate) fn active(s: &Session, pane: PaneId) -> bool {
     s.pane_diff(pane).is_some_and(|d| d.active)
@@ -54,7 +51,7 @@ pub(crate) fn can_navigate(s: &Session) -> bool {
         s.diffs
             .finds
             .get(&pane)
-            .is_some_and(|f| active(s, pane) && f.open && !f.hits.is_empty())
+            .is_some_and(|f| active(s, pane) && f.can_step())
     })
 }
 
@@ -77,57 +74,77 @@ fn lines(row: &Row) -> [Option<(bool, &str)>; 2] {
     }
 }
 
-fn search(rows: &[Row], query: &str, case_sensitive: bool) -> (Vec<Hit>, bool) {
-    let mut hits = Vec::new();
-    let Ok(re) = RegexBuilder::new(&regex::escape(query))
-        .case_insensitive(!case_sensitive)
-        .build()
-    else {
-        return (hits, false);
-    };
-    for (row, r) in rows.iter().enumerate() {
-        for (right, text) in lines(r).into_iter().flatten() {
-            for m in re.find_iter(text) {
-                if hits.len() >= MAX_MATCHES {
-                    return (hits, true);
+impl Source for DiffText {
+    type Place = Hit;
+    type Extra = ();
+
+    fn same(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+
+    fn search(&self, pattern: &Pattern, out: &mut Collector<Hit>) -> Result<(), String> {
+        let Outcome::Text(model) = &*self.0 else {
+            return Ok(());
+        };
+        out.over_rows(model.rows.len());
+        for (row, r) in model.rows.iter().enumerate() {
+            if out.stopped() {
+                break;
+            }
+            for (right, text) in lines(r).into_iter().flatten() {
+                for m in pattern.matches(text) {
+                    out.push(
+                        row,
+                        Hit {
+                            row,
+                            right,
+                            bytes: m.range(),
+                        },
+                    );
                 }
-                hits.push(Hit {
-                    row,
-                    right,
-                    bytes: m.range(),
-                });
             }
         }
+        Ok(())
     }
-    (hits, false)
 }
 
-/// Recompute the matches when the query or the compared content changed.
+/// Keeps the pane's search up to date with the comparison it shows.
 pub fn prepare(s: &mut Session, pane: PaneId) {
-    let outcome = match s.diff_view(pane).map(|v| &v.status) {
-        Some(DiffStatus::Ready(o)) => Some(o.clone()),
+    let text = match s.diff_view(pane).map(|v| &v.status) {
+        Some(DiffStatus::Ready(o)) => Some(DiffText(o.clone())),
         _ => None,
     };
-    let Some(find) = s.diffs.finds.get_mut(&pane) else {
-        return;
-    };
-    let id = outcome.as_ref().map_or(0, |o| Arc::as_ptr(o) as usize);
-    let want = (id, find.query.clone(), find.case_sensitive);
-    if !find.open || find.searched.as_ref() == Some(&want) {
-        return;
+    if let Some(find) = s.diffs.finds.get_mut(&pane) {
+        find.prepare(text);
     }
-    let rows: &[Row] = match outcome.as_deref() {
-        Some(Outcome::Text(m)) if !find.query.is_empty() => &m.rows,
-        _ => &[],
-    };
-    let (hits, capped) = search(rows, &find.query, find.case_sensitive);
-    find.hits = hits;
-    find.capped = capped;
-    find.current = 0;
-    find.reveal = find.reveal.wrapping_add(1);
-    find.searched = Some(want);
 }
 
+/// Takes finished searches of the panes in this workspace; `true` when one ended.
+pub(crate) fn pump(s: &mut Session) -> bool {
+    let panes: Vec<PaneId> = s
+        .diffs
+        .finds
+        .iter()
+        .filter(|(pane, f)| f.busy && s.layout.states.contains_key(*pane))
+        .map(|(pane, _)| *pane)
+        .collect();
+    let mut ended = false;
+    for pane in panes {
+        prepare(s, pane);
+        ended |= s.diffs.finds.get(&pane).is_some_and(|f| !f.busy);
+    }
+    ended
+}
+
+/// A search runs in a pane of this workspace.
+pub(crate) fn busy(s: &Session) -> bool {
+    s.diffs
+        .finds
+        .iter()
+        .any(|(pane, f)| f.busy && s.layout.states.contains_key(pane))
+}
+
+/// `object` holds parameters [`crate::find::checked`] accepted.
 pub(crate) fn change(
     s: &mut Session,
     pane: PaneId,
@@ -137,50 +154,20 @@ pub(crate) fn change(
     let find = s.diffs.finds.entry(pane).or_default();
     match mode {
         "open" => {
-            find.open = true;
-            find.focus = find.focus.wrapping_add(1);
+            find.show();
+            Ok(())
         }
-        "close" => {
-            if !find.open {
-                return Err(FmError::Unsupported("Diff Find is not open"));
-            }
-            find.open = false;
-        }
-        "set" => {
-            let object =
-                object.ok_or_else(|| FmError::InvalidParams("expected search options".into()))?;
-            let query = object
-                .get("query")
-                .and_then(Params::as_str)
-                .ok_or_else(|| FmError::InvalidParams("query is required".into()))?;
-            if query.chars().count() > MAX_QUERY {
-                return Err(FmError::InvalidParams("query is too long".into()));
-            }
-            find.query = query.into();
-            if let Some(v) = object.get("case_sensitive").and_then(Params::as_bool) {
-                find.case_sensitive = v;
-            }
-        }
-        _ => {
-            let count = find.hits.len();
-            if count == 0 || !find.open {
-                return Err(FmError::Unsupported("no diff search matches"));
-            }
-            find.current = if mode == "next" {
-                (find.current + 1) % count
-            } else {
-                (find.current + count - 1) % count
-            };
-            find.reveal = find.reveal.wrapping_add(1);
-        }
+        "close" => find.close(),
+        "set" => find.set(object),
+        _ => find.step(mode != "next"),
     }
-    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use fm_git::diff::Line;
+    use serde_json::json;
 
     fn row(left: Option<&str>, right: Option<&str>, tag: Tag) -> Row {
         let line = |t: &str| Line {
@@ -195,21 +182,40 @@ mod tests {
         }
     }
 
+    fn found(rows: &[Row], params: Params) -> Vec<(usize, bool)> {
+        let mut find = DiffFind::default();
+        let object = crate::find::checked(&params, true).expect("valid");
+        find.set(object).expect("set");
+        let text = DiffText(Arc::new(Outcome::Text(crate::diff_cmds::DiffModel {
+            rows: rows.to_vec(),
+            changes: Vec::new(),
+            added: 0,
+            removed: 0,
+        })));
+        crate::find::search(&text, &find.options, 0, Arc::default())
+            .expect("search")
+            .hits
+            .iter()
+            .map(|h| (h.row, h.right))
+            .collect()
+    }
+
     #[test]
-    fn matches_each_visible_line_once_and_respect_case() {
+    fn matches_each_visible_line_once_with_every_option() {
         let rows = vec![
             row(Some("Été"), Some("Été"), Tag::Equal),
             row(Some("old foo"), Some("new FOO"), Tag::Replace),
-            row(None, Some("foo"), Tag::Insert),
+            row(None, Some("foo_bar foods"), Tag::Insert),
         ];
-        let (hits, capped) = search(&rows, "foo", false);
-        assert!(!capped);
-        assert_eq!(
-            hits.iter().map(|h| (h.row, h.right)).collect::<Vec<_>>(),
-            vec![(1, false), (1, true), (2, true)]
-        );
-        assert_eq!(search(&rows, "foo", true).0.len(), 2);
-        assert_eq!(search(&rows, "été", false).0.len(), 1);
-        assert!(search(&rows, "a.c(", false).0.is_empty());
+        let all = found(&rows, json!({"query": "foo"}));
+        assert_eq!(all, [(1, false), (1, true), (2, true), (2, true)]);
+        let case = found(&rows, json!({"query": "foo", "case_sensitive": true}));
+        assert_eq!(case, [(1, false), (2, true), (2, true)]);
+        let words = found(&rows, json!({"query": "foo", "whole_word": true}));
+        assert_eq!(words, [(1, false), (1, true), (2, true)]);
+        let regex = found(&rows, json!({"query": "(old|new) f", "regex": true}));
+        assert_eq!(regex, [(1, false), (1, true)]);
+        assert_eq!(found(&rows, json!({"query": "été"})), [(0, true)]);
+        assert!(found(&rows, json!({"query": "a.c("})).is_empty());
     }
 }

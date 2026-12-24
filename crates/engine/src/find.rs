@@ -66,8 +66,12 @@ pub struct Pattern {
     pub whole_word: bool,
 }
 
+/// One line for the Find bar: the library's message also draws the pattern, the reason is last.
 fn invalid(e: regex::Error) -> String {
-    format!("Invalid search pattern: {e}")
+    let text = e.to_string();
+    let reason = text.lines().last().unwrap_or_default().trim();
+    let reason = reason.strip_prefix("error: ").unwrap_or(reason);
+    format!("Invalid search pattern: {reason}")
 }
 
 impl Pattern {
@@ -323,9 +327,19 @@ impl<S: Source> Find<S> {
             .map_or(0, |m| m.total.max(m.hits.len()))
     }
 
+    /// The listed matches, in order.
+    pub fn hits(&self) -> &[S::Place] {
+        self.matches.as_ref().map_or(&[], |m| m.hits.as_slice())
+    }
+
+    /// The current match, once the search is done.
+    pub fn current_hit(&self) -> Option<&S::Place> {
+        self.hits().get(self.current)
+    }
+
     /// Whether there is a match to step to.
     pub fn can_step(&self) -> bool {
-        self.open && self.matches.as_ref().is_some_and(|m| !m.hits.is_empty())
+        self.open && !self.hits().is_empty()
     }
 
     pub(crate) fn show(&mut self) {
@@ -397,7 +411,6 @@ impl<S: Source> Find<S> {
         }
     }
 
-    #[cfg(test)]
     pub(crate) fn step(&mut self, backward: bool) -> Result<(), FmError> {
         let target = self.target(backward)?;
         self.go(target, backward, 0);

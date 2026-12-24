@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A question from a running copy, move or extraction no longer opens over a dialog you are using. The status bar and the Activity panel say "Waiting for your answer"; click that to answer right away, or the question opens once you close the dialog.
 - Synchronize Folders now keeps the keyboard while it is open, like other dialogs. Minimize it to use pane shortcuts.
 - Location bar on the Servers and Network pages: type just a server's name, IP address or domain name, for example `nas`, `192.168.0.50` or `me@files.example.com:2222`, and the connection window opens with it filled in. A server in the list opens by its name. These pages now read `sftp://` and `smb://` instead of `servers:///` and `network:///`, and the suggestions show each server's address with its name beside it. If the server cannot be reached, you are told why instead of being asked for a password.
+- Find in a diff now has *Whole words* and *Regular expression*, like the preview, and steps through every match instead of stopping at 10,000. An invalid pattern is explained in the Find bar, in one line.
 
 ### Fixed
 
@@ -45,6 +46,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A pinned live preview goes back to the saved file when you leave the editor without saving, instead of keeping the discarded text, and no longer misses edits made after the editor read the file again.
 - Recursive folder summaries no longer count symlinks at their target's size, which made `/` look like 128 TiB (from `/dev/core`), and no longer walk into other filesystems mounted below the folder (`/proc`, `/dev`, USB disks); the summary says how many such folders it left out.
 - Undoing every change in the editor now clears the unsaved-changes marker, so you are no longer asked to save a file that is back as it was.
+- Find in a very large diff no longer holds up the app while you type: it searches in the background, and an outdated search stops when you change the query.
 
 ## [0.6.0] - 2026-12-20
 

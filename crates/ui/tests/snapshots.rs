@@ -5980,6 +5980,230 @@ fn content_diff_wrapped_dark_light() {
     }
 }
 
+/// A Content pane showing the diff of a committed file and its changed text.
+fn diff_session(
+    dir: &std::path::Path,
+    old: &str,
+    new: &str,
+    mode: &str,
+) -> (Session, fm_layout::PaneId) {
+    use fm_engine::diff_cmds::DiffStatus;
+    let git = |args: &[&str]| {
+        let ok = std::process::Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .args(args)
+            .current_dir(dir)
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        assert!(ok, "git {args:?}");
+    };
+    git(&["init", "-q", "-b", "main"]);
+    let file = dir.join("main.rs");
+    std::fs::write(&file, old).expect("old");
+    git(&["add", "."]);
+    git(&["commit", "-q", "--allow-empty", "-m", "i"]);
+    std::fs::write(&file, new).expect("new");
+    let dir_uri = VfsUri::parse(&dir.to_string_lossy()).expect("uri");
+    let file_uri = VfsUri::parse(&file.to_string_lossy()).expect("uri");
+    let mut session = with_fixed_places(Session::new().expect("session"));
+    let files = session.layout.focused();
+    session
+        .layout
+        .state_mut(files)
+        .expect("pane")
+        .navigate(dir_uri.clone());
+    session.ensure_read(dir_uri.clone()).expect("read");
+    wait_ready(&mut session, &dir_uri);
+    session
+        .dispatch(
+            "content.open",
+            &serde_json::json!({"uri": file_uri.to_string()}),
+        )
+        .expect("open");
+    let pane = session
+        .layout
+        .panes()
+        .into_iter()
+        .find(|p| session.pane_kind(*p) == Some(fm_layout::PaneKind::Content))
+        .expect("content");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        session.poll();
+        if session.pane_diff(pane).is_some_and(|d| d.shown.is_none()) {
+            session
+                .dispatch(
+                    "content.diff.toggle",
+                    &serde_json::json!({"pane": pane, "show": true}),
+                )
+                .expect("diff");
+        }
+        if session.pane_diff(pane).is_some_and(|d| d.active)
+            && matches!(
+                session.diff_view(pane).map(|v| &v.status),
+                Some(DiffStatus::Ready(_))
+            )
+        {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the diff was not ready in 10 s");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    session
+        .dispatch("content.diff.mode", &serde_json::json!({"mode": mode}))
+        .expect("mode");
+    // The toolbar must not snapshot the random temporary repository path.
+    session
+        .slot_fixture(pane)
+        .uri(VfsUri::parse("/home/alice/project/main.rs").expect("uri"));
+    (session, pane)
+}
+
+fn settle_diff_find(harness: &mut Harness<'_, Session>, pane: fm_layout::PaneId) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        harness.step();
+        if harness.state().diffs_find(pane).is_some_and(|f| !f.busy) {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the search took over 10 s");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    harness.run_steps(3);
+}
+
+/// Find in a diff has the preview's options, each named for screen readers.
+#[test]
+fn content_diff_find_options_dark_light() {
+    use egui_kittest::kittest::{NodeT, Queryable};
+    let _gpu = lock_gpu();
+    let mut results = SnapshotResults::new();
+    for (tokens, theme) in [(Tokens::dark(), "dark"), (Tokens::light(), "light")] {
+        let Some(renderer) = renderer_or_skip() else {
+            return;
+        };
+        let dir = tempfile::tempdir().expect("tmp");
+        let (mut session, pane) = diff_session(
+            dir.path(),
+            "fn main() {\n    let opts = JAVA_OPTS;\n    old(OPTSX);\n}\n",
+            "fn main() {\n    let opts = OPTS;\n    added(OPTSX);\n    more();\n}\n",
+            "split",
+        );
+        session
+            .dispatch("content.find.open", &serde_json::json!({"pane": pane}))
+            .expect("open");
+        session
+            .dispatch(
+                "content.find.set",
+                &serde_json::json!({"pane": pane, "query": "OPTS"}),
+            )
+            .expect("query");
+        let mut harness = Harness::builder()
+            .renderer(renderer)
+            .with_accessibility_check(false)
+            .build_ui_state(
+                move |ui, session: &mut Session| {
+                    ui.ctx().set_theme(if tokens.dark {
+                        egui::Theme::Dark
+                    } else {
+                        egui::Theme::Light
+                    });
+                    theme::apply_to(ui.ctx(), &tokens);
+                    egui::Frame::NONE.fill(tokens.panel).show(ui, |ui| {
+                        fm_ui::content::show(ui, session, pane, &tokens);
+                    });
+                },
+                session,
+            );
+        harness.set_size(egui::vec2(900.0, 260.0));
+        settle_diff_find(&mut harness, pane);
+        harness.get_by_label("1 of 6");
+        harness.get_by_label("Whole words").click();
+        harness.step();
+        settle_diff_find(&mut harness, pane);
+        harness.get_by_label("1 of 4");
+        assert_eq!(
+            harness
+                .get_by_label("Whole words")
+                .accesskit_node()
+                .toggled(),
+            Some(egui::accesskit::Toggled::True)
+        );
+        harness.snapshot(format!("content_diff_find_words_{theme}"));
+        harness.get_by_label("Regular expression").click();
+        harness.step();
+        harness
+            .state_mut()
+            .dispatch(
+                "content.find.set",
+                &serde_json::json!({"pane": pane, "query": "("}),
+            )
+            .expect("pattern");
+        settle_diff_find(&mut harness, pane);
+        assert!(
+            harness
+                .get_by_label("Next match (Enter, F3)")
+                .accesskit_node()
+                .is_disabled(),
+            "nothing to step to"
+        );
+        harness.snapshot(format!("content_diff_find_invalid_{theme}"));
+        harness
+            .state_mut()
+            .dispatch(
+                "content.find.set",
+                &serde_json::json!({"pane": pane, "query": "(old|added)"}),
+            )
+            .expect("pattern");
+        harness.set_size(egui::vec2(460.0, 260.0));
+        settle_diff_find(&mut harness, pane);
+        harness.get_by_label("1 of 2");
+        harness.snapshot(format!("content_diff_find_narrow_{theme}"));
+        results.extend_harness(&mut harness);
+    }
+}
+
+#[test]
+fn diff_find_reaches_the_last_of_many_matches_in_both_views() {
+    use egui_kittest::kittest::Queryable;
+    let lines = "x\n".repeat(12_000);
+    for mode in ["split", "unified"] {
+        let dir = tempfile::tempdir().expect("tmp");
+        let (mut session, pane) =
+            diff_session(dir.path(), "x\n", &format!("{lines}the end\n"), mode);
+        session
+            .dispatch("content.find.open", &serde_json::json!({"pane": pane}))
+            .expect("open");
+        session
+            .dispatch(
+                "content.find.set",
+                &serde_json::json!({"pane": pane, "query": "x"}),
+            )
+            .expect("query");
+        let tokens = Tokens::dark();
+        let mut harness = Harness::builder()
+            .with_accessibility_check(false)
+            .build_ui_state(
+                move |ui, session: &mut Session| {
+                    theme::apply_to(ui.ctx(), &tokens);
+                    fm_ui::content::show(ui, session, pane, &tokens);
+                },
+                session,
+            );
+        harness.set_size(egui::vec2(900.0, 300.0));
+        settle_diff_find(&mut harness, pane);
+        harness.get_by_label("1 of 12000");
+        harness
+            .get_by_label("Previous match (Shift+Enter, Shift+F3)")
+            .click();
+        harness.step();
+        settle_diff_find(&mut harness, pane);
+        harness.get_by_label("12000 of 12000");
+        let find = harness.state().diffs_find(pane).expect("find");
+        assert_eq!(find.current_hit().map(|h| h.row), Some(11_999), "{mode}");
+    }
+}
+
 #[test]
 fn git_markers_in_listing_dark_light() {
     use fm_engine::git::Mark;

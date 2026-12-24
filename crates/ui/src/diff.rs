@@ -197,7 +197,7 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) {
                     full.min,
                     egui::pos2((full.right() - strip).max(full.left()), full.bottom()),
                 );
-                let find = s.diffs_find(pane).filter(|f| f.open && !f.hits.is_empty());
+                let find = s.diffs_find(pane).filter(|f| f.can_step());
                 let wrap = s
                     .content_slot(pane)
                     .is_some_and(|slot| slot.wraps(s.prefs.content_wrap));
@@ -233,10 +233,7 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) {
                 }
                 if let Some(o) = overview.filter(|_| strip > 0.0) {
                     let x = full.right() - crate::diff_overview::WIDTH;
-                    let finds = s
-                        .diffs_find(pane)
-                        .filter(|f| f.open && !f.hits.is_empty())
-                        .map(|f| (f.hits.as_slice(), f.current));
+                    let finds = s.diffs_find(pane).filter(|f| f.can_step());
                     crate::diff_overview::show(ui, pane, &outcome, &o, (x, current), finds, tokens);
                 }
                 if swap {
@@ -384,22 +381,29 @@ fn column_headers(
     .inner
 }
 
-/// Find row under the diff bar (Ctrl+F): the shared Find bar, with only Match case. All
+/// Find row under the diff bar (Ctrl+F): the shared Find bar. All
 /// changes go through the `content.find.*` commands.
 fn find_bar(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> bool {
     let Some(find) = s.diffs_find(pane).filter(|f| f.open) else {
         return false;
     };
-    let (mut query, mut case) = (find.query.clone(), find.case_sensitive);
-    let (was_query, was_case) = (query.clone(), case);
-    let (count, current, capped, focus) = (find.hits.len(), find.current, find.capped, find.focus);
-    let status = if query.is_empty() {
+    let mut options = find.options.clone();
+    let (count, focus) = (find.total(), find.focus);
+    let status = if let Some(error) = &find.error {
+        egui::RichText::new(error).color(tokens.error)
+    } else if options.query.is_empty() {
         tokens.muted("")
+    } else if find.matches.is_none() {
+        tokens.muted("Searching…")
     } else if count == 0 {
         crate::find_bar::none(tokens)
     } else {
-        crate::find_bar::count(tokens, Some(current), count, capped)
+        crate::find_bar::count(tokens, Some(find.current_index()), count, false)
     };
+    if find.busy {
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(30));
+    }
     let focus_id = egui::Id::NULL.with(("diff-find-focus", pane));
     let take_focus = ui.data(|d| d.get_temp::<u64>(focus_id)) != Some(focus);
     if take_focus {
@@ -411,7 +415,7 @@ fn find_bar(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> bool
         crate::find_bar::Spec {
             id: egui::Id::NULL.with(("diff-find-query", pane)),
             name: "Find in diff",
-            max_chars: fm_engine::content_find_cmds::MAX_QUERY,
+            max_chars: fm_engine::find::MAX_QUERY,
             status,
             can_step: count > 0,
             focus: take_focus,
@@ -420,18 +424,22 @@ fn find_bar(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> bool
             escape_closes: false,
         },
         crate::find_bar::Options {
-            query: &mut query,
-            case: &mut case,
-            word: None,
-            regex: None,
+            query: &mut options.query,
+            case: &mut options.case_sensitive,
+            word: Some(&mut options.whole_word),
+            regex: Some(&mut options.regex),
         },
         |_| {},
     );
     let mut actions: Vec<(&str, serde_json::Value)> = Vec::new();
-    if query != was_query || case != was_case {
+    if s.diffs_find(pane).is_some_and(|f| f.options != options) {
         actions.push((
             "content.find.set",
-            json!({"pane": pane, "query": query, "case_sensitive": case}),
+            json!({
+                "pane": pane, "query": options.query,
+                "case_sensitive": options.case_sensitive,
+                "whole_word": options.whole_word, "regex": options.regex,
+            }),
         ));
     }
     for (hit, id) in [
@@ -858,7 +866,7 @@ fn rows(
     if let Some(f) = find {
         let last: Option<u64> = ui.ctx().data(|d| d.get_temp(find_seen));
         if last != Some(f.reveal) {
-            if let Some(hit) = f.hits.get(f.current) {
+            if let Some(hit) = f.current_hit() {
                 let row = rows.get(hit.row);
                 let visual = if unified {
                     unified_index(rows, hit.row)
@@ -939,7 +947,7 @@ fn rows(
         let mut grow = |rect: egui::Rect| {
             change_rect = Some(change_rect.map_or(rect, |r| r.union(rect)));
         };
-        let hit = find.and_then(|f| f.hits.get(f.current));
+        let hit = find.and_then(|f| f.current_hit());
         let look = Look {
             font: &font,
             tokens,
@@ -1608,9 +1616,9 @@ fn finds_for(
     let Some(find) = find else {
         return Vec::new();
     };
-    let start = find.hits.partition_point(|h| h.row < index);
-    find.hits
-        .iter()
+    let hits = find.hits();
+    let start = hits.partition_point(|h| h.row < index);
+    hits.iter()
         .enumerate()
         .skip(start)
         .take_while(|(_, h)| h.row == index)

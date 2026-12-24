@@ -382,7 +382,7 @@ impl Session {
         self.diffs
             .views
             .retain(|pane, _| panes.get(pane).is_some_and(|d| d.active));
-        changed
+        changed | crate::diff_find_cmds::pump(self)
     }
 
     fn sync_pane_diffs(&mut self) -> bool {
@@ -400,6 +400,7 @@ impl Session {
         self.diffs.panes.retain(|id, _| keep(id));
         self.diffs.sticky.retain(|id, _| keep(id));
         self.diffs.pins.retain(|id, _| keep(id));
+        self.diffs.finds.retain(|id, _| keep(id));
         for pane in contents {
             if let Some(d) = self.diffs.panes.get(&pane)
                 && let DiffSide::Rev { repo, rev, .. } = &d.state.left
@@ -638,6 +639,7 @@ impl Session {
             .views
             .values()
             .any(|v| matches!(v.status, DiffStatus::Loading))
+            || crate::diff_find_cmds::busy(self)
     }
 
     fn pane_diff_mut(&mut self, params: &Params) -> Result<(PaneId, &mut PaneDiff), FmError> {

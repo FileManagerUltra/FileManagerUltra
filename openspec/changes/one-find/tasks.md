@@ -7,23 +7,23 @@
 
 ## 2. Diff
 
-- [ ] 2.1 Test first: opening Find on a large diff does no matching in `prepare`; fails on the old code
-- [ ] 2.2 `diff_find_cmds.rs`: the diff as a source (row, side, bytes); remove its own search, stepping and address check
-- [ ] 2.3 Whole words and regex through `content.find.set`; bad types still return `Err`; an invalid pattern is an inline error
-- [ ] 2.4 A running diff search counts as busy, so the result shows without input; test that a finished one does not
-- [ ] 2.5 Release Find state when the pane closes, keep it while the workspace is parked; test both
-- [ ] 2.6 Reloading or swapping the diff while a search runs never shows matches of the old one
+- [x] 2.1 Test: `prepare` on a large diff only starts the search (`a_large_diff_is_searched_in_the_background…`). Written together with the change, not run on the old code; the old test there relied on one `prepare` call having the matches
+- [x] 2.2 `diff_find_cmds.rs`: the diff as a source (row, side, bytes); remove its own search, stepping and address check
+- [x] 2.3 Whole words and regex through `content.find.set`; bad types still return `Err`; an invalid pattern is an inline error
+- [x] 2.4 A running diff search counts as busy, so the result shows without input; test that a finished one does not
+- [x] 2.5 Release Find state when the pane closes, keep it while the workspace is parked; test both
+- [x] 2.6 Reloading or swapping the diff while a search runs never shows matches of the old one
 
 ## 3. Diff Find bar
 
-- [ ] 3.1 `W` and `.*` buttons, searching and error text, "N of M" over all matches; named for screen readers like the preview's bar
-- [ ] 3.2 Painting, reveal and the overview strip read the new matches; stepping past 10 000 works in split and unified view
-- [ ] 3.3 Snapshots in dark and light: options on, invalid pattern, narrow pane
+- [x] 3.1 `W` and `.*` buttons, searching and error text, "N of M" over all matches; named for screen readers like the preview's bar
+- [x] 3.2 Painting, reveal and the overview strip read the new matches; stepping past 10 000 works in split and unified view
+- [x] 3.3 Snapshots in dark and light: options on, invalid pattern, narrow pane
 
 ## 4. Wrap-up
 
-- [ ] 4.1 Update `terminal-find` tasks where the module turned out differently than planned
-- [ ] 4.2 `docs/architecture.md`: Find in one place; `GLOSSARY.md` if a new term is needed
-- [ ] 4.3 CHANGELOG `[Unreleased]`
-- [ ] 4.4 Command fuzz tests, clippy, fmt, layers, brand-check; `log/devlog.md` entry
+- [x] 4.1 Update `terminal-find` tasks where the module turned out differently than planned
+- [x] 4.2 `docs/architecture.md`: Find in one place; `GLOSSARY.md` if a new term is needed
+- [x] 4.3 CHANGELOG `[Unreleased]`
+- [x] 4.4 Command fuzz tests, clippy, fmt, layers, brand-check; `log/devlog.md` entry
 - [ ] 4.5 Try by hand: a large diff while typing a query; Orca reads the new buttons and the count

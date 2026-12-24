@@ -1,7 +1,7 @@
 ## 1. Search
 
 - [ ] 1.1 `fm-term`: logical lines from retained rows (soft wraps joined), with absolute row and column for each match
-- [ ] 1.2 Engine `term_find_cmds.rs`: open/close/set/next/previous, on the shared `engine/src/find.rs` (change `one-find`, which goes first): a copy of the rows as its source, debounced refresh on output that keeps the current match; fuzz and bad-params tests
+- [ ] 1.2 Engine `term_find_cmds.rs`: open/close/set/next/previous, on the shared `engine/src/find.rs` (change `one-find`, which goes first): a copy of the rows as its source, debounced refresh on output. `find.rs` starts again at the first match when the text changes, so keeping the current match and the view needs a small addition there; fuzz and bad-params tests
 
 ## 2. UI
 

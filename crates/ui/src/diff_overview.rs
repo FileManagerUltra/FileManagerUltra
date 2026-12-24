@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use egui::{Rect, Ui};
 use fm_engine::diff_cmds::{DiffModel, Outcome, Row, Tag};
-use fm_engine::diff_find_cmds::Hit;
+use fm_engine::diff_find_cmds::{DiffFind, Hit};
 use fm_layout::PaneId;
 
 use crate::diff::unified_len;
@@ -120,6 +120,31 @@ pub(crate) fn hit_line(hit: &Hit, rows: &[Row], starts: &[usize], unified: bool)
     starts.get(hit.row).copied().unwrap_or(0) + usize::from(second)
 }
 
+/// The shown lines with a match: of every listed match, or, when there are more than are
+/// listed, from the search's count of all of them per part of the diff.
+fn tick_lines(find: &DiffFind, rows: &[Row], starts: &[usize], unified: bool) -> Vec<usize> {
+    let Some(found) = &find.matches else {
+        return Vec::new();
+    };
+    if !found.capped {
+        let line = |hit| hit_line(hit, rows, starts, unified);
+        return found.hits.iter().map(line).collect();
+    }
+    let parts = found.buckets.len().max(1);
+    let filled = found.buckets.iter().enumerate().filter(|(_, n)| **n > 0);
+    filled
+        .map(|(part, _)| {
+            // The first row counted in this part.
+            let row = (part * rows.len()).div_ceil(parts);
+            if unified {
+                starts.get(row).copied().unwrap_or(0)
+            } else {
+                row
+            }
+        })
+        .collect()
+}
+
 /// How the diff's scroll area was laid out this frame.
 pub(crate) struct Overview {
     pub layout: Arc<WrapLayout>,
@@ -216,7 +241,7 @@ pub(crate) fn show(
     document: &Arc<Outcome>,
     o: &Overview,
     (x, current): (f32, usize),
-    finds: Option<(&[Hit], usize)>,
+    find: Option<&DiffFind>,
     tokens: &Tokens,
 ) {
     let Outcome::Text(model) = document.as_ref() else {
@@ -244,13 +269,18 @@ pub(crate) fn show(
             })
             .collect(),
         outline: index.marks.get(current).map(span),
-        ticks: finds.map_or_else(Vec::new, |(hits, _)| hits.iter().map(tick).collect()),
-        current: finds.and_then(|(hits, at)| hits.get(at)).map(tick),
+        ticks: find.map_or_else(Vec::new, |f| {
+            tick_lines(f, &model.rows, &index.starts, o.unified)
+                .into_iter()
+                .map(y)
+                .collect()
+        }),
+        current: find.and_then(|f| f.current_hit()).map(tick),
     };
     let count = index.marks.len();
-    let matches = finds
-        .map(|(hits, _)| {
-            let n = hits.len();
+    let matches = find
+        .map(|f| {
+            let n = f.total();
             format!(" and {n} Find match{}", if n == 1 { "" } else { "es" })
         })
         .unwrap_or_default();
@@ -347,6 +377,26 @@ mod tests {
         assert_eq!(hit_line(&hit(3, false), &rows, &starts, true), 4);
         // A stale hit past the end stays on the strip.
         assert_eq!(hit_line(&hit(99, false), &rows, &starts, true), 0);
+    }
+
+    #[test]
+    fn more_matches_than_are_listed_still_all_have_a_tick() {
+        use fm_engine::find::{BUCKETS, Matches};
+        let rows = vec![row(Tag::Replace); BUCKETS * 2];
+        let starts = unified_starts(&rows);
+        let mut buckets = vec![0; BUCKETS];
+        buckets[0] = 3;
+        buckets[BUCKETS - 1] = 1;
+        let mut find = DiffFind::default();
+        find.matches = Some(Arc::new(Matches {
+            capped: true,
+            total: 4,
+            buckets,
+            ..Matches::default()
+        }));
+        let last = (BUCKETS - 1) * 2;
+        assert_eq!(tick_lines(&find, &rows, &starts, false), [0, last]);
+        assert_eq!(tick_lines(&find, &rows, &starts, true), [0, last * 2]);
     }
 
     #[test]

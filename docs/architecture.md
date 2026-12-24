@@ -934,14 +934,20 @@ command (Ctrl+Shift+P, "New Content Pane"; the id predates the change) always sp
 the focused pane into a new Content pane and never closes one: from an Edit-mode
 Content pane the new pane follows that editor live, otherwise it follows focus.
 
-`engine::content_find_cmds` owns transient per-slot Find options, navigation and
-bounded match indices for loaded text, structured raw/pretty text and Markdown.
-At most one worker per pane matches Unicode text/regexes; document identity,
-mode and option checks discard stale results. Queries cap at 1024 characters,
-compiled regex/DFA caches at 1 MiB each, and stored hits at 10 000. Matching runs
-per line on the raw text (so a match across a row split is found); every match is
-counted into a 1 024-bucket histogram for the overview strip, and Next/Previous past
-the stored window fetch the next 10 000 onward, so every match is reachable. For a
+**Find.** `engine::find` holds what every Find has in common: options and their checks, the
+compiled pattern, one search thread per view, dropping outdated results, counting and
+stepping. A view implements `find::Source`: when two texts are the same one (compared by
+the `Arc` it holds, never by a bare address) and a walk over its text that reports each
+match at a place of the view's own type. `content_find_cmds` (documents) and
+`diff_find_cmds` (comparisons) are the two sources; both are driven by the
+`content.find.*` commands. The editor's find and replace stays apart in `fm-editor`: it
+searches from the caret in text that changes.
+
+Queries cap at 1024 characters, compiled regex/DFA caches at 1 MiB each, and listed matches
+at 10 000. A search that is no longer wanted is told to stop, and the next one starts when it
+has. Matching runs per line on the raw text (so a match across a row split is found); every
+match is counted into a 1 024-bucket histogram for the overview strip, and Next/Previous past
+the listed window fetch the next 10 000 onward, so every match is reachable. For a
 part of a file over 1 GiB, `engine::content_find_far` scans the rest of the file from
 disk on its own thread (4 MiB chunks, lines over 16 MiB in overlapping pieces,
 cancelled when the search is replaced), keeping up to 1 000 000 far matches;

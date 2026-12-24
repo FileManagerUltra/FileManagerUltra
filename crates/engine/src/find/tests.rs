@@ -97,7 +97,10 @@ fn options_decide_what_matches() {
 fn bad_patterns_are_reported_and_a_good_one_recovers() {
     let text = lines(&["x (y"]);
     let mut find = asked(&text, json!({"query": "(", "regex": true}));
-    assert!(find.error.as_ref().is_some_and(|e| e.contains("Invalid")));
+    assert_eq!(
+        find.error.as_deref(),
+        Some("Invalid search pattern: unclosed group")
+    );
     assert!(find.matches.is_none() && find.step(false).is_err());
     ask(
         &mut find,
