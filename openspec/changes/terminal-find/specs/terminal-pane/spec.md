@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Find in the terminal
-A terminal pane SHALL offer Find (command `term.find.open`, Ctrl+F while the terminal pane has focus, as Ctrl+F finds in the focused Content pane or editor; the shell then does not receive Ctrl+F) with a find bar holding the query, Match case, Whole word and Regex options, previous and next buttons and a match count. Find SHALL search the retained scrollback and the screen, joining soft-wrapped rows into their logical line, off the UI thread, with the same limits as Content pane Find (query length, regex size, at most 10 000 matches, reported as capped). Matches SHALL be highlighted, the current one distinctly; next and previous SHALL scroll the terminal so the current match is visible. While the bar is open, new output SHALL refresh the matches (debounced). The match current at first SHALL be the newest one at or above the bottom of the view; new output and resizes SHALL keep the current match. Text is copied for the search in slices so that no frame waits for a long history; past 64 MiB of text the oldest rows are left out and the count shows a plus. The bar takes its own room above the terminal text and never covers it. Escape in the bar or the close button SHALL close the bar and clear the highlights; keys typed while the bar is not focused SHALL still go to the shell.
+A terminal pane SHALL offer Find (command `term.find.open`, Ctrl+F while the terminal pane has focus, as Ctrl+F finds in the focused Content pane or editor; the shell then does not receive Ctrl+F) with a find bar holding the query, Match case, Whole word and Regex options, previous and next buttons and a match count. Find SHALL search the retained scrollback and the screen, joining soft-wrapped rows into their logical line, off the UI thread, with the same limits as Content pane Find (query length, regex size, at most 10 000 matches, reported as capped). Matches SHALL be highlighted, the current one distinctly; next and previous SHALL scroll the terminal so the current match is visible. While the bar is open, new output SHALL refresh the matches (debounced). The match current at first SHALL be the newest one at or above the bottom of the view; new output and resizes SHALL keep the current match. Text is copied for the search in slices so that no frame waits for a long history; past 64 MiB of text the oldest rows are left out and the count shows a plus. The bar takes its own room above the terminal text and never covers it. Escape while the terminal pane has focus, in the bar or in the terminal itself, or the close button SHALL close the bar and clear the highlights; other keys typed while the bar is not focused SHALL still go to the shell.
 
 #### Scenario: Find an earlier error
 - **WHEN** a build printed "error[E0599]" 500 lines ago and the user searches "E0599"
@@ -14,6 +14,10 @@ A terminal pane SHALL offer Find (command `term.find.open`, Ctrl+F while the ter
 #### Scenario: Keyboard
 - **WHEN** the query field has the keyboard and the user types, presses Enter, F3 or Escape
 - **THEN** nothing of it reaches the shell, and after Escape typing goes to the shell again
+
+#### Scenario: Escape from the terminal
+- **WHEN** the bar is open, the user clicked back into the terminal and presses Escape
+- **THEN** the bar closes and the shell does not receive that Escape; the next one goes to the shell
 
 #### Scenario: Screen reader
 - **WHEN** the count or the current match changes

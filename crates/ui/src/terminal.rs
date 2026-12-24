@@ -247,7 +247,7 @@ fn scrolled_view(
 /// Render the pane's terminal and forward input. Call only for `PaneKind::Terminal`.
 pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens, focused: bool) {
     let spacing_y = std::mem::take(&mut ui.spacing_mut().item_spacing.y);
-    terminal_find::bar(ui, s, pane, tokens);
+    terminal_find::bar(ui, s, pane, tokens, focused);
     let size = ui.available_size();
     let (mut rect, _) = ui.allocate_exact_size(size, Sense::hover());
     ui.spacing_mut().item_spacing.y = spacing_y;

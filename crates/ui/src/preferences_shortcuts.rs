@@ -110,6 +110,9 @@ fn context(spec: &CommandSpec) -> &'static str {
         Group::Terminal if spec.id == "term.find.open" => {
             "Focused terminal; the shell does not receive this key."
         }
+        Group::Terminal if spec.id == "term.find.close" => {
+            "Focused terminal while Find is open; otherwise the key goes to the shell."
+        }
         Group::Terminal if spec.id.starts_with("term.find.") => {
             "In the Find field; with the terminal focused the key goes to the shell."
         }

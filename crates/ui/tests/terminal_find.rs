@@ -6,7 +6,7 @@
 use std::time::{Duration, Instant};
 
 use egui::accesskit::{Live, Role, Toggled};
-use egui::{Event, Key, Modifiers, PointerButton, pos2};
+use egui::{Event, Id, Key, Modifiers, PointerButton, pos2};
 use egui_kittest::{
     Harness,
     kittest::{NodeT, Queryable},
@@ -144,6 +144,29 @@ fn an_error_far_back_is_scrolled_to_and_the_bar_owns_the_keyboard() {
         std::thread::sleep(Duration::from_millis(5));
     }
     assert!(screen(&h).contains("DONEtyped"), "{}", screen(&h));
+}
+
+#[test]
+fn escape_closes_the_bar_while_the_shell_has_the_keyboard() {
+    let mut h = terminal("echo needle");
+    open(&mut h, "needle");
+    until(&mut h, 1);
+    let grid = Id::NULL.with(("fm-terminal", 1 as fm_layout::PaneId));
+    h.ctx.memory_mut(|m| m.request_focus(grid));
+    h.run_steps(3);
+    key(&mut h, Key::Escape, Modifiers::NONE);
+    assert!(h.state().terminal_find(1).is_none(), "closed");
+    // That Escape was the bar's; the terminal would echo it as ^[.
+    std::thread::sleep(Duration::from_millis(200));
+    h.state_mut().poll();
+    assert!(!screen(&h).contains("^["), "{}", screen(&h));
+    key(&mut h, Key::Escape, Modifiers::NONE);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !screen(&h).contains("^[") {
+        assert!(Instant::now() < deadline, "{}", screen(&h));
+        h.state_mut().poll();
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }
 
 #[test]

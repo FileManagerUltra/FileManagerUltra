@@ -25,7 +25,10 @@ fn strip_id(pane: PaneId) -> Id {
 
 /// The Find bar, when it is open. The grid gets the room that is left, less the strip's
 /// width; that stays the same while Find is open, so typing a query never resizes the shell.
-pub(crate) fn bar(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) {
+///
+/// Escape closes it whenever this pane is `focused`, also when the shell has the keyboard; the
+/// step keys are the bar's only while its field has it.
+pub(crate) fn bar(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens, focused: bool) {
     fm_engine::term_find_cmds::prepare(s, pane);
     let Some(state) = s.terminal_find(pane) else {
         return;
@@ -62,15 +65,17 @@ pub(crate) fn bar(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) {
     let mut actions: Vec<(&str, serde_json::Value)> = Vec::new();
     // egui takes the keyboard from a field on Escape before this runs; the key still belongs
     // to the bar then, not to the shell.
-    if ui.data(|d| d.get_temp::<bool>(had_keyboard)) == Some(true)
-        && !crate::dialog_style::dialog_open(ui.ctx())
-    {
+    let typing = ui.data(|d| d.get_temp::<bool>(had_keyboard)) == Some(true);
+    if !crate::dialog_style::dialog_open(ui.ctx()) && !ui.any_popup_open() {
         for (modifiers, key, command) in [
             (Modifiers::NONE, Key::Escape, "term.find.close"),
             (Modifiers::SHIFT, Key::F3, "term.find.previous"),
             (Modifiers::NONE, Key::F3, "term.find.next"),
         ] {
-            if ui.input_mut(|i| i.consume_key(modifiers, key)) && (key == Key::Escape || total > 0)
+            let ours = typing || (key == Key::Escape && focused);
+            if ours
+                && ui.input_mut(|i| i.consume_key(modifiers, key))
+                && (key == Key::Escape || total > 0)
             {
                 actions.push((command, json!({ "pane": pane })));
             }
