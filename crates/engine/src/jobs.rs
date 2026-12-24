@@ -167,9 +167,12 @@ fn run_worker(rx: &Receiver<Job>, events: &Sender<JobEvent>, cancel_flags: &Canc
     }
 }
 
-/// The queue: three lane threads, one events channel, cancellation by id.
+/// A lane: where its jobs go in, and its worker threads.
+type Lane = (Sender<Job>, Vec<JoinHandle<()>>);
+
+/// The queue: the lane threads, one events channel, cancellation by id.
 pub struct JobQueue {
-    lanes: Vec<(Sender<Job>, JoinHandle<()>)>,
+    lanes: Vec<Lane>,
     events_rx: Receiver<JobEvent>,
     events_tx: Sender<JobEvent>,
     next_id: AtomicU64,
@@ -207,11 +210,7 @@ impl JobQueue {
         }
     }
 
-    fn spawn_lane(
-        lane: JobLane,
-        events: Sender<JobEvent>,
-        cancel_flags: CancelMap,
-    ) -> (Sender<Job>, JoinHandle<()>) {
+    fn spawn_lane(lane: JobLane, events: Sender<JobEvent>, cancel_flags: CancelMap) -> Lane {
         let (tx, rx) = unbounded::<Job>();
         let name = format!(
             "fm-job-{}",
@@ -235,19 +234,25 @@ impl JobQueue {
         } else {
             1
         };
+        let mut handles = Vec::with_capacity(workers);
         for n in 1..workers {
             let (rx, events, cancel_flags) = (rx.clone(), events.clone(), cancel_flags.clone());
             // A refused extra thread only costs parallelism: the first worker still runs.
-            let _ = std::thread::Builder::new()
-                .name(format!("{name}-{n}"))
-                .spawn(move || run_worker(&rx, &events, &cancel_flags));
+            handles.extend(
+                std::thread::Builder::new()
+                    .name(format!("{name}-{n}"))
+                    .spawn(move || run_worker(&rx, &events, &cancel_flags)),
+            );
         }
         let events_for_thread = events.clone();
         let built = std::thread::Builder::new()
             .name(name)
             .spawn(move || run_worker(&rx, &events_for_thread, &cancel_flags));
         match built {
-            Ok(handle) => (tx, handle),
+            Ok(handle) => {
+                handles.push(handle);
+                (tx, handles)
+            }
             Err(_) => {
                 // The OS refused a thread: degrade to a lane that fails every job
                 // with an event instead of panicking.
@@ -262,7 +267,7 @@ impl JobQueue {
                         });
                     }
                 });
-                (dead_tx, handle)
+                (dead_tx, vec![handle])
             }
         }
     }
@@ -303,6 +308,32 @@ impl JobQueue {
         let flags = self.cancel_flags.lock().unwrap_or_else(|p| p.into_inner());
         if let Some(flag) = flags.get(&id) {
             flag.store(true, Ordering::Relaxed);
+        }
+    }
+
+    /// Cancel everything and wait for the workers to end, for at most `limit`. A test that
+    /// opens thousands of sessions calls this for each: on Windows a process that ended with
+    /// thousands of threads still stopping sometimes died with 0xc0000409.
+    #[cfg(test)]
+    pub(crate) fn shut_down(&mut self, limit: Duration) {
+        for flag in self
+            .cancel_flags
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .values()
+        {
+            flag.store(true, Ordering::Relaxed);
+        }
+        let (senders, handles): (Vec<_>, Vec<_>) = self.lanes.drain(..).unzip();
+        drop(senders);
+        let deadline = std::time::Instant::now() + limit;
+        for handle in handles.into_iter().flatten() {
+            while !handle.is_finished() && std::time::Instant::now() < deadline {
+                std::thread::sleep(Duration::from_micros(50));
+            }
+            if handle.is_finished() {
+                let _ = handle.join();
+            }
         }
     }
 
@@ -358,6 +389,24 @@ mod tests {
             q.wait_for_terminal(slow, Duration::from_secs(5)),
             Some(JobEvent::Done(_))
         ));
+    }
+
+    #[test]
+    fn shutting_down_waits_for_every_worker_and_cancels_what_runs() {
+        let mut q = JobQueue::new();
+        let ended = Arc::new(AtomicBool::new(false));
+        let seen = ended.clone();
+        q.submit(JobLane::Archive, move |ctx| {
+            while !ctx.is_cancelled() {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            seen.store(true, Ordering::SeqCst);
+            Err(FmError::Cancelled)
+        });
+        q.shut_down(Duration::from_secs(5));
+        assert!(ended.load(Ordering::SeqCst));
+        // Every worker held a clone of the flags; only the queue's own is left.
+        assert_eq!(Arc::strong_count(&q.cancel_flags), 1);
     }
 
     #[test]
