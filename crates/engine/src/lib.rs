@@ -71,6 +71,7 @@ mod editor_tests;
 pub mod ffmpeg_install;
 pub mod file_cmds;
 pub mod fileops;
+pub mod find;
 pub mod firewall;
 pub mod firewall_cmds;
 pub mod git;

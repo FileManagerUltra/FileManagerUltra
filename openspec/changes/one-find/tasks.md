@@ -1,9 +1,9 @@
 ## 1. Shared Find, used by the Content pane
 
-- [ ] 1.1 `engine/src/find.rs`: options with one checked reader, pattern and limits, source trait, worker with stop flag, stale check, windows, count, next/previous
-- [ ] 1.2 Unit tests on a small in-memory source: case, whole word, regex, bad and oversized pattern, empty matches, wrap-around, stepping past 10 000, outdated result dropped, stop flag ends a long search
-- [ ] 1.3 Move Content Find onto it; `content_find_far.rs` and loading another part stay in the Content pane's code (design D5)
-- [ ] 1.4 The existing Content Find tests pass unchanged, engine and UI
+- [x] 1.1 `engine/src/find.rs`: options with one checked reader, pattern and limits, source trait, worker with stop flag, stale check, windows, count, next/previous
+- [x] 1.2 Unit tests on a small in-memory source: case, whole word, regex, bad and oversized pattern, empty matches, wrap-around, stepping past 10 000, outdated result dropped, stop flag ends a long search
+- [x] 1.3 Move Content Find onto it; `content_find_far.rs` and loading another part stay in the Content pane's code (design D5)
+- [x] 1.4 The existing Content Find tests pass unchanged, engine and UI
 
 ## 2. Diff
 
