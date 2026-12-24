@@ -23,7 +23,7 @@ case-sensitive, whole-word and regular-expression options, a current/total match
 counter, Previous/Next buttons, and distinct current/other match highlighting in
 both themes. The Find bar SHALL look and work the same in the preview, the Diff view
 and Edit mode: query field, `Aa` / `W` / `.*` toggle buttons (named Match case, Whole
-words, Regular expression for screen readers; the Diff view offers Match case only),
+words, Regular expression for screen readers),
 the count ("2 of 6"), up/down arrows, and a close button at the right. Whole words SHALL count only letters and digits as word characters: `_` and punctuation separate words, so `OPTS` is found in `JAVA_OPTS` and `$OPTS` but not in `OPTSX`. Searches SHALL use already-loaded content only, not read files or
 search hidden Markdown syntax. Text is searched per source line; Markdown is
 searched per rendered paragraph/heading, code block or table cell; a Mermaid
@@ -39,7 +39,7 @@ is searched as code whenever it is shown as code.
 
 #### Scenario: Bounded asynchronous matching and content changes
 - **WHEN** a query, option, loaded document or raw/pretty mode changes
-- **THEN** matching runs off the UI thread, at most one worker per pane, and results for obsolete inputs are discarded
+- **THEN** matching runs off the UI thread, at most one worker per pane; a search for obsolete inputs is stopped and its results are discarded
 - **AND** the current match resets and match locations are recomputed for the new displayed content
 - **AND** text rendering remains virtualized when wrapping is off
 - **AND** queries are limited to 1024 Unicode characters, regex compilation is bounded, and at most 10 000 matches are retained with a visible `+` when more exist

@@ -25,7 +25,7 @@
 - [x] 3a.1 Limits 32 MiB and 1 000 000 lines a side
 - [x] 3a.2 Large files compared on a thread of their own, one at a time, skipped when no pane waits; tests
 - [x] 3a.3 Wrapping skips measuring lines that clearly fit
-- [ ] 3a.4 Measure wrapping off the UI thread: toggling Wrap or resizing a wrapped 30 MiB diff takes about 0.15 s in an optimised build, over 1 s in a dev build
+- [x] 3a.4 Moved to docs/roadmap.md, not done here (user decision 2026-12-24): measure wrapping off the UI thread: toggling Wrap or resizing a wrapped 30 MiB diff takes about 0.15 s in an optimised build, over 1 s in a dev build
 
 ## 4. Wrap-up
 
@@ -33,4 +33,4 @@
 - [x] 4.2 `docs/architecture.md`: Find in one place; `GLOSSARY.md` if a new term is needed
 - [x] 4.3 CHANGELOG `[Unreleased]`
 - [x] 4.4 Command fuzz tests, clippy, fmt, layers, brand-check; `log/devlog.md` entry
-- [ ] 4.5 Try by hand: a large diff while typing a query; Orca reads the new buttons and the count
+- [x] 4.5 Try by hand: a large diff while typing a query (user, 2026-12-24: works). Orca not confirmed; names and states are covered by the UI test

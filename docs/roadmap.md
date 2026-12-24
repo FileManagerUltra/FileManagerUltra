@@ -151,6 +151,11 @@ view (0.3.2, `add-table-preview`).
   protected book says so. Open questions for the proposal: pure-Rust LZX and HUFF/CDIC
   decoders (or a vetted crate), and whether KF8/AZW3 is in the first change.
 
+### Near-future: wrap very large diffs in the background
+Turning Wrap on, or resizing a wrapped diff, measures every line on the UI thread. For a 30 MB
+diff that takes about 0.15 s in an optimised build. Measure in the background and keep the
+unwrapped view until it is ready (moved from the `one-find` change, 2026-12-24).
+
 ### Near-future: quick feature walkthrough
 - **Guided tour**: a short walkthrough (Help menu and first run) that shows off several
   features with balloons pointing at the real UI, e.g. panes, tree, preview, Find, sync.
