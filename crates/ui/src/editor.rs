@@ -308,7 +308,7 @@ fn toolbar(ui: &mut Ui, s: &Session, pane: PaneId, tokens: &Tokens, actions: &mu
                 "Live Preview",
                 "Live preview: your unsaved text rendered in another Content pane",
                 "editor.open_live_preview",
-                false,
+                None,
             );
             item(
                 ui,
@@ -316,7 +316,7 @@ fn toolbar(ui: &mut Ui, s: &Session, pane: PaneId, tokens: &Tokens, actions: &mu
                 "Go to Line",
                 "Go to line (Ctrl+G)",
                 "editor.goto_prompt",
-                false,
+                None,
             );
             item(
                 ui,
@@ -324,7 +324,7 @@ fn toolbar(ui: &mut Ui, s: &Session, pane: PaneId, tokens: &Tokens, actions: &mu
                 "Line Numbers",
                 "Show line numbers",
                 "editor.toggle_line_numbers",
-                doc.line_numbers,
+                Some(doc.line_numbers),
             );
         }
         item(
@@ -333,7 +333,7 @@ fn toolbar(ui: &mut Ui, s: &Session, pane: PaneId, tokens: &Tokens, actions: &mu
             "Open in External Editor",
             "Open in External Editor: the default application for this file",
             "editor.open_external",
-            false,
+            None,
         );
     };
     // Save never folds into the menu.
@@ -347,7 +347,7 @@ fn toolbar(ui: &mut Ui, s: &Session, pane: PaneId, tokens: &Tokens, actions: &mu
                 "Save",
                 "Save (Ctrl+S)",
                 doc.dirty() && doc.savable(),
-                false,
+                None,
             )
             .clicked();
         }
@@ -909,7 +909,7 @@ fn goto_bar(
                     crate::tool_icons::Icon::Close,
                     "Close (Esc)",
                     true,
-                    false,
+                    None,
                 )
                 .clicked()
             })

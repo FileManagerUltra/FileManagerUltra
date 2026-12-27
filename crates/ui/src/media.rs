@@ -344,7 +344,12 @@ fn transport(ui: &mut Ui, s: &Session, tokens: &Tokens, actions: &mut Vec<(&'sta
         }
         ui.separator();
         let shuffle = media.queue.shuffle();
-        if button(ui, tokens, Icon::Shuffle, "Shuffle", true, shuffle).clicked() {
+        let button_shuffle = button(ui, tokens, Icon::Shuffle, "Shuffle", true, shuffle);
+        // The other buttons name their state ("Repeat: off", "Unmute"); this one does not.
+        button_shuffle.widget_info(|| {
+            egui::WidgetInfo::selected(egui::Role::Button, true, shuffle, "Shuffle")
+        });
+        if button_shuffle.clicked() {
             actions.push(("media.shuffle", json!({"on": !shuffle})));
         }
         let (icon, label, next, active) = match media.queue.repeat() {
@@ -2181,7 +2186,10 @@ pub(crate) use crate::player_controls::clock;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use egui_kittest::{Harness, kittest::Queryable};
+    use egui_kittest::{
+        Harness,
+        kittest::{NodeT, Queryable},
+    };
 
     #[test]
     fn video_frames_wake_the_ui_only_while_a_player_is_drawn() {
@@ -2362,8 +2370,12 @@ mod tests {
             h.get_by_label("Mute").click();
             h.run();
             assert!(h.state().media.muted);
+            let shuffle =
+                |h: &Harness<'_, Session>| h.get_by_label("Shuffle").accesskit_node().toggled();
+            assert_eq!(shuffle(&h), Some(egui::accesskit::Toggled::False));
             h.get_by_label("Shuffle").click();
             h.run();
+            assert_eq!(shuffle(&h), Some(egui::accesskit::Toggled::True));
             assert!(h.state().media.queue.shuffle());
             h.get_by_label("Options").click();
             h.run();

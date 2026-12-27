@@ -522,7 +522,7 @@ fn inline_controls(
     } else {
         (Glyph::Columns, "Side by side (click for one column)")
     };
-    if kit::icon_toggle(ui, unified, glyph, tip).clicked() {
+    if kit::icon_outlined(ui, unified, glyph, tip).clicked() {
         s.dispatch_or_notice("content.diff.mode", &json!({"pane": pane}));
     }
     if diff.is_pair() && kit::icon_only(ui, true, Glyph::Swap, SWAP_TIP).clicked() {

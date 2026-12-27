@@ -98,8 +98,18 @@ pub fn icon_only(ui: &mut Ui, enabled: bool, glyph: Glyph, tip: &str) -> Respons
     styled(ui, glyph, None, tip, Tone::Neutral, enabled)
 }
 
-/// [`icon_only`] that shows an on/off state with an accent outline.
+/// [`icon_only`] with an on/off state: an accent outline, and pressed or not for assistive
+/// technology.
 pub fn icon_toggle(ui: &mut Ui, on: bool, glyph: Glyph, tip: &str) -> Response {
+    let response = icon_outlined(ui, on, glyph, tip);
+    let enabled = response.enabled();
+    response.widget_info(|| WidgetInfo::selected(Role::Button, enabled, on, tip));
+    response
+}
+
+/// [`icon_only`] with an accent outline when `on`, for a button whose `tip` names its state:
+/// it is no toggle to assistive technology.
+pub fn icon_outlined(ui: &mut Ui, on: bool, glyph: Glyph, tip: &str) -> Response {
     let response = icon_only(ui, true, glyph, tip);
     if on {
         let accent = ui.visuals().hyperlink_color;
@@ -669,7 +679,7 @@ mod tests {
                             "Wrap",
                             tip,
                             false,
-                            false,
+                            Some(false),
                         );
                     }
                     _ => {
@@ -681,7 +691,7 @@ mod tests {
                                 "Wrap",
                                 tip,
                                 true,
-                                false,
+                                Some(false),
                             )
                         });
                     }

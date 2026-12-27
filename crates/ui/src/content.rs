@@ -800,6 +800,12 @@ fn toolbar(ui: &mut Ui, s: &Session, pane: PaneId, tokens: &Tokens, actions: &mu
     let searchable = fm_engine::content_find_cmds::slot_searchable(slot);
     // The rows of a table filter; its Source view is text, searched with Find.
     let table_grid = table && !slot.file().source;
+    // The Diff view has a Find of its own.
+    let find_open = if diff_active {
+        s.diffs_find(pane).is_some_and(|f| f.open)
+    } else {
+        slot.find().open
+    };
     let find_enabled = diff_active || log || table || searchable;
     let wraps = if diff_active {
         s.diff_shows_text(pane)
@@ -819,12 +825,12 @@ fn toolbar(ui: &mut Ui, s: &Session, pane: PaneId, tokens: &Tokens, actions: &mu
             "Only a single text file can be edited"
         },
         find_enabled,
-        find_active: slot.find().open || (log && log_ui.filters_open),
-        find_tip: if log {
+        find_active: find_open || (log && !diff_active && log_ui.filters_open),
+        find_tip: if log && !diff_active {
             "Show or hide log search and filters (Ctrl+F). Applied filters stay active when hidden."
-        } else if table_grid {
+        } else if table_grid && !diff_active {
             "Filter the rows (Ctrl+F)"
-        } else if slot.find().open {
+        } else if find_open {
             "Close Find (Esc)"
         } else if find_enabled {
             "Find in loaded text (Ctrl+F)"
@@ -880,7 +886,7 @@ fn toolbar(ui: &mut Ui, s: &Session, pane: PaneId, tokens: &Tokens, actions: &mu
                     "Reload",
                     "Selected files changed. Reload their preview while keeping filters and source order.",
                     true,
-                    false,
+                    None,
                     menu,
                 )
                 .clicked()
@@ -913,7 +919,7 @@ fn toolbar(ui: &mut Ui, s: &Session, pane: PaneId, tokens: &Tokens, actions: &mu
                     "Source",
                     tip,
                     true,
-                    slot.file().source,
+                    Some(slot.file().source),
                     menu,
                 )
                 .clicked()
@@ -930,7 +936,18 @@ fn toolbar(ui: &mut Ui, s: &Session, pane: PaneId, tokens: &Tokens, actions: &mu
             } else {
                 "Show the changes against the last commit"
             };
-            if tool(ui, tokens, Icon::Diff, "Diff", tip, true, d.active, menu).clicked() {
+            if tool(
+                ui,
+                tokens,
+                Icon::Diff,
+                "Diff",
+                tip,
+                true,
+                Some(d.active),
+                menu,
+            )
+            .clicked()
+            {
                 actions.push(("content.diff.toggle", json!({ "show": !d.active })));
             }
         }
@@ -961,14 +978,14 @@ fn toolbar(ui: &mut Ui, s: &Session, pane: PaneId, tokens: &Tokens, actions: &mu
         actions.push(("content.toggle_wrap", json!({})));
     }
     if clicks.find {
-        if table_grid {
+        if table_grid && !diff_active {
             table::focus_filter(ui, pane);
         } else if log && !diff_active {
             log_ui.filters_open = !log_ui.filters_open;
             if log_ui.filters_open {
                 ui.data_mut(|d| d.insert_temp(Id::NULL.with(("pv-log-request-focus", pane)), true));
             }
-        } else if slot.find().open {
+        } else if find_open {
             // The lit Find button closes Find again, like Esc.
             actions.push(("content.find.close", json!({})));
         } else {
@@ -1286,7 +1303,7 @@ fn pretty_button(
         "Pretty",
         tip,
         doc.pretty.is_ok(),
-        on,
+        Some(on),
         menu,
     );
     if r.clicked() {

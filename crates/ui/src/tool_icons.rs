@@ -48,15 +48,16 @@ pub(crate) enum Icon {
 /// Hit area of an icon button at zoom 1.
 pub(crate) const BUTTON: egui::Vec2 = vec2(30.0, 28.0);
 
-/// A flat icon button: `label` is the tooltip and accessible name; `active` marks a
-/// toggle that is on (accent tint), `enabled == false` greys it out.
+/// A flat icon button: `label` is the tooltip and accessible name; `active` is the state of a
+/// toggle (accent tint when on) and `None` for a plain action, which screen readers must not
+/// call "not pressed"; `enabled == false` greys it out.
 pub(crate) fn button(
     ui: &mut Ui,
     tokens: &Tokens,
     icon: Icon,
     label: &str,
     enabled: bool,
-    active: bool,
+    active: Option<bool>,
 ) -> Response {
     tool_button(ui, tokens, icon, label, label, enabled, active)
 }
@@ -69,7 +70,7 @@ pub(crate) fn tool_button(
     name: &str,
     tip: &str,
     enabled: bool,
-    active: bool,
+    active: Option<bool>,
 ) -> Response {
     let sense = if enabled {
         Sense::click()
@@ -77,7 +78,11 @@ pub(crate) fn tool_button(
         Sense::hover()
     };
     let (rect, response) = ui.allocate_exact_size(BUTTON * tokens.zoom, sense);
-    response.widget_info(|| WidgetInfo::selected(Role::Button, enabled, active, name));
+    response.widget_info(|| match active {
+        Some(on) => WidgetInfo::selected(Role::Button, enabled, on, name),
+        None => WidgetInfo::labeled(Role::Button, enabled, name),
+    });
+    let active = active == Some(true);
     if ui.is_rect_visible(rect) {
         let painter = ui.painter();
         let radius = tokens.corner_radius.max(4.0);

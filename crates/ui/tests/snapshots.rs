@@ -6276,6 +6276,25 @@ fn content_diff_find_options_dark_light() {
                 .toggled(),
             Some(egui::accesskit::Toggled::True)
         );
+        // Only what switches on and off has a state; an arrow is not "not pressed".
+        for (name, state) in [
+            ("Next match (Enter, F3)", None),
+            ("Close (Esc)", None),
+            ("Edit", None),
+            ("Side by side (click for one column)", None),
+            ("Find", Some(egui::accesskit::Toggled::True)),
+            ("Wrap", Some(egui::accesskit::Toggled::False)),
+            (
+                "Ignore line endings - treat CRLF and LF as equal",
+                Some(egui::accesskit::Toggled::False),
+            ),
+        ] {
+            assert_eq!(
+                harness.get_by_label(name).accesskit_node().toggled(),
+                state,
+                "{name}"
+            );
+        }
         harness.snapshot(format!("content_diff_find_words_{theme}"));
         harness.get_by_label("Regular expression").click();
         harness.step();
@@ -6306,6 +6325,10 @@ fn content_diff_find_options_dark_light() {
         settle_diff_find(&mut harness, pane);
         harness.get_by_label("old(OPTSX);, 1 of 2");
         harness.snapshot(format!("content_diff_find_narrow_{theme}"));
+        harness.get_by_label("Find").click();
+        harness.run_steps(2);
+        let open = harness.state().diffs_find(pane).is_some_and(|f| f.open);
+        assert!(!open, "a second click closes it");
         results.extend_harness(&mut harness);
     }
 }

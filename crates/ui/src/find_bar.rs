@@ -242,7 +242,7 @@ pub(crate) fn show(
                     Icon::Up,
                     "Previous match (Shift+Enter, Shift+F3)",
                     spec.can_step,
-                    false,
+                    None,
                 );
                 let next = icons::button(
                     ui,
@@ -250,7 +250,7 @@ pub(crate) fn show(
                     Icon::Down,
                     "Next match (Enter, F3)",
                     spec.can_step,
-                    false,
+                    None,
                 );
                 out.previous |= previous.clicked();
                 out.next |= next.clicked();
@@ -275,7 +275,7 @@ pub(crate) fn show(
                     out.toggle_replace = replace.clicked();
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let close = icons::button(ui, tokens, Icon::Close, "Close (Esc)", true, false);
+                    let close = icons::button(ui, tokens, Icon::Close, "Close (Esc)", true, None);
                     note_button(ui, &close);
                     out.close |= close.clicked();
                 });
