@@ -37,6 +37,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Windows: moving files and folders to another folder on the same disk is now immediate. Everything was copied and then deleted, which took as long as a copy. Dragging to a folder on the same disk now moves, as on Linux and macOS; it used to copy. Hold Ctrl to copy.
 - The message about a wrong terminal line spacing named the wrong range; it is 75 to 200 %.
 - The current Find match is easier to read in light themes.
 - Rename: the name is selected when the dialog opens, so you can type the new one right away. For a file the extension is left out of the selection; Ctrl+A selects everything.

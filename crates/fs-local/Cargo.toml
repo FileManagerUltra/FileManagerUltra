@@ -19,6 +19,7 @@ rustix = { workspace = true, features = ["fs", "process", "time"] }
 
 [target.'cfg(windows)'.dependencies]
 fm-winsec.workspace = true
+winapi-util.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
