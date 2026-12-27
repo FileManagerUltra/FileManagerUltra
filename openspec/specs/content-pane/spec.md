@@ -451,6 +451,11 @@ A Content pane SHALL play at most one video, with sound, starting automatically 
 - **WHEN** a Content pane is closed during playback
 - **THEN** the decoder child process no longer exists
 
+#### Scenario: The playing file is deleted, moved or renamed
+- **WHEN** a file job takes away the path of a file that a Content pane or the Media pane has open (the file itself or a folder it is in), on a system that refuses this for open files (Windows)
+- **THEN** its player is stopped, keeping its position, and the job starts once the decoder has ended, waiting a few seconds at most and never on the UI thread
+- **AND** players of other files continue, and on other systems nothing is stopped
+
 #### Scenario: Video with sound
 - **WHEN** a video with an audio track is previewed on a machine with an audio device
 - **THEN** it plays with sound and the controls offer play/pause, seek, volume and mute

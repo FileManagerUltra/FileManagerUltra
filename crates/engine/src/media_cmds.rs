@@ -163,6 +163,16 @@ impl MediaSession {
         }
     }
 
+    /// Pause and close the current file; Play opens it again at the same position.
+    pub(crate) fn release_file(&mut self) -> Vec<crate::media_release::Worker> {
+        let audio = self.player.as_ref().map(AudioPlayer::worker);
+        let video = self.video.as_ref().and_then(|video| video.worker());
+        self.pause();
+        self.player = None;
+        self.video_probe = None;
+        audio.into_iter().chain(video).collect()
+    }
+
     fn stop(&mut self) {
         self.pause();
         self.player = None;

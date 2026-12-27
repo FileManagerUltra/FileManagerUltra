@@ -115,6 +115,11 @@ impl VideoState {
         self.need_start = false;
     }
 
+    /// See [`crate::media_release`].
+    pub(crate) fn worker(&self) -> Option<crate::media_release::Worker> {
+        self.player.as_ref().map(Player::worker)
+    }
+
     pub(crate) fn pause(&mut self) {
         self.playing = false;
         self.stop();

@@ -2018,3 +2018,60 @@ fn opening_the_previewed_file_in_the_editor_keeps_the_preview_position() {
     let doc = r.s.editor(pane).expect("editor");
     assert_eq!(doc.scroll_line, 90);
 }
+
+/// Windows refuses to delete a file ffmpeg has open, so the player lets go first.
+#[test]
+fn a_video_that_is_playing_can_be_deleted() {
+    let Some(ffmpeg) = fm_content::video::find_tool("ffmpeg") else {
+        return;
+    };
+    let dir = tempfile::tempdir().expect("tmp");
+    let clip = dir.path().join("clip.mp4");
+    let made = std::process::Command::new(ffmpeg)
+        .args(["-v", "error", "-f", "lavfi", "-i"])
+        .arg("testsrc=size=320x240:rate=25:duration=30")
+        .args(["-pix_fmt", "yuv420p", "-y"])
+        .arg(&clip)
+        .status();
+    if !made.is_ok_and(|s| s.success()) {
+        return;
+    }
+    let bytes = std::fs::read(&clip).expect("clip");
+    let mut r = rig(&[("clip.mp4", &bytes)]);
+    r.cursor("clip.mp4");
+    let _ = r.wait_static();
+    assert!(pump(&mut r.s, |s| s
+        .content_slot(r.content)
+        .is_some_and(|sl| sl.video().is_some())));
+    r.s.dispatch(
+        "content.video.fit",
+        &json!({"width": 300, "pane": r.content}),
+    )
+    .expect("fit");
+    r.s.dispatch(
+        "content.video.play",
+        &json!({"on": true, "pane": r.content}),
+    )
+    .expect("play");
+    assert!(pump(&mut r.s, |s| {
+        s.content_slot(r.content)
+            .and_then(|sl| sl.video())
+            .is_some_and(|v| v.playing && v.frame.is_some() && v.pos > 0.1)
+    }));
+    let uri =
+        r.s.content_slot(r.content)
+            .and_then(|sl| sl.subject())
+            .map(|e| e.uri.clone())
+            .expect("subject");
+    let path = uri.local_path().expect("local");
+    r.s.dispatch(
+        "file.delete_permanent",
+        &json!({"sources": [uri.to_string()], "confirm": true}),
+    )
+    .expect("delete");
+    assert!(
+        pump(&mut r.s, |_| !path.exists()),
+        "still there: {:?}",
+        r.s.notice
+    );
+}

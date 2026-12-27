@@ -313,6 +313,12 @@ pub fn atempo_chain(speed: f64) -> Option<String> {
 }
 
 impl Player {
+    /// Alive for as long as the worker is, and with it the open file.
+    pub fn worker(&self) -> Weak<dyn std::any::Any + Send + Sync> {
+        let shared: Arc<dyn std::any::Any + Send + Sync> = self.shared.clone();
+        Arc::downgrade(&shared)
+    }
+
     pub fn start(spec: &PlaySpec, gain: Gain) -> Result<Self, FmError> {
         Self::start_with(spec, gain, |gain| {
             let (sink, writer, clock) = DeviceSink::open(gain)?;

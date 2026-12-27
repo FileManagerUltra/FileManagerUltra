@@ -100,6 +100,7 @@ pub mod media_fullscreen_cmds;
 pub mod media_group_cmds;
 pub mod media_open_cmds;
 pub mod media_playlist_cmds;
+mod media_release;
 pub mod media_resume;
 pub mod media_reveal_cmds;
 pub mod media_source_cmds;
