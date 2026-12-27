@@ -531,9 +531,7 @@ fn grid(
         .x
         .max(4.0);
     let pad = (char_w * 0.6).round();
-    let row_h = (font.size * 1.55)
-        .round()
-        .max(tokens.row_height.min(font.size * 2.2));
+    let row_h = tokens.row_height.max((font.size * 1.2).ceil());
     let header_h = row_h + 4.0;
     let rows_total = v.row_count();
     let visible_cols: Vec<usize> = (0..v.columns()).filter(|c| !v.hidden.contains(c)).collect();

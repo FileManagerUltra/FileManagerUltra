@@ -157,6 +157,10 @@ pub struct Emulator {
     last_resize: Option<std::time::Instant>,
     /// Scrollback erases and resets since the last [`Emulator::take_erases`] (capped).
     erases: Vec<Erase>,
+    /// Goes up when the rows are renumbered (a resize, a reset).
+    epoch: u64,
+    /// Goes up with every change of the text.
+    revision: u64,
 }
 
 /// A program erased the scrollback or reset the terminal (Console diagnostics).
@@ -198,6 +202,8 @@ impl Emulator {
             scratch: Vec::new(),
             last_resize: None,
             erases: Vec::new(),
+            epoch: 0,
+            revision: 0,
         }
     }
 
@@ -206,7 +212,17 @@ impl Emulator {
         std::mem::take(&mut self.erases)
     }
 
+    pub(crate) fn epoch(&self) -> u64 {
+        self.epoch
+    }
+
+    /// Differs whenever the text may have changed.
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
     fn note_erase(&mut self, reset: bool) {
+        self.epoch += u64::from(reset);
         if self.erases.len() < MAX_ERASES {
             self.erases.push(Erase {
                 reset,
@@ -216,6 +232,7 @@ impl Emulator {
     }
 
     pub fn feed(&mut self, bytes: &[u8]) {
+        self.revision += 1;
         self.charsets.translate(bytes, &mut self.scratch);
         // Parse up to each query before answering it, so a cursor report is accurate.
         let mut start = 0;
@@ -270,6 +287,8 @@ impl Emulator {
     }
 
     pub fn resize(&mut self, rows: u16, cols: u16) {
+        self.epoch += 1;
+        self.revision += 1;
         self.parser
             .set_size(dim(rows, MAX_ROWS), dim(cols, MAX_COLS));
         self.last_resize = Some(std::time::Instant::now());
@@ -321,6 +340,7 @@ impl Emulator {
     }
 
     pub fn clear_scrollback(&mut self) {
+        self.revision += 1;
         self.parser.screen_mut().clear_scrollback();
     }
 

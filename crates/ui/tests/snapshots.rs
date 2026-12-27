@@ -627,6 +627,41 @@ fn listing_view_modes_dark_light() {
     }
 }
 
+/// Capability `theming`: file list and folder tree at the closest and widest line spacing.
+#[test]
+fn listing_line_spacing_dark_light() {
+    let _gpu = lock_gpu();
+    let mut results = SnapshotResults::new();
+    for (dark, theme) in [(true, "dark"), (false, "light")] {
+        for pct in [100, 200] {
+            let mut session = fixture_session();
+            session.prefs.line_spacing_pct = pct;
+            session.prefs.theme = if dark {
+                fm_engine::ThemePreference::Dark
+            } else {
+                fm_engine::ThemePreference::Light
+            };
+            let tokens = Tokens::resolve_with(&session.prefs, dark);
+            let Some(renderer) = renderer_or_skip() else {
+                return;
+            };
+            let mut harness = Harness::builder().renderer(renderer).build_ui(move |ui| {
+                theme::apply_to(ui.ctx(), &tokens);
+                ui.ctx().set_theme(if dark {
+                    egui::Theme::Dark
+                } else {
+                    egui::Theme::Light
+                });
+                let _ = pane::show(ui, &mut session, 1, &tokens);
+            });
+            harness.set_size(egui::vec2(760.0, 460.0));
+            harness.run();
+            harness.snapshot(format!("listing_spacing_{pct}_{theme}"));
+            results.extend_harness(&mut harness);
+        }
+    }
+}
+
 /// Details with photo columns (values seeded as if read), and the two header menus open.
 #[test]
 fn listing_details_menus_dark_light() {
@@ -1242,6 +1277,14 @@ fn preferences_dialog_dark_light() {
                 harness.snapshot(format!("dialog_preferences_subtitles_controls_{theme}"));
                 harness.get_by_label("Reset subtitle appearance").click();
                 harness.run_steps(3);
+            }
+            if topic == "Appearance" {
+                harness.get_by_label("Text size").scroll_to_me();
+                harness
+                    .get_by_label_contains("For file lists, trees")
+                    .scroll_to_me();
+                harness.run_steps(3);
+                harness.snapshot(format!("dialog_preferences_line_spacing_{theme}"));
             }
             if topic == "Editor" {
                 harness.get_by_label("Opening files").scroll_to_me();
@@ -5980,6 +6023,357 @@ fn content_diff_wrapped_dark_light() {
     }
 }
 
+/// A Content pane showing the diff of a committed file and its changed text.
+fn diff_session(
+    dir: &std::path::Path,
+    old: &str,
+    new: &str,
+    mode: &str,
+) -> (Session, fm_layout::PaneId) {
+    use fm_engine::diff_cmds::DiffStatus;
+    let git = |args: &[&str]| {
+        let ok = std::process::Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .args(args)
+            .current_dir(dir)
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        assert!(ok, "git {args:?}");
+    };
+    git(&["init", "-q", "-b", "main"]);
+    let file = dir.join("main.rs");
+    std::fs::write(&file, old).expect("old");
+    git(&["add", "."]);
+    git(&["commit", "-q", "--allow-empty", "-m", "i"]);
+    std::fs::write(&file, new).expect("new");
+    let dir_uri = VfsUri::parse(&dir.to_string_lossy()).expect("uri");
+    let file_uri = VfsUri::parse(&file.to_string_lossy()).expect("uri");
+    let mut session = with_fixed_places(Session::new().expect("session"));
+    let files = session.layout.focused();
+    session
+        .layout
+        .state_mut(files)
+        .expect("pane")
+        .navigate(dir_uri.clone());
+    session.ensure_read(dir_uri.clone()).expect("read");
+    wait_ready(&mut session, &dir_uri);
+    session
+        .dispatch(
+            "content.open",
+            &serde_json::json!({"uri": file_uri.to_string()}),
+        )
+        .expect("open");
+    let pane = session
+        .layout
+        .panes()
+        .into_iter()
+        .find(|p| session.pane_kind(*p) == Some(fm_layout::PaneKind::Content))
+        .expect("content");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        session.poll();
+        if session.pane_diff(pane).is_some_and(|d| d.shown.is_none()) {
+            session
+                .dispatch(
+                    "content.diff.toggle",
+                    &serde_json::json!({"pane": pane, "show": true}),
+                )
+                .expect("diff");
+        }
+        if session.pane_diff(pane).is_some_and(|d| d.active)
+            && matches!(
+                session.diff_view(pane).map(|v| &v.status),
+                Some(DiffStatus::Ready(_))
+            )
+        {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the diff was not ready in 10 s");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    session
+        .dispatch("content.diff.mode", &serde_json::json!({"mode": mode}))
+        .expect("mode");
+    // The toolbar must not snapshot the random temporary repository path.
+    session
+        .slot_fixture(pane)
+        .uri(VfsUri::parse("/home/alice/project/main.rs").expect("uri"));
+    (session, pane)
+}
+
+/// Capability `theming`: text, Markdown and diffs at the closest and widest line spacing.
+#[test]
+fn line_spacing_extremes_dark_light() {
+    let _gpu = lock_gpu();
+    let mut results = SnapshotResults::new();
+    for (tokens, theme) in [(Tokens::dark(), "dark"), (Tokens::light(), "light")] {
+        for (pct, spacing) in [(100, 1.0), (200, 2.0)] {
+            for view in ["text", "markdown", "diff"] {
+                let Some(renderer) = renderer_or_skip() else {
+                    return;
+                };
+                let dir = tempfile::tempdir().expect("tmp");
+                let (session, pane) = match view {
+                    "text" => content_fixture(
+                        "main.rs",
+                        b"fn main() {\n    let gypsy = \"jq\";\n\n    println!(\"{gypsy}\");\n}\n",
+                        false,
+                    ),
+                    "markdown" => content_fixture(
+                        "read.md",
+                        b"# Heading\n\nA paragraph with `inline code` and **bold** text, long enough to wrap onto a second line in this pane.\n\n- one\n- two\n- [x] done\n\n```rust\nlet a = 1;\n\nlet b = 2;\n```\n\n| Item | Result |\n| --- | --- |\n| a | b |\n",
+                        false,
+                    ),
+                    _ => diff_session(
+                        dir.path(),
+                        "fn main() {\n    let x = 1;\n    old();\n}\n",
+                        "fn main() {\n    let x = 2;\n    added();\n    more();\n}\n",
+                        "split",
+                    ),
+                };
+                let mut look = tokens;
+                look.line_spacing = spacing;
+                let mut harness = Harness::builder()
+                    .with_size(egui::vec2(640.0, 460.0))
+                    .renderer(renderer)
+                    .build_ui_state(
+                        move |ui, s: &mut Session| {
+                            theme::apply_to(ui.ctx(), &look);
+                            ui.ctx().set_theme(if look.dark {
+                                egui::Theme::Dark
+                            } else {
+                                egui::Theme::Light
+                            });
+                            fm_ui::content::show(ui, s, pane, &look);
+                        },
+                        session,
+                    );
+                harness.run_steps(5);
+                harness.snapshot(format!("line_spacing_{view}_{pct}_{theme}"));
+                results.extend_harness(&mut harness);
+            }
+        }
+    }
+}
+
+/// A match far down a long file is shown at every line spacing: rows, Find and scrolling
+/// agree on the height of a line.
+#[test]
+fn find_reaches_a_far_match_at_any_line_spacing() {
+    let text: String = (0..5000)
+        .map(|n| {
+            if n == 4321 {
+                "a needle here\n".into()
+            } else {
+                format!("row {n}\n")
+            }
+        })
+        .collect();
+    for spacing in [1.0, 1.3, 2.0] {
+        let (mut s, pane) = content_fixture("far.txt", text.as_bytes(), false);
+        s.layout.focus_pane(pane).expect("focus preview");
+        s.dispatch("content.find.open", &serde_json::Value::Null)
+            .expect("open");
+        s.dispatch("content.find.set", &serde_json::json!({"query": "needle"}))
+            .expect("query");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while s.content_slot(pane).expect("slot").find().matches.is_none() {
+            fm_engine::content_find_cmds::prepare(&mut s, pane);
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let mut look = Tokens::dark();
+        look.line_spacing = spacing;
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(700.0, 500.0))
+            .build_ui_state(
+                move |ui, s: &mut Session| {
+                    theme::apply_to(ui.ctx(), &look);
+                    fm_ui::content::show(ui, s, pane, &look);
+                },
+                s,
+            );
+        harness.run_steps(4);
+        harness.key_press(egui::Key::F3);
+        harness.run_steps(6);
+        let y = harness.output().shapes.iter().find_map(|c| match &c.shape {
+            egui::Shape::Text(t) if t.galley.text() == "a needle here" => Some(t.pos.y),
+            _ => None,
+        });
+        let y = y.unwrap_or_else(|| panic!("the match is not drawn at {spacing}"));
+        assert!((40.0..480.0).contains(&y), "{spacing}: {y}");
+    }
+}
+
+fn settle_diff_find(harness: &mut Harness<'_, Session>, pane: fm_layout::PaneId) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        harness.step();
+        if harness.state().diffs_find(pane).is_some_and(|f| !f.busy) {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the search took over 10 s");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    harness.run_steps(3);
+}
+
+/// Find in a diff has the preview's options, each named for screen readers.
+#[test]
+fn content_diff_find_options_dark_light() {
+    use egui_kittest::kittest::{NodeT, Queryable};
+    let _gpu = lock_gpu();
+    let mut results = SnapshotResults::new();
+    for (tokens, theme) in [(Tokens::dark(), "dark"), (Tokens::light(), "light")] {
+        let Some(renderer) = renderer_or_skip() else {
+            return;
+        };
+        let dir = tempfile::tempdir().expect("tmp");
+        let (mut session, pane) = diff_session(
+            dir.path(),
+            "fn main() {\n    let opts = JAVA_OPTS;\n    old(OPTSX);\n}\n",
+            "fn main() {\n    let opts = OPTS;\n    added(OPTSX);\n    more();\n}\n",
+            "split",
+        );
+        session
+            .dispatch("content.find.open", &serde_json::json!({"pane": pane}))
+            .expect("open");
+        session
+            .dispatch(
+                "content.find.set",
+                &serde_json::json!({"pane": pane, "query": "OPTS"}),
+            )
+            .expect("query");
+        let mut harness = Harness::builder()
+            .renderer(renderer)
+            .with_accessibility_check(false)
+            .build_ui_state(
+                move |ui, session: &mut Session| {
+                    ui.ctx().set_theme(if tokens.dark {
+                        egui::Theme::Dark
+                    } else {
+                        egui::Theme::Light
+                    });
+                    theme::apply_to(ui.ctx(), &tokens);
+                    egui::Frame::NONE.fill(tokens.panel).show(ui, |ui| {
+                        fm_ui::content::show(ui, session, pane, &tokens);
+                    });
+                },
+                session,
+            );
+        harness.set_size(egui::vec2(900.0, 260.0));
+        settle_diff_find(&mut harness, pane);
+        harness.get_by_label("opts, 1 of 6");
+        harness.get_by_label("Whole words").click();
+        harness.step();
+        settle_diff_find(&mut harness, pane);
+        harness.get_by_label("opts, 1 of 4");
+        assert_eq!(
+            harness
+                .get_by_label("Whole words")
+                .accesskit_node()
+                .toggled(),
+            Some(egui::accesskit::Toggled::True)
+        );
+        // Only what switches on and off has a state; an arrow is not "not pressed".
+        for (name, state) in [
+            ("Next match (Enter, F3)", None),
+            ("Close (Esc)", None),
+            ("Edit", None),
+            ("Side by side (click for one column)", None),
+            ("Find", Some(egui::accesskit::Toggled::True)),
+            ("Wrap", Some(egui::accesskit::Toggled::False)),
+            (
+                "Ignore line endings - treat CRLF and LF as equal",
+                Some(egui::accesskit::Toggled::False),
+            ),
+        ] {
+            assert_eq!(
+                harness.get_by_label(name).accesskit_node().toggled(),
+                state,
+                "{name}"
+            );
+        }
+        harness.snapshot(format!("content_diff_find_words_{theme}"));
+        harness.get_by_label("Regular expression").click();
+        harness.step();
+        harness
+            .state_mut()
+            .dispatch(
+                "content.find.set",
+                &serde_json::json!({"pane": pane, "query": "("}),
+            )
+            .expect("pattern");
+        settle_diff_find(&mut harness, pane);
+        assert!(
+            harness
+                .get_by_label("Next match (Enter, F3)")
+                .accesskit_node()
+                .is_disabled(),
+            "nothing to step to"
+        );
+        harness.snapshot(format!("content_diff_find_invalid_{theme}"));
+        harness
+            .state_mut()
+            .dispatch(
+                "content.find.set",
+                &serde_json::json!({"pane": pane, "query": "(old|added)"}),
+            )
+            .expect("pattern");
+        harness.set_size(egui::vec2(460.0, 260.0));
+        settle_diff_find(&mut harness, pane);
+        harness.get_by_label("old(OPTSX);, 1 of 2");
+        harness.snapshot(format!("content_diff_find_narrow_{theme}"));
+        harness.get_by_label("Find").click();
+        harness.run_steps(2);
+        let open = harness.state().diffs_find(pane).is_some_and(|f| f.open);
+        assert!(!open, "a second click closes it");
+        results.extend_harness(&mut harness);
+    }
+}
+
+#[test]
+fn diff_find_reaches_the_last_of_many_matches_in_both_views() {
+    use egui_kittest::kittest::Queryable;
+    let lines = "x\n".repeat(12_000);
+    for mode in ["split", "unified"] {
+        let dir = tempfile::tempdir().expect("tmp");
+        let (mut session, pane) =
+            diff_session(dir.path(), "x\n", &format!("{lines}the end\n"), mode);
+        session
+            .dispatch("content.find.open", &serde_json::json!({"pane": pane}))
+            .expect("open");
+        session
+            .dispatch(
+                "content.find.set",
+                &serde_json::json!({"pane": pane, "query": "x"}),
+            )
+            .expect("query");
+        let tokens = Tokens::dark();
+        let mut harness = Harness::builder()
+            .with_accessibility_check(false)
+            .build_ui_state(
+                move |ui, session: &mut Session| {
+                    theme::apply_to(ui.ctx(), &tokens);
+                    fm_ui::content::show(ui, session, pane, &tokens);
+                },
+                session,
+            );
+        harness.set_size(egui::vec2(900.0, 300.0));
+        settle_diff_find(&mut harness, pane);
+        harness.get_by_label("x, 1 of 12000");
+        harness
+            .get_by_label("Previous match (Shift+Enter, Shift+F3)")
+            .click();
+        harness.step();
+        settle_diff_find(&mut harness, pane);
+        harness.get_by_label("x, 12000 of 12000");
+        let find = harness.state().diffs_find(pane).expect("find");
+        assert_eq!(find.current_hit().map(|h| h.row), Some(11_999), "{mode}");
+    }
+}
+
 #[test]
 fn git_markers_in_listing_dark_light() {
     use fm_engine::git::Mark;
@@ -9110,6 +9504,87 @@ fn terminal_box_and_block_characters_join_at_largest_spacing() {
          ████▏▎▍▌▋▊▉█ ▁▂▃▄▅▆▇█",
         None,
     );
+}
+
+/// Find in a terminal: the bar, a wrapped current match, other matches and the strip.
+#[cfg(unix)]
+#[test]
+fn terminal_find_bar_matches_and_strip() {
+    use fm_layout::PaneKind;
+    let _gpu = lock_gpu();
+    let mut results = SnapshotResults::new();
+    let tmp = tempfile::tempdir().expect("tmp");
+    let file = tmp.path().join("scene.txt");
+    let mut scene: String = (1..=60)
+        .map(|i| match i % 9 {
+            0 => format!("\x1b[31mwarning\x1b[0m: unused variable in step {i}\r\n"),
+            _ => format!("   Compiling step {i}\r\n"),
+        })
+        .collect();
+    scene.push_str(&format!(
+        "{} warning: a wrapped line\x1b[?25l",
+        "-".repeat(66)
+    ));
+    std::fs::write(&file, scene).expect("scene");
+    for (tokens, theme) in [(Tokens::dark(), "dark"), (Tokens::light(), "light")] {
+        let Some(renderer) = renderer_or_skip() else {
+            return;
+        };
+        let mut session = test_session();
+        session.registry = Session::new().expect("session").registry;
+        session.layout.state_mut(1).expect("pane").kind = PaneKind::Terminal;
+        session.ensure_terminal(1).expect("shell");
+        let mut harness = Harness::builder()
+            .renderer(renderer)
+            .with_accessibility_check(false)
+            .with_size(egui::vec2(640.0, 340.0))
+            .build_ui_state(
+                move |ui, s: &mut Session| {
+                    theme::apply_to(ui.ctx(), &tokens);
+                    ui.ctx().set_theme(if tokens.dark {
+                        egui::Theme::Dark
+                    } else {
+                        egui::Theme::Light
+                    });
+                    ui.visuals_mut().text_cursor.blink = false;
+                    fm_ui::terminal::show(ui, s, 1, &tokens, true);
+                },
+                session,
+            );
+        let command = format!("clear; cat '{}'; exec sleep 1000\n", file.display());
+        harness
+            .state_mut()
+            .dispatch_or_notice("term.input", &serde_json::json!({ "data": command }));
+        let deadline = Instant::now() + Duration::from_secs(10);
+        // Nothing is drawn before the scene is complete (see `terminal_scene`).
+        loop {
+            harness.state_mut().poll();
+            let snap = harness.state().terminal_snapshot(1).expect("terminal");
+            if snap.cursor.is_none() && snap.scrollback_len > 0 {
+                break;
+            }
+            assert!(Instant::now() < deadline, "scene never appeared");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        for (id, params) in [
+            ("term.find.open", serde_json::Value::Null),
+            ("term.find.set", serde_json::json!({"query": "warning"})),
+        ] {
+            harness.state_mut().dispatch(id, &params).expect("find");
+        }
+        loop {
+            harness.step();
+            let find = harness.state().terminal_find(1).expect("open").find();
+            if !find.busy && find.total() == 7 {
+                break;
+            }
+            assert!(Instant::now() < deadline, "found {}", find.total());
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        harness.run_steps(3);
+        harness.snapshot(format!("terminal_find_{theme}"));
+        results.extend_harness(&mut harness);
+    }
 }
 
 /// A terminal pane with a hundred lines of history, scrolled to `position` lines from the

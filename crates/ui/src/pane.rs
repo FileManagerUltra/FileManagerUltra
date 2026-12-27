@@ -293,7 +293,8 @@ fn show_pane(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opt
 }
 
 /// A magnifier with a plus, left of the pane type; it opens this pane's zoom controls stacked
-/// vertically (zoom in, the percentage which resets, zoom out). `pane.scale.*` routes Terminal
+/// vertically (zoom in, the percentage which resets, zoom out). A double click on the button of
+/// a zoomed pane resets it to 100 %. `pane.scale.*` routes Terminal
 /// and Content panes to their own zoom.
 ///
 /// Accessibility (WCAG 2.2): a zoomed pane shows its percentage as text on the button, not only
@@ -368,6 +369,11 @@ fn zoom_control(ui: &mut Ui, s: &mut Session, pane: PaneId, kind: PaneKind, toke
     if escape {
         // The popup closed on Escape (egui handles that); keep the keyboard on the button.
         button.request_focus();
+    }
+    if zoomed && button.double_clicked() {
+        // Its two clicks opened and closed the popup, or the other way round.
+        egui::Popup::close_id(&ctx, popup_id);
+        action = Some("pane.scale.reset");
     }
     if let Some(id) = action {
         s.dispatch_or_notice(id, &serde_json::json!({ "pane": pane }));
@@ -445,7 +451,7 @@ fn zoom_button(ui: &mut Ui, tokens: &Tokens, percent: &str, zoomed: bool) -> egu
         }
     }
     let hint = if zoomed {
-        format!("Zoom: {percent}")
+        format!("Zoom: {percent}. Double-click for 100%")
     } else {
         "Zoom".to_string()
     };
@@ -1167,6 +1173,55 @@ mod tests {
             harness.run_steps(2);
             assert!((scale(&harness, 1) - 1.2).abs() < 0.01, "{kind:?}");
             assert!(harness.state().notice.is_none(), "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn a_double_click_on_the_header_percentage_resets_the_zoom() {
+        use egui_kittest::kittest::Queryable;
+        for (kind, reset) in [
+            (PaneKind::Files, "Reset pane zoom (100%)"),
+            (PaneKind::Content, "Reset content zoom (100%)"),
+            (PaneKind::Terminal, "Reset terminal zoom (100%)"),
+        ] {
+            for open in [false, true] {
+                let tokens = Tokens::dark();
+                let mut s = ready_session();
+                s.registry = fm_engine::Registry::from_specs(fm_engine::commands::specs())
+                    .expect("registry");
+                s.layout.state_mut(1).expect("pane").kind = kind;
+                s.dispatch("pane.scale.in", &serde_json::json!({ "pane": 1 }))
+                    .expect("zoom");
+                let mut harness = egui_kittest::Harness::builder()
+                    .with_step_dt(0.02)
+                    .with_size(egui::vec2(640.0, 480.0))
+                    .build_ui_state(
+                        move |ui, s: &mut Session| {
+                            crate::theme::apply_to(ui.ctx(), &tokens);
+                            let _ = show(ui, s, 1, &tokens);
+                        },
+                        s,
+                    );
+                harness.run_steps(2);
+                let scale = |h: &egui_kittest::Harness<'_, Session>| {
+                    fm_engine::pane_scale_cmds::pane_scale(h.state(), 1).expect("pane")
+                };
+                if open {
+                    harness.get_by_label("Zoom, 120%").click();
+                    // Longer than a double click, so this click stands alone.
+                    harness.run_steps(40);
+                }
+                harness.get_by_label("Zoom, 120%").click();
+                harness.run_steps(1);
+                assert!((scale(&harness) - 1.2).abs() < 1e-4, "one click only opens");
+                harness.get_by_label("Zoom, 120%").click();
+                harness.run_steps(3);
+                assert_eq!(scale(&harness), 1.0, "{kind:?}, popup open: {open}");
+                assert!(
+                    harness.query_by_label(reset).is_none(),
+                    "{kind:?}: the popup is closed"
+                );
+            }
         }
     }
 

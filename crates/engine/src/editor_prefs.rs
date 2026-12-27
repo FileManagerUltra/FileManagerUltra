@@ -135,7 +135,9 @@ impl EditorOpen {
 
 pub const DEFAULT_SYNTAX_MAX_MIB: u64 = 8;
 pub const MAX_SYNTAX_MIB: u64 = 64;
-/// Editor line height in percent of the font's: roomy by default, adjustable for reading.
+/// The editor's own line height in percent of the font's, used while it does not follow the
+/// application's. Also the default from before it could follow: a stored value other than this
+/// was chosen by the user.
 pub const DEFAULT_LINE_SPACING: u16 = 145;
 pub const MIN_LINE_SPACING: u16 = 100;
 pub const MAX_LINE_SPACING: u16 = 200;
@@ -158,6 +160,10 @@ pub struct EditorPrefs {
     pub rainbow: bool,
     /// Line height as a percentage of the font's own (100-200).
     pub line_spacing_pct: u16,
+    /// Whether the editor uses the application's line spacing. Missing in older files: then
+    /// it does unless the user had changed the editor's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub line_spacing_same: Option<bool>,
     /// Colours for code, in the editor and the code preview.
     pub scheme: EditorScheme,
 }
@@ -212,21 +218,29 @@ impl Default for EditorPrefs {
             syntax_max_mib: DEFAULT_SYNTAX_MAX_MIB,
             rainbow: true,
             line_spacing_pct: DEFAULT_LINE_SPACING,
+            line_spacing_same: None,
             scheme: EditorScheme::App,
         }
     }
 }
 
 impl EditorPrefs {
-    /// The undo depth, safe against hand-edited values.
-    /// Line height as a factor of the font's, clamped to the allowed range.
-    pub fn line_spacing(&self) -> f32 {
+    /// Whether the editor's lines are spaced like the application's.
+    pub fn follows_line_spacing(&self) -> bool {
+        self.line_spacing_same
+            .unwrap_or(self.line_spacing_pct == DEFAULT_LINE_SPACING)
+    }
+
+    /// The editor's own line height as a factor of the font's, clamped to the allowed range.
+    /// What the editor draws with is [`crate::Prefs::editor_line_spacing`].
+    pub fn own_line_spacing(&self) -> f32 {
         f32::from(
             self.line_spacing_pct
                 .clamp(MIN_LINE_SPACING, MAX_LINE_SPACING),
         ) / 100.0
     }
 
+    /// The undo depth, safe against hand-edited values.
     pub fn undo_steps(&self) -> usize {
         self.undo_steps.clamp(MIN_STEPS, MAX_STEPS)
     }
@@ -351,20 +365,37 @@ pub fn specs() -> Vec<crate::CommandSpec> {
             label: "Editor Line Spacing",
             menu: &["Edit", "Preferences", "Editor line spacing"],
             shortcut: None,
-            params: "{percent: integer 100-200}: the editor's line height as a percentage of the font's",
+            params: "{percent?: integer 100-200, same?: bool}: the editor's own line height as a percentage of the font's (stops following), or whether it follows the application's",
             enabled: |_| true,
             run: |s, params| {
-                let v = one_field(params, "percent", "integer")?;
-                let n = v
-                    .as_u64()
-                    .and_then(|n| u16::try_from(n).ok())
-                    .filter(|n| (MIN_LINE_SPACING..=MAX_LINE_SPACING).contains(n))
-                    .ok_or_else(|| {
-                        bad(format!(
-                            "percent: integer {MIN_LINE_SPACING}-{MAX_LINE_SPACING}"
-                        ))
-                    })?;
-                s.prefs.editor.line_spacing_pct = n;
+                let expect = || {
+                    bad(format!(
+                        "percent: integer {MIN_LINE_SPACING}-{MAX_LINE_SPACING} and/or same: true or false"
+                    ))
+                };
+                let map = params.as_object().ok_or_else(expect)?;
+                if map.is_empty() || map.keys().any(|k| k != "percent" && k != "same") {
+                    return Err(expect());
+                }
+                let percent = map
+                    .get("percent")
+                    .map(|v| {
+                        v.as_u64()
+                            .and_then(|n| u16::try_from(n).ok())
+                            .filter(|n| (MIN_LINE_SPACING..=MAX_LINE_SPACING).contains(n))
+                            .ok_or_else(expect)
+                    })
+                    .transpose()?;
+                let same = map
+                    .get("same")
+                    .map(|v| v.as_bool().ok_or_else(expect))
+                    .transpose()?;
+                let editor = &mut s.prefs.editor;
+                if let Some(n) = percent {
+                    editor.line_spacing_pct = n;
+                }
+                // An own value is what the user wants for the editor, unless they say both.
+                editor.line_spacing_same = Some(same.unwrap_or(false));
                 Ok(())
             },
         },
@@ -539,6 +570,16 @@ mod tests {
             ("prefs.editor_line_spacing", json!({"percent": 300})),
             ("prefs.editor_line_spacing", json!({"percent": 1.5})),
             ("prefs.editor_line_spacing", json!({})),
+            ("prefs.editor_line_spacing", json!(null)),
+            ("prefs.editor_line_spacing", json!({"same": 1})),
+            (
+                "prefs.editor_line_spacing",
+                json!({"percent": 150, "same": "no"}),
+            ),
+            (
+                "prefs.editor_line_spacing",
+                json!({"percent": 150, "other": 1}),
+            ),
             ("prefs.editor_scheme", json!({"scheme": "islands"})),
             ("prefs.editor_scheme", json!({"scheme": 2})),
             ("prefs.editor_scheme", json!({})),
@@ -567,10 +608,19 @@ mod tests {
         assert_eq!(s.prefs.editor.undo_steps(), MIN_STEPS);
         s.dispatch("prefs.editor_line_spacing", &json!({"percent": 160}))
             .expect("spacing");
-        assert!((s.prefs.editor.line_spacing() - 1.6).abs() < 1e-6);
+        assert!((s.prefs.editor_line_spacing() - 1.6).abs() < 1e-6);
+        s.dispatch("prefs.editor_line_spacing", &json!({"same": true}))
+            .expect("follow");
+        assert_eq!(s.prefs.editor_line_spacing(), s.prefs.line_spacing());
+        s.dispatch("prefs.editor_line_spacing", &json!({"same": false}))
+            .expect("apart");
+        assert!(
+            (s.prefs.editor_line_spacing() - 1.6).abs() < 1e-6,
+            "remembered"
+        );
         s.prefs.editor.line_spacing_pct = 900;
         assert!(
-            (s.prefs.editor.line_spacing() - 2.0).abs() < 1e-6,
+            (s.prefs.editor_line_spacing() - 2.0).abs() < 1e-6,
             "clamped when read"
         );
         s.dispatch("prefs.editor_scheme", &json!({"scheme": "high_contrast"}))
@@ -578,5 +628,25 @@ mod tests {
         assert_eq!(s.prefs.editor.scheme, EditorScheme::HighContrast);
         let saved = serde_json::to_string(&s.prefs.editor).expect("json");
         assert!(saved.contains("\"high_contrast\""), "{saved}");
+    }
+
+    #[test]
+    fn older_files_follow_unless_the_spacing_was_changed() {
+        let spacing = |text: &str| {
+            let prefs: crate::Prefs = toml::from_str(text).expect("prefs");
+            (
+                prefs.editor.follows_line_spacing(),
+                prefs.editor_line_spacing(),
+            )
+        };
+        assert_eq!(spacing(""), (true, 1.3));
+        assert_eq!(spacing("[editor]\nline_spacing_pct = 145"), (true, 1.3));
+        assert_eq!(spacing("[editor]\nline_spacing_pct = 120"), (false, 1.2));
+        // 145 % chosen since then stays apart, across a restart too.
+        let mut s = Session::new().expect("session");
+        s.dispatch("prefs.editor_line_spacing", &json!({"percent": 145}))
+            .expect("spacing");
+        let saved = toml::to_string(&s.prefs).expect("save");
+        assert_eq!(spacing(&saved), (false, 1.45));
     }
 }

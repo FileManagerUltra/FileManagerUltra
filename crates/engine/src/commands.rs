@@ -86,6 +86,7 @@ pub fn specs() -> Vec<CommandSpec> {
     specs.extend(crate::term_a11y_cmds::specs());
     specs.extend(crate::term_mouse_cmds::specs());
     specs.extend(crate::term_link_cmds::specs());
+    specs.extend(crate::term_find_cmds::specs());
     specs.extend(nav_cmds::specs());
     specs.extend(open_cmds::specs());
     specs.extend(thumb_cmds::specs());
@@ -207,6 +208,9 @@ mod tests {
         Registry::from_specs(specs()).expect("no duplicate ids");
     }
 
+    /// How long a fuzzed session's workers may take to stop; a stuck one is left behind.
+    const WIND_DOWN: std::time::Duration = std::time::Duration::from_millis(500);
+
     #[test]
     fn every_command_survives_hostile_params() {
         // Payloads: empty, wrong-typed, oversized, absurdly deep.
@@ -239,6 +243,7 @@ mod tests {
                 match outcome {
                     Ok(()) | Err(_) => {}
                 }
+                session.jobs.shut_down(WIND_DOWN);
             }
         }
     }
@@ -263,6 +268,7 @@ mod tests {
                     "run({}) panicked on garbage params",
                     spec.id
                 );
+                session.jobs.shut_down(WIND_DOWN);
             }
         }
     }

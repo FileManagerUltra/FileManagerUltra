@@ -23,7 +23,7 @@ case-sensitive, whole-word and regular-expression options, a current/total match
 counter, Previous/Next buttons, and distinct current/other match highlighting in
 both themes. The Find bar SHALL look and work the same in the preview, the Diff view
 and Edit mode: query field, `Aa` / `W` / `.*` toggle buttons (named Match case, Whole
-words, Regular expression for screen readers; the Diff view offers Match case only),
+words, Regular expression for screen readers),
 the count ("2 of 6"), up/down arrows, and a close button at the right. Whole words SHALL count only letters and digits as word characters: `_` and punctuation separate words, so `OPTS` is found in `JAVA_OPTS` and `$OPTS` but not in `OPTSX`. Searches SHALL use already-loaded content only, not read files or
 search hidden Markdown syntax. Text is searched per source line; Markdown is
 searched per rendered paragraph/heading, code block or table cell; a Mermaid
@@ -39,7 +39,7 @@ is searched as code whenever it is shown as code.
 
 #### Scenario: Bounded asynchronous matching and content changes
 - **WHEN** a query, option, loaded document or raw/pretty mode changes
-- **THEN** matching runs off the UI thread, at most one worker per pane, and results for obsolete inputs are discarded
+- **THEN** matching runs off the UI thread, at most one worker per pane; a search for obsolete inputs is stopped and its results are discarded
 - **AND** the current match resets and match locations are recomputed for the new displayed content
 - **AND** text rendering remains virtualized when wrapping is off
 - **AND** queries are limited to 1024 Unicode characters, regex compilation is bounded, and at most 10 000 matches are retained with a visible `+` when more exist
@@ -450,6 +450,11 @@ A Content pane SHALL play at most one video, with sound, starting automatically 
 #### Scenario: Pane closed while playing
 - **WHEN** a Content pane is closed during playback
 - **THEN** the decoder child process no longer exists
+
+#### Scenario: The playing file is deleted, moved or renamed
+- **WHEN** a file job takes away the path of a file that a Content pane or the Media pane has open (the file itself or a folder it is in), on a system that refuses this for open files (Windows)
+- **THEN** its player is stopped, keeping its position, and the job starts once the decoder has ended, waiting a few seconds at most and never on the UI thread
+- **AND** players of other files continue, and on other systems nothing is stopped
 
 #### Scenario: Video with sound
 - **WHEN** a video with an audio track is previewed on a machine with an audio device
@@ -931,7 +936,7 @@ A Content pane's source MAY be a Content pane in Edit mode in addition to a File
 - **THEN** the follower shows the file as it is on disk, also when it had shown that file before the live preview
 
 ### Requirement: One toolbar layout for every preview and Edit mode
-Every Content pane SHALL use the same toolbar layout, whatever it shows (text, structured data, Markdown, SVG, images, PDFs, tables, logs, folders, cards, diffs) and in Edit mode: the pin toggle (and, in Edit mode, the mode and unsaved marker) on the left, and at the right edge, always in this order and at the same place, Wrap, Find and the Edit/Preview switch (a pencil that enters Edit mode, an eye in Edit mode that returns to the rendered preview). These three SHALL always be shown, disabled with an explanatory tooltip where they do not apply, so they never move. The view's own tools (Source for Markdown, SVG and tables; Pretty; Diff; image zoom and rotation; SVG background; PDF page controls; table options; folder thumbnail options; Reload; in Edit mode Live preview, Go to line, Line numbers and Open in External Editor) SHALL sit left of them as painted icons with a tooltip and an accessible name, and SHALL fold into the View options menu as labelled toggles when the pane is too narrow. Save (Edit mode) and Fill & Sign (PDF) SHALL never fold. The left side SHALL be clipped rather than overlap the tools, but the pin SHALL never be clipped. Diff SHALL be a toggle: a second click returns to the file view.
+Every Content pane SHALL use the same toolbar layout, whatever it shows (text, structured data, Markdown, SVG, images, PDFs, tables, logs, folders, cards, diffs) and in Edit mode: the pin toggle (and, in Edit mode, the mode and unsaved marker) on the left, and at the right edge, always in this order and at the same place, Wrap, Find and the Edit/Preview switch (a pencil that enters Edit mode, an eye in Edit mode that returns to the rendered preview). These three SHALL always be shown, disabled with an explanatory tooltip where they do not apply, so they never move. The view's own tools (Source for Markdown, SVG and tables; Pretty; Diff; image zoom and rotation; SVG background; PDF page controls; table options; folder thumbnail options; Reload; in Edit mode Live preview, Go to line, Line numbers and Open in External Editor) SHALL sit left of them as painted icons with a tooltip and an accessible name, and SHALL fold into the View options menu as labelled toggles when the pane is too narrow. Save (Edit mode) and Fill & Sign (PDF) SHALL never fold. The left side SHALL be clipped rather than overlap the tools, but the pin SHALL never be clipped. Diff SHALL be a toggle: a second click returns to the file view. Tools that switch something on and off SHALL expose that state to assistive technologies (Find while its bar is open, also in the Diff view); plain actions such as Edit, Save and Close SHALL expose none.
 
 #### Scenario: Same spot in preview and Edit mode
 - **WHEN** the user switches a Markdown preview to Edit mode and back

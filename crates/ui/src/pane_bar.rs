@@ -32,7 +32,8 @@ pub(crate) struct Clicks {
 }
 
 /// A view tool: an icon on the bar, or a labelled toggle inside the "View options" menu.
-/// `name` is the accessible name (and the menu label), `tip` the tooltip.
+/// `name` is the accessible name (and the menu label), `tip` the tooltip; `active` is `None`
+/// for a plain action.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn tool(
     ui: &mut Ui,
@@ -41,11 +42,15 @@ pub(crate) fn tool(
     name: &str,
     tip: &str,
     enabled: bool,
-    active: bool,
+    active: Option<bool>,
     menu: bool,
 ) -> egui::Response {
     if menu {
-        let r = ui.add_enabled(enabled, egui::Button::selectable(active, name));
+        let item = match active {
+            Some(on) => egui::Button::selectable(on, name),
+            None => egui::Button::new(name).frame_when_inactive(false),
+        };
+        let r = ui.add_enabled(enabled, item);
         if enabled {
             r.on_hover_text(tip)
         } else {
@@ -106,7 +111,7 @@ pub(crate) fn show(
                 mode_name,
                 common.mode_tip,
                 common.mode_enabled,
-                false,
+                None,
             )
             .clicked();
             clicks.find = icons::tool_button(
@@ -116,7 +121,7 @@ pub(crate) fn show(
                 "Find",
                 common.find_tip,
                 common.find_enabled,
-                common.find_active,
+                Some(common.find_active),
             )
             .clicked();
             clicks.wrap = icons::tool_button(
@@ -126,7 +131,7 @@ pub(crate) fn show(
                 "Wrap",
                 common.wrap_tip,
                 common.wrap_enabled,
-                common.wrap_active,
+                Some(common.wrap_active),
             )
             .clicked();
             if tools_w > 0.0 || pinned_w > 0.0 {
@@ -156,7 +161,7 @@ pub(crate) fn show(
                         "View options",
                         "Show the view options that do not fit in this bar",
                         true,
-                        false,
+                        None,
                     );
                     egui::Popup::menu(&menu).show(|ui| tools(ui, true));
                 }

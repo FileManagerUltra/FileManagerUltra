@@ -9,8 +9,8 @@ use fm_engine::term_cmds::{TermSelection, exit_code};
 use fm_layout::PaneId;
 use fm_term::{MouseAction, MouseButton, MouseEvent, Snapshot};
 
-use crate::theme::Tokens;
-use crate::{terminal_a11y, terminal_glyphs, terminal_scroll};
+use crate::theme::{Tokens, spaced_row};
+use crate::{terminal_a11y, terminal_find, terminal_glyphs, terminal_scroll};
 
 const PAD: f32 = 4.0;
 pub const MENU_PASTE_REQUESTED: &str = "fm-terminal-menu-paste-requested";
@@ -135,21 +135,6 @@ struct Metrics {
     top: f32,
 }
 
-/// Row height for a glyph height and line spacing: whole physical pixels, never shorter than
-/// the glyph itself.
-/// Row height in points for a glyph height and line spacing: whole pixels, never below the
-/// glyph from 100 % up; below 100 % (tight spacing) rows are shorter than the glyph.
-fn row_height(glyph: f32, spacing: f32, ppp: f32) -> f32 {
-    let ppp = ppp.max(0.1);
-    let spaced = (glyph * spacing.max(0.5) * ppp).round();
-    let least = if spacing >= 1.0 {
-        (glyph * ppp).ceil()
-    } else {
-        1.0
-    };
-    spaced.max(least).max(1.0) / ppp
-}
-
 fn metrics(ui: &Ui, tokens: &Tokens) -> Metrics {
     let galley = ui
         .painter()
@@ -157,7 +142,7 @@ fn metrics(ui: &Ui, tokens: &Tokens) -> Metrics {
     let glyph = galley.size().y.max(1.0);
     Metrics {
         cw: galley.size().x.max(1.0),
-        ch: row_height(glyph, tokens.term_line_spacing, ui.ctx().pixels_per_point()),
+        ch: spaced_row(glyph, tokens.term_line_spacing, ui.ctx().pixels_per_point()),
         glyph,
         top: PAD,
     }
@@ -246,8 +231,12 @@ fn scrolled_view(
 
 /// Render the pane's terminal and forward input. Call only for `PaneKind::Terminal`.
 pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens, focused: bool) {
+    let spacing_y = std::mem::take(&mut ui.spacing_mut().item_spacing.y);
+    terminal_find::bar(ui, s, pane, tokens, focused);
     let size = ui.available_size();
-    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    let (mut rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    ui.spacing_mut().item_spacing.y = spacing_y;
+    rect.max.x = (rect.max.x - terminal_find::strip_room(s, pane)).max(rect.min.x);
     let id = Id::NULL.with(("fm-terminal", pane));
     let response = ui.interact(rect, id, Sense::click_and_drag());
     // This terminal's own text zoom (set from the pane header) scales its grid; the banner
@@ -279,7 +268,7 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens, focused
     if pending {
         ctx.request_repaint_after(std::time::Duration::from_millis(60));
     }
-    let resize_ch = row_height(m.glyph, applied, ctx.pixels_per_point());
+    let resize_ch = spaced_row(m.glyph, applied, ctx.pixels_per_point());
     let cols = ((rect.width() - 2.0 * PAD) / m.cw).floor().max(2.0) as u16;
     let rows = ((rect.height() - 2.0 * PAD) / resize_ch).floor().max(2.0) as u16;
     // Restored workspaces carry terminal panes without a shell; start it on first render.
@@ -299,9 +288,9 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens, focused
     if focused
         && exited.is_none()
         && !crate::dialog_style::dialog_open(ui.ctx())
-        && (!ui.ctx().text_edit_focused() || response.clicked())
+        && (!typing_elsewhere(ui.ctx()) || response.clicked())
     {
-        if response.clicked() || !ui.ctx().text_edit_focused() {
+        if response.clicked() || !typing_elsewhere(ui.ctx()) {
             response.request_focus();
         }
         ui.memory_mut(|mem| {
@@ -346,6 +335,7 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens, focused
     if let Some(bar) = &bar {
         terminal_scroll::paint_bar(ui, rect, bar, tokens);
     }
+    terminal_find::strip(ui, s, pane, rect, &snap, &ui_tokens);
     if snap.scrollback_offset > 0 {
         let right = if bar.is_some() {
             crate::theme::SCROLL_BAR_WIDE
@@ -396,8 +386,13 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens, focused
     }
 }
 
+/// A text field or a button of a Find bar has the keyboard, not the shell.
+fn typing_elsewhere(ctx: &egui::Context) -> bool {
+    ctx.text_edit_focused() || crate::find_bar::owns_keyboard(ctx)
+}
+
 fn forward_input(ui: &Ui, s: &mut Session, pane: PaneId, snap: &Snapshot) {
-    if crate::dialog_style::dialog_open(ui.ctx()) || ui.ctx().text_edit_focused() {
+    if crate::dialog_style::dialog_open(ui.ctx()) || typing_elsewhere(ui.ctx()) {
         return;
     }
     let (events, mods) = ui.input(|i| (i.events.clone(), i.modifiers));
@@ -911,6 +906,18 @@ fn paint(
         }
     });
 
+    let marks = terminal_find::marks(s, pane, snap);
+    let mark = |row: u16, col: u16| {
+        let at = usize::from(row) * usize::from(snap.cols) + usize::from(col);
+        marks.get(at).copied().unwrap_or_default()
+    };
+    // Matches look as they do in every other view.
+    let colors = |row: u16, col: u16, cell: &fm_term::Cell| match mark(row, col) {
+        terminal_find::Mark::None => cell_colors(tokens, cell),
+        terminal_find::Mark::Match => (tokens.selection_text, tokens.selection_bg),
+        terminal_find::Mark::Current => (tokens.on_accent(), tokens.accent),
+    };
+
     let cell_rect = |row: u16, col: u16| {
         let (x, y) = (
             origin.x + f32::from(col) * m.cw,
@@ -927,7 +934,7 @@ fn paint(
             let Some(cell) = snap.cell(row, col) else {
                 continue;
             };
-            let (fg, bg) = cell_colors(tokens, cell);
+            let (fg, bg) = colors(row, col, cell);
             let rect = cell_rect(row, col);
             if bg != tokens.term_bg {
                 painter.rect_filled(rect, 0.0, bg);
@@ -993,7 +1000,7 @@ fn paint(
             let Some(cell) = snap.cell(row, col) else {
                 continue;
             };
-            let (fg, _) = cell_colors(tokens, cell);
+            let (fg, _) = colors(row, col, cell);
             if cell.wide_continuation {
                 continue;
             }
@@ -1033,7 +1040,7 @@ fn cell_colors(tokens: &Tokens, cell: &fm_term::Cell) -> (Color32, Color32) {
 }
 
 fn banner(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens, rect: Rect, code: i32) {
-    let h = tokens.row_height + 2.0 * tokens.padding;
+    let h = tokens.row_height.max(tokens.font_size * 1.72) + 2.0 * tokens.padding;
     let strip = Rect::from_min_max(Pos2::new(rect.left(), rect.bottom() - h), rect.max);
     ui.painter().rect_filled(strip, 0.0, tokens.panel);
     let mut restart = false;
@@ -1868,7 +1875,7 @@ mod tests {
         for ppp in [1.0_f32, 1.25, 1.5, 1.75] {
             for spacing in [0.75_f32, 0.9, 1.0, 1.1, 1.3, 1.5, 2.0] {
                 let glyph = 15.3;
-                let ch = row_height(glyph, spacing, ppp);
+                let ch = spaced_row(glyph, spacing, ppp);
                 if spacing >= 1.0 {
                     assert!(ch >= glyph, "{ppp} {spacing}");
                 } else {
@@ -1884,13 +1891,13 @@ mod tests {
             }
         }
         // 100 % keeps the glyph height; 150 % is half as tall again, 200 % twice as tall.
-        assert_eq!(row_height(16.0, 1.0, 1.0), 16.0);
-        assert_eq!(row_height(16.0, 1.5, 1.0), 24.0);
-        assert_eq!(row_height(16.0, 2.0, 1.0), 32.0);
-        assert_eq!(row_height(16.0, 0.75, 1.0), 12.0);
+        assert_eq!(spaced_row(16.0, 1.0, 1.0), 16.0);
+        assert_eq!(spaced_row(16.0, 1.5, 1.0), 24.0);
+        assert_eq!(spaced_row(16.0, 2.0, 1.0), 32.0);
+        assert_eq!(spaced_row(16.0, 0.75, 1.0), 12.0);
         // Never taller at a smaller spacing.
         let heights: Vec<f32> = (15..=40)
-            .map(|pct| row_height(15.3, pct as f32 * 0.05, 1.25))
+            .map(|pct| spaced_row(15.3, pct as f32 * 0.05, 1.25))
             .collect();
         assert!(heights.windows(2).all(|w| w[0] <= w[1]), "{heights:?}");
     }
@@ -1899,7 +1906,7 @@ mod tests {
     fn rows_follow_the_spacing_and_hits_land_on_row_boundaries() {
         let height = 2.0 * PAD + 480.0;
         let rows_at = |spacing: f32| {
-            let ch = row_height(16.0, spacing, 1.0);
+            let ch = spaced_row(16.0, spacing, 1.0);
             ((height - 2.0 * PAD) / ch).floor() as u16
         };
         assert_eq!(rows_at(0.75), 40);
@@ -1909,7 +1916,7 @@ mod tests {
 
         let m = Metrics {
             cw: 8.0,
-            ch: row_height(16.0, 1.5, 1.0),
+            ch: spaced_row(16.0, 1.5, 1.0),
             glyph: 16.0,
             top: PAD,
         };

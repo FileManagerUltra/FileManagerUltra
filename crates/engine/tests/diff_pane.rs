@@ -335,53 +335,150 @@ fn swapping_a_pair_exchanges_its_sides_and_survives_a_reload() {
     assert_eq!(s.pane_diff(pane).unwrap().state.left, before.right);
 }
 
-#[test]
-fn find_works_inside_the_diff() {
-    let tmp = plain_pair();
-    let mut s = Session::new().unwrap();
-    let pane = open_in_content(&mut s, &tmp.path().join("a.txt"));
-    let a = fm_vfs::VfsUri::parse(&tmp.path().join("a.txt").to_string_lossy()).unwrap();
-    let b = fm_vfs::VfsUri::parse(&tmp.path().join("b.txt").to_string_lossy()).unwrap();
-    s.dispatch("file.compare_with", &json!({"uri": a.to_string()}))
+/// A pane showing the comparison of two files with these texts.
+fn compared(s: &mut Session, dir: &Path, left: &str, right: &str) -> u64 {
+    let (a, b) = (dir.join("left.txt"), dir.join("right.txt"));
+    std::fs::write(&a, left).unwrap();
+    std::fs::write(&b, right).unwrap();
+    let pane = open_in_content(s, &a);
+    let uri = |p: &Path| {
+        fm_vfs::VfsUri::parse(&p.to_string_lossy())
+            .unwrap()
+            .to_string()
+    };
+    s.dispatch("content.diff.compare", &json!({"a": uri(&a), "b": uri(&b)}))
         .unwrap();
-    s.dispatch(
-        "content.diff.compare",
-        &json!({"a": a.to_string(), "b": b.to_string()}),
-    )
-    .unwrap();
-    pump(&mut s, "diff shown", |s| {
+    pump(s, "diff shown", |s| {
         s.pane_diff(pane).is_some_and(|d| d.active)
     });
-    diff_text_changes(&mut s, pane);
-    assert!(s.command_enabled("content.find.open"));
+    diff_text_changes(s, pane);
+    pane
+}
+
+fn find_in_diff(s: &mut Session, pane: u64, options: Params) {
     s.dispatch("content.find.open", &json!({"pane": pane}))
         .unwrap();
-    s.dispatch("content.find.set", &json!({"pane": pane, "query": "x"}))
-        .unwrap();
-    fm_engine::diff_find_cmds::prepare(&mut s, pane);
+    let mut params = options;
+    params
+        .as_object_mut()
+        .unwrap()
+        .insert("pane".into(), json!(pane));
+    s.dispatch("content.find.set", &params).unwrap();
+    fm_engine::diff_find_cmds::prepare(s, pane);
+}
+
+fn searched(s: &mut Session, pane: u64) {
+    // Only `poll` runs here: a result arrives without the pane being drawn.
+    pump(s, "searched", |s| {
+        s.diffs_find(pane).is_some_and(|f| !f.busy)
+    });
+}
+
+#[test]
+fn find_works_inside_the_diff() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut s = Session::new().unwrap();
+    let pane = compared(&mut s, tmp.path(), "x same\nx old\n", "x same\nx new\n");
+    assert!(s.command_enabled("content.find.open"));
+    find_in_diff(&mut s, pane, json!({"query": "x"}));
+    searched(&mut s, pane);
     let find = s.diffs_find(pane).unwrap();
-    assert!(find.open && !find.hits.is_empty());
-    let n = find.hits.len();
+    assert_eq!(
+        (find.open, find.total(), find.current_index()),
+        (true, 3, 0)
+    );
     s.dispatch("content.find.next", &json!({"pane": pane}))
         .unwrap();
-    assert_eq!(s.diffs_find(pane).unwrap().current, 1 % n);
-    s.dispatch(
-        "content.find.set",
-        &json!({"pane": pane, "query": "zzzz-none"}),
-    )
-    .unwrap();
-    fm_engine::diff_find_cmds::prepare(&mut s, pane);
-    assert!(s.diffs_find(pane).unwrap().hits.is_empty());
-    assert!(
-        s.dispatch("content.find.next", &json!({"pane": pane}))
-            .is_err()
-    );
-    assert!(
-        s.dispatch("content.find.set", &json!({"pane": pane, "query": 5}))
-            .is_err()
-    );
+    assert_eq!(s.diffs_find(pane).unwrap().current_index(), 1);
+    find_in_diff(&mut s, pane, json!({"query": "zzzz-none"}));
+    searched(&mut s, pane);
+    assert_eq!(s.diffs_find(pane).unwrap().total(), 0);
+    let next = json!({"pane": pane});
+    assert!(s.dispatch("content.find.next", &next).is_err());
+    for bad in [
+        json!({"pane": pane, "query": 5}),
+        json!({"pane": pane, "query": "x", "regex": "yes"}),
+        json!({"pane": pane, "query": "x", "whole_word": 1}),
+        json!({"pane": pane, "query": "x", "fuzzy": true}),
+    ] {
+        assert!(s.dispatch("content.find.set", &bad).is_err(), "{bad}");
+    }
+    find_in_diff(&mut s, pane, json!({"query": "(", "regex": true}));
+    searched(&mut s, pane);
+    let find = s.diffs_find(pane).unwrap();
+    assert!(find.error.is_some() && !find.can_step());
+    find_in_diff(&mut s, pane, json!({"query": "^x (old|new)$"}));
+    searched(&mut s, pane);
+    assert_eq!(s.diffs_find(pane).unwrap().total(), 2, "regex stays on");
     s.dispatch("content.find.close", &json!({"pane": pane}))
         .unwrap();
+}
+
+#[test]
+fn a_large_diff_is_searched_in_the_background_and_every_match_is_reached() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut s = Session::new().unwrap();
+    let text = "x\n".repeat(25_000);
+    let pane = compared(&mut s, tmp.path(), &text, &format!("{text}last\n"));
+    find_in_diff(&mut s, pane, json!({"query": "x"}));
+    let find = s.diffs_find(pane).unwrap();
+    assert!(
+        find.busy && find.matches.is_none(),
+        "preparing a frame only starts the search"
+    );
+    assert!(s.is_busy(), "the app keeps polling until it is done");
+    searched(&mut s, pane);
+    // Other background work may still run; a search that never counts as done would hang here.
+    pump(&mut s, "at rest", |s| !s.is_busy());
+    let at = |s: &Session| {
+        let f = s.diffs_find(pane).unwrap();
+        (f.current_index(), f.total(), f.current_hit().map(|h| h.row))
+    };
+    assert_eq!(at(&s), (0, 25_000, Some(0)));
+    s.dispatch("content.find.previous", &json!({"pane": pane}))
+        .unwrap();
+    fm_engine::diff_find_cmds::prepare(&mut s, pane);
+    searched(&mut s, pane);
+    assert_eq!(at(&s), (24_999, 25_000, Some(24_999)));
+}
+
+#[test]
+fn a_diff_reloaded_during_a_search_shows_only_its_own_matches() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut s = Session::new().unwrap();
+    let pane = compared(&mut s, tmp.path(), "same\nneedle\n", "same\n");
+    find_in_diff(&mut s, pane, json!({"query": "needle"}));
+    s.dispatch("content.diff.swap", &json!({"pane": pane}))
+        .unwrap();
+    diff_text_changes(&mut s, pane);
+    fm_engine::diff_find_cmds::prepare(&mut s, pane);
+    searched(&mut s, pane);
+    let find = s.diffs_find(pane).unwrap();
+    let hit = find.current_hit().unwrap();
+    assert_eq!(
+        (find.total(), hit.right),
+        (1, true),
+        "the sides are swapped"
+    );
+}
+
+#[test]
+fn find_in_a_diff_is_forgotten_with_its_pane_but_not_with_its_tab() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut s = Session::new().unwrap();
+    let pane = compared(&mut s, tmp.path(), "a\n", "b\n");
+    find_in_diff(&mut s, pane, json!({"query": "a"}));
+    searched(&mut s, pane);
+    s.dispatch("workspace.new", &Params::Null).unwrap();
+    s.poll();
+    assert!(!s.layout.states.contains_key(&pane), "another workspace");
+    assert!(s.diffs_find(pane).is_some(), "parked with its workspace");
+    s.dispatch("workspace.prev", &Params::Null).unwrap();
+    s.poll();
+    assert_eq!(s.diffs_find(pane).unwrap().options.query, "a");
+    s.layout.close(pane).unwrap();
+    s.poll();
+    assert!(s.diffs_find(pane).is_none());
 }
 
 #[test]

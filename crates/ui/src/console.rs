@@ -287,7 +287,7 @@ fn body(ui: &mut Ui, s: &mut Session, tokens: &Tokens) {
     let version = expansion_version(&expanded);
     let rows = rows_for(ui, s, &expanded, version);
     let font = egui::FontId::monospace((tokens.font_size - 1.0).max(9.0));
-    let row_height = ui.fonts_mut(|f| f.row_height(&font)) + 4.0;
+    let row_height = tokens.text_row(ui, &font);
     let mut toggled = None;
     let mut copy = None;
     if rows.is_empty() {
@@ -302,10 +302,16 @@ fn body(ui: &mut Ui, s: &mut Session, tokens: &Tokens) {
         return;
     }
     let tz = s.file_time_zone.clone();
-    egui::ScrollArea::vertical()
+    ui.spacing_mut().item_spacing.y = 0.0;
+    let place = Id::NULL.with("console-top-row");
+    let area = egui::ScrollArea::vertical()
         .auto_shrink([false, false])
-        .stick_to_bottom(true)
-        .show_rows(ui, row_height, rows.len(), |ui, range| {
+        .stick_to_bottom(true);
+    let output = crate::scrollkit::keep_top_row(ui, area, place, row_height).show_rows(
+        ui,
+        row_height,
+        rows.len(),
+        |ui, range| {
             for &(id, line) in rows.get(range).unwrap_or_default() {
                 let Some(entry) = s.console.get(id) else {
                     continue;
@@ -333,7 +339,9 @@ fn body(ui: &mut Ui, s: &mut Session, tokens: &Tokens) {
                     }
                 });
             }
-        });
+        },
+    );
+    crate::scrollkit::remember_top_row(ui, place, row_height, &output);
     if let Some(id) = toggled
         && !expanded.remove(&id)
     {

@@ -380,7 +380,14 @@ pub struct Prefs {
     /// Terminal text size in points.
     #[serde(default = "default_font_size")]
     pub terminal_font_size: f32,
-    /// Terminal row height as a percentage of the font's line height (100-150, steps of 5).
+    /// Height of a line of text in previews, Markdown, diffs and the Console, as a percentage
+    /// of the font's line height (100-200, steps of 5).
+    #[serde(default = "default_line_spacing")]
+    pub line_spacing_pct: u64,
+    /// Terminals use the application's line spacing instead of their own.
+    #[serde(default)]
+    pub terminal_line_spacing_same: bool,
+    /// Terminal row height as a percentage of the font's line height (75-200, steps of 5).
     #[serde(default = "default_terminal_line_spacing")]
     pub terminal_line_spacing_pct: u64,
     /// Mouse-wheel and trackpad speed in terminals, in percent (50-300).
@@ -523,11 +530,26 @@ fn default_scroll_speed() -> u64 {
     100
 }
 
+/// Allowed line spacings of the application's text views, in percent of the font's line height.
+pub const LINE_SPACING_RANGE: std::ops::RangeInclusive<u64> = 100..=200;
+/// Granularity of the line spacings, in percent.
+pub const LINE_SPACING_STEP: u64 = 5;
+
+fn default_line_spacing() -> u64 {
+    130
+}
+
+/// A stored line spacing as a factor, bounded to `range` and rounded to the step so
+/// hand-edited values stay sane.
+fn spacing_factor(pct: u64, range: &std::ops::RangeInclusive<u64>) -> f32 {
+    let step = LINE_SPACING_STEP;
+    let pct = (pct.min(1_000) + step / 2) / step * step;
+    pct.clamp(*range.start(), *range.end()) as f32 / 100.0
+}
+
 /// Allowed terminal line spacings, in percent of the font's line height.
 /// Below 100 % rows are shorter than the font's line height, for people who want them tight.
 pub const TERMINAL_LINE_SPACING_RANGE: std::ops::RangeInclusive<u64> = 75..=200;
-/// Granularity of the terminal line spacing, in percent.
-pub const TERMINAL_LINE_SPACING_STEP: u64 = 5;
 
 fn default_terminal_line_spacing() -> u64 {
     130
@@ -770,6 +792,8 @@ impl Default for Prefs {
             density: Density::default(),
             font_size: default_font_size(),
             terminal_font_size: default_font_size(),
+            line_spacing_pct: default_line_spacing(),
+            terminal_line_spacing_same: false,
             terminal_line_spacing_pct: default_terminal_line_spacing(),
             terminal_scroll_speed_pct: default_terminal_scroll_speed(),
             terminal_wheel_acceleration: true,
@@ -814,16 +838,25 @@ impl Prefs {
         Self::clamp_f32(self.terminal_font_size, default_font_size())
     }
 
-    /// Terminal row height factor (1.0-1.5), bounded to the range and rounded to the step so
-    /// hand-edited values stay sane.
+    /// Line height factor of the application's text views (1.0-2.0).
+    pub fn line_spacing(&self) -> f32 {
+        spacing_factor(self.line_spacing_pct, &LINE_SPACING_RANGE)
+    }
+
+    /// Terminal row height factor (0.75-2.0): the application's while terminals follow it.
     pub fn term_line_spacing(&self) -> f32 {
-        let (lo, hi) = (
-            *TERMINAL_LINE_SPACING_RANGE.start(),
-            *TERMINAL_LINE_SPACING_RANGE.end(),
-        );
-        let step = TERMINAL_LINE_SPACING_STEP;
-        let pct = (self.terminal_line_spacing_pct.min(1_000) + step / 2) / step * step;
-        pct.clamp(lo, hi) as f32 / 100.0
+        if self.terminal_line_spacing_same {
+            return self.line_spacing();
+        }
+        spacing_factor(self.terminal_line_spacing_pct, &TERMINAL_LINE_SPACING_RANGE)
+    }
+
+    /// Editor line height factor (1.0-2.0): the application's while the editor follows it.
+    pub fn editor_line_spacing(&self) -> f32 {
+        if self.editor.follows_line_spacing() {
+            return self.line_spacing();
+        }
+        self.editor.own_line_spacing()
     }
 
     /// Terminal wheel speed factor (1.0 = 100 %), clamped.
@@ -1298,6 +1331,7 @@ mod tests {
                 "git_gutter",
                 "git_tint",
                 "last_dir",
+                "line_spacing_pct",
                 "log_poll_ms",
                 "log_tail_mib",
                 "media_autoplay_on_add",
@@ -1328,6 +1362,7 @@ mod tests {
                 "terminal_announce_output",
                 "terminal_font_size",
                 "terminal_line_spacing_pct",
+                "terminal_line_spacing_same",
                 "terminal_scroll_speed_pct",
                 "terminal_scrollback_rows",
                 "terminal_shell",

@@ -15,7 +15,7 @@ Additional change, done and archived: `git-status-and-diff` (git status markers,
 
 **Latest release:** 0.6.0 (2026-12-20): phones over USB (File transfer, optional fast transfers over USB debugging; tested on Linux and Windows), terminals readable by screen readers, overview strips for diffs and Find, Find Files results as a file list, a filter in the Git pane, faster sync scans, network discovery that finds devices when announcements are blocked (Console log, Probe Network, a firewall suggestion in the Activity panel), and blue as the default accent. Next (0.7.0): the file list for screen readers, terminal history positions for Windows screen readers, phone panes that refresh by themselves.
 
-**Current focus:** finishing the open changes for the next release: `add-phone-backend` (Windows/macOS phone checks), `add-listing-view-modes`, `content-pane`, the screen-reader changes (`files-screen-reader`, `terminal-screen-reader`) and the terminal and diff changes still waiting for their manual check (`terminal-find`, `terminal-line-spacing`, `terminal-scrolling`, `diff-line-wrap`, `diff-change-overview`, `find-overview-strip`, `git-pane-filter`, `list-unusable-names-and-system-fonts`, `quit-warns-busy-terminals`). Then `add-disk-images` and `add-docker`; `add-iphone-backend` is parked. `add-rtf-preview` and scroll sync between the editor and its live preview are left for later.
+**Current focus:** finishing the open changes for the next release: `add-phone-backend` (Windows/macOS phone checks), `add-listing-view-modes`, `content-pane`, the screen-reader changes (`files-screen-reader`, `terminal-screen-reader`) and the terminal and diff changes still waiting for their manual check (`terminal-find`, `line-spacing`, `terminal-scrolling`, `diff-line-wrap`, `diff-change-overview`, `find-overview-strip`, `git-pane-filter`, `list-unusable-names-and-system-fonts`, `quit-warns-busy-terminals`). Then `add-disk-images` and `add-docker`; `add-iphone-backend` is parked. `add-rtf-preview` and scroll sync between the editor and its live preview are left for later.
 
 Session persistence is already delivered by `workspaces` (saved pane layouts and
 startup behavior). Release packaging is also configured in `.github/workflows/release.yml`:
@@ -150,6 +150,11 @@ view (0.3.2, `add-table-preview`).
   Scripts, external resources and DRM-protected books are never run or fetched; a
   protected book says so. Open questions for the proposal: pure-Rust LZX and HUFF/CDIC
   decoders (or a vetted crate), and whether KF8/AZW3 is in the first change.
+
+### Near-future: wrap very large diffs in the background
+Turning Wrap on, or resizing a wrapped diff, measures every line on the UI thread. For a 30 MB
+diff that takes about 0.15 s in an optimised build. Measure in the background and keep the
+unwrapped view until it is ready (moved from the `one-find` change, 2026-12-24).
 
 ### Near-future: quick feature walkthrough
 - **Guided tour**: a short walkthrough (Help menu and first run) that shows off several

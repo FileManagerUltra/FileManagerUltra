@@ -119,7 +119,9 @@ pub struct Tokens {
     pub font_size: f32,
     /// Terminal text size.
     pub term_font_size: f32,
-    /// Terminal row height as a multiple of the font's line height (1.0-2.0).
+    /// Height of a line in text views as a multiple of the font's line height (1.0-2.0).
+    pub line_spacing: f32,
+    /// Terminal row height as a multiple of the font's line height (0.75-2.0).
     pub term_line_spacing: f32,
     /// Zoom of the pane being drawn (1.0 outside zoomed panes); fixed-size widgets such as
     /// icon buttons multiply their size by it. Set by [`Tokens::scaled`].
@@ -473,6 +475,7 @@ impl Tokens {
             border_width: 1.0,
             font_size: 14.0,
             term_font_size: 14.0,
+            line_spacing: 1.3,
             term_line_spacing: 1.3,
             zoom: 1.0,
             term_bg: Color32::from_rgb(0x05, 0x08, 0x10),
@@ -591,6 +594,7 @@ impl Tokens {
             border_width: 1.0,
             font_size: 14.0,
             term_font_size: 14.0,
+            line_spacing: 1.3,
             term_line_spacing: 1.3,
             zoom: 1.0,
             term_bg: Color32::from_rgb(0xfb, 0xf8, 0xf0),
@@ -810,7 +814,11 @@ impl Tokens {
             fm_engine::Density::Comfortable => (30.0, 8.0),
         };
         let scale = prefs.ui_font_size() / t.font_size;
-        t.row_height = (row * scale.max(1.0)).round();
+        t.line_spacing = prefs.line_spacing();
+        // Density sizes the rows of lists, trees and tables at the default line spacing;
+        // another spacing makes them higher or lower, never lower than their text.
+        let spaced = row * scale.max(1.0) * t.line_spacing / Self::ROW_SPACING;
+        t.row_height = spaced.round().max((prefs.ui_font_size() * 1.2).ceil());
         t.padding = pad;
         t.font_size = prefs.ui_font_size();
         t.term_font_size = prefs.term_font_size();
@@ -840,6 +848,22 @@ impl Tokens {
         FontId::monospace(self.term_font_size)
     }
 
+    /// The line spacing at which rows have the height their density says (the default).
+    const ROW_SPACING: f32 = 1.3;
+
+    /// Size for what stands in a row (indents, buttons, marks): the row's height, but not
+    /// growing with rows that are only spaced wider.
+    pub fn row_unit(&self) -> f32 {
+        self.row_height.min(self.font_size * 1.72)
+    }
+
+    /// Height of a line of text in `font`, spaced by the Line spacing preference. Every text
+    /// view uses this, so a percentage looks the same in all of them.
+    pub fn text_row(&self, ui: &egui::Ui, font: &FontId) -> f32 {
+        let glyph = ui.fonts_mut(|f| f.row_height(font));
+        spaced_row(glyph, self.line_spacing, ui.pixels_per_point())
+    }
+
     /// Base font, sized from tokens.
     pub fn font(&self) -> FontId {
         FontId::monospace(self.font_size)
@@ -865,6 +889,19 @@ impl Tokens {
     }
 }
 
+/// Row height in points for a font's line height and a spacing: whole physical pixels, never
+/// below the font's from 100 % up; below 100 % (tight terminals) rows are shorter than it.
+pub(crate) fn spaced_row(glyph: f32, spacing: f32, ppp: f32) -> f32 {
+    let ppp = ppp.max(0.1);
+    let spaced = (glyph * spacing.max(0.5) * ppp).round();
+    let least = if spacing >= 1.0 {
+        (glyph * ppp).ceil()
+    } else {
+        1.0
+    };
+    spaced.max(least).max(1.0) / ppp
+}
+
 fn luminance(color: Color32) -> f64 {
     let linear = |channel: u8| {
         let value = f64::from(channel) / 255.0;
@@ -875,6 +912,18 @@ fn luminance(color: Color32) -> f64 {
         }
     };
     0.2126 * linear(color.r()) + 0.7152 * linear(color.g()) + 0.0722 * linear(color.b())
+}
+
+impl Tokens {
+    /// Text on an `accent` background (the current Find match): whichever of the text and
+    /// background colours reads best there.
+    pub(crate) fn on_accent(&self) -> Color32 {
+        if contrast(self.text, self.accent) > contrast(self.bg, self.accent) {
+            self.text
+        } else {
+            self.bg
+        }
+    }
 }
 
 pub(crate) fn contrast(a: Color32, b: Color32) -> f64 {
@@ -1546,6 +1595,7 @@ mod tests {
                 border_width,
                 font_size,
                 term_font_size,
+                line_spacing,
                 term_line_spacing,
                 zoom,
                 term_bg,
@@ -1624,6 +1674,7 @@ mod tests {
             }
             assert!(row_height > 0.0 && padding > 0.0 && font_size > 0.0);
             assert!(term_font_size > 0.0);
+            assert!((1.0..=2.0).contains(&line_spacing));
             assert!((0.75..=2.0).contains(&term_line_spacing));
             assert_eq!(zoom, 1.0);
             assert!(corner_radius >= 0.0 && border_width > 0.0);
@@ -1900,5 +1951,32 @@ mod tests {
             Tokens::dark().mermaid_palette(),
             Tokens::light().mermaid_palette()
         );
+    }
+
+    /// Capability `theming`: rows of lists, trees and tables follow Line spacing on top of
+    /// Density, keep today's height at the default and are never lower than their text.
+    #[test]
+    fn list_rows_follow_line_spacing_and_density() {
+        use fm_engine::Density;
+        let row = |density, pct, size| {
+            let prefs = fm_engine::Prefs {
+                density,
+                line_spacing_pct: pct,
+                font_size: size,
+                ..Default::default()
+            };
+            Tokens::resolve_with(&prefs, true).row_height
+        };
+        assert_eq!(row(Density::Compact, 130, 14.0), 20.0);
+        assert_eq!(row(Density::Normal, 130, 14.0), 24.0);
+        assert_eq!(row(Density::Comfortable, 130, 14.0), 30.0);
+        for density in [Density::Compact, Density::Normal, Density::Comfortable] {
+            for size in [9.0, 14.0, 24.0] {
+                let rows: Vec<f32> = (20..=40).map(|n| row(density, n * 5, size)).collect();
+                assert!(rows.windows(2).all(|w| w[0] <= w[1]), "{rows:?}");
+                assert!(rows[0] >= size * 1.164, "{density:?} {size}: {rows:?}");
+                assert!(rows[20] > rows[0] * 1.3, "{density:?} {size}: {rows:?}");
+            }
+        }
     }
 }

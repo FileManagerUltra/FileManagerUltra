@@ -84,8 +84,15 @@ pub(super) fn image_urls(doc: &MdDoc, dark: bool) -> Vec<String> {
     out
 }
 
+/// Height of a line of running text `size` points large.
+fn body_row(ui: &Ui, tokens: &Tokens, size: f32) -> f32 {
+    tokens.text_row(ui, &markdown_fonts::font(ui.ctx(), size, false))
+}
+
 fn inline_job(ui: &Ui, tokens: &Tokens, parts: &[Inline], size: f32, strong: bool) -> LayoutJob {
     let mut job = LayoutJob::default();
+    // Inline code and bold keep the height of the text around them.
+    let row_h = body_row(ui, tokens, size);
     for part in parts {
         let font = if part.code {
             FontId::monospace(size * 0.9)
@@ -99,7 +106,7 @@ fn inline_job(ui: &Ui, tokens: &Tokens, parts: &[Inline], size: f32, strong: boo
         };
         let mut format = TextFormat::simple(font, color);
         format.italics = part.italic;
-        format.line_height = Some(size * 1.55);
+        format.line_height = Some(row_h);
         if part.strike {
             format.strikethrough = Stroke::new(1.0, color);
         }
@@ -415,9 +422,14 @@ fn code(
             ui.add_space(4.0);
             let mut job = LayoutJob::default();
             let font = FontId::monospace(tokens.font_size * 0.88);
+            let row_h = tokens.text_row(ui, &font);
+            let format = |color| TextFormat {
+                line_height: Some(row_h),
+                ..TextFormat::simple(font.clone(), color)
+            };
             for (n, line) in code.text.split('\n').enumerate() {
                 if n != 0 {
-                    job.append("\n", 0.0, TextFormat::simple(font.clone(), tokens.text));
+                    job.append("\n", 0.0, format(tokens.text));
                 }
                 let highlighted = code.lines.get(n).filter(|spans| {
                     spans.iter().map(|s| s.text.len()).sum::<usize>() == line.len()
@@ -425,13 +437,10 @@ fn code(
                 });
                 if let Some(spans) = highlighted {
                     for span in spans {
-                        let mut format =
-                            TextFormat::simple(font.clone(), tokens.syntax(span.class));
-                        format.line_height = Some(tokens.font_size * 1.5);
-                        job.append(&span.text, 0.0, format);
+                        job.append(&span.text, 0.0, format(tokens.syntax(span.class)));
                     }
                 } else {
-                    job.append(line, 0.0, TextFormat::simple(font.clone(), tokens.text));
+                    job.append(line, 0.0, format(tokens.text));
                 }
             }
             let job = selection_job(ui, tokens, job);
@@ -471,6 +480,9 @@ struct CodeActions {
     toggled: Option<usize>,
     /// The diagram to copy as an image.
     copy_image: Option<usize>,
+    /// Where the document's blocks start on screen, then where the last one ends; `None`
+    /// while drawing blocks inside another.
+    tops: Option<Vec<f32>>,
     diagram_textures: DiagramTextures,
     diagram_textures_used: DiagramTextures,
 }
@@ -721,7 +733,7 @@ fn image_height(ui: &Ui, tokens: &Tokens, img: &MdImage, width: f32, actions: &C
     {
         image_size(ui, thumb, img, width).y
     } else {
-        tokens.font_size * 1.55
+        body_row(ui, tokens, tokens.font_size)
     }
 }
 
@@ -799,7 +811,7 @@ fn table(ui: &mut Ui, tokens: &Tokens, table: &Table, path: Id, actions: &mut Co
                             })
                             .sum::<f32>()
                     })
-                    .fold(tokens.font_size * 1.55, f32::max)
+                    .fold(body_row(ui, tokens, tokens.font_size), f32::max)
                     + padding * 2.0;
                 let (rect, _) = ui.allocate_exact_size(
                     vec2(cell_width * columns as f32, height),
@@ -949,7 +961,7 @@ fn grid_table(
     }
     // Row heights: single-row cells first, then what a merged cell still needs goes to its
     // last row.
-    let line = tokens.font_size * 1.3 + padding * 2.0;
+    let line = body_row(ui, tokens, tokens.font_size) + padding * 2.0;
     let mut heights = vec![line; rows.len()];
     for cell in laid.iter().filter(|c| c.span.rows == 1) {
         if let Some(h) = heights.get_mut(cell.n - first) {
@@ -1037,8 +1049,13 @@ fn blocks(
     path: Id,
     actions: &mut CodeActions,
 ) {
+    // Only the document's own blocks are noted, not those inside them.
+    let mut tops = actions.tops.take();
     for (n, block) in doc.iter().enumerate() {
         let path = path.with(n);
+        if let Some(tops) = &mut tops {
+            tops.push(ui.cursor().top());
+        }
         match block {
             MdBlock::Heading(level, parts) => {
                 ui.add_space(tokens.font_size * if n == 0 { 0.25 } else { 0.9 });
@@ -1076,7 +1093,7 @@ fn blocks(
                             .max(tokens.font_size * 1.4);
                         if let Some(checked) = item.checked {
                             let (rect, response) = ui.allocate_exact_size(
-                                vec2(marker_width, tokens.font_size * 1.55),
+                                vec2(marker_width, body_row(ui, tokens, tokens.font_size)),
                                 egui::Sense::hover(),
                             );
                             let rect = egui::Rect::from_center_size(
@@ -1111,7 +1128,7 @@ fn blocks(
                             });
                         } else {
                             ui.add_sized(
-                                vec2(marker_width, tokens.font_size * 1.55),
+                                vec2(marker_width, body_row(ui, tokens, tokens.font_size)),
                                 egui::Label::new(RichText::new(marker).font(markdown_fonts::font(
                                     ui.ctx(),
                                     tokens.font_size,
@@ -1161,6 +1178,47 @@ fn blocks(
                 ui.add_space(tokens.font_size * 0.5);
             }
         }
+    }
+    if let Some(tops) = &mut tops {
+        tops.push(ui.cursor().top());
+    }
+    actions.tops = tops;
+}
+
+/// The block at the top of the view and how far into it the view starts, with the line
+/// height it was laid out at: when that changes, the same text stays at the top.
+#[derive(Clone, Copy)]
+struct TopBlock {
+    row_h: f32,
+    block: usize,
+    fraction: f32,
+}
+
+impl TopBlock {
+    /// Where `offset` falls in blocks starting at `tops` (the last entry is the end).
+    fn at(tops: &[f32], offset: f32, row_h: f32) -> Self {
+        let block = tops
+            .partition_point(|top| *top <= offset)
+            .min(tops.len().saturating_sub(1))
+            .saturating_sub(1);
+        let start = tops.get(block).copied().unwrap_or(0.0);
+        let end = tops.get(block + 1).copied().unwrap_or(start);
+        Self {
+            row_h,
+            block,
+            // Negative above the first block, in the page's margin.
+            fraction: (offset - start) / (end - start).max(1.0),
+        }
+    }
+
+    /// The offset that shows the same place in blocks laid out anew.
+    fn offset(self, tops: &[f32]) -> f32 {
+        if self.fraction < 0.0 {
+            return 0.0;
+        }
+        let start = tops.get(self.block).copied().unwrap_or(0.0);
+        let end = tops.get(self.block + 1).copied().unwrap_or(start);
+        (start + self.fraction * (end - start).max(1.0)).max(0.0)
     }
 }
 
@@ -1214,7 +1272,19 @@ pub(super) fn show(
     } else if goal.is_some() {
         ui.ctx().request_repaint();
     }
+    let place_id = Id::NULL.with(("pv-md-place", pane));
+    let row_h = body_row(ui, tokens, tokens.font_size);
+    let place = ui.data(|d| d.get_temp::<TopBlock>(place_id));
+    let moved = goal.is_none() && place.is_some_and(|p| (p.row_h - row_h).abs() > f32::EPSILON);
+    let settle_id = place_id.with("offset");
+    if let Some(offset) = ui.data_mut(|d| d.remove_temp::<f32>(settle_id))
+        && goal.is_none()
+    {
+        area = area.vertical_scroll_offset(offset);
+    }
+    actions.tops = Some(Vec::with_capacity(doc.blocks.len() + 1));
     let output = area.auto_shrink(false).show(ui, |ui| {
+        let origin = ui.min_rect().top();
         select_edge_scroll(ui, egui::Vec2b::new(false, true));
         let padding = (tokens.font_size * 1.2).min(ui.available_width() * 0.06);
         egui::Frame::NONE.inner_margin(padding).show(ui, |ui| {
@@ -1237,7 +1307,28 @@ pub(super) fn show(
                 });
             });
         });
+        origin
     });
+    let origin = output.inner;
+    let tops: Vec<f32> = actions
+        .tops
+        .take()
+        .unwrap_or_default()
+        .iter()
+        .map(|top| top - origin)
+        .collect();
+    if let Some(place) = place.filter(|_| moved) {
+        // Where the text went is known only now: lay the frame out once more, scrolled there.
+        ui.data_mut(|d| {
+            d.insert_temp(settle_id, place.offset(&tops));
+            d.insert_temp(place_id, TopBlock { row_h, ..place });
+        });
+        ui.ctx().request_discard("line spacing changed");
+        ui.ctx().request_repaint();
+    } else {
+        let offset = output.state.clamped_offset().y;
+        ui.data_mut(|d| d.insert_temp(place_id, TopBlock::at(&tops, offset, row_h)));
+    }
     remember_scroll(ui, &output);
     // The rendered blocks are not the file's lines: keep the position as a fraction of the
     // document, both ways (capability `text-editor`).
@@ -1340,7 +1431,8 @@ mod tests {
             assert_ne!(format.font_id.family, egui::FontFamily::Proportional);
             assert!(format.italics);
             assert!(format.strikethrough.width > 0.0 && format.underline.width > 0.0);
-            assert_eq!(format.line_height, Some(24.8));
+            let row = Tokens::light().text_row(ui, &markdown_fonts::font(ui.ctx(), 16.0, false));
+            assert_eq!(format.line_height, Some(row));
             ui.data_mut(|d| d.insert_temp(Id::NULL.with("pv-all-selected"), true));
             let selected = inline_job(ui, &Tokens::light(), &parts, 16.0, false);
             assert_eq!(

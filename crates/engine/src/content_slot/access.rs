@@ -3,6 +3,8 @@
 //! The shown entries and the body are read-only here: they change only with an accepted render
 //! ([`super::render`]) or a body that stands for the same file ([`ContentSlot::show`]).
 
+use std::sync::Arc;
+
 use fm_vfs::{Entry, VfsUri};
 
 use super::{ContentSlot, FileSettings, PaneSettings};
@@ -12,6 +14,7 @@ use crate::content_find_cmds::Find;
 use crate::pdf_view::PdfView;
 use crate::video_cmds::VideoState;
 use fm_content::Content;
+use fm_content::table::TableDoc;
 use fm_layout::PaneId;
 
 impl ContentSlot {
@@ -52,6 +55,18 @@ impl ContentSlot {
 
     pub(crate) fn find_mut(&mut self) -> &mut Find {
         &mut self.find
+    }
+
+    /// The raw text of `table` as a text document; the same one as long as the table is.
+    pub(crate) fn table_text(&mut self, table: &Arc<TableDoc>) -> Arc<Content> {
+        if let Some((of, text)) = &self.table_text
+            && Arc::ptr_eq(of, table)
+        {
+            return text.clone();
+        }
+        let text = Arc::new(Content::Text(table.raw.clone()));
+        self.table_text = Some((table.clone(), text.clone()));
+        text
     }
 
     /// Playback of a video shown by this pane.

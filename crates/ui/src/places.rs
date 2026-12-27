@@ -296,10 +296,10 @@ fn section(
     let plus = add.map(|_| {
         Rect::from_center_size(
             Pos2::new(
-                rect.right() - height * 0.5 - tokens.padding,
+                rect.right() - tokens.row_unit() * 0.5 - tokens.padding,
                 rect.center().y,
             ),
-            vec2(height * 0.8, height * 0.8),
+            egui::Vec2::splat(tokens.row_unit() * 0.8),
         )
     });
     let pointer = ui.ctx().pointer_hover_pos();

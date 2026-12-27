@@ -275,7 +275,7 @@ impl OpRequest {
         }
     }
 
-    fn uris(&self) -> Vec<VfsUri> {
+    pub(crate) fn uris(&self) -> Vec<VfsUri> {
         match self {
             Self::Copy { sources, dest, .. }
             | Self::Move { sources, dest, .. }
@@ -1124,7 +1124,9 @@ impl Session {
         let worker_shared = shared.clone();
         let retarget_links = self.prefs.retarget_links;
         let request_for_log = request.clone();
+        let playing = self.release_for(&request);
         let id = self.jobs.submit(lane, move |ctx| {
+            crate::media_release::wait_released(&playing, &|| ctx.is_cancelled());
             run(
                 &request,
                 &backends,

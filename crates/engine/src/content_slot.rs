@@ -37,6 +37,9 @@ pub struct ContentSlot {
     /// they are for.
     diagram_source: Option<(VfsUri, Vec<usize>)>,
     find: crate::content_find_cmds::Find,
+    /// A table's raw text (its Source view) as a text document, made once per table so Find
+    /// sees the same document every frame.
+    table_text: Option<(Arc<fm_content::table::TableDoc>, Arc<Content>)>,
     thumb_window: Option<(usize, usize)>,
     video: Option<crate::video_cmds::VideoState>,
     audio: Option<crate::content_audio_cmds::AudioState>,
@@ -114,6 +117,7 @@ impl ContentSlot {
             turn: None,
             diagram_source: None,
             find: Default::default(),
+            table_text: None,
             thumb_window: None,
             video: None,
             audio: None,

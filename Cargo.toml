@@ -148,6 +148,8 @@ rustix = "1"
 windows-core = "0.101"
 windows = "0.101"
 winresource = "0.1"
+# Safe volume serial numbers, to tell whether a move stays on one disk.
+winapi-util = "0.1.11"
 
 # external — phones over USB (fm-fs-mtp only): pure-Rust USB, no libusb
 nusb = "0.2.9"

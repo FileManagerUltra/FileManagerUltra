@@ -79,12 +79,20 @@ struct Store {
     bytes: usize,
     tick: u64,
     panes: HashMap<PaneId, (Shown, u64)>,
+    /// The last epoch given out. Never reused, so work queued for a pane that was closed
+    /// cannot pass for that of a later one with the same id.
+    epochs: u64,
 }
 
 impl Store {
     fn touch(&mut self) -> u64 {
         self.tick += 1;
         self.tick
+    }
+
+    fn next_epoch(&mut self) -> u64 {
+        self.epochs += 1;
+        self.epochs
     }
 
     fn evict(&mut self) {
@@ -252,8 +260,9 @@ impl MdDiagramService {
         st.bytes = 0;
         // Queued jobs carry their pane's epoch: a new epoch drops them, and a pane asking
         // again right away gets the new one, never an old job's.
+        let next = st.next_epoch();
         for (_, epoch) in st.panes.values_mut() {
-            *epoch += 1;
+            *epoch = next;
         }
         drop(st);
         if let Some((_, _, cancel)) = &*self.inner.running.lock().unwrap_or_else(|p| p.into_inner())
@@ -280,11 +289,12 @@ impl MdDiagramService {
     /// running render for it is cancelled.
     fn note_shown(&self, pane: PaneId, shown: &Shown) -> u64 {
         let mut st = self.inner.lock();
-        let epoch = match st.panes.get(&pane) {
-            Some((old, epoch)) if old == shown => return *epoch,
-            Some((_, epoch)) => epoch + 1,
-            None => 1,
-        };
+        if let Some((old, epoch)) = st.panes.get(&pane)
+            && old == shown
+        {
+            return *epoch;
+        }
+        let epoch = st.next_epoch();
         st.panes.insert(pane, (shown.clone(), epoch));
         drop(st);
         if let Some((running_pane, running_epoch, cancel)) =
@@ -295,6 +305,18 @@ impl MdDiagramService {
             cancel.cancel();
         }
         epoch
+    }
+
+    /// Forget the panes `keep` refuses (closed, or no longer a Content pane): their queued
+    /// work is dropped and a running render for one of them is cancelled.
+    pub(crate) fn keep_panes(&self, keep: impl Fn(&PaneId) -> bool) {
+        self.inner.lock().panes.retain(|id, _| keep(id));
+        if let Some((pane, _, cancel)) =
+            &*self.inner.running.lock().unwrap_or_else(|p| p.into_inner())
+            && !keep(pane)
+        {
+            cancel.cancel();
+        }
     }
 
     /// Queue the diagrams not known yet. Returns how many were queued.
@@ -786,6 +808,30 @@ mod tests {
             "1.1 rounds to 1.0"
         );
         assert!(s.md_diagrams.state(&good, &p, 2.0).is_none());
+    }
+
+    #[test]
+    fn a_closed_pane_is_forgotten_and_its_queued_work_dropped() {
+        let (mut s, pane) = showing(DOC, "closed");
+        want(&mut s, json!([1])).expect("want");
+        settle(&s);
+        let first = s.md_diagrams.inner.lock().epoch(pane);
+        s.md_diagrams.keep_panes(|id| *id == pane);
+        assert_eq!(s.md_diagrams.inner.lock().epoch(pane), first, "kept");
+
+        s.layout
+            .split(pane, fm_layout::Axis::Horizontal, 0.5)
+            .expect("split");
+        s.layout.close(pane).expect("close");
+        s.poll();
+        let st = s.md_diagrams.inner.lock();
+        assert!(st.panes.is_empty(), "the closed pane is gone");
+        assert_ne!(st.epoch(pane), first, "work queued for it is stale");
+        drop(st);
+
+        // The same id showing the same file again does not revive old work.
+        let shown = (VfsUri::parse("/tmp/closed.md").expect("uri"), None);
+        assert!(s.md_diagrams.note_shown(pane, &shown) > first);
     }
 
     #[test]

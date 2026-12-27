@@ -141,6 +141,12 @@ impl AudioPlayer {
         })
     }
 
+    /// Alive for as long as the worker is, and with it the open file.
+    pub fn worker(&self) -> std::sync::Weak<dyn std::any::Any + Send + Sync> {
+        let shared: Arc<dyn std::any::Any + Send + Sync> = self.shared.clone();
+        Arc::downgrade(&shared)
+    }
+
     pub fn status(&self) -> Result<PlaybackStatus, FmError> {
         self.shared
             .status

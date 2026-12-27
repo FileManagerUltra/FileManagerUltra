@@ -52,6 +52,11 @@ impl AudioState {
         Ok(())
     }
 
+    /// See [`crate::media_release`].
+    pub(crate) fn worker(&self) -> Option<crate::media_release::Worker> {
+        self.player.as_ref().map(AudioPlayer::worker)
+    }
+
     pub(crate) fn pause(&mut self) {
         self.playing = false;
         if let Some(player) = &self.player {

@@ -19,6 +19,15 @@ mod tests {
     use crate::Session;
     use serde_json::json;
 
+    /// On Windows every run of the fuzz tests left gigabytes of cut-off downloads behind.
+    #[test]
+    fn tests_never_download_into_the_users_folder() {
+        let mut s = Session::default();
+        assert!(s.ffmpeg.dir().is_none() && !s.ffmpeg.downloadable());
+        assert!(s.ffmpeg.start().is_err());
+        assert!(!s.ffmpeg.installing());
+    }
+
     #[test]
     fn unsupported_platforms_fail_gracefully_and_junk_params_are_harmless() {
         let mut s = Session::default();

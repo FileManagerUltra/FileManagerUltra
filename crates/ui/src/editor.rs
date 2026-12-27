@@ -58,6 +58,8 @@ struct ViewUi {
     /// toggling wrap keeps that line in the middle.
     mid: Option<usize>,
     was_wrap: Option<bool>,
+    /// Height of a row last frame.
+    row_h: Option<f32>,
     /// This frame's top line, how many lines fit and the line count (the Find strip).
     shown: (usize, usize, usize),
 }
@@ -306,7 +308,7 @@ fn toolbar(ui: &mut Ui, s: &Session, pane: PaneId, tokens: &Tokens, actions: &mu
                 "Live Preview",
                 "Live preview: your unsaved text rendered in another Content pane",
                 "editor.open_live_preview",
-                false,
+                None,
             );
             item(
                 ui,
@@ -314,7 +316,7 @@ fn toolbar(ui: &mut Ui, s: &Session, pane: PaneId, tokens: &Tokens, actions: &mu
                 "Go to Line",
                 "Go to line (Ctrl+G)",
                 "editor.goto_prompt",
-                false,
+                None,
             );
             item(
                 ui,
@@ -322,7 +324,7 @@ fn toolbar(ui: &mut Ui, s: &Session, pane: PaneId, tokens: &Tokens, actions: &mu
                 "Line Numbers",
                 "Show line numbers",
                 "editor.toggle_line_numbers",
-                doc.line_numbers,
+                Some(doc.line_numbers),
             );
         }
         item(
@@ -331,7 +333,7 @@ fn toolbar(ui: &mut Ui, s: &Session, pane: PaneId, tokens: &Tokens, actions: &mu
             "Open in External Editor",
             "Open in External Editor: the default application for this file",
             "editor.open_external",
-            false,
+            None,
         );
     };
     // Save never folds into the menu.
@@ -345,7 +347,7 @@ fn toolbar(ui: &mut Ui, s: &Session, pane: PaneId, tokens: &Tokens, actions: &mu
                 "Save",
                 "Save (Ctrl+S)",
                 doc.dirty() && doc.savable(),
-                false,
+                None,
             )
             .clicked();
         }
@@ -702,6 +704,30 @@ fn leave_prompt(
     to_prefs
 }
 
+/// [`fm_engine::find::word_around`] for a match in the editor (character positions).
+fn word_at(buffer: &fm_editor::Buffer, at: std::ops::Range<usize>) -> String {
+    const SIDE: usize = 60;
+    let mut lead: Vec<char> = buffer
+        .chars_before(at.start)
+        .into_iter()
+        .flatten()
+        .take(SIDE)
+        .collect();
+    lead.reverse();
+    let mut text: String = lead.into_iter().collect();
+    let from = text.len();
+    text.extend(
+        buffer
+            .chars_from(at.start)
+            .into_iter()
+            .flatten()
+            .take((at.end - at.start).min(2 * SIDE)),
+    );
+    let to = text.len();
+    text.extend(buffer.chars_from(at.end).into_iter().flatten().take(SIDE));
+    fm_engine::find::word_around(&text, from..to)
+}
+
 fn find_bar(
     ui: &mut Ui,
     s: &mut Session,
@@ -738,6 +764,10 @@ fn find_bar(
     } else {
         crate::find_bar::count(tokens, current, find.matches.len(), find.truncated)
     };
+    let word = current
+        .and_then(|i| find.matches.get(i))
+        .map(|m| word_at(&doc.buffer, m.start..m.end))
+        .unwrap_or_default();
     let focus = !view.find_focus;
     view.find_focus = true;
     let field_w = crate::find_bar::field_width(ui);
@@ -749,6 +779,7 @@ fn find_bar(
             name: "Find",
             max_chars: usize::MAX,
             status,
+            word: &word,
             can_step: !find.matches.is_empty(),
             focus,
             replace: Some(find.replace),
@@ -878,7 +909,7 @@ fn goto_bar(
                     crate::tool_icons::Icon::Close,
                     "Close (Esc)",
                     true,
-                    false,
+                    None,
                 )
                 .clicked()
             })
@@ -916,8 +947,13 @@ fn text_area(
     let font = mono(tokens);
     let (font_h, char_w) = ui.fonts_mut(|f| (f.row_height(&font), f.glyph_width(&font, '0')));
     let font_h = font_h.max(1.0);
-    // Roomier lines than the font's own height (Preferences > Editor > Line spacing).
-    let row_h = (font_h * s.prefs.editor.line_spacing()).round().max(font_h);
+    // The application's line spacing, or the editor's own (Preferences > Editor).
+    let row_h =
+        crate::theme::spaced_row(font_h, s.prefs.editor_line_spacing(), ui.pixels_per_point());
+    // Another spacing keeps the wrapped row at the top in place.
+    if let Some(was) = view.row_h.replace(row_h) {
+        view.sub *= row_h / was.max(1.0);
+    }
     let char_w = char_w.max(1.0);
     let response = ui.interact(rect, id, Sense::click_and_drag());
     let focused_pane = s.layout.focused() == pane;
@@ -2252,6 +2288,15 @@ fn status_line(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_word_around_a_match_in_the_editor_is_whole() {
+        let buffer = fm_editor::Buffer::from_text("été ldapsearch\nnext");
+        assert_eq!(word_at(&buffer, 8..13), "ldapsearch");
+        assert_eq!(word_at(&buffer, 1..2), "été");
+        assert_eq!(word_at(&buffer, 15..19), "next");
+        assert_eq!(word_at(&buffer, 90..95), "");
+    }
 
     #[test]
     fn a_drag_follows_the_pointer_after_it_left_the_window_and_came_back() {

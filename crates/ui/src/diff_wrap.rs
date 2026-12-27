@@ -249,7 +249,14 @@ impl Measure {
     /// The wrap layout of `rows`, measured in one pass.
     pub(crate) fn layout(&self, ui: &Ui, rows: &[Row], unified: bool) -> WrapLayout {
         ui.fonts_mut(|f| {
+            // No printable ASCII character is wider than this: most lines clearly fit.
+            let widest = self.ascii.iter().skip(32).fold(1.0_f32, |a, b| a.max(*b));
             build(rows, unified, |text| {
+                if text.len() as f32 * widest <= self.width
+                    && text.bytes().all(|b| (32..127).contains(&b))
+                {
+                    return 1;
+                }
                 count_with(text, self.width, |c| match self.ascii.get(c as usize) {
                     Some(w) => *w,
                     None => f.glyph_width(&self.font, c),

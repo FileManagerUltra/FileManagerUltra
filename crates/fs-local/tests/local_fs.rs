@@ -122,9 +122,9 @@ fn full_trait_walk_over_a_nested_tree() {
         assert!(info.total >= info.available);
     }
 
-    // same_device within the tempdir is true on unix
-    #[cfg(unix)]
     assert!(fs_.same_device(&root_uri, &docs_uri));
+    let missing = root_uri.join("missing").expect("join");
+    assert!(!fs_.same_device(&missing, &docs_uri), "undecidable");
 }
 
 #[test]

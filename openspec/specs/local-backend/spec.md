@@ -21,6 +21,7 @@ TBD - created by archiving change multi-pane-ui. Update Purpose after archive.
 #### Scenario: Volumes are compared correctly
 - **WHEN** `same_device` is asked about two paths on the same filesystem and two paths on different filesystems (when the environment offers one)
 - **THEN** it answers true and false respectively, and never panics when the answer is undecidable (returns false)
+- **AND** this holds on Linux, macOS and Windows (there by volume serial number, read without access rights to the file)
 
 ### Requirement: Reads are bounded and never execute on the UI thread
 Directory reads SHALL be capped at a configured maximum entry count, and the UI SHALL reach the backend only through the engine's job lanes.

@@ -495,6 +495,11 @@ fn settings(ui: &mut egui::Ui, s: &mut Session, tokens: &Tokens, topic: Topic) {
                 };
                 set(s, "density", json!(value));
             }
+            hint(
+                ui,
+                tokens,
+                "How much room the rows of lists, trees and tables have. Line spacing below adds to it.",
+            );
             ui.add_space(8.0);
             if let Some(minimal) = choose(
                 ui,
@@ -517,7 +522,27 @@ fn settings(ui: &mut egui::Ui, s: &mut Session, tokens: &Tokens, topic: Topic) {
             hint(
                 ui,
                 tokens,
-                "Text size and row spacing of the whole interface. Use View > Zoom to scale everything.",
+                "Text size of the whole interface; rows grow with it. Use View > Zoom to scale everything.",
+            );
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                let range = fm_engine::prefs::LINE_SPACING_RANGE;
+                if let Some(pct) = spacing_slider(
+                    ui,
+                    s.prefs.line_spacing_pct,
+                    range,
+                    true,
+                    "Height of a line of text as a percentage of the font's line height",
+                ) {
+                    set(s, "line_spacing_pct", json!(pct));
+                }
+            });
+            spacing_sample(ui, tokens, s.prefs.line_spacing());
+            hint(
+                ui,
+                tokens,
+                "For file lists, trees, tables, previews, Markdown, diffs and the Console. The \
+                 terminal and the editor can follow it or have their own, on their own pages.",
             );
         }
         Topic::Files => {
@@ -1131,27 +1156,23 @@ fn settings(ui: &mut egui::Ui, s: &mut Session, tokens: &Tokens, topic: Topic) {
                 "terminal_font_size",
                 s.prefs.term_font_size(),
             );
-            let mut spacing = s.prefs.terminal_line_spacing_pct.clamp(
-                *fm_engine::prefs::TERMINAL_LINE_SPACING_RANGE.start(),
-                *fm_engine::prefs::TERMINAL_LINE_SPACING_RANGE.end(),
-            );
-            ui.horizontal(|ui| {
-                let caption = ui.label("Line spacing");
-                let response = ui
-                    .add(
-                        egui::Slider::new(
-                            &mut spacing,
-                            fm_engine::prefs::TERMINAL_LINE_SPACING_RANGE,
-                        )
-                        .step_by(fm_engine::prefs::TERMINAL_LINE_SPACING_STEP as f64)
-                        .suffix(" %"),
-                    )
-                    .labelled_by(caption.id)
-                    .on_hover_text("Row height as a percentage of the font's line height");
-                if response.changed() {
-                    set(s, "terminal_line_spacing_pct", json!(spacing));
+            let same = s.prefs.terminal_line_spacing_same;
+            match own_spacing_row(
+                ui,
+                s,
+                s.prefs.terminal_line_spacing_pct,
+                same,
+                fm_engine::prefs::TERMINAL_LINE_SPACING_RANGE,
+                "Row height as a percentage of the font's line height",
+            ) {
+                Some(SpacingChange::Percent(pct)) => {
+                    set(s, "terminal_line_spacing_pct", json!(pct));
                 }
-            });
+                Some(SpacingChange::Same(on)) => {
+                    set(s, "terminal_line_spacing_same", json!(on));
+                }
+                None => {}
+            }
             hint(
                 ui,
                 tokens,
@@ -1609,7 +1630,7 @@ fn editor_topic(ui: &mut egui::Ui, s: &mut Session, tokens: &Tokens) {
         tokens,
         "Colours and spacing",
         Some(
-            "Used by the editor and by code in the Content pane. Each scheme has a dark and a light version that follow the app's theme.",
+            "The colours are used by the editor and by code in the Content pane, the spacing by the editor only. Each scheme has a dark and a light version that follow the app's theme.",
         ),
         |ui| {
             use fm_engine::editor_prefs::EditorScheme;
@@ -1625,28 +1646,22 @@ fn editor_topic(ui: &mut egui::Ui, s: &mut Session, tokens: &Tokens) {
                     }
                 }
             });
-            let mut pct = s.prefs.editor.line_spacing_pct.clamp(
-                fm_engine::editor_prefs::MIN_LINE_SPACING,
-                fm_engine::editor_prefs::MAX_LINE_SPACING,
-            );
-            ui.horizontal(|ui| {
-                let caption = ui.label("Line spacing");
-                let response = ui
-                    .add(
-                        egui::Slider::new(
-                            &mut pct,
-                            fm_engine::editor_prefs::MIN_LINE_SPACING
-                                ..=fm_engine::editor_prefs::MAX_LINE_SPACING,
-                        )
-                        .step_by(5.0)
-                        .suffix(" %"),
-                    )
-                    .labelled_by(caption.id)
-                    .on_hover_text("Height of each editor line, as a percentage of the text size");
-                if response.changed() {
-                    s.dispatch_or_notice("prefs.editor_line_spacing", &json!({"percent": pct}));
-                }
-            });
+            let same = s.prefs.editor.follows_line_spacing();
+            let range = u64::from(fm_engine::editor_prefs::MIN_LINE_SPACING)
+                ..=u64::from(fm_engine::editor_prefs::MAX_LINE_SPACING);
+            let params = match own_spacing_row(
+                ui,
+                s,
+                u64::from(s.prefs.editor.line_spacing_pct),
+                same,
+                range,
+                "Height of each editor line, as a percentage of the font's line height",
+            ) {
+                Some(SpacingChange::Percent(pct)) => json!({"percent": pct}),
+                Some(SpacingChange::Same(on)) => json!({"same": on}),
+                None => return,
+            };
+            s.dispatch_or_notice("prefs.editor_line_spacing", &params);
         },
     );
     section(
@@ -1940,6 +1955,82 @@ fn set(s: &mut Session, key: &str, value: serde_json::Value) {
 }
 
 /// A labelled point-size field for the font setting `key`.
+/// A labelled Line spacing slider in percent; the new value when the user changed it.
+fn spacing_slider(
+    ui: &mut egui::Ui,
+    current: u64,
+    range: std::ops::RangeInclusive<u64>,
+    enabled: bool,
+    tip: &str,
+) -> Option<u64> {
+    let mut pct = current.clamp(*range.start(), *range.end());
+    let caption = ui.label("Line spacing");
+    ui.add_enabled(
+        enabled,
+        egui::Slider::new(&mut pct, range)
+            .step_by(fm_engine::prefs::LINE_SPACING_STEP as f64)
+            .suffix(" %"),
+    )
+    .labelled_by(caption.id)
+    .on_hover_text(tip)
+    .changed()
+    .then_some(pct)
+}
+
+enum SpacingChange {
+    Percent(u64),
+    Same(bool),
+}
+
+/// The line spacing of a view that can follow the application's: its own slider, disabled and
+/// showing the application's value while it follows, and the checkbox that says so.
+fn own_spacing_row(
+    ui: &mut egui::Ui,
+    s: &Session,
+    own: u64,
+    same: bool,
+    range: std::ops::RangeInclusive<u64>,
+    tip: &str,
+) -> Option<SpacingChange> {
+    let shown = if same { s.prefs.line_spacing_pct } else { own };
+    let changed = ui
+        .horizontal(|ui| spacing_slider(ui, shown, range, !same, tip))
+        .inner
+        .map(SpacingChange::Percent);
+    let mut on = same;
+    let toggled = ui
+        .checkbox(&mut on, "Same as application")
+        .on_hover_text("Use the Line spacing chosen in Appearance")
+        .changed();
+    if toggled {
+        return Some(SpacingChange::Same(on));
+    }
+    changed
+}
+
+/// A few lines of text at `spacing`, following the slider above it.
+fn spacing_sample(ui: &mut egui::Ui, tokens: &Tokens, spacing: f32) {
+    let look = Tokens {
+        line_spacing: spacing,
+        ..*tokens
+    };
+    let font = egui::FontId::monospace(tokens.font_size);
+    let format = egui::TextFormat {
+        line_height: Some(look.text_row(ui, &font)),
+        ..egui::TextFormat::simple(font, tokens.text)
+    };
+    let text = "The quick brown fox jumps\nover the lazy dog, and\nthe next line follows.";
+    egui::Frame::NONE
+        .fill(tokens.bg)
+        .stroke(egui::Stroke::new(tokens.border_width, tokens.border))
+        .corner_radius(tokens.corner_radius)
+        .inner_margin(8.0)
+        .show(ui, |ui| {
+            let job = egui::text::LayoutJob::single_section(text.to_owned(), format);
+            ui.add(egui::Label::new(job).selectable(false));
+        });
+}
+
 fn size_row(ui: &mut egui::Ui, s: &mut Session, label: &str, key: &str, current: f32) {
     let mut size = current;
     ui.horizontal(|ui| {

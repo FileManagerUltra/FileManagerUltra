@@ -43,6 +43,7 @@ pub const PANE_RESIZE_LEFT: &str = "pane.resize.left";
 pub const PANE_RESIZE_RIGHT: &str = "pane.resize.right";
 pub const PANE_RESIZE_UP: &str = "pane.resize.up";
 pub const PANE_RESIZE_DOWN: &str = "pane.resize.down";
+pub const TERM_FIND: &str = "term.find.open";
 pub const TERM_COPY: &str = "term.copy";
 pub const TERM_PASTE: &str = "term.paste";
 pub const TERM_CD_HERE: &str = "term.cd_here";
@@ -1165,6 +1166,8 @@ pub fn menu_bar(ui: &mut egui::Ui, session: &mut Session, dialogs: &mut Dialogs)
                 item(ui, session, dialogs, TERM_COPY);
                 item(ui, session, dialogs, TERM_PASTE);
                 ui.separator();
+                item(ui, session, dialogs, TERM_FIND);
+                ui.separator();
                 item(ui, session, dialogs, TERM_CD_HERE);
                 item(ui, session, dialogs, TERM_CLEAR);
                 item(ui, session, dialogs, TERM_RESTART);
@@ -1404,19 +1407,21 @@ fn consume_shortcuts_inner(
     // and Ctrl+Z/C/V/A belong to it.
     let editor_keys =
         fm_ui::editor::owns_keyboard(ctx) && session.editor(session.layout.focused()).is_some();
-    let typing = in_dialog || ctx.text_edit_focused() || editor_keys;
+    let typing =
+        in_dialog || ctx.text_edit_focused() || editor_keys || fm_ui::find_bar::owns_keyboard(ctx);
     // Most modifiers first, so Cmd+Backspace wins over plain Backspace.
     let mut table = shortcuts();
     table.sort_by_key(|(_, sc)| std::cmp::Reverse(modifier_count(&sc.modifiers)));
     // A focused terminal owns the keyboard: Ctrl+<key>, Backspace, Tab, F-keys and friends
-    // belong to the shell. Only Cmd/Ctrl+Shift chords (and macOS Cmd) stay app shortcuts.
+    // belong to the shell. Only Cmd/Ctrl+Shift chords (and macOS Cmd) stay app shortcuts, and
+    // Ctrl+F, which finds in what has the focus everywhere.
     let terminal = !typing && session.focused_kind() == Some(PaneKind::Terminal);
     let files_focused = session.focused_kind().is_none_or(|k| k.is_files());
     // A Git pane copies its selected row (Ctrl+C); it has nothing to cut or paste into.
     let git_focused = session.focused_kind() == Some(PaneKind::Git);
     fired.extend(workspace_tab_keys(ctx, session, typing));
     for (id, shortcut) in table {
-        if terminal && !terminal_shortcut(&shortcut) {
+        if terminal && id != FIND_FILES && !terminal_shortcut(&shortcut) {
             continue;
         }
         // Clipboard shortcuts arrive as `Event::Copy` / `Event::Paste`; the terminal widget
@@ -1431,7 +1436,13 @@ fn consume_shortcuts_inner(
         {
             continue;
         }
-        if id == FIND_FILES && session.focused_kind() == Some(PaneKind::Content) && in_dialog {
+        if id == FIND_FILES
+            && in_dialog
+            && matches!(
+                session.focused_kind(),
+                Some(PaneKind::Content | PaneKind::Terminal)
+            )
+        {
             continue;
         }
         if typing
@@ -1459,6 +1470,12 @@ fn consume_shortcuts_inner(
                 } else {
                     CONTENT_FIND
                 }
+            } else {
+                id
+            };
+            let terminal_pane = session.focused_kind() == Some(PaneKind::Terminal);
+            let id = if id == FIND_FILES && terminal_pane {
+                TERM_FIND
             } else {
                 id
             };
@@ -2019,6 +2036,27 @@ mod tests {
         );
     }
 
+    #[test]
+    fn ctrl_f_finds_in_a_focused_terminal() {
+        use egui::{Key, Modifiers};
+        let mut s = Session::new().expect("session");
+        let pane = s.layout.focused();
+        s.layout.state_mut(pane).expect("pane").kind = PaneKind::Terminal;
+        s.ensure_terminal(pane).expect("shell");
+        let ctx = egui::Context::default();
+        let ctrl = Modifiers::COMMAND;
+        assert_eq!(chord(&ctx, &mut s, Key::F, ctrl), [TERM_FIND]);
+        assert!(s.terminal_find(pane).is_some());
+        // The other control keys still belong to the shell.
+        assert!(chord(&ctx, &mut s, Key::R, ctrl).is_empty());
+        assert_eq!(
+            chord(&ctx, &mut s, Key::F, ctrl | Modifiers::SHIFT),
+            [FIND_EVERYWHERE]
+        );
+        draw_dialog(&ctx);
+        assert!(chord(&ctx, &mut s, Key::F, ctrl).is_empty());
+    }
+
     /// Ctrl+Shift+= / - / 0 are the interface zoom in every pane (shortcuts are predictable).
     #[test]
     fn interface_zoom_chords_zoom_the_app_in_every_pane() {
@@ -2211,7 +2249,6 @@ mod tests {
             (Key::Tab, Modifiers::NONE),
             (Key::F5, Modifiers::NONE),
             (Key::L, ctrl),
-            (Key::F, ctrl),
             (Key::C, ctrl),
             (Key::D, ctrl),
             (Key::R, ctrl),
@@ -2232,6 +2269,59 @@ mod tests {
         let switcher = chord(&ctx, &mut session, Key::Tab, ctrl_shift);
         assert_eq!(switcher, vec![PANE_SWITCHER]);
         assert!(session.pane_switcher.is_some());
+    }
+
+    /// Tab from an option of a Find bar goes to the next one; it used to swap panes there.
+    #[cfg(unix)]
+    #[test]
+    fn a_button_of_a_find_bar_keeps_tab() {
+        use egui::{Key, Modifiers};
+        let mut session = Session::new().expect("session");
+        let files = session.layout.focused();
+        let pane = session
+            .layout
+            .split(files, fm_layout::Axis::Horizontal, 0.5)
+            .expect("split");
+        session.layout.state_mut(pane).expect("pane").kind = PaneKind::Terminal;
+        session.ensure_terminal(pane).expect("shell");
+        session.layout.focus_pane(pane).expect("focus");
+        session
+            .dispatch("term.find.open", &serde_json::Value::Null)
+            .expect("open");
+        session.layout.focus_pane(files).expect("focus");
+        let ctx = egui::Context::default();
+        let tokens = fm_ui::Tokens::dark();
+        let tab = |session: &mut Session| {
+            let mut fired = Vec::new();
+            let mut dialogs = Dialogs::default();
+            let mut input = egui::RawInput::default();
+            input.events.push(egui::Event::Key {
+                key: Key::Tab,
+                physical_key: Some(Key::Tab),
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            });
+            for input in [egui::RawInput::default(), input] {
+                let mut out = ctx.run_ui(input, |ui| {
+                    fired.extend(consume_shortcuts(ui.ctx(), session, &mut dialogs));
+                    fm_ui::theme::apply_to(ui.ctx(), &tokens);
+                    fm_ui::terminal::show(ui, session, pane, &tokens, false);
+                });
+                out.textures_delta.clear();
+            }
+            (fired, ctx.memory(|m| m.focused()))
+        };
+        let mut seen = Vec::new();
+        for _ in 0..3 {
+            let (fired, focused) = tab(&mut session);
+            assert!(fired.is_empty(), "{fired:?}");
+            assert!(!seen.contains(&focused), "moved on");
+            seen.push(focused);
+        }
+        assert!(seen.iter().all(Option::is_some));
+        ctx.memory_mut(|m| m.stop_text_input());
+        assert_eq!(tab(&mut session).0, vec![PANE_SWAP]);
     }
 
     /// One frame with Ctrl held (or not) and optional Tab presses.

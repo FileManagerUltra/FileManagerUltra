@@ -401,6 +401,24 @@ impl TermSession {
         self.emulator.row_text(abs)
     }
 
+    /// Differs whenever the text may have changed.
+    pub fn revision(&self) -> u64 {
+        self.emulator.revision()
+    }
+
+    pub fn numbering(&self) -> crate::Numbering {
+        self.emulator.numbering()
+    }
+
+    /// Goes on copying the text for Find; see [`crate::TextCopy::advance`].
+    pub fn copy_text(
+        &self,
+        copy: &mut crate::TextCopy,
+        budget: std::time::Duration,
+    ) -> Option<crate::TermText> {
+        copy.advance(&self.emulator, budget)
+    }
+
     /// The absolute row where the logical line containing `abs` starts.
     pub fn line_start(&self, abs: u64) -> u64 {
         self.emulator.line_start(abs)

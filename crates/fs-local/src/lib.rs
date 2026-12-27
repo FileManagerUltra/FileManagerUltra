@@ -145,6 +145,30 @@ fn map_platform_io(e: std::io::Error, path: &str, windows: bool) -> FmError {
     }
 }
 
+/// The serial number of the volume `path` is on; `None` when it cannot be read or the file
+/// system reports none (0). Asks for no access rights, so a file in use elsewhere answers too.
+#[cfg(windows)]
+fn volume_serial(path: &Path, follow: bool) -> Option<u64> {
+    use std::os::windows::fs::OpenOptionsExt;
+    // Win32 CreateFile flags: the first is needed to open a directory.
+    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+    const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+    let link = if follow {
+        0
+    } else {
+        FILE_FLAG_OPEN_REPARSE_POINT
+    };
+    let file = fs::OpenOptions::new()
+        .access_mode(0)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | link)
+        .open(path)
+        .ok()?;
+    let serial = winapi_util::file::information(&file)
+        .ok()?
+        .volume_serial_number();
+    (serial != 0).then_some(serial)
+}
+
 #[cfg(unix)]
 fn make_symlink(target: &str, link: &Path) -> std::io::Result<()> {
     std::os::unix::fs::symlink(target, link)
@@ -550,9 +574,20 @@ impl Vfs for LocalFs {
                 _ => false,
             }
         }
-        #[cfg(not(unix))]
+        #[cfg(windows)]
         {
-            // Conservative: never claim same-device without volume ids (v1).
+            // The entry itself for the source (a link moves as a link), the folder it leads
+            // to for the destination (a junction may lead to another volume).
+            match (self.path(a), self.path(b)) {
+                (Ok(pa), Ok(pb)) => match (volume_serial(&pa, false), volume_serial(&pb, true)) {
+                    (Some(va), Some(vb)) => va == vb,
+                    _ => false,
+                },
+                _ => false,
+            }
+        }
+        #[cfg(not(any(unix, windows)))]
+        {
             let _ = (a, b);
             false
         }

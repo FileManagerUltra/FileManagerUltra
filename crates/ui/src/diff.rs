@@ -197,7 +197,7 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) {
                     full.min,
                     egui::pos2((full.right() - strip).max(full.left()), full.bottom()),
                 );
-                let find = s.diffs_find(pane).filter(|f| f.open && !f.hits.is_empty());
+                let find = s.diffs_find(pane).filter(|f| f.can_step());
                 let wrap = s
                     .content_slot(pane)
                     .is_some_and(|slot| slot.wraps(s.prefs.content_wrap));
@@ -233,10 +233,7 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) {
                 }
                 if let Some(o) = overview.filter(|_| strip > 0.0) {
                     let x = full.right() - crate::diff_overview::WIDTH;
-                    let finds = s
-                        .diffs_find(pane)
-                        .filter(|f| f.open && !f.hits.is_empty())
-                        .map(|f| (f.hits.as_slice(), f.current));
+                    let finds = s.diffs_find(pane).filter(|f| f.can_step());
                     crate::diff_overview::show(ui, pane, &outcome, &o, (x, current), finds, tokens);
                 }
                 if swap {
@@ -384,22 +381,30 @@ fn column_headers(
     .inner
 }
 
-/// Find row under the diff bar (Ctrl+F): the shared Find bar, with only Match case. All
+/// Find row under the diff bar (Ctrl+F): the shared Find bar. All
 /// changes go through the `content.find.*` commands.
 fn find_bar(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> bool {
     let Some(find) = s.diffs_find(pane).filter(|f| f.open) else {
         return false;
     };
-    let (mut query, mut case) = (find.query.clone(), find.case_sensitive);
-    let (was_query, was_case) = (query.clone(), case);
-    let (count, current, capped, focus) = (find.hits.len(), find.current, find.capped, find.focus);
-    let status = if query.is_empty() {
+    let mut options = find.options.clone();
+    let (count, focus) = (find.total(), find.focus);
+    let word = find.current_word().to_owned();
+    let status = if let Some(error) = &find.error {
+        egui::RichText::new(error).color(tokens.error)
+    } else if options.query.is_empty() {
         tokens.muted("")
+    } else if find.matches.is_none() {
+        tokens.muted("Searching…")
     } else if count == 0 {
         crate::find_bar::none(tokens)
     } else {
-        crate::find_bar::count(tokens, Some(current), count, capped)
+        crate::find_bar::count(tokens, Some(find.current_index()), count, false)
     };
+    if find.busy {
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(30));
+    }
     let focus_id = egui::Id::NULL.with(("diff-find-focus", pane));
     let take_focus = ui.data(|d| d.get_temp::<u64>(focus_id)) != Some(focus);
     if take_focus {
@@ -411,8 +416,9 @@ fn find_bar(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> bool
         crate::find_bar::Spec {
             id: egui::Id::NULL.with(("diff-find-query", pane)),
             name: "Find in diff",
-            max_chars: fm_engine::content_find_cmds::MAX_QUERY,
+            max_chars: fm_engine::find::MAX_QUERY,
             status,
+            word: &word,
             can_step: count > 0,
             focus: take_focus,
             replace: None,
@@ -420,18 +426,22 @@ fn find_bar(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> bool
             escape_closes: false,
         },
         crate::find_bar::Options {
-            query: &mut query,
-            case: &mut case,
-            word: None,
-            regex: None,
+            query: &mut options.query,
+            case: &mut options.case_sensitive,
+            word: Some(&mut options.whole_word),
+            regex: Some(&mut options.regex),
         },
         |_| {},
     );
     let mut actions: Vec<(&str, serde_json::Value)> = Vec::new();
-    if query != was_query || case != was_case {
+    if s.diffs_find(pane).is_some_and(|f| f.options != options) {
         actions.push((
             "content.find.set",
-            json!({"pane": pane, "query": query, "case_sensitive": case}),
+            json!({
+                "pane": pane, "query": options.query,
+                "case_sensitive": options.case_sensitive,
+                "whole_word": options.whole_word, "regex": options.regex,
+            }),
         ));
     }
     for (hit, id) in [
@@ -512,7 +522,7 @@ fn inline_controls(
     } else {
         (Glyph::Columns, "Side by side (click for one column)")
     };
-    if kit::icon_toggle(ui, unified, glyph, tip).clicked() {
+    if kit::icon_outlined(ui, unified, glyph, tip).clicked() {
         s.dispatch_or_notice("content.diff.mode", &json!({"pane": pane}));
     }
     if diff.is_pair() && kit::icon_only(ui, true, Glyph::Swap, SWAP_TIP).clicked() {
@@ -701,12 +711,13 @@ struct WrapCache {
 }
 
 /// The shown line at the top of the view and how far into it the view starts, so toggling
-/// wrapping or resizing keeps the reading position.
+/// wrapping, resizing or another line spacing keeps the reading position.
 #[derive(Clone)]
 struct Anchor {
     document: std::sync::Arc<Outcome>,
     unified: bool,
     width: Option<u32>,
+    row_h: f32,
     line: usize,
     fraction: f32,
     /// Restored this frame: restore again on the next, when the scroll area knows the new
@@ -777,7 +788,7 @@ fn rows(
     };
     let rows = &model.rows;
     let font = FontId::monospace(tokens.font_size);
-    let row_h = ui.fonts_mut(|f| f.row_height(&font)) + 2.0;
+    let row_h = tokens.text_row(ui, &font);
     // The scroll bars float over the text, so the view is as wide as the room here.
     let room = ui.available_width();
     let gutter = if unified { NUM_W + 16.0 } else { NUM_W };
@@ -858,7 +869,7 @@ fn rows(
     if let Some(f) = find {
         let last: Option<u64> = ui.ctx().data(|d| d.get_temp(find_seen));
         if last != Some(f.reveal) {
-            if let Some(hit) = f.hits.get(f.current) {
+            if let Some(hit) = f.current_hit() {
                 let row = rows.get(hit.row);
                 let visual = if unified {
                     unified_index(rows, hit.row)
@@ -895,14 +906,15 @@ fn rows(
         }
         None => d.remove::<(usize, u64)>(seen),
     });
-    // Wrapping toggled or the width changed: keep the line that was at the top in place.
+    // Wrapping toggled, or the width or line height changed: keep the line that was at the top in place.
     let anchor_id = ui.make_persistent_id(egui::IdSalt::new(("diff-anchor", pane)));
     let anchor: Option<Anchor> = ui.ctx().data(|d| d.get_temp(anchor_id));
+    let relaid = |a: &Anchor| a.width != width_key || (a.row_h - row_h).abs() > f32::EPSILON;
     let restore = anchor.filter(|a| {
         !jumped
             && std::sync::Arc::ptr_eq(&a.document, &document)
             && a.unified == unified
-            && (a.width != width_key || a.pending)
+            && (relaid(a) || a.pending)
     });
     let content_height = layout.total() as f32 * row_h;
     if let Some(a) = &restore {
@@ -939,7 +951,7 @@ fn rows(
         let mut grow = |rect: egui::Rect| {
             change_rect = Some(change_rect.map_or(rect, |r| r.union(rect)));
         };
-        let hit = find.and_then(|f| f.hits.get(f.current));
+        let hit = find.and_then(|f| f.current_hit());
         let look = Look {
             font: &font,
             tokens,
@@ -1008,8 +1020,9 @@ fn rows(
         };
         ui.set_min_size(vec2(content_width, content_height));
         let anchor = match &restore {
-            Some(a) if a.width != width_key => Anchor {
+            Some(a) if relaid(a) => Anchor {
                 width: width_key,
+                row_h,
                 pending: true,
                 height: content_height,
                 ..a.clone()
@@ -1020,6 +1033,7 @@ fn rows(
                     document: document.clone(),
                     unified,
                     width: width_key,
+                    row_h,
                     line: top,
                     fraction: ((viewport.top() - y_of(top)) / height_of(top)).clamp(0.0, 1.0),
                     pending: false,
@@ -1608,9 +1622,9 @@ fn finds_for(
     let Some(find) = find else {
         return Vec::new();
     };
-    let start = find.hits.partition_point(|h| h.row < index);
-    find.hits
-        .iter()
+    let hits = find.hits();
+    let start = hits.partition_point(|h| h.row < index);
+    hits.iter()
         .enumerate()
         .skip(start)
         .take_while(|(_, h)| h.row == index)
@@ -1626,7 +1640,7 @@ fn line_job(
     marks: &[(u32, u32)],
     finds: &[Found],
     word_bg: Color32,
-    font: &FontId,
+    (font, row_h): (&FontId, f32),
     tokens: &Tokens,
 ) -> LayoutJob {
     let mut job = LayoutJob::default();
@@ -1654,7 +1668,7 @@ fn line_job(
             .iter()
             .any(|&(x, y)| x as usize <= a && b <= y as usize);
         let (bg, color) = match found {
-            Some((_, _, true)) => (tokens.accent, tokens.bg),
+            Some((_, _, true)) => (tokens.accent, tokens.on_accent()),
             Some(_) => (tokens.selection_bg, tokens.selection_text),
             None if marked => (word_bg, tokens.text),
             None => (Default::default(), tokens.text),
@@ -1666,6 +1680,7 @@ fn line_job(
                 font_id: font.clone(),
                 color,
                 background: bg,
+                line_height: Some(row_h),
                 ..Default::default()
             },
         );
@@ -1704,7 +1719,7 @@ fn paint_text(
                 &l.marks,
                 finds,
                 word,
-                look.font,
+                (look.font, look.row_h),
                 look.tokens,
             ))
         });
@@ -1728,7 +1743,7 @@ fn paint_text(
             &l.marks,
             finds,
             word,
-            look.font,
+            (look.font, look.row_h),
             look.tokens,
         );
         let galley = ui.fonts_mut(|f| f.layout_job(job));
@@ -1737,7 +1752,7 @@ fn paint_text(
         if k > 0 {
             wrap_mark(
                 mark_painter,
-                egui::pos2(mark_x, top - 1.0),
+                egui::pos2(mark_x, top),
                 look.row_h,
                 look.tokens,
             );
@@ -1794,7 +1809,7 @@ fn side(
             paint_text(
                 ui,
                 &clipped,
-                rect.left_top() + vec2(NUM_W - look.x, 1.0),
+                rect.left_top() + vec2(NUM_W - look.x, 0.0),
                 (&painter, rect.left() + NUM_W - 12.0),
                 l,
                 finds,
@@ -1846,7 +1861,7 @@ fn unified_row(
         paint_text(
             ui,
             &clipped,
-            rect.left_top() + vec2(NUM_W + 16.0 - look.x, 1.0),
+            rect.left_top() + vec2(NUM_W + 16.0 - look.x, 0.0),
             (&painter, rect.left() + NUM_W + 4.0),
             l,
             finds,
@@ -2027,6 +2042,49 @@ mod tests {
         h.run();
         let after = h.state().pane_diff(pane).map(|d| d.state.left.clone());
         assert_ne!(before, after);
+    }
+
+    /// Capability `theming`: another line spacing leaves the line at the top of the view there.
+    #[test]
+    fn another_line_spacing_keeps_the_top_line_in_place() {
+        let (_dir, s, pane) = rig(&[0]);
+        let spacing = std::rc::Rc::new(std::cell::Cell::new(1.3));
+        let shared = spacing.clone();
+        let mut h = Harness::builder()
+            .with_size(vec2(800.0, 400.0))
+            .build_ui_state(
+                move |ui, s: &mut Session| {
+                    let mut tokens = Tokens::dark();
+                    tokens.line_spacing = shared.get();
+                    crate::theme::apply_to(ui.ctx(), &tokens);
+                    show(ui, s, pane, &tokens);
+                },
+                s,
+            );
+        h.run();
+        h.hover_at(egui::pos2(200.0, 200.0));
+        h.event(egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: vec2(0.0, -900.0),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
+            modifiers: egui::Modifiers::NONE,
+        });
+        h.run();
+        let glyph = h
+            .ctx
+            .fonts_mut(|f| f.row_height(&FontId::monospace(Tokens::dark().font_size)));
+        let rows = |h: &Harness<Session>, spacing: f32| {
+            offset(h) / crate::theme::spaced_row(glyph, spacing, h.ctx.pixels_per_point())
+        };
+        let before = rows(&h, 1.3);
+        assert!(before > 5.0, "scrolled: {before}");
+        for next in [2.0, 1.0, 1.3] {
+            spacing.set(next);
+            h.run_steps(4);
+            let now = rows(&h, next);
+            assert!((now - before).abs() < 0.1, "{next}: {before} -> {now}");
+        }
     }
 
     fn copied_after_drag(h: &mut Harness<Session>, start: egui::Pos2, end: egui::Pos2) -> String {
@@ -2232,6 +2290,8 @@ mod tests {
         let (_dir, s, pane, _) = rig_long();
         assert!(s.diff_shows_text(pane));
         let mut h = harness(s, pane);
+        // Room for the whole wrapped row and the line after it.
+        h.set_size(vec2(800.0, 600.0));
         h.run();
         let row = number_ys(&h, 3)[0] - number_ys(&h, 2)[0];
         assert!(row > 0.0);
@@ -2300,9 +2360,12 @@ mod tests {
         let y = loop {
             h.state_mut().poll();
             h.run();
+            // The Find field above the diff shows the word too, before the search is done.
+            let view = horizontal(&h).1;
             let mut found = None;
             for clipped in &h.output().shapes {
                 if let egui::Shape::Text(t) = &clipped.shape
+                    && view.contains(t.pos)
                     && t.galley.text().contains("NEEDLE")
                 {
                     found = Some(t.pos.y);

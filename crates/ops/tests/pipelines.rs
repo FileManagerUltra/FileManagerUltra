@@ -194,6 +194,32 @@ fn same_device_move_is_a_rename() {
     assert_eq!(report.moved, vec![(uri("/src/a"), uri("/dst/a"))]);
 }
 
+#[test]
+fn a_local_folder_moves_on_its_own_disk_as_one_rename() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let from = tmp.path().join("from");
+    let to = tmp.path().join("to");
+    std::fs::create_dir_all(from.join("sub")).expect("mkdir");
+    std::fs::create_dir(&to).expect("mkdir");
+    std::fs::write(from.join("one"), b"one").expect("write");
+    std::fs::write(from.join("sub/two"), b"two").expect("write");
+    let report = run(
+        Arc::new(fm_fs_local::LocalFs::new()),
+        ConflictPolicy::Ask,
+        true,
+        &[&from.to_string_lossy()],
+        &to.to_string_lossy(),
+    )
+    .expect("move");
+    assert!(report.is_clean());
+    assert_eq!(report.done, 1, "a copy counts every item in the folder");
+    assert!(!from.exists());
+    assert_eq!(
+        std::fs::read(to.join("from/sub/two")).expect("read"),
+        b"two"
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn local_moves_preserve_inodes_without_reading_or_copying_contents() {

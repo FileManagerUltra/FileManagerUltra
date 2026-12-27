@@ -344,7 +344,12 @@ fn transport(ui: &mut Ui, s: &Session, tokens: &Tokens, actions: &mut Vec<(&'sta
         }
         ui.separator();
         let shuffle = media.queue.shuffle();
-        if button(ui, tokens, Icon::Shuffle, "Shuffle", true, shuffle).clicked() {
+        let button_shuffle = button(ui, tokens, Icon::Shuffle, "Shuffle", true, shuffle);
+        // The other buttons name their state ("Repeat: off", "Unmute"); this one does not.
+        button_shuffle.widget_info(|| {
+            egui::WidgetInfo::selected(egui::Role::Button, true, shuffle, "Shuffle")
+        });
+        if button_shuffle.clicked() {
             actions.push(("media.shuffle", json!({"on": !shuffle})));
         }
         let (icon, label, next, active) = match media.queue.repeat() {
@@ -627,11 +632,16 @@ fn playlist(
         .collect();
     let mut toggle = None;
     let mut row_slots: Vec<(egui::Rect, Value)> = Vec::new();
-    let output = ScrollArea::vertical()
+    let place = Id::NULL.with(("media-queue-top", pane));
+    let area = ScrollArea::vertical()
         .id_salt(("media-queue", pane))
         .vertical_scroll_offset(scroll)
-        .auto_shrink(false)
-        .show_rows(ui, row_height, rows.len(), |ui, range| {
+        .auto_shrink(false);
+    let output = crate::scrollkit::keep_top_row(ui, area, place, pitch).show_rows(
+        ui,
+        row_height,
+        rows.len(),
+        |ui, range| {
             for row_at in range {
                 let (index, grouped) = match rows.get(row_at) {
                     Some(&PlaylistRow::Item { index, grouped }) => (index, grouped),
@@ -954,7 +964,8 @@ fn playlist(
                     }
                 });
             }
-        });
+        },
+    );
     if let Some(id) = toggle {
         match collapsed.iter().position(|d| *d == id) {
             Some(at) => {
@@ -989,6 +1000,7 @@ fn playlist(
     } else {
         order.get(pick.focused_row).copied()
     };
+    crate::scrollkit::remember_top_row(ui, place, pitch, &output);
     pick.queue_scroll = output.state.clamped_offset().y;
     let max = (output.content_size.y - output.inner_rect.height()).max(0.0);
     ui.data_mut(|d| d.insert_temp(Id::NULL.with(("media-queue-max", pane)), max));
@@ -2174,7 +2186,10 @@ pub(crate) use crate::player_controls::clock;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use egui_kittest::{Harness, kittest::Queryable};
+    use egui_kittest::{
+        Harness,
+        kittest::{NodeT, Queryable},
+    };
 
     #[test]
     fn video_frames_wake_the_ui_only_while_a_player_is_drawn() {
@@ -2355,8 +2370,12 @@ mod tests {
             h.get_by_label("Mute").click();
             h.run();
             assert!(h.state().media.muted);
+            let shuffle =
+                |h: &Harness<'_, Session>| h.get_by_label("Shuffle").accesskit_node().toggled();
+            assert_eq!(shuffle(&h), Some(egui::accesskit::Toggled::False));
             h.get_by_label("Shuffle").click();
             h.run();
+            assert_eq!(shuffle(&h), Some(egui::accesskit::Toggled::True));
             assert!(h.state().media.queue.shuffle());
             h.get_by_label("Options").click();
             h.run();

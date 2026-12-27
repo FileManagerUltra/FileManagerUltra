@@ -7,8 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Find in the terminal: Ctrl+F searches everything the terminal still holds, with *Match case*, *Whole words* and regular expressions. Matches are highlighted and marked on a strip beside the terminal. Ctrl+F no longer reaches the shell or the program running in it.
+- Line spacing, in Preferences › Appearance: 100 to 200 %, with sample lines. It applies at once to file lists, the folder tree, the other panels, tables, previews, Markdown, diffs and the Console, and what is at the top of a view stays there. Density still sets how compact lists are; line spacing adds to it. The terminal and the editor can follow it with *Same as application* or keep their own.
+- Double-click the zoom percentage in a pane's header to go back to 100 %.
+
 ### Changed
 
+- All text views now have the same line spacing, 130 %. Diffs are roomier than before; the Console, code blocks in Markdown and hex views are tighter. The editor goes from 145 % to 130 % unless you had changed it: turn off *Same as application* in Preferences › Editor to get 145 % back. Rows in the folder tree are slightly higher, the same as in the file list.
 - Live preview works for files up to 64 MB (was 8 MB). A larger file shows as it is on disk until you edit it, and again once you save.
 - Content pane: when the shown file changes on disk, the old view stays until the new one is ready, instead of a loading indicator in between.
 - Content pane: Wrap set by hand now holds for the shown file only, like Pretty and the source view. Another file follows the Wrap preference again (Preferences), so turn that on to always wrap.
@@ -25,12 +32,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A question from a running copy, move or extraction no longer opens over a dialog you are using. The status bar and the Activity panel say "Waiting for your answer"; click that to answer right away, or the question opens once you close the dialog.
 - Synchronize Folders now keeps the keyboard while it is open, like other dialogs. Minimize it to use pane shortcuts.
 - Location bar on the Servers and Network pages: type just a server's name, IP address or domain name, for example `nas`, `192.168.0.50` or `me@files.example.com:2222`, and the connection window opens with it filled in. A server in the list opens by its name. These pages now read `sftp://` and `smb://` instead of `servers:///` and `network:///`, and the suggestions show each server's address with its name beside it. If the server cannot be reached, you are told why instead of being asked for a password.
+- Diffs work for text files up to 32 MB and 1,000,000 lines (was 2 MB and 100,000).
+- Find in a diff now has *Whole words* and *Regular expression*, like the preview, and steps through every match instead of stopping at 10,000. An invalid pattern is explained in the Find bar, in one line.
 
 ### Fixed
 
+- Screen readers now say the result of a Find, with the whole word that was found ("ldapsearch, 2 of 6", "No matches"), in the terminal, previews, diffs and the editor. Orca often said only "Searching…". The search field also tells how to go to the next and previous match.
+- Find: clicking an arrow or an option keeps the keyboard in the search field, so Enter goes on to the next match. In a terminal the shell got the keyboard.
+- Find: Tab and Shift+Tab now reach every option and button of the search bar in a terminal, and Space or Enter presses them. The shell took the keyboard back at once. In previews, Tab from an option no longer swaps the panes.
+- Screen readers no longer call buttons such as Close, Edit and the Find arrows "not pressed", and now do say whether Shuffle and the on/off options of diffs, pictures and tables are on.
+- The Find button above a diff now lights up while Find is open there, and a second click closes it.
+- Windows: moving files and folders to another folder on the same disk is now immediate. Everything was copied and then deleted, which took as long as a copy. Dragging to a folder on the same disk now moves, as on Linux and macOS; it used to copy. Hold Ctrl to copy.
+- Windows: a video or song that is playing in a preview or the Media pane can now be deleted, moved and renamed. Playback stops first; before, Windows refused because the file was in use.
+- The message about a wrong terminal line spacing named the wrong range; it is 75 to 200 %.
+- The current Find match is easier to read in light themes.
 - Rename: the name is selected when the dialog opens, so you can type the new one right away. For a file the extension is left out of the selection; Ctrl+A selects everything.
 - Undoing a move that merged a folder into an existing one now returns only the files that were moved. It took the whole folder back, including files that were in the destination before. If the move had overwritten a file, a message says that one cannot be restored.
 - A merged move in which you skipped some files can now be undone too; Undo reversed the action before it instead.
+- Network search stops right away when the folder that started it closes; it could go on for another two seconds.
 - Moving a file and choosing *Keep both* now checks the new copy before removing the original; it looked at the file that was already there, so the move could fail, and undo could move the wrong file back.
 - Keys pressed while a dialog is open no longer reach the pane behind it: Enter on "File exists" could open the selected file, and Delete could ask to delete it.
 - One press of Esc now closes only the dialog opened last. It could cancel a running copy and close Preferences at the same time.
@@ -45,6 +64,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A pinned live preview goes back to the saved file when you leave the editor without saving, instead of keeping the discarded text, and no longer misses edits made after the editor read the file again.
 - Recursive folder summaries no longer count symlinks at their target's size, which made `/` look like 128 TiB (from `/dev/core`), and no longer walk into other filesystems mounted below the folder (`/proc`, `/dev`, USB disks); the summary says how many such folders it left out.
 - Undoing every change in the editor now clears the unsaved-changes marker, so you are no longer asked to save a file that is back as it was.
+- Copying all text of a file preview fills the clipboard as soon as the file is read, and the trash shows its contents as soon as they are listed. Both could take up to two seconds longer when you did not move the mouse.
+- Find in a very large diff no longer holds up the app while you type: it searches in the background, and an outdated search stops when you change the query.
 
 ## [0.6.0] - 2026-12-20
 

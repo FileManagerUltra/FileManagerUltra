@@ -122,6 +122,7 @@ pub(super) fn bar(
             name: "Find in content",
             max_chars: MAX_QUERY,
             status,
+            word: find.current_word(),
             can_step: count > 0,
             focus,
             replace: None,
@@ -247,7 +248,7 @@ pub(super) fn format(ui: &Ui, tokens: &Tokens, mut job: LayoutJob) -> (LayoutJob
                     tokens.selection_bg
                 };
                 highlighted.format.color = if current {
-                    tokens.bg
+                    tokens.on_accent()
                 } else {
                     tokens.selection_text
                 };
