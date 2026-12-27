@@ -2358,9 +2358,12 @@ mod tests {
         let y = loop {
             h.state_mut().poll();
             h.run();
+            // The Find field above the diff shows the word too, before the search is done.
+            let view = horizontal(&h).1;
             let mut found = None;
             for clipped in &h.output().shapes {
                 if let egui::Shape::Text(t) = &clipped.shape
+                    && view.contains(t.pos)
                     && t.galley.text().contains("NEEDLE")
                 {
                     found = Some(t.pos.y);
