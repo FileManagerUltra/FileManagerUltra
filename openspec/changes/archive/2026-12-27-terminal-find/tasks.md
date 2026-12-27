@@ -19,4 +19,4 @@
 
 - [x] 4.1 CHANGELOG `[Unreleased]`
 - [x] 4.2 Clippy, fmt, layers, brand-check; `log/devlog.md` entry
-- [ ] 4.3 Try by hand, with Orca: the bar's names, the count being spoken
+- [x] 4.3 Try by hand, with Orca: the bar's names, the count being spoken

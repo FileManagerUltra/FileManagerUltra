@@ -27,4 +27,4 @@
 - [x] 4.1 Look at every changed snapshot, dark and light; new ones for 100 % and 200 % (preview, Markdown, diff) and the three Preferences pages
 - [x] 4.2 `CHANGELOG.md`: the new setting, what changes on update and how to restore the old look
 - [x] 4.3 Tests, clippy, fmt, layers, brand-check; `docs/architecture.md`; `log/devlog.md`
-- [ ] 4.4 Try by hand, with Orca: sliders and checkboxes read with name, value and state
+- [x] 4.4 Try by hand, with Orca: sliders and checkboxes read with name, value and state
