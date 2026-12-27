@@ -28,6 +28,11 @@ A terminal pane SHALL offer Find (command `term.find.open`, Ctrl+F while the ter
 - **WHEN** the user clicks an arrow or an option of the bar
 - **THEN** the search field has the keyboard afterwards, so Enter goes to the next match and never reaches the shell
 
+#### Scenario: The bar from the keyboard
+- **WHEN** the user presses Tab or Shift+Tab in the search field or on a button of the bar
+- **THEN** the next or previous option or button gets the keyboard and keeps it, Space and Enter press it, and no key pressed there reaches the shell
+- **AND** Tab on the last button gives the shell the keyboard without typing a Tab in it
+
 ### Requirement: Terminal Find matches show on an overview strip
 While terminal Find is open and has matches, the terminal SHALL show an overview strip beside it standing for the scrollback plus the screen, with a tick per match, the current one in the accent colour, and the visible screen shaded. A click or drag on the strip SHALL scroll the terminal there. The strip SHALL expose a name with the number of matches to assistive technologies.
 

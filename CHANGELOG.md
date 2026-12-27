@@ -39,6 +39,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Screen readers now say the result of a Find, with the whole word that was found ("ldapsearch, 2 of 6", "No matches"), in the terminal, previews, diffs and the editor. Orca often said only "Searching…". The search field also tells how to go to the next and previous match.
 - Find: clicking an arrow or an option keeps the keyboard in the search field, so Enter goes on to the next match. In a terminal the shell got the keyboard.
+- Find: Tab and Shift+Tab now reach every option and button of the search bar in a terminal, and Space or Enter presses them. The shell took the keyboard back at once. In previews, Tab from an option no longer swaps the panes.
 - Windows: moving files and folders to another folder on the same disk is now immediate. Everything was copied and then deleted, which took as long as a copy. Dragging to a folder on the same disk now moves, as on Linux and macOS; it used to copy. Hold Ctrl to copy.
 - Windows: a video or song that is playing in a preview or the Media pane can now be deleted, moved and renamed. Playback stops first; before, Windows refused because the file was in use.
 - The message about a wrong terminal line spacing named the wrong range; it is 75 to 200 %.

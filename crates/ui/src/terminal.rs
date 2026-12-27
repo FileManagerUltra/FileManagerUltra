@@ -288,9 +288,9 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens, focused
     if focused
         && exited.is_none()
         && !crate::dialog_style::dialog_open(ui.ctx())
-        && (!ui.ctx().text_edit_focused() || response.clicked())
+        && (!typing_elsewhere(ui.ctx()) || response.clicked())
     {
-        if response.clicked() || !ui.ctx().text_edit_focused() {
+        if response.clicked() || !typing_elsewhere(ui.ctx()) {
             response.request_focus();
         }
         ui.memory_mut(|mem| {
@@ -386,8 +386,13 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens, focused
     }
 }
 
+/// A text field or a button of a Find bar has the keyboard, not the shell.
+fn typing_elsewhere(ctx: &egui::Context) -> bool {
+    ctx.text_edit_focused() || crate::find_bar::owns_keyboard(ctx)
+}
+
 fn forward_input(ui: &Ui, s: &mut Session, pane: PaneId, snap: &Snapshot) {
-    if crate::dialog_style::dialog_open(ui.ctx()) || ui.ctx().text_edit_focused() {
+    if crate::dialog_style::dialog_open(ui.ctx()) || typing_elsewhere(ui.ctx()) {
         return;
     }
     let (events, mods) = ui.input(|i| (i.events.clone(), i.modifiers));

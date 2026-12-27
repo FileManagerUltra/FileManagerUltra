@@ -373,3 +373,86 @@ fn clicking_an_arrow_steps_and_leaves_the_keyboard_in_the_field() {
     h.step();
     assert!(field(&h).0);
 }
+
+/// The terminal takes the keyboard whenever nothing else has it, which it did from the bar's
+/// buttons too.
+#[test]
+fn tab_reaches_every_button_and_no_key_of_the_bar_reaches_the_shell() {
+    let mut h = terminal("echo needle Needle");
+    open(&mut h, "needle");
+    until(&mut h, 2);
+    let clean = screen(&h);
+    let on =
+        |h: &Harness<'_, Session>, name: &str| h.get_by_label(name).accesskit_node().is_focused();
+    let buttons = [
+        "Match case",
+        "Whole words",
+        "Regular expression",
+        "Previous match (Shift+Enter, Shift+F3)",
+        "Next match (Enter, F3)",
+        "Close (Esc)",
+    ];
+    for name in buttons {
+        key(&mut h, Key::Tab, Modifiers::NONE);
+        assert!(on(&h, name), "{name}");
+    }
+    for name in buttons.iter().rev().skip(1) {
+        key(&mut h, Key::Tab, Modifiers::SHIFT);
+        assert!(on(&h, name), "back to {name}");
+    }
+    // Space and Enter press the button and the keyboard stays there; typing goes nowhere.
+    h.event(Event::Text(" ".into()));
+    key(&mut h, Key::Space, Modifiers::NONE);
+    until(&mut h, 1);
+    assert!(on(&h, "Match case"));
+    h.event(Event::Text("typed".into()));
+    key(&mut h, Key::Enter, Modifiers::NONE);
+    until(&mut h, 2);
+    assert!(on(&h, "Match case"));
+    for _ in 0..4 {
+        key(&mut h, Key::Tab, Modifiers::NONE);
+    }
+    let before = shows(&h, "1 of 2");
+    key(&mut h, Key::Enter, Modifiers::NONE);
+    assert_ne!(shows(&h, "1 of 2"), before, "stepped");
+    let at = shows(&h, "1 of 2");
+    key(&mut h, Key::F3, Modifiers::NONE);
+    assert_ne!(shows(&h, "1 of 2"), at, "F3 steps from a button too");
+    assert!(on(&h, "Next match (Enter, F3)"));
+    // Out of matches the arrow cannot keep the keyboard; the field gets it, not the shell.
+    run(
+        &mut h,
+        "term.find.set",
+        json!({ "pane": 1, "query": "nowhere" }),
+    );
+    until(&mut h, 0);
+    assert!(h.get_by_role(Role::TextInput).accesskit_node().is_focused());
+    // Past the last button is the shell, which does not get that Tab.
+    for _ in 0..5 {
+        key(&mut h, Key::Tab, Modifiers::NONE);
+    }
+    let grid = Id::NULL.with(("fm-terminal", 1 as fm_layout::PaneId));
+    assert!(h.ctx.memory(|m| m.has_focus(grid)));
+    // Close by Enter gives the shell the keyboard, but not that Enter.
+    run(&mut h, "term.find.open", json!(null));
+    h.run_steps(3);
+    for _ in 0..4 {
+        key(&mut h, Key::Tab, Modifiers::NONE);
+    }
+    assert!(on(&h, "Close (Esc)"));
+    key(&mut h, Key::Enter, Modifiers::NONE);
+    assert!(h.state().terminal_find(1).is_none(), "closed");
+    std::thread::sleep(Duration::from_millis(200));
+    h.state_mut().poll();
+    h.run_steps(2);
+    assert_eq!(screen(&h).trim_end(), clean.trim_end(), "nothing was typed");
+    let cursor = h.state().terminal_snapshot(1).expect("terminal").cursor;
+    h.event(Event::Text("typed".into()));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !screen(&h).contains("DONEtyped") {
+        assert!(Instant::now() < deadline, "{cursor:?} {}", screen(&h));
+        h.state_mut().poll();
+        h.step();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}

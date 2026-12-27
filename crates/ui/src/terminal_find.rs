@@ -82,6 +82,7 @@ pub(crate) fn bar(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens, f
             }
         }
     }
+    let on_button = find_bar::owns_keyboard(ui.ctx());
     let before = options.clone();
     let out = ui
         .scope(|ui| {
@@ -109,6 +110,18 @@ pub(crate) fn bar(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens, f
             )
         })
         .inner;
+    if on_button {
+        // The key that leaves the last button, or presses Close, is not for the shell that
+        // gets the keyboard by it.
+        ui.input_mut(|i| {
+            i.events.retain(|e| {
+                !matches!(
+                    e,
+                    egui::Event::Key { pressed: true, .. } | egui::Event::Text(_)
+                )
+            });
+        });
+    }
     if options != before {
         actions.push((
             "term.find.set",
@@ -137,7 +150,8 @@ pub(crate) fn bar(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens, f
         ui.memory_mut(|m| m.surrender_focus(id));
         ui.ctx().request_repaint();
     }
-    let has_keyboard = open && ui.memory(|m| m.has_focus(id));
+    let has_keyboard =
+        open && (ui.memory(|m| m.has_focus(id)) || find_bar::owns_keyboard(ui.ctx()));
     ui.data_mut(|d| d.insert_temp(had_keyboard, has_keyboard));
 }
 

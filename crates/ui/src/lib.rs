@@ -29,7 +29,7 @@ pub mod editor;
 pub mod ffmpeg_prompt;
 mod file_exists;
 pub mod filetype;
-mod find_bar;
+pub mod find_bar;
 pub mod firewall_card;
 mod focus_nav;
 pub mod frame_cache;

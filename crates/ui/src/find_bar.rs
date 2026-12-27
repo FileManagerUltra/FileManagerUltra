@@ -71,6 +71,28 @@ pub(crate) fn none(tokens: &Tokens) -> RichText {
     RichText::new("No matches").color(tokens.warning)
 }
 
+/// Whether a button or option of a Find bar has the keyboard. Its keys are then the bar's, as
+/// they are in the field: Tab moves on, Enter and Space press it, and nothing reaches the pane
+/// below or the shell.
+pub fn owns_keyboard(ctx: &egui::Context) -> bool {
+    let Some(focused) = ctx.memory(|m| m.focused()) else {
+        return false;
+    };
+    // Ids are reused once a bar is gone, so only what was just drawn counts.
+    let now = ctx.cumulative_pass_nr();
+    ctx.data(|d| d.get_temp::<u64>(button_key(focused)))
+        .is_some_and(|drawn| now.saturating_sub(drawn) <= 1)
+}
+
+fn button_key(id: Id) -> Id {
+    id.with("find-bar-button")
+}
+
+fn note_button(ui: &Ui, button: &egui::Response) {
+    let now = ui.ctx().cumulative_pass_nr();
+    ui.data_mut(|d| d.insert_temp(button_key(button.id), now));
+}
+
 /// Around the row of buttons; egui gives a click this close to a button to the button.
 const MARGIN: f32 = 5.0;
 
@@ -134,6 +156,7 @@ pub(crate) fn show(
         });
     }
     let field_w = field_width(ui);
+    let held = ui.memory(|m| m.focused());
     egui::Frame::new()
         .fill(tokens.panel)
         .inner_margin(egui::Margin::symmetric(8, 5))
@@ -192,10 +215,12 @@ pub(crate) fn show(
                     r.widget_info(|| {
                         egui::WidgetInfo::selected(egui::Role::Button, true, *on, hint)
                     });
+                    note_button(ui, &r);
                     if r.clicked() {
                         *on = !*on;
                         out.changed = true;
-                        chip_clicked = true;
+                        // From the keyboard it stays on the option.
+                        chip_clicked |= r.clicked_by(egui::PointerButton::Primary);
                     }
                     *kept = *on;
                 }
@@ -211,43 +236,48 @@ pub(crate) fn show(
                     node.set_live(egui::accesskit::Live::Polite);
                     node.set_value(if spoken { text.as_str() } else { "" });
                 });
-                out.previous |= icons::button(
+                let previous = icons::button(
                     ui,
                     tokens,
                     Icon::Up,
                     "Previous match (Shift+Enter, Shift+F3)",
                     spec.can_step,
                     false,
-                )
-                .clicked();
-                out.next |= icons::button(
+                );
+                let next = icons::button(
                     ui,
                     tokens,
                     Icon::Down,
                     "Next match (Enter, F3)",
                     spec.can_step,
                     false,
-                )
-                .clicked();
-                if on_bar && (out.next || out.previous || chip_clicked) {
+                );
+                out.previous |= previous.clicked();
+                out.next |= next.clicked();
+                let mut to_field = chip_clicked;
+                for arrow in [&previous, &next] {
+                    note_button(ui, arrow);
+                    // An arrow that has nothing to step to any more loses the keyboard.
+                    to_field |= arrow.clicked_by(egui::PointerButton::Primary)
+                        || (!spec.can_step && held == Some(arrow.id));
+                }
+                if to_field {
                     edit.request_focus();
                 }
-                if let Some(on) = spec.replace
-                    && ui
+                if let Some(on) = spec.replace {
+                    let replace = ui
                         .add(
                             egui::Button::selectable(on, "Replace")
                                 .min_size(vec2(0.0, icons::BUTTON.y * tokens.zoom)),
                         )
-                        .on_hover_text("Show the replace field")
-                        .clicked()
-                {
-                    out.toggle_replace = true;
+                        .on_hover_text("Show the replace field");
+                    note_button(ui, &replace);
+                    out.toggle_replace = replace.clicked();
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if icons::button(ui, tokens, Icon::Close, "Close (Esc)", true, false).clicked()
-                    {
-                        out.close = true;
-                    }
+                    let close = icons::button(ui, tokens, Icon::Close, "Close (Esc)", true, false);
+                    note_button(ui, &close);
+                    out.close |= close.clicked();
                 });
             });
             ui.data_mut(|d| d.insert_temp(row_key, row.response.rect));

@@ -213,6 +213,7 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
         && ui.is_enabled()
         && ui.ctx().memory(|m| m.is_above_modal_layer(ui.layer_id()))
         && !ui.ctx().text_edit_focused()
+        && !crate::find_bar::owns_keyboard(ui.ctx())
         && !ui.any_popup_open()
         && !ui.ctx().egui_is_using_pointer()
         && !ui
