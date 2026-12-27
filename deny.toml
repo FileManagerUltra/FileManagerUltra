@@ -12,6 +12,11 @@ ignore = [
     # Unmaintained, pulled in by winit, usvg and rustybuzz; nothing to replace it with
     # until those crates move on.
     { id = "RUSTSEC-2026-0192", reason = "transitive via winit/usvg; no maintained drop-in" },
+    # zbus 5 drops its D-Bus connection on a message with an unknown header field: another
+    # program in the session could cut off screen readers or media keys on Linux (no data
+    # access). Fixed only in zbus 6. Remove once accesskit_unix, atspi and souvlaki accept
+    # a fixed version.
+    { id = "RUSTSEC-2026-0724", reason = "transitive via accesskit_unix/souvlaki, which need zbus 5; no fixed 5.x" },
 ]
 
 # Licences. Permissive licences only (AGENTS.md §7): anything else needs the user's
