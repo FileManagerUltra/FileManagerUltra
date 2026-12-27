@@ -3,6 +3,7 @@
 //! [`Source`]: its text, and where a match is in it. Matching never runs on the UI thread.
 
 use std::fmt::Debug;
+use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -56,6 +57,40 @@ pub(crate) fn checked(params: &Params, set: bool) -> Result<Option<&Map<String, 
         }
     }
     Ok(Some(object))
+}
+
+/// Characters of context kept on either side of a match, and of the whole word.
+const WORD_SIDE: usize = 60;
+const WORD_MAX: usize = 160;
+
+/// The match at `range` of `text` with the rest of the word (or words) it is in, up to the
+/// nearest blanks: what a screen reader says of it. Bounded, without control characters.
+pub fn word_around(text: &str, range: Range<usize>) -> String {
+    let end = range.end.max(range.start);
+    let (Some(before), Some(found), Some(after)) = (
+        text.get(..range.start),
+        text.get(range.start..end),
+        text.get(end..),
+    ) else {
+        return String::new();
+    };
+    let ink = |c: &char| !c.is_whitespace();
+    let mut lead: Vec<char> = before
+        .chars()
+        .rev()
+        .take(WORD_SIDE)
+        .take_while(ink)
+        .collect();
+    lead.reverse();
+    let tail = after.chars().take(WORD_SIDE).take_while(ink);
+    let word: String = lead
+        .into_iter()
+        .chain(found.chars())
+        .chain(tail)
+        .take(WORD_MAX)
+        .map(|c| if c.is_whitespace() { ' ' } else { c })
+        .collect();
+    fm_term::sanitize(word.trim())
 }
 
 /// The compiled query.
@@ -141,6 +176,8 @@ pub trait Source: Clone + Debug + Send + 'static {
 pub struct Matches<P, X = ()> {
     /// The listed window of matches, in order.
     pub hits: Vec<P>,
+    /// [`word_around`] each of `hits`.
+    pub words: Vec<String>,
     /// More matches exist than are listed.
     pub capped: bool,
     /// Index of `hits[0]` among all matches.
@@ -159,6 +196,7 @@ impl<P, X: Default> Default for Matches<P, X> {
     fn default() -> Self {
         Self {
             hits: Vec::new(),
+            words: Vec::new(),
             capped: false,
             first: 0,
             total: 0,
@@ -213,8 +251,8 @@ impl<P, X> Collector<P, X> {
         };
     }
 
-    /// A match in `row` (ignored without [`Self::over_rows`]).
-    pub fn push(&mut self, row: usize, place: P) {
+    /// A match in `row` (ignored without [`Self::over_rows`]), found at `at` of `text`.
+    pub fn push(&mut self, row: usize, place: P, text: &str, at: Range<usize>) {
         let n = self.found.total;
         self.found.total += 1;
         if self.rows > 0
@@ -233,6 +271,7 @@ impl<P, X> Collector<P, X> {
             self.found.first = n;
         }
         self.found.hits.push(place);
+        self.found.words.push(word_around(text, at));
     }
 
     /// A match the view cannot show as it is: counted, never listed.
@@ -356,6 +395,14 @@ impl<S: Source> Find<S> {
     /// The current match, once the search is done.
     pub fn current_hit(&self) -> Option<&S::Place> {
         self.hits().get(self.current)
+    }
+
+    /// The current match with the word around it, see [`word_around`].
+    pub fn current_word(&self) -> &str {
+        self.matches
+            .as_ref()
+            .and_then(|m| m.words.get(self.current))
+            .map_or("", String::as_str)
     }
 
     /// Whether there is a match to step to.

@@ -6264,11 +6264,11 @@ fn content_diff_find_options_dark_light() {
             );
         harness.set_size(egui::vec2(900.0, 260.0));
         settle_diff_find(&mut harness, pane);
-        harness.get_by_label("1 of 6");
+        harness.get_by_label("opts, 1 of 6");
         harness.get_by_label("Whole words").click();
         harness.step();
         settle_diff_find(&mut harness, pane);
-        harness.get_by_label("1 of 4");
+        harness.get_by_label("opts, 1 of 4");
         assert_eq!(
             harness
                 .get_by_label("Whole words")
@@ -6304,7 +6304,7 @@ fn content_diff_find_options_dark_light() {
             .expect("pattern");
         harness.set_size(egui::vec2(460.0, 260.0));
         settle_diff_find(&mut harness, pane);
-        harness.get_by_label("1 of 2");
+        harness.get_by_label("old(OPTSX);, 1 of 2");
         harness.snapshot(format!("content_diff_find_narrow_{theme}"));
         results.extend_harness(&mut harness);
     }
@@ -6339,13 +6339,13 @@ fn diff_find_reaches_the_last_of_many_matches_in_both_views() {
             );
         harness.set_size(egui::vec2(900.0, 300.0));
         settle_diff_find(&mut harness, pane);
-        harness.get_by_label("1 of 12000");
+        harness.get_by_label("x, 1 of 12000");
         harness
             .get_by_label("Previous match (Shift+Enter, Shift+F3)")
             .click();
         harness.step();
         settle_diff_find(&mut harness, pane);
-        harness.get_by_label("12000 of 12000");
+        harness.get_by_label("x, 12000 of 12000");
         let find = harness.state().diffs_find(pane).expect("find");
         assert_eq!(find.current_hit().map(|h| h.row), Some(11_999), "{mode}");
     }

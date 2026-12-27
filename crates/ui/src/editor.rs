@@ -704,6 +704,30 @@ fn leave_prompt(
     to_prefs
 }
 
+/// [`fm_engine::find::word_around`] for a match in the editor (character positions).
+fn word_at(buffer: &fm_editor::Buffer, at: std::ops::Range<usize>) -> String {
+    const SIDE: usize = 60;
+    let mut lead: Vec<char> = buffer
+        .chars_before(at.start)
+        .into_iter()
+        .flatten()
+        .take(SIDE)
+        .collect();
+    lead.reverse();
+    let mut text: String = lead.into_iter().collect();
+    let from = text.len();
+    text.extend(
+        buffer
+            .chars_from(at.start)
+            .into_iter()
+            .flatten()
+            .take((at.end - at.start).min(2 * SIDE)),
+    );
+    let to = text.len();
+    text.extend(buffer.chars_from(at.end).into_iter().flatten().take(SIDE));
+    fm_engine::find::word_around(&text, from..to)
+}
+
 fn find_bar(
     ui: &mut Ui,
     s: &mut Session,
@@ -740,6 +764,10 @@ fn find_bar(
     } else {
         crate::find_bar::count(tokens, current, find.matches.len(), find.truncated)
     };
+    let word = current
+        .and_then(|i| find.matches.get(i))
+        .map(|m| word_at(&doc.buffer, m.start..m.end))
+        .unwrap_or_default();
     let focus = !view.find_focus;
     view.find_focus = true;
     let field_w = crate::find_bar::field_width(ui);
@@ -751,6 +779,7 @@ fn find_bar(
             name: "Find",
             max_chars: usize::MAX,
             status,
+            word: &word,
             can_step: !find.matches.is_empty(),
             focus,
             replace: Some(find.replace),
@@ -2259,6 +2288,15 @@ fn status_line(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_word_around_a_match_in_the_editor_is_whole() {
+        let buffer = fm_editor::Buffer::from_text("été ldapsearch\nnext");
+        assert_eq!(word_at(&buffer, 8..13), "ldapsearch");
+        assert_eq!(word_at(&buffer, 1..2), "été");
+        assert_eq!(word_at(&buffer, 15..19), "next");
+        assert_eq!(word_at(&buffer, 90..95), "");
+    }
 
     #[test]
     fn a_drag_follows_the_pointer_after_it_left_the_window_and_came_back() {

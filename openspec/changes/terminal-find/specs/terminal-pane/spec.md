@@ -21,7 +21,12 @@ A terminal pane SHALL offer Find (command `term.find.open`, Ctrl+F while the ter
 
 #### Scenario: Screen reader
 - **WHEN** the count or the current match changes
-- **THEN** the count is announced politely, and every button of the bar has a name and state
+- **THEN** the current match with the whole word it is in, and its place in the count, are announced politely ("ldapsearch, 1 of 12" for the query "searc") once they have stayed the same for a moment, so that "Searching…" does not take their place, and every button of the bar has a name and state
+- **AND** the search field has a description that tells how to go to the next and previous match
+
+#### Scenario: Clicking an arrow or an option
+- **WHEN** the user clicks an arrow or an option of the bar
+- **THEN** the search field has the keyboard afterwards, so Enter goes to the next match and never reaches the shell
 
 ### Requirement: Terminal Find matches show on an overview strip
 While terminal Find is open and has matches, the terminal SHALL show an overview strip beside it standing for the scrollback plus the screen, with a tick per match, the current one in the accent colour, and the visible screen shaded. A click or drag on the strip SHALL scroll the terminal there. The strip SHALL expose a name with the number of matches to assistive technologies.

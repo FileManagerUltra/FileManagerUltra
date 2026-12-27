@@ -20,7 +20,7 @@ fn lines(text: &[&str]) -> Lines {
 }
 
 impl Source for Lines {
-    type Place = (usize, std::ops::Range<usize>);
+    type Place = (usize, Range<usize>);
     type Extra = ();
 
     fn same(&self, other: &Self) -> bool {
@@ -34,7 +34,7 @@ impl Source for Lines {
         out.over_rows(self.text.len());
         for (row, line) in self.text.iter().enumerate() {
             for m in pattern.matches(line) {
-                out.push(row, (row, m.range()));
+                out.push(row, (row, m.range()), line, m.range());
             }
         }
         self.ended.store(true, Ordering::Relaxed);
@@ -236,4 +236,28 @@ fn closing_stops_the_search() {
     find.close().expect("open");
     settle(&mut find, &text);
     assert!(text.ended.load(Ordering::Relaxed) && find.matches.is_none());
+}
+
+#[test]
+fn the_word_around_a_match_is_whole_bounded_and_clean() {
+    let row = "ld.so  ldapsearch\tldconfig";
+    let at = row.find("searc").expect("there");
+    assert_eq!(word_around(row, at..at + 5), "ldapsearch");
+    assert_eq!(word_around("no such file", 1..5), "no such");
+    assert_eq!(word_around("a\u{1b}b\u{202e}cd x", 0..1), "abcd");
+    assert_eq!(word_around("\u{e9}t\u{e9}", 2..3), "\u{e9}t\u{e9}");
+    assert_eq!(word_around("\u{e9}", 1..2), "", "not a character boundary");
+    assert_eq!(word_around("ab", 5..9), "");
+    let long = "x".repeat(10_000);
+    assert_eq!(word_around(&long, 5000..5001).len(), 2 * WORD_SIDE + 1);
+    assert_eq!(word_around(&long, 0..10_000).len(), WORD_MAX);
+
+    let source = lines(&["one needle-a", "needle-b two"]);
+    let mut find = asked(&source, json!({"query": "needle"}));
+    assert_eq!(find.current_word(), "needle-a");
+    find.step(false).expect("next");
+    assert_eq!(find.current_word(), "needle-b");
+    ask(&mut find, json!({"query": "nothing"}));
+    settle(&mut find, &source);
+    assert_eq!(find.current_word(), "");
 }

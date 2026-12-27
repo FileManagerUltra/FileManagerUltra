@@ -100,6 +100,8 @@ impl Source for DiffText {
                             right,
                             bytes: m.range(),
                         },
+                        text,
+                        m.range(),
                     );
                 }
             }

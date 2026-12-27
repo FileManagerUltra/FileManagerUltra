@@ -36,6 +36,7 @@ pub(crate) fn bar(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens, f
     let find = state.find();
     let mut options = find.options.clone();
     let (total, more) = (find.total(), state.is_partial());
+    let word = find.current_word().to_owned();
     let status = if let Some(error) = &find.error {
         egui::RichText::new(error).color(tokens.error)
     } else if options.query.is_empty() {
@@ -92,6 +93,7 @@ pub(crate) fn bar(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens, f
                     name: "Find in terminal",
                     max_chars: fm_engine::find::MAX_QUERY,
                     status,
+                    word: &word,
                     can_step: total > 0,
                     focus,
                     replace: None,

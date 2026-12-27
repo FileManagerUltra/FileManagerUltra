@@ -122,6 +122,7 @@ pub(super) fn bar(
             name: "Find in content",
             max_chars: MAX_QUERY,
             status,
+            word: find.current_word(),
             can_step: count > 0,
             focus,
             replace: None,

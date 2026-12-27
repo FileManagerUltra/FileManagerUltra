@@ -168,6 +168,8 @@ fn text_matches(doc: &TextDoc, pattern: &Pattern, out: &mut Out) {
                     segment: at,
                     bytes: from..to,
                 },
+                line,
+                hit.range(),
             );
         }
         row = last + 1;
@@ -366,6 +368,8 @@ impl Source for Document {
                         segment,
                         bytes: hit.range(),
                     },
+                    &text,
+                    hit.range(),
                 );
             }
             segment += 1;

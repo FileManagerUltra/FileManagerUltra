@@ -76,7 +76,8 @@ impl Source for TermSource {
                     start,
                     end: (last.0, last.1 + 1),
                 };
-                out.push(usize::try_from(start.0 - first).unwrap_or(usize::MAX), hit);
+                let row = usize::try_from(start.0 - first).unwrap_or(usize::MAX);
+                out.push(row, hit, line.text, m.range());
                 if match self.anchor {
                     Anchor::Place(place) => start <= place,
                     Anchor::Index(index) => out.total() <= index + 1,

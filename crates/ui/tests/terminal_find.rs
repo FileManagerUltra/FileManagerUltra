@@ -18,6 +18,11 @@ use serde_json::json;
 
 /// A terminal pane whose shell has printed `body` (a shell snippet) and then idles.
 fn terminal(body: &str) -> Harness<'static, Session> {
+    terminal_at(0.25, body)
+}
+
+/// The same with `dt` seconds between two frames.
+fn terminal_at(dt: f32, body: &str) -> Harness<'static, Session> {
     let mut session = Session::default();
     session.registry = Session::new().expect("session").registry;
     session.layout.state_mut(1).expect("pane").kind = PaneKind::Terminal;
@@ -25,6 +30,7 @@ fn terminal(body: &str) -> Harness<'static, Session> {
     let tokens = Tokens::dark();
     let mut harness = Harness::builder()
         .with_size(egui::vec2(640.0, 340.0))
+        .with_step_dt(dt)
         .build_ui_state(
             move |ui, s: &mut Session| {
                 fm_ui::theme::apply_to(ui.ctx(), &tokens);
@@ -104,7 +110,11 @@ fn screen(h: &Harness<'_, Session>) -> String {
 }
 
 fn shows(h: &Harness<'_, Session>, label: &str) -> bool {
-    h.query_by_label(label).is_some()
+    // The count, with or without the word found before it.
+    h.query_all_by_role(Role::Label).any(|n| {
+        let said = n.accesskit_node().value().unwrap_or_default();
+        said == label || said.ends_with(&format!(", {label}"))
+    })
 }
 
 #[test]
@@ -167,6 +177,55 @@ fn escape_closes_the_bar_while_the_shell_has_the_keyboard() {
         h.state_mut().poll();
         std::thread::sleep(Duration::from_millis(5));
     }
+}
+
+/// What Orca says of the Find status: it drops an announcement that comes within 0.1 s of the
+/// previous one, also when that one was dropped or empty.
+#[test]
+fn a_screen_reader_hears_the_result_of_every_search() {
+    let mut h = terminal_at(0.02, "for i in 1 2 3; do echo \"WARN $i\"; seq 1 60; done");
+    run(&mut h, "term.find.open", json!(null));
+    h.run_steps(3);
+    let (mut now, mut last, mut before) = (0.0_f64, -1.0_f64, String::new());
+    let mut hear = |h: &mut Harness<'_, Session>, wanted: &str| {
+        let mut said = Vec::new();
+        for _ in 0..150 {
+            h.state_mut().poll();
+            h.step();
+            now += 0.02;
+            let text = h
+                .query_all_by_role(Role::Label)
+                .find(|n| n.accesskit_node().live() == Live::Polite)
+                .and_then(|n| n.accesskit_node().value())
+                .unwrap_or_default();
+            if text != before {
+                if now - last >= 0.1 && !text.is_empty() {
+                    said.push(text.clone());
+                }
+                (last, before) = (now, text);
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(said.last().map(String::as_str), Some(wanted), "{said:?}");
+    };
+    h.event(Event::Text("WAR".into()));
+    hear(&mut h, "WARN, 3 of 3");
+    // Another query with the same count.
+    h.event(Event::Text("N".into()));
+    hear(&mut h, "WARN, 3 of 3");
+    h.key_press_modifiers(Modifiers::SHIFT, Key::Enter);
+    hear(&mut h, "WARN, 2 of 3");
+    h.event(Event::Text("x".into()));
+    hear(&mut h, "No matches");
+}
+
+#[test]
+fn the_whole_word_around_a_match_is_said() {
+    let mut h = terminal("echo 'ldapsearch  ldconfig  lessecho'");
+    open(&mut h, "searc");
+    until(&mut h, 1);
+    let said = h.get_by_label("ldapsearch, 1 of 1");
+    assert_eq!(said.accesskit_node().live(), Live::Polite);
 }
 
 #[test]
@@ -246,4 +305,71 @@ fn the_strip_scrolls_through_history_and_has_a_name() {
     let (offset, history) = extent(&h);
     assert_eq!(offset, history, "at the oldest row");
     assert!(screen(&h).contains("needle"));
+}
+
+/// The terminal takes the keyboard whenever no field has it; Enter after a click on an arrow
+/// would then run what is typed in the shell.
+#[test]
+fn clicking_an_arrow_steps_and_leaves_the_keyboard_in_the_field() {
+    let mut h = terminal("for i in 1 2 3; do echo \"WARN $i\"; seq 1 60; done");
+    open(&mut h, "WARN");
+    until(&mut h, 3);
+    let field = |h: &Harness<'_, Session>| {
+        let node = h.get_by_role(Role::TextInput);
+        (
+            node.accesskit_node().is_focused(),
+            node.accesskit_node().description().unwrap_or_default(),
+        )
+    };
+    let (focused, hint) = field(&h);
+    assert!(focused && hint.contains("Shift+Enter"), "{hint}");
+    let at = h
+        .get_by_label("Previous match (Shift+Enter, Shift+F3)")
+        .rect()
+        .center_top()
+        - egui::vec2(0.0, 3.0); // Just above it still counts as a click on it.
+    h.event(Event::PointerMoved(at));
+    h.step();
+    for pressed in [true, false] {
+        h.event(Event::PointerButton {
+            pos: at,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        });
+        h.step();
+        assert!(field(&h).0, "pressed: {pressed}");
+    }
+    h.run_steps(3);
+    assert!(shows(&h, "2 of 3"));
+    key(&mut h, Key::Enter, Modifiers::SHIFT);
+    assert!(shows(&h, "1 of 3"));
+    // A click in the terminal still gives it the keyboard.
+    let shell = pos2(at.x, at.y + 150.0);
+    h.event(Event::PointerMoved(shell));
+    h.step();
+    for pressed in [true, false] {
+        h.event(Event::PointerButton {
+            pos: shell,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        });
+        h.step();
+    }
+    assert!(!field(&h).0);
+    // The arrow brings it back.
+    h.event(Event::PointerMoved(at));
+    h.step();
+    for pressed in [true, false] {
+        h.event(Event::PointerButton {
+            pos: at,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        });
+        h.step();
+    }
+    h.step();
+    assert!(field(&h).0);
 }

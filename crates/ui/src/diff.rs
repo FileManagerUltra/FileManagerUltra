@@ -389,6 +389,7 @@ fn find_bar(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> bool
     };
     let mut options = find.options.clone();
     let (count, focus) = (find.total(), find.focus);
+    let word = find.current_word().to_owned();
     let status = if let Some(error) = &find.error {
         egui::RichText::new(error).color(tokens.error)
     } else if options.query.is_empty() {
@@ -417,6 +418,7 @@ fn find_bar(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> bool
             name: "Find in diff",
             max_chars: fm_engine::find::MAX_QUERY,
             status,
+            word: &word,
             can_step: count > 0,
             focus: take_focus,
             replace: None,
