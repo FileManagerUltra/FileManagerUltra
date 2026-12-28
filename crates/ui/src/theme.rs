@@ -1130,7 +1130,11 @@ pub fn apply_to(ctx: &Context, tokens: &Tokens) {
         style.always_scroll_the_only_direction = false;
         // egui marks every widget edge between pixels with "Unaligned" in debug builds;
         // zoomed panes place rows at fractional pixels by design, so the marks are noise.
-        style.debug.show_unaligned = false;
+        // The field does not exist in release builds.
+        #[cfg(debug_assertions)]
+        {
+            style.debug.show_unaligned = false;
+        }
         style.spacing.item_spacing = Vec2::new(padding, padding);
         // Scale from egui's defaults, never from the current style, or repeated
         // applications would compound.
@@ -1285,6 +1289,7 @@ impl Tokens {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(debug_assertions)]
     #[test]
     fn debug_builds_do_not_mark_unaligned_widgets() {
         for tokens in [Tokens::dark(), Tokens::light()] {
