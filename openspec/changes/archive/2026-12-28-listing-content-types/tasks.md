@@ -21,5 +21,5 @@
 
 - [x] 4.1 `CHANGELOG.md` `[Unreleased]` → Changed; `docs/architecture.md`: where type names and the Type order come from
 - [x] 4.2 Tests for `fm-engine` and `fm-ui` (one crate and suite at a time), snapshots; clippy `-D warnings` for both and `fm-app`; layers; brand-check; fmt
-- [ ] 4.3 By hand: a mixed folder locally and on SFTP or SMB, sort by Type, add a pattern in Preferences; Orca reads the type
-- [ ] 4.4 `log/devlog.md` entry; archive (syncs the `listing-columns` delta)
+- [x] 4.3 By hand: the Type column works (user, 2026-12-28). Orca reading the type is not part of this change: rows expose only their name until `files-screen-reader`, which has the note
+- [x] 4.4 `log/devlog.md` entry; archive (syncs the `listing-columns` delta)
