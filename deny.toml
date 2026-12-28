@@ -9,7 +9,7 @@ all-features = true
 [advisories]
 yanked = "deny"
 ignore = [
-    # Unmaintained, pulled in by winit, usvg and rustybuzz; nothing to replace it with
+    # Unmaintained, pulled in by winit and usvg; nothing to replace it with
     # until those crates move on.
     { id = "RUSTSEC-2026-0192", reason = "transitive via winit/usvg; no maintained drop-in" },
     # zbus 5 drops its D-Bus connection on a message with an unknown header field: another
