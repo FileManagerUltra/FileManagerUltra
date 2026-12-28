@@ -98,7 +98,7 @@ fn pretty_xml(src: &str) -> Result<String, String> {
     use quick_xml::{Reader, Writer};
     let mut reader = Reader::from_str(src);
     reader.config_mut().trim_text(true);
-    let mut writer = Writer::new_with_indent(Vec::new(), b' ', 2);
+    let mut writer = Writer::new_with_indent(Vec::new(), ' ', 2);
     let mut depth = 0usize;
     loop {
         let ev = reader
