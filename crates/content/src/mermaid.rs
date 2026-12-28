@@ -419,9 +419,14 @@ fn render_svg(source: &str, palette: &Palette, cancel: &Cancel) -> Result<String
             pipeline: Some(SvgPipeline::resvg_safe()),
             environment,
             ..Default::default()
-        };
+        }
+        // Diagrams keep the look of Mermaid 12; merman 0.13 would otherwise choose between
+        // its own compact drawing and this one per diagram.
+        .with_output_profile(merman::svg::SvgOutputProfile::MermaidV12Parity)
+        .with_prefer_shoal_layout(false);
         Renderer::new()
             .with_semantic_parser(hardened_parser(theme))
+            .with_compatibility_policy(merman::CompatibilityPolicy::Mermaid12)
             .render(RenderRequest::svg(source, control, request))
     }))
     .map_err(|_| DiagramError::Failed("the diagram renderer failed".into()))?;
