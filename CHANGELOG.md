@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - All text views now have the same line spacing, 130 %. Diffs are roomier than before; the Console, code blocks in Markdown and hex views are tighter. The editor goes from 145 % to 130 % unless you had changed it: turn off *Same as application* in Preferences › Editor to get 145 % back. Rows in the folder tree are slightly higher, the same as in the file list.
+- Files pane: the Type column says what a file is (Image, Log, Markdown, PDF, …), using the file types and patterns from Preferences › Content. Files of no listed type show their extension, such as RS or ZIP. Sorting by Type groups files the same way.
 - Live preview works for files up to 64 MB (was 8 MB). A larger file shows as it is on disk until you edit it, and again once you save.
 - Content pane: when the shown file changes on disk, the old view stays until the new one is ready, instead of a loading indicator in between.
 - Content pane: Wrap set by hand now holds for the shown file only, like Pretty and the source view. Another file follows the Wrap preference again (Preferences), so turn that on to always wrap.

@@ -52,7 +52,7 @@ pub fn show(
 
     let mut open: Option<VfsUri> = None;
     filter_bar(ui, s, pane, tokens);
-    let content = content_widths(ui, pane, &location, &dir_state, tokens);
+    let content = content_widths(ui, s, pane, &location, &dir_state, tokens);
     let mut sizing = ColumnSizing {
         content,
         requested: s.layout.state(pane)?.col_widths,
@@ -342,6 +342,8 @@ pub(crate) fn shrink_to(widths: &mut [f32], floors: &[f32], budget: f32) {
 struct ContentWidths {
     location: VfsUri,
     revision: Option<u64>,
+    /// `Session::type_generation` the Type width was measured at.
+    types: u64,
     font: egui::FontId,
     padding: f32,
     pixels_per_point: f32,
@@ -350,6 +352,7 @@ struct ContentWidths {
 
 fn content_widths(
     ui: &Ui,
+    s: &Session,
     pane: PaneId,
     location: &VfsUri,
     state: &DirState,
@@ -360,6 +363,7 @@ fn content_widths(
     let previous = ui.ctx().data_mut(|d| d.get_temp::<ContentWidths>(id));
     if let Some(cache) = &previous
         && cache.location == *location
+        && cache.types == s.type_generation()
         && cache.font == tokens.font()
         && cache.padding == tokens.padding
         && cache.pixels_per_point == pixels_per_point
@@ -369,6 +373,8 @@ fn content_widths(
     }
     let mut size_examples = vec!["<DIR>".to_string()];
     let mut time_examples = vec!["2000-00-00 00:00".to_string()];
+    let mut types: std::collections::BTreeSet<std::borrow::Cow<'static, str>> =
+        ["Dir", "File", "Link", "Other"].map(Into::into).into();
     if let DirState::Ready { entries, .. } = state {
         // Only five numeric maxima and two dates need formatting; never shape text
         // for every entry or rescan an unchanged directory while dragging.
@@ -394,6 +400,15 @@ fn content_widths(
                 latest = Some(latest.map_or(time, |old: SystemTime| old.max(time)));
             }
         }
+        for entry in entries
+            .iter()
+            .take(crate::listing_details::MEASURED_ENTRIES)
+        {
+            if types.len() >= crate::listing_details::MEASURED_VALUES {
+                break;
+            }
+            types.insert(s.type_name(entry));
+        }
         size_examples.extend(maxima.into_iter().map(human_size));
         time_examples.extend([earliest, latest].into_iter().flatten().map(format_mtime));
     }
@@ -413,9 +428,9 @@ fn content_widths(
             .iter()
             .map(|s| measure(s))
             .fold(header("Modified"), f32::max),
-        ["Dir", "File", "Link", "Other"]
-            .into_iter()
-            .map(measure)
+        types
+            .iter()
+            .map(|t| measure(t))
             .fold(header("Type"), f32::max),
     ]
     .map(|w| {
@@ -429,6 +444,7 @@ fn content_widths(
             ContentWidths {
                 location: location.clone(),
                 revision: state.revision(),
+                types: s.type_generation(),
                 font: tokens.font(),
                 padding: tokens.padding,
                 pixels_per_point,
@@ -1509,7 +1525,7 @@ pub(crate) fn entry_row_ui(
     let mut cell_tip = None;
     match layout {
         RowLayout::Regular(widths) => {
-            paint_regular_details(ui, entry, rect, widths, archive_file, tokens);
+            paint_regular_details(ui, s, entry, rect, widths, archive_file, tokens);
         }
         RowLayout::Details(geo) => {
             let pointer = response.hover_pos();
@@ -1554,6 +1570,7 @@ pub(crate) fn entry_row_ui(
 /// Size, Modified and Type of a Regular row.
 fn paint_regular_details(
     ui: &Ui,
+    s: &Session,
     entry: &Entry,
     rect: egui::Rect,
     widths: ColumnSizing,
@@ -1593,11 +1610,11 @@ fn paint_regular_details(
         let part = (archive_file && fm_engine::archive_cmds::is_later_part(&entry.name))
             .then(|| fm_engine::archive_cmds::part_label(&entry.name))
             .flatten();
-        let label = part.as_deref().unwrap_or_else(|| type_label(&entry.kind));
+        let label = part.map_or_else(|| s.type_name(entry), Into::into);
         paint_cell(
             ui.painter(),
             cols.ty.shrink2(egui::vec2(tokens.padding, 0.0)),
-            label,
+            &label,
             tokens.font(),
             tokens.text_muted,
             true,
@@ -1699,15 +1716,6 @@ pub(crate) fn human_size(bytes: u64) -> String {
     match names.get(unit) {
         Some(name) if unit > 0 => format!("{value:.1} {name}"),
         _ => format!("{bytes} B"),
-    }
-}
-
-pub(crate) fn type_label(kind: &EntryKind) -> &'static str {
-    match kind {
-        EntryKind::Dir => "Dir",
-        EntryKind::File => "File",
-        EntryKind::Symlink { .. } => "Link",
-        EntryKind::Other => "Other",
     }
 }
 
@@ -2009,7 +2017,49 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn type_width_fits_the_types_shown_and_follows_the_patterns() {
+        let mut s = Session::default();
+        for spec in fm_engine::commands::specs() {
+            s.registry.register(spec).expect("register");
+        }
+        let tokens = Tokens::dark();
+        let location = VfsUri::parse("/types").expect("uri");
+        let entry = Entry::new(location.join("a.wwwwwwwwww").expect("uri"), EntryKind::File);
+        assert_eq!(s.type_name(&entry), "WWWWWWWWWW");
+        let state = DirState::Ready {
+            revision: 1,
+            entries: vec![entry.clone()].into(),
+        };
+        // One egui context for both frames: the second must not reuse the first width.
+        let ctx = egui::Context::default();
+        let width = |s: &Session| {
+            let mut out = 0.0;
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                out = content_widths(ui, s, 1, &location, &state, &tokens)[2];
+            });
+            output.textures_delta.clear();
+            out
+        };
+        let before = width(&s);
+        let mut groups = s.prefs.content_filters.0.clone();
+        for group in &mut groups {
+            if group.kind == fm_engine::content_types::ContentType::Text {
+                group.patterns.push("*.wwwwwwwwww".into());
+            }
+        }
+        s.dispatch(
+            "prefs.content.filters",
+            &serde_json::json!({ "groups": groups }),
+        )
+        .expect("patterns");
+        s.poll();
+        assert_eq!(s.type_name(&entry), "Text");
+        assert!(width(&s) < before, "refitted without a new read");
+    }
+
+    #[test]
     fn details_fit_content_not_long_names_and_follow_font_changes() {
+        let s = Session::default();
         for tokens in [Tokens::dark(), Tokens::light()] {
             render_frame(&tokens, |ui| {
                 let location = VfsUri::parse("/columns").expect("uri");
@@ -2020,7 +2070,8 @@ pub(crate) mod tests {
                     revision,
                     entries: vec![entry].into(),
                 };
-                let widths = content_widths(ui, 1, &location, &state(1, entry.clone()), &tokens);
+                let widths =
+                    content_widths(ui, &s, 1, &location, &state(1, entry.clone()), &tokens);
                 let size_width = ui
                     .painter()
                     .layout_no_wrap(human_size(u64::MAX), tokens.font(), tokens.text)
@@ -2039,17 +2090,17 @@ pub(crate) mod tests {
                 assert!(widths[1] >= date_width + 2.0 * tokens.padding);
                 entry.name = "very-long-variable-filename".repeat(100);
                 assert_eq!(
-                    content_widths(ui, 1, &location, &state(2, entry.clone()), &tokens),
+                    content_widths(ui, &s, 1, &location, &state(2, entry.clone()), &tokens),
                     widths
                 );
                 let larger = Tokens {
                     font_size: tokens.font_size * 1.5,
                     ..tokens
                 };
-                let enlarged = content_widths(ui, 1, &location, &state(2, entry), &larger);
+                let enlarged = content_widths(ui, &s, 1, &location, &state(2, entry), &larger);
                 assert!(enlarged.iter().zip(widths).all(|(large, old)| *large > old));
                 assert_eq!(
-                    content_widths(ui, 1, &location, &DirState::Loading { job: 1 }, &larger),
+                    content_widths(ui, &s, 1, &location, &DirState::Loading { job: 1 }, &larger),
                     enlarged
                 );
             });
@@ -2139,15 +2190,10 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn human_size_and_type_labels() {
+    fn human_sizes() {
         assert_eq!(human_size(0), "0 B");
         assert_eq!(human_size(1023), "1023 B");
         assert_eq!(human_size(2048), "2.0 KiB");
-        assert_eq!(type_label(&EntryKind::Dir), "Dir");
-        assert_eq!(
-            type_label(&EntryKind::Symlink { target: "x".into() }),
-            "Link"
-        );
     }
 
     #[test]

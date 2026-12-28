@@ -30,6 +30,8 @@ pub struct ViewIndex {
     pub hidden: bool,
     /// The quick filter the order was built with (`None` or empty: no filter).
     pub filter: Option<String>,
+    /// `Session::type_generation` the order was built with; only a sort by Type depends on it.
+    pub types: u64,
     /// Indices into the cached entry slice.
     pub order: Arc<[u32]>,
 }
@@ -56,6 +58,7 @@ pub struct Session {
     pub(crate) media_source: crate::media_source_cmds::MediaSourceJob,
     pub registry: Registry,
     pub prefs: Prefs,
+    pub(crate) type_rules: crate::content_types::TypeRules,
     /// OS timezone captured at startup; conversions during rendering do no filesystem I/O.
     pub file_time_zone: jiff::tz::TimeZone,
     pub jobs: JobQueue,
@@ -243,6 +246,7 @@ impl Default for Session {
             playlist_job: Default::default(),
             media_source: Default::default(),
             prefs: Prefs::default(),
+            type_rules: Default::default(),
             file_time_zone: jiff::tz::TimeZone::UTC,
             jobs: JobQueue::new(),
             layout: first_layout.clone(),
@@ -573,6 +577,7 @@ impl Session {
     /// vanished selections and rebuild affected view indexes. Returns `true`
     /// when anything observable changed (the UI should repaint).
     pub fn poll(&mut self) -> bool {
+        self.sync_type_rules();
         let events = self.jobs.poll();
         let (term_changed, _) = self.pump_terminals();
         self.pump_announcements(std::time::Instant::now());
@@ -708,6 +713,11 @@ impl Session {
                 .filter(|f| !f.trim().is_empty());
             (state.location.clone(), state.listing.sort.clone(), filter)
         };
+        self.sync_type_rules();
+        let types = match sort.key {
+            fm_layout::SortKey::Type => self.type_generation(),
+            _ => 0,
+        };
         let show_hidden = self.show_hidden;
         let (revision, entries) = match self.dirs.state(&loc) {
             DirState::Ready { revision, entries } => (revision, entries),
@@ -718,6 +728,7 @@ impl Session {
             && ix.sort == sort
             && ix.hidden == show_hidden
             && ix.filter == filter
+            && ix.types == types
         {
             return Some(ix.clone());
         }
@@ -745,12 +756,14 @@ impl Session {
                 (None, None) => std::cmp::Ordering::Equal,
             }
         });
+        self.type_rules().group_by_type(&entries, &mut order, &sort);
         crate::props::sort_by_content(self, pane, &loc, &entries, &mut order, &sort);
         let ix = ViewIndex {
             revision,
             sort,
             hidden: show_hidden,
             filter,
+            types,
             order: order.into(),
         };
         self.indexes.insert(pane, ix.clone());
