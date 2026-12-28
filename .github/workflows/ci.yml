@@ -101,6 +101,24 @@ jobs:
           path: crates/ui/tests/snapshots/*.diff.png
           if-no-files-found: ignore
 
+  # Everything else here builds the dev profile. Code that exists only with debug assertions
+  # (egui's `Style::debug`, for one) compiles there and breaks the installers.
+  release-check:
+    name: release check (linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-check
+          cache-on-failure: true
+      - name: System libraries (audio output)
+        run: sudo apt-get update && sudo apt-get install -y pkg-config libasound2-dev
+      - name: Check the app as the installers build it
+        run: cargo check --release --locked -p fm-app
+
   # Platform-only code (`cfg(windows)`, `cfg(target_os = "macos")`) is invisible to the
   # Linux lint job. Full Windows tests stay in the manual `windows` workflow.
   clippy-platforms:

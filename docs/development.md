@@ -66,9 +66,10 @@ cargo xtask mess                     # report-only: longest/most complex functio
 
 `.github/workflows/ci.yml` runs on every push to `main` and every pull request
 (Dependabot's too): format, clippy with warnings denied (Linux, plus Windows and macOS
-for platform-only code), layers, branding, `cargo deny`, `cargo machete` and the tests.
+for platform-only code), layers, branding, `cargo deny`, `cargo machete`, the tests and a
+release-profile check of the app (code behind debug assertions breaks only there).
 Pixel snapshots and the mess report are informational there. `cargo xtask ci` runs the
-same gate locally; it needs `cargo install cargo-deny cargo-machete --locked`.
+same gate locally, except that release check; it needs `cargo install cargo-deny cargo-machete --locked`.
 
 Beyond the panic bans, clippy denies unchecked indexing (`v[i]`, `&s[a..b]`) and byte
 slicing of `str`, because filenames, listings and documents are hostile input (golden
