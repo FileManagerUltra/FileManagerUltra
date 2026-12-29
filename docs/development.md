@@ -380,7 +380,7 @@ Needs a real OpenSSH server (e.g. `sudo systemctl start sshd`, or `docker run -p
 
 1. Pane type selector ▸ SFTP (or File ▸ Connect to Server…): the pane shows the connect form; enter host/port/user/password, Connect. A "Trust this host?" dialog shows the fingerprint (compare with `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`); Trust, and the same pane lists the remote folder, with a badge in its header and free space in the status bar.
 2. Reconnect: the second connect does not prompt. Wrong password shows an error and keeps the form; the password is never written to disk (`grep -r` the config dir).
-3. Copy/move between a local and the remote pane (F5/F6, drag & drop); cancel a large transfer and confirm no `.fmpart` file remains. Delete/rename/mkdir on the remote.
+3. Copy/move between a local and the remote pane (F5/F6, drag & drop); cancel a large transfer and confirm no `.part` file remains. Delete/rename/mkdir on the remote.
 4. Stop sshd: within ~5 s the pane shows the offline banner, keeps its listing, mutating commands are disabled; restart sshd and click Reconnect.
 5. Change the server host key: the connect refuses with the "identity changed" card (remove the entry from `known_hosts.json` by hand to trust the new key).
 6. Save a profile ("Save as"), restart the app: it appears in the Profile picker (no password stored). `known_hosts.json` and `prefs.toml` are `0600`.

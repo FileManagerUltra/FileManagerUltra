@@ -178,6 +178,8 @@ struct Frame {
     chain: Arc<Vec<String>>,
 }
 
+/// Set-aside originals, and partial files left by versions before 0.6.2. Partial files are
+/// now called `name.part`, which can also be the user's own: see `fm_ops::is_partial`.
 pub fn is_copy_temp(name: &str) -> bool {
     name.starts_with(".fmpart-") || name.starts_with(".fmbak-")
 }
@@ -232,6 +234,9 @@ fn visit(
                 .push(format!("skipped unsafe name {:?}", entry.name));
             continue;
         };
+        if fm_ops::is_partial(&child_uri) {
+            continue;
+        }
         let (kind, descend, chain) = match &entry.kind {
             EntryKind::Dir => (NodeKind::Dir, true, frame.chain.clone()),
             EntryKind::File => (NodeKind::File, false, frame.chain.clone()),
@@ -508,6 +513,48 @@ mod tests {
         let keys: Vec<&str> = s.tree.keys().map(String::as_str).collect();
         assert_eq!(keys, ["a.txt", "d", "d/b.txt", "d/e", "d/e/c.tmp"]);
         assert_eq!(s.tree.get("d/b.txt").map(|n| n.size), Some(2));
+    }
+
+    #[test]
+    fn a_running_copy_is_skipped_but_the_users_part_files_are_not() {
+        let tmp = tempfile::tempdir().expect("tmp");
+        let at = |n: &str| VfsUri::parse(&tmp.path().join(n).to_string_lossy()).expect("uri");
+        std::fs::create_dir(tmp.path().join("r")).expect("dir");
+        std::fs::write(tmp.path().join("big.bin"), vec![1u8; 3 << 20]).expect("write");
+        std::fs::write(tmp.path().join("r/own.part"), b"mine").expect("write");
+        let fs = fm_fs_local::LocalFs::new();
+        let backends = fm_ops::SingleBackend(Arc::new(fm_fs_local::LocalFs::new()));
+        let mut during = Vec::new();
+        let mut progress = |_: &fm_ops::Progress| {
+            let on_disk = tmp.path().join("r/big.bin.part").exists();
+            let filter = Filter::compile(&Filters::default()).expect("filter");
+            let s = scan(
+                &fs,
+                &at("r"),
+                &filter,
+                SymlinkPolicy::Preserve,
+                ScanLimits::default(),
+                &CancelFlag::new(),
+                &|_| {},
+            )
+            .expect("scan");
+            during.push((on_disk, s.tree.keys().cloned().collect::<Vec<_>>()));
+        };
+        let mut conflict = |_: &fm_ops::Conflict| fm_ops::Decision {
+            choice: fm_ops::Choice::Cancel,
+            apply_to_all: false,
+        };
+        let mut ctx = fm_ops::OpCtx::new(fm_ops::ConflictPolicy::Ask, &mut progress, &mut conflict);
+        fm_ops::copy(&backends, &[at("big.bin")], &at("r"), &mut ctx).expect("copy");
+        let written: Vec<_> = during.iter().filter(|(on_disk, _)| *on_disk).collect();
+        assert!(
+            !written.is_empty(),
+            "the partial file is named after the file"
+        );
+        assert!(
+            written.iter().all(|(_, k)| *k == ["own.part"]),
+            "{during:?}"
+        );
     }
 
     #[test]

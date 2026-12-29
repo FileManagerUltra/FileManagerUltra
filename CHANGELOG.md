@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- While a file is being copied, its unfinished copy is now called after the file, for example `video.mkv.part`, instead of a hidden name such as `.fmpart-19386-2`. A `.part` file of your own with that name is left alone; the copy then uses `video.mkv.2.part`.
 - Find Files: the button on a result that shows it in the Files pane is now the same target icon instead of a folder, and is called "Show in Files".
 - Git pane: the folder button on rows moved to the pane's header as the target. Double-clicking a file and the right-click menu still show it in the Files pane.
 - Git pane: the pin is now at the left of the toolbar, the same spot as in a Content pane.

@@ -464,7 +464,7 @@ fn failed_cross_device_move_keeps_the_source() {
     assert!(
         names(fs.inner(), "/dst/a")
             .iter()
-            .all(|n| !n.starts_with(".fm"))
+            .all(|n| !n.starts_with(".fm") && !n.ends_with(".part"))
     );
 }
 
@@ -718,7 +718,7 @@ fn backends_without_rename_still_copy_in_place() {
     assert!(
         names(fs.inner(), "/dst/a")
             .iter()
-            .all(|n| !n.starts_with(".fm"))
+            .all(|n| !n.starts_with(".fm") && !n.ends_with(".part"))
     );
 }
 
@@ -834,4 +834,21 @@ fn a_permanent_delete_reports_each_removed_entry() {
     ] {
         assert!(lines.iter().any(|l| l == expected), "{expected}: {lines:?}");
     }
+}
+
+#[test]
+fn a_part_file_that_is_already_there_is_never_touched() {
+    let fs = sample();
+    fs.put_str("/dst/top.txt.part", b"a download").expect("put");
+    let report = run(
+        Arc::new(fs.clone()),
+        ConflictPolicy::Ask,
+        false,
+        &["/src/top.txt"],
+        "/dst",
+    )
+    .expect("copy");
+    assert!(report.is_clean(), "{:?}", report.failed);
+    assert_eq!(names(&fs, "/dst"), ["top.txt", "top.txt.part"]);
+    assert_eq!(fs.get_str("/dst/top.txt.part").expect("get"), b"a download");
 }

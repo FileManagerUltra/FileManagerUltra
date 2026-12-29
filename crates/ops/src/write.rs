@@ -10,7 +10,8 @@ use fm_vfs::{Entry, EntryKind, FmError, VfsUri, WriteOpts};
 use crate::ConflictPolicy;
 use crate::ctx::{Backends, Choice, Conflict, ConflictSide, OpCtx, OpReport, Progress};
 use crate::names::keep_both_name;
-use crate::transfer::{commit, temp_name};
+use crate::partial::Partial;
+use crate::transfer::commit;
 
 const CHUNK: usize = 1024 * 1024;
 
@@ -85,13 +86,14 @@ fn write_inner(
     progress.items.total = 1;
     progress.bytes.total = bytes.len() as u64;
     progress.current = target.file_name().unwrap_or_default().to_string();
-    let tmp = parent.join(&temp_name(".fmpart"))?;
-    let streamed = stream(&*vfs, &tmp, bytes, ctx, &mut progress);
-    match streamed.and_then(|()| commit(&*vfs, &tmp, &target, &parent, overwrite)) {
+    let partial = Partial::reserve(&*vfs, &parent, &target)?;
+    let tmp = partial.uri();
+    let streamed = stream(&*vfs, tmp, bytes, ctx, &mut progress);
+    match streamed.and_then(|()| commit(&*vfs, tmp, &target, &parent, overwrite)) {
         Ok(()) => {}
         Err(FmError::Unsupported(_)) if !overwrite => {
             // No rename on this backend: write in place (the target does not exist).
-            let _ = vfs.remove(&tmp);
+            let _ = vfs.remove(tmp);
             progress.bytes.done = 0;
             if let Err(e) = stream(&*vfs, &target, bytes, ctx, &mut progress) {
                 let _ = vfs.remove(&target);
@@ -99,7 +101,7 @@ fn write_inner(
             }
         }
         Err(e) => {
-            let _ = vfs.remove(&tmp);
+            let _ = vfs.remove(tmp);
             return Err(e);
         }
     }
@@ -275,7 +277,12 @@ mod tests {
             .filter_map(|e| e.ok())
             .map(|e| e.file_name().to_string_lossy().to_string())
             .collect();
-        assert!(names.iter().all(|n| !n.starts_with(".fm")), "{names:?}");
+        assert!(
+            names
+                .iter()
+                .all(|n| !n.starts_with(".fm") && !n.ends_with(".part")),
+            "{names:?}"
+        );
     }
 
     #[test]
