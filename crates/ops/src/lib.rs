@@ -8,6 +8,7 @@ pub mod ctx;
 pub mod delete;
 pub mod names;
 pub mod ownership;
+mod partial;
 pub mod plan;
 pub mod replace;
 pub mod symlink;
@@ -28,6 +29,7 @@ pub use ctx::{
 pub use delete::{delete_permanent, trash_items};
 pub use names::validate_name;
 pub use ownership::{set_owner, set_permissions};
+pub use partial::is_partial;
 pub use plan::{Plan, PlanLimits, plan_duplicating, plan_transfer};
 pub use replace::replace_contents;
 pub use symlink::SymlinkPolicy;

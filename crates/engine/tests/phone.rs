@@ -106,7 +106,9 @@ fn files_copy_to_the_phone_and_back() {
     let a = dev.find(notes, "a.txt").expect("file in the folder");
     assert_eq!(dev.data(a).as_deref(), Some(&b"hello"[..]));
     assert!(
-        !dev.ops().is_empty() && dev.find(0, ".video.mp4.fmpart").is_none(),
+        !dev.ops().is_empty()
+            && dev.find(0, ".video.mp4.fmpart").is_none()
+            && dev.find(0, "video.mp4.part").is_none(),
         "no temporary files left"
     );
 

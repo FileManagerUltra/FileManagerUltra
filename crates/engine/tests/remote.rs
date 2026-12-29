@@ -436,7 +436,10 @@ mod transfers {
     fn no_partials(root: &Path) {
         for entry in std::fs::read_dir(root).unwrap() {
             let name = entry.unwrap().file_name().to_string_lossy().to_string();
-            assert!(!name.starts_with(".fm"), "temp file left behind: {name}");
+            assert!(
+                !name.starts_with(".fm") && !name.ends_with(".part"),
+                "temp file left behind: {name}"
+            );
         }
     }
 

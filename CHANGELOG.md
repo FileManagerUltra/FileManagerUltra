@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- While a file is being copied, its unfinished copy is now called after the file, for example `video.mkv.part`, instead of a hidden name such as `.fmpart-19386-2`. A `.part` file of your own with that name is left alone; the copy then uses `video.mkv.2.part`.
+
 ## [0.6.1] - 2026-12-28
 
 ### Added

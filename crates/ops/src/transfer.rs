@@ -12,6 +12,7 @@ use crate::ConflictPolicy;
 use crate::aside::{Aside, AsideFile, AsideTop};
 use crate::ctx::{Backends, Choice, Conflict, ConflictSide, ItemEvent, OpCtx, OpReport, Progress};
 use crate::names::keep_both_name;
+use crate::partial::Partial;
 use crate::plan::{MAX_LEFT_OUT, Plan, PlanItem, PlanKind, PlanLimits, Top, plan_transfer};
 use crate::symlink::retarget;
 use crate::undo::{MergedDir, MergedFile};
@@ -825,20 +826,21 @@ impl<'a, 'b> Runner<'a, 'b> {
             .parent()
             .ok_or_else(|| FmError::NotADirectory(dst.to_string()))?;
         if !self.direct_write {
-            let tmp = parent.join(&temp_name(".fmpart"))?;
+            let partial = Partial::reserve(dst_vfs, &parent, dst)?;
+            let tmp = partial.uri();
             let before = self.progress.bytes.done;
-            let streamed = self.stream(src_vfs, dst_vfs, src, &tmp, size);
-            let committed = streamed.and_then(|()| commit(dst_vfs, &tmp, dst, &parent, overwrite));
+            let streamed = self.stream(src_vfs, dst_vfs, src, tmp, size);
+            let committed = streamed.and_then(|()| commit(dst_vfs, tmp, dst, &parent, overwrite));
             match committed {
                 Ok(()) => return Ok(()),
                 Err(FmError::Unsupported(_)) => {
                     // No rename on this backend: discard the temp and write in place.
-                    let _ = dst_vfs.remove(&tmp);
+                    let _ = dst_vfs.remove(tmp);
                     self.progress.bytes.done = before;
                     self.direct_write = true;
                 }
                 Err(e) => {
-                    let _ = dst_vfs.remove(&tmp);
+                    let _ = dst_vfs.remove(tmp);
                     return Err(e);
                 }
             }
