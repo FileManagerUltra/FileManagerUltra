@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-28
+
 ### Added
 
 - Find in the terminal: Ctrl+F searches everything the terminal still holds, with *Match case*, *Whole words* and regular expressions. Matches are highlighted and marked on a strip beside the terminal. Ctrl+F no longer reaches the shell or the program running in it.
@@ -692,7 +694,8 @@ First public release (beta).
 
 - macOS install notes: clear the quarantine flag on the downloaded `.dmg` (`xattr -d com.apple.quarantine`), as the app is not yet signed or notarized.
 
-[Unreleased]: https://github.com/FileManagerUltra/FileManagerUltra/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/FileManagerUltra/FileManagerUltra/compare/v0.6.1...HEAD
+[0.6.1]: https://github.com/FileManagerUltra/FileManagerUltra/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/FileManagerUltra/FileManagerUltra/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/FileManagerUltra/FileManagerUltra/compare/v0.4.6...v0.5.0
 [0.4.6]: https://github.com/FileManagerUltra/FileManagerUltra/compare/v0.4.5...v0.4.6
