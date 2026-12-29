@@ -4,7 +4,8 @@ After scrolling the tree elsewhere there is no quick way back to the folder a pa
 
 ## What Changes
 
-- One target icon means "show this in Files": in the header of Files and Content panes, and on the rows of the Git pane and Find Files (replacing their folder icon).
+- One target icon means "show this in Files": in the header of Files, Content and Git panes, and on the rows of Find Files (replacing the folder icons on Git and Find Files rows).
+- The Git pane's pin moves to the left of its toolbar, where the Content pane has it.
 - `pane.reveal {pane?}` (Ctrl+Shift+L) does the same for the focused pane.
 - Showing an item always uses the Files pane focused last and always brings its folder into view in the tree.
 

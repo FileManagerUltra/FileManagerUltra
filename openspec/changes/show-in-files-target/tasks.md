@@ -6,8 +6,9 @@
 
 ## 2. Interface
 
-- [x] 2.1 Target icon in the Files and Content headers
-- [x] 2.2 Target icon on Git rows and Find Files results
+- [x] 2.1 Target icon in the Files, Content and Git headers
+- [x] 2.2 Target icon on Find Files results; the Git row button is gone
+- [x] 2.2a The Git pin at the left of the toolbar
 - [x] 2.3 Interface tests and pictures in dark and light
 - [x] 2.4 Changelog
 

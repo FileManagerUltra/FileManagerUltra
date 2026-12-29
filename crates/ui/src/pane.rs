@@ -632,8 +632,8 @@ fn maximize_button(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) 
 const TARGET_ROOM: f32 = 240.0;
 
 /// The target between the zoom button and the pane type (left of the zoom button is the space
-/// kept free for its percentage): a Content pane's file in the Files pane, or a Files
-/// pane's own folder in its tree. Git and Find Files have it on their rows instead.
+/// kept free for its percentage): a Content pane's file or a Git pane's selected row in the Files pane, or a Files
+/// pane's own folder in its tree. Find Files has it on its rows instead.
 fn target_button(ui: &mut Ui, s: &mut Session, pane: PaneId, kind: PaneKind, tokens: &Tokens) {
     if ui.available_width() < TARGET_ROOM {
         return;
@@ -645,6 +645,11 @@ fn target_button(ui: &mut Ui, s: &mut Session, pane: PaneId, kind: PaneKind, tok
         )
     } else if kind == PaneKind::Content {
         ("Show in Files", "Show in Files (Ctrl+Shift+L)")
+    } else if kind == PaneKind::Git {
+        (
+            "Show in Files",
+            "Show the selected file in Files (Ctrl+Shift+L, or double-click the file)",
+        )
     } else {
         return;
     };
@@ -916,7 +921,8 @@ mod tests {
     }
 
     /// The target in the header: a Files pane finds its folder in the tree again; a Content
-    /// pane's is off while it shows nothing; Git has none; minimal headers leave it out.
+    /// pane's and a Git pane's are off while there is nothing to show; a terminal has none;
+    /// minimal headers leave it out.
     #[test]
     fn the_target_button_shows_the_folder_in_the_tree() {
         use egui_kittest::kittest::{NodeT, Queryable};
@@ -964,14 +970,16 @@ mod tests {
             h.state_mut().layout.state_mut(1).expect("pane").kind = kind;
             h.run_steps(3);
         };
-        set_kind(&mut harness, PaneKind::Content);
-        assert!(
-            harness
-                .get_by_label("Show in Files")
-                .accesskit_node()
-                .is_disabled()
-        );
-        set_kind(&mut harness, PaneKind::Git);
+        for kind in [PaneKind::Content, PaneKind::Git] {
+            set_kind(&mut harness, kind);
+            assert!(
+                harness
+                    .get_by_label("Show in Files")
+                    .accesskit_node()
+                    .is_disabled()
+            );
+        }
+        set_kind(&mut harness, PaneKind::Trash);
         assert!(harness.query_by_label("Show in Files").is_none());
         harness.state_mut().prefs.minimal_pane_headers = true;
         set_kind(&mut harness, PaneKind::Files);

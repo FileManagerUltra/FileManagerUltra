@@ -8092,8 +8092,8 @@ fn git_pane_short_dark_light() {
     }
 }
 
-/// Right-clicking a Git row selects it and offers Show in Files and the copy commands; the
-/// folder button at the end of the row jumps to the file in the Files pane.
+/// Right-clicking a Git row selects it and offers Show in Files, which jumps to the
+/// file in the Files pane, and the copy commands.
 #[test]
 fn git_pane_rows_copy_their_paths_and_show_in_files() {
     use egui_kittest::kittest::Queryable;
@@ -8143,6 +8143,8 @@ fn git_pane_rows_copy_their_paths_and_show_in_files() {
         "{full}"
     );
 
+    harness.get_by_label("notes.txt").click_secondary();
+    harness.run();
     harness.get_by_label("Show in Files").click();
     harness.run();
     let s = harness.state();
