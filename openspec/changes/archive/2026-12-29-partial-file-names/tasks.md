@@ -7,4 +7,4 @@
 
 ## 2. By hand
 
-- [ ] 2.1 Copy a large file to an SFTP server: it shows as `name.part`, and cancelling removes it
+- [x] 2.1 Copy a large file to an SFTP server: it shows as `name.part`, and cancelling removes it
