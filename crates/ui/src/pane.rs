@@ -88,6 +88,7 @@ fn show_pane(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opt
                                 }
                                 kind_menu(ui, s, pane, kind);
                                 if full {
+                                    target_button(ui, s, pane, kind, tokens);
                                     zoom_control(ui, s, pane, kind, tokens);
                                 }
                                 if kind == PaneKind::Sftp
@@ -626,6 +627,41 @@ fn maximize_button(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) 
     }
 }
 
+/// Room the header needs left of the pane type for the target: with less, the zoom button and
+/// the title already fill it. Ctrl+Shift+L works at any width.
+const TARGET_ROOM: f32 = 240.0;
+
+/// The target between the zoom button and the pane type (left of the zoom button is the space
+/// kept free for its percentage): a Content pane's file in the Files pane, or a Files
+/// pane's own folder in its tree. Git and Find Files have it on their rows instead.
+fn target_button(ui: &mut Ui, s: &mut Session, pane: PaneId, kind: PaneKind, tokens: &Tokens) {
+    if ui.available_width() < TARGET_ROOM {
+        return;
+    }
+    let (name, hint) = if kind.is_files() {
+        (
+            "Show current folder in the tree",
+            "Show this folder in the tree and scroll to the selected item (Ctrl+Shift+L)",
+        )
+    } else if kind == PaneKind::Content {
+        ("Show in Files", "Show in Files (Ctrl+Shift+L)")
+    } else {
+        return;
+    };
+    let enabled = s.can_reveal(pane);
+    let response = ui
+        .add_enabled_ui(enabled, |ui| {
+            header_icon_with(ui, tokens, hint, false, |painter, at, color| {
+                crate::kit::paint(painter, crate::kit::Glyph::Target, at, 16.0, color);
+            })
+        })
+        .inner;
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, name));
+    if response.clicked() {
+        s.dispatch_or_notice("pane.reveal", &serde_json::json!({ "pane": pane }));
+    }
+}
+
 /// Close, drawn like the maximize button beside it (same size, target and stroke).
 fn close_button(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) {
     if s.layout.panes().len() < 2 {
@@ -648,6 +684,18 @@ fn header_icon(
     icon: crate::media_icons::Icon,
     hint: &str,
     pressed: bool,
+) -> egui::Response {
+    header_icon_with(ui, tokens, hint, pressed, |painter, at, color| {
+        crate::media_icons::draw(painter, icon, at, color);
+    })
+}
+
+fn header_icon_with(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    hint: &str,
+    pressed: bool,
+    paint: impl FnOnce(&egui::Painter, egui::Pos2, egui::Color32),
 ) -> egui::Response {
     use crate::theme::MIN_TARGET;
     let size = egui::vec2(MIN_TARGET, ui.spacing().interact_size.y.max(MIN_TARGET));
@@ -675,9 +723,9 @@ fn header_icon(
         } else {
             tokens.text_muted
         };
-        crate::media_icons::draw(painter, icon, rect.center(), color);
+        paint(painter, rect.center(), color);
     }
-    response.on_hover_text(hint)
+    crate::kit::always_tip(response, hint)
 }
 
 /// Pane-type switcher; dispatches `pane.kind.set`. Unsupported kinds are greyed out.
@@ -865,6 +913,73 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         s
+    }
+
+    /// The target in the header: a Files pane finds its folder in the tree again; a Content
+    /// pane's is off while it shows nothing; Git has none; minimal headers leave it out.
+    #[test]
+    fn the_target_button_shows_the_folder_in_the_tree() {
+        use egui_kittest::kittest::{NodeT, Queryable};
+        let mut s = ready_session();
+        s.registry =
+            fm_engine::Registry::from_specs(fm_engine::commands::specs()).expect("registry");
+        *s.layout.state_mut(1).expect("pane") = fm_layout::PaneState::new_rooted(
+            VfsUri::parse("/d").expect("uri"),
+            VfsUri::parse("/").expect("uri"),
+        );
+        let tokens = Tokens::dark();
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(640.0, 480.0))
+            .build_ui_state(
+                move |ui, s: &mut Session| {
+                    crate::theme::apply_to(ui.ctx(), &tokens);
+                    s.poll();
+                    show(ui, s, 1, &tokens);
+                },
+                s,
+            );
+        harness.run_steps(4);
+        harness
+            .state_mut()
+            .layout
+            .state_mut(1)
+            .expect("pane")
+            .tree
+            .focused = None;
+        harness
+            .get_by_label("Show current folder in the tree")
+            .click();
+        harness.run_steps(4);
+        let focused = harness
+            .state()
+            .layout
+            .state(1)
+            .expect("pane")
+            .tree
+            .focused
+            .clone();
+        assert_eq!(focused, VfsUri::parse("/d").ok());
+
+        let set_kind = |h: &mut egui_kittest::Harness<'_, Session>, kind| {
+            h.state_mut().layout.state_mut(1).expect("pane").kind = kind;
+            h.run_steps(3);
+        };
+        set_kind(&mut harness, PaneKind::Content);
+        assert!(
+            harness
+                .get_by_label("Show in Files")
+                .accesskit_node()
+                .is_disabled()
+        );
+        set_kind(&mut harness, PaneKind::Git);
+        assert!(harness.query_by_label("Show in Files").is_none());
+        harness.state_mut().prefs.minimal_pane_headers = true;
+        set_kind(&mut harness, PaneKind::Files);
+        assert!(
+            harness
+                .query_by_label("Show current folder in the tree")
+                .is_none()
+        );
     }
 
     #[test]

@@ -88,6 +88,7 @@ pub fn specs() -> Vec<CommandSpec> {
     specs.extend(crate::term_link_cmds::specs());
     specs.extend(crate::term_find_cmds::specs());
     specs.extend(nav_cmds::specs());
+    specs.extend(crate::reveal_cmds::specs());
     specs.extend(open_cmds::specs());
     specs.extend(thumb_cmds::specs());
     specs.extend(video_cmds::specs());

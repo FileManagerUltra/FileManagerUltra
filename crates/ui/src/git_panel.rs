@@ -1462,7 +1462,7 @@ fn reveal_button(ui: &mut Ui, tokens: &Tokens, row: Rect, id: egui::Id, selected
     } else {
         tokens.text_muted
     };
-    kit::paint(ui.painter(), Glyph::Folder, at.center(), side * 0.7, color);
+    kit::paint(ui.painter(), Glyph::Target, at.center(), side * 0.7, color);
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
         .on_hover_text("Show in Files (double-click the row)")
         .clicked()

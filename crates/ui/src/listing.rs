@@ -866,7 +866,7 @@ fn ready_rows(
     let pitch = tokens.row_height + ui.spacing().item_spacing.y;
     let page_rows = ((ui.available_height() / pitch).floor() as isize - 1).max(1);
     let tree_active = s.layout.state(pane).is_some_and(|p| p.tree.active);
-    // Show in Folder: select the revealed item once its folder is listed.
+    // Show in Files: select the revealed item once its folder is listed.
     let mut moved = false;
     let mut revealed = false;
     if let Some(state) = s.layout.state_mut(pane)
@@ -876,6 +876,11 @@ fn ready_rows(
         state.listing.select_only(Some(&name), row);
         moved = true;
         revealed = true;
+    }
+    if let Some(state) = s.layout.state_mut(pane)
+        && std::mem::take(&mut state.listing.reveal_cursor)
+    {
+        moved = true;
     }
     // A dialog such as Preferences owns the keyboard even while this pane stays focused.
     if pane_focused

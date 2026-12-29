@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- A target button finds your place again. In a Files pane's header it brings the current folder into view in the tree and scrolls to the selected item. In a Content pane's header it shows the file, or the thumbnail you selected, in the Files pane, with its folder open in the tree. Ctrl+Shift+L does the same, and also works on the selected row of a Git pane.
+
+### Changed
+
+- Git pane and Find Files: the button on a row that shows the item in the Files pane is now the same target icon instead of a folder. It is called "Show in Files" everywhere.
+
+### Fixed
+
+- Showing an item in the Files pane now also brings its folder into view in the tree when the pane was already in that folder, and always uses the Files pane you used last. It also clears a quick filter that could hide the item.
+
 ## [0.6.1] - 2026-12-28
 
 ### Added
