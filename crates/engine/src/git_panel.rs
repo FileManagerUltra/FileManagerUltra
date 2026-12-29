@@ -648,10 +648,15 @@ impl Session {
     /// The row selected in the focused Git pane as an item the copy commands act on, or
     /// `None` when the focused pane is not a Git pane or nothing is selected.
     pub(crate) fn git_focused_item(&self) -> Option<VfsUri> {
+        let (root, path) = self.git_item(self.layout.focused())?;
+        VfsUri::parse(&root.join(&*path).to_string_lossy()).ok()
+    }
+
+    /// The row selected in a Git pane: its repository and the path in it.
+    pub(crate) fn git_item(&self, pane: PaneId) -> Option<(PathBuf, String)> {
         if !self.prefs.git_enabled {
             return None;
         }
-        let pane = self.layout.focused();
         if self.layout.state(pane)?.kind != PaneKind::Git {
             return None;
         }
@@ -660,7 +665,7 @@ impl Session {
             .known_root(&self.git_pane_dir(pane)?.local_path()?)?;
         let (_, path) = self.git_panel.panels.get(&root)?.selected.clone()?;
         exec::check_path(&path).ok()?;
-        VfsUri::parse(&root.join(&*path).to_string_lossy()).ok()
+        Some((root, path.to_string()))
     }
 
     /// The row selected in a Git pane as the entry a following Content pane shows, with whether
@@ -807,10 +812,6 @@ impl Session {
         exec::check_path(path).map_err(git_err)?;
         let full = root.join(path);
         let uri = VfsUri::parse(&full.to_string_lossy())?;
-        let pane = self
-            .layout
-            .latest_files_pane()
-            .ok_or_else(|| FmError::NotFound("no Files pane".to_string()))?;
         let is_folder = self
             .git
             .status_of(root)
@@ -827,13 +828,7 @@ impl Session {
         } else {
             uri.file_name().map(str::to_string)
         };
-        if let Some(state) = self.layout.state_mut(pane) {
-            state.navigate(folder.clone());
-            state.listing.reveal = name;
-        }
-        self.note_visit(&folder);
-        self.ensure_read(folder)?;
-        self.layout.focus_pane(pane)
+        crate::search_cmds::show_in_files(self, folder, name)
     }
 
     /// Forget the last result and any pending question.

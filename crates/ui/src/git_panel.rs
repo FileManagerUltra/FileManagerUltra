@@ -748,6 +748,23 @@ fn toolbar(
 ) -> Option<Rect> {
     let mut branch_rect = None;
     ui.horizontal(|ui| {
+        // First in the row, where a Content pane has its pin.
+        // Upright pin: pinned to this repository; tilted pin: follows the Files panes.
+        let (name, tip) = if pinned {
+            (
+                "Pinned to this repository",
+                "Pinned to this repository. Click to follow the Files panes again",
+            )
+        } else {
+            (
+                "Follows the Files panes",
+                "Follows the folder in the Files panes. Click to pin this repository",
+            )
+        };
+        let pin = kit::pin(ui, true, pinned, name, tip);
+        if pin.clicked() {
+            cmds.push(("git.pin", json!({"pane": pane})));
+        }
         let branch = status.branch.as_deref().unwrap_or("(no branch)");
         let state = status.state.label();
         let changed = format!("{} changed", status.changed());
@@ -760,13 +777,13 @@ fn toolbar(
         };
         let gap = ui.spacing().item_spacing.x;
         // Room the icons, the state and the count keep, so a long branch name shrinks instead.
-        let reserved = 3.0 * (ui.spacing().interact_size.y.max(24.0) + gap)
+        let reserved = 2.0 * (ui.spacing().interact_size.y.max(24.0) + gap)
             + text_w(&changed)
             + state.map_or(0.0, |t| text_w(t) + gap)
             + 2.0 * gap;
         let room = (ui.available_width() - reserved).max(24.0);
         ui.allocate_ui_with_layout(
-            vec2(room, ui.spacing().interact_size.y),
+            vec2(room, pin.rect.height()),
             Layout::left_to_right(Align::Center),
             |ui| {
                 branch_rect = Some(branch_button(
@@ -791,21 +808,6 @@ fn toolbar(
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if kit::icon_only(ui, true, Glyph::Refresh, "Refresh the changes").clicked() {
                 cmds.push(("git.refresh", json!({})));
-            }
-            // Upright pin: pinned to this repository; tilted pin: follows the Files panes.
-            let (name, tip) = if pinned {
-                (
-                    "Pinned to this repository",
-                    "Pinned to this repository. Click to follow the Files panes again",
-                )
-            } else {
-                (
-                    "Follows the Files panes",
-                    "Follows the folder in the Files panes. Click to pin this repository",
-                )
-            };
-            if kit::pin(ui, true, pinned, name, tip).clicked() {
-                cmds.push(("git.pin", json!({"pane": pane})));
             }
         });
     });
@@ -1352,14 +1354,11 @@ fn paint_row(
                 &[]
             };
             row_menu(&resp, repo, path, add, cmds);
-            let reveal = reveal_button(ui, tokens, rect, box_id, false);
             if bx.clicked() {
                 cmds.push((
                     "git.check",
                     json!({"repo": repo, "group": group.key(), "paths": paths, "on": state != Tri::All}),
                 ));
-            } else if reveal {
-                cmds.push(("git.reveal", json!({"repo": repo, "path": *path})));
             } else if resp.clicked() {
                 toggled_dirs.push((group.index(), path.to_string()));
             }
@@ -1419,13 +1418,12 @@ fn paint_row(
                 Vec::new()
             };
             row_menu(&resp, repo, &change.path, &add, cmds);
-            let reveal = reveal_button(ui, tokens, rect, box_id, selected);
             if bx.clicked() {
                 cmds.push((
                     "git.check",
                     json!({"repo": repo, "group": group.key(), "paths": [change.path.to_string()], "on": !on}),
                 ));
-            } else if reveal || resp.double_clicked() {
+            } else if resp.double_clicked() {
                 cmds.push((
                     "git.reveal",
                     json!({"repo": repo, "path": change.path.to_string()}),
@@ -1443,29 +1441,6 @@ fn paint_row(
             });
         }
     }
-}
-
-/// The "Show in Files" button at the end of a file or folder row, shown while the row is
-/// hovered or selected. True when it was clicked.
-fn reveal_button(ui: &mut Ui, tokens: &Tokens, row: Rect, id: egui::Id, selected: bool) -> bool {
-    if !selected && !ui.rect_contains_pointer(row) {
-        return false;
-    }
-    let side = row.height();
-    let at = Rect::from_min_size(pos2(row.right() - side - 4.0, row.top()), vec2(side, side));
-    let resp = ui.interact(at, id.with("reveal"), Sense::click());
-    resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, "Show in Files"));
-    let color = if resp.hovered() {
-        tokens.accent
-    } else if selected {
-        tokens.selection_text
-    } else {
-        tokens.text_muted
-    };
-    kit::paint(ui.painter(), Glyph::Folder, at.center(), side * 0.7, color);
-    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_text("Show in Files (double-click the row)")
-        .clicked()
 }
 
 /// The right-click menu of a file or folder row: jump to it, or copy how to reach it.

@@ -544,7 +544,7 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
                                             "file.open_with.dialog",
                                             json!({ "uri": &uri }),
                                         ),
-                                        ("Show in Folder", "file.reveal", json!({ "uri": &uri })),
+                                        ("Show in Files", "file.reveal", json!({ "uri": &uri })),
                                         ("Copy Path", "file.copy_path", sources.clone()),
                                         ("Copy Name", "file.copy_name", sources.clone()),
                                         ("Properties", "file.properties", sources),
@@ -645,7 +645,7 @@ enum RowAction {
 }
 
 fn paint_row_icon(painter: &egui::Painter, c: egui::Pos2, action: RowAction, stroke: egui::Stroke) {
-    use egui::{Rect, Shape, Vec2, pos2, vec2};
+    use egui::{Rect, Vec2, pos2, vec2};
     let r = 6.0;
     match action {
         // Box with an arrow leaving its top-right corner.
@@ -659,19 +659,8 @@ fn paint_row_icon(painter: &egui::Painter, c: egui::Pos2, action: RowAction, str
             line(c + vec2(1.0, -r), c + vec2(r, -r));
             line(c + vec2(r, -r), c + vec2(r, -1.0));
         }
-        // Folder: tab plus body.
         RowAction::Reveal => {
-            painter.add(Shape::closed_line(
-                vec![
-                    c + vec2(-r, -r + 1.0),
-                    c + vec2(-1.5, -r + 1.0),
-                    c + vec2(0.0, -r + 3.0),
-                    c + vec2(r, -r + 3.0),
-                    c + vec2(r, r - 1.0),
-                    c + vec2(-r, r - 1.0),
-                ],
-                stroke,
-            ));
+            crate::kit::paint(painter, crate::kit::Glyph::Target, c, 15.0, stroke.color);
         }
         // Two overlapping sheets.
         RowAction::CopyPath => {
@@ -925,7 +914,7 @@ fn result_row(
     let mut left = rect.left() + 6.0;
     for (act, label) in [
         (RowAction::Open, "Open"),
-        (RowAction::Reveal, "Show in Folder"),
+        (RowAction::Reveal, "Show in Files"),
         (RowAction::CopyPath, "Copy Path"),
     ] {
         let slot = egui::Rect::from_center_size(

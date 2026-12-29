@@ -512,6 +512,10 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
         s.dispatch_or_notice(id, &params);
         ui.ctx().request_repaint();
     }
+    let picked = published.as_ref().and_then(|g| g.items.first().cloned());
+    if let Some(slot) = s.content_slot_mut(pane) {
+        slot.set_thumb_selected(picked);
+    }
     match published {
         Some(g) => s.grid_selection = Some(g),
         None if s.grid_selection.as_ref().is_some_and(|g| g.pane == pane) => {
@@ -4932,6 +4936,19 @@ mod tests {
         assert!(grid_has_keyboard(&ctx));
         run(&mut s, &ctx, Some(egui::Key::PageDown));
         assert_eq!(cursor(&ctx), Some(3));
+        // The target shows the selected thumbnail, not the folder the grid is of.
+        let picked = s
+            .content_slot(pane)
+            .and_then(|sl| sl.thumb_selected().cloned())
+            .expect("a selected thumbnail");
+        s.dispatch("pane.reveal", &json!({"pane": pane}))
+            .expect("reveal");
+        assert_eq!(s.layout.focused(), files_pane);
+        let shown = s.layout.state(files_pane).expect("pane");
+        assert_eq!(Some(shown.location.clone()), picked.parent());
+        assert_eq!(shown.listing.reveal.as_deref(), picked.file_name());
+        let _ = s.layout.focus_pane(pane);
+        run(&mut s, &ctx, None);
         run(&mut s, &ctx, Some(egui::Key::Home));
         assert_eq!(cursor(&ctx), Some(0));
         // Focusing another pane hands the keys back.
