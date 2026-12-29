@@ -14,4 +14,4 @@
 
 ## 3. By hand
 
-- [ ] 3.1 Try it in all four places, and with Orca
+- [x] 3.1 Try it in all four places, and with Orca

@@ -124,7 +124,7 @@ Selecting a row SHALL show its diff in the linked Content pane (staged rows diff
 - **THEN** the linked Content pane shows the diff, not the preview, without the user choosing Diff
 
 ### Requirement: Show in Files and copying from a row
-Every file and folder row SHALL show a Show in Files button at its end while hovered or selected; it reveals the item in the latest Files pane, as double-clicking does. Right-clicking a row SHALL select it (file rows) and offer Show in Files, Copy Name, Copy Relative Path (from the repository root, `git.copy_path`) and Copy Full Path. Ctrl+C in a focused Git pane SHALL copy the selected row as Copy does in a Files pane (`file.clip_copy`: pastable into a Files pane, its full path on the OS clipboard); Cut and Paste SHALL NOT act on Git rows.
+The target button in the pane header (`pane.reveal`) SHALL reveal the selected file row in the latest Files pane, as double-clicking a file row does; rows SHALL NOT carry a button of their own. Right-clicking a row SHALL select it (file rows) and offer Show in Files, Copy Name, Copy Relative Path (from the repository root, `git.copy_path`) and Copy Full Path. Ctrl+C in a focused Git pane SHALL copy the selected row as Copy does in a Files pane (`file.clip_copy`: pastable into a Files pane, its full path on the OS clipboard); Cut and Paste SHALL NOT act on Git rows.
 
 #### Scenario: Copy a relative path
 - **WHEN** the user right-clicks the row `src/main.rs` and chooses Copy Relative Path
