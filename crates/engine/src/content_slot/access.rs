@@ -27,6 +27,15 @@ impl ContentSlot {
         &self.subjects
     }
 
+    /// The first thumbnail selected in this pane's grid.
+    pub fn thumb_selected(&self) -> Option<&VfsUri> {
+        self.thumb_selected.as_ref()
+    }
+
+    pub fn set_thumb_selected(&mut self, uri: Option<VfsUri>) {
+        self.thumb_selected = uri;
+    }
+
     pub fn body(&self) -> &Body {
         &self.body
     }

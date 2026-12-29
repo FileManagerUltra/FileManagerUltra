@@ -95,6 +95,7 @@ pub const NAV_UP: &str = "nav.up";
 pub const NAV_BACK: &str = "nav.back";
 pub const NAV_FORWARD: &str = "nav.forward";
 pub const NAV_REFRESH: &str = "nav.refresh";
+pub const PANE_REVEAL: &str = "pane.reveal";
 pub const NAV_GOTO: &str = "nav.goto";
 pub const SORT_NAME: &str = "view.sort.name";
 pub const SORT_SIZE: &str = "view.sort.size";
@@ -252,6 +253,7 @@ pub fn all_ids() -> &'static [&'static str] {
         NAV_BACK,
         NAV_FORWARD,
         NAV_REFRESH,
+        PANE_REVEAL,
         NAV_GOTO,
         SORT_NAME,
         SORT_SIZE,
@@ -450,6 +452,10 @@ pub fn shortcuts() -> Vec<(&'static str, egui::KeyboardShortcut)> {
         (
             NAV_FORWARD,
             egui::KeyboardShortcut::new(Modifiers::ALT, Key::ArrowRight),
+        ),
+        (
+            PANE_REVEAL,
+            egui::KeyboardShortcut::new(Modifiers::COMMAND | Modifiers::SHIFT, Key::L),
         ),
         (
             NAV_REFRESH,
@@ -1113,6 +1119,7 @@ pub fn menu_bar(ui: &mut egui::Ui, session: &mut Session, dialogs: &mut Dialogs)
                 item(ui, session, dialogs, NAV_BACK);
                 item(ui, session, dialogs, NAV_FORWARD);
                 item(ui, session, dialogs, NAV_REFRESH);
+                item(ui, session, dialogs, PANE_REVEAL);
                 ui.separator();
                 item(ui, session, dialogs, BOOKMARK_ADD);
                 places_menu(ui, session);

@@ -11,7 +11,7 @@ use std::sync::{Arc, Condvar, Mutex};
 
 use std::time::{Duration, Instant};
 
-use fm_layout::{PaneId, SortSpec};
+use fm_layout::SortSpec;
 use fm_vfs::{Entry, EntryKind, FmError, Scheme, Vfs, VfsUri};
 
 use crate::file_cmds::{focused_dir, object, parse_uri};
@@ -159,8 +159,6 @@ impl Drop for Run {
 #[derive(Debug)]
 pub struct Search {
     pub query: SearchQuery,
-    /// Files pane results are revealed in.
-    pub origin: PaneId,
     /// Hidden from view while the search goes on; the Activity panel shows it.
     pub minimized: bool,
     /// Column the results are sorted by; `None` keeps the order they were found in.
@@ -200,10 +198,9 @@ impl Search {
             .unwrap_or_default()
     }
 
-    pub(crate) fn new(origin: PaneId) -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             query: SearchQuery::default(),
-            origin,
             minimized: false,
             sort: None,
             filter: String::new(),
@@ -683,8 +680,7 @@ fn start(s: &mut Session, query: SearchQuery) -> Result<(), FmError> {
             shared.status.current.clear();
         })
         .map_err(FmError::Io)?;
-    let origin = s.layout.focused();
-    let search = s.search.get_or_insert_with(|| Search::new(origin));
+    let search = s.search.get_or_insert_with(Search::new);
     search.query = query.clone();
     search.run = Some(Run { shared, cancel });
     // A new search keeps the column it is sorted by, but not the filter on the old results.
@@ -729,12 +725,7 @@ pub fn open() -> CommandSpec {
                 Some(v) => Some(parse_uri(v)?),
                 None => focused_dir(s),
             };
-            let origin = s.layout.focused();
-            let origin_is_files = s.layout.state(origin).is_some_and(|p| p.kind.is_files());
-            let search = s.search.get_or_insert_with(|| Search::new(origin));
-            if origin_is_files {
-                search.origin = origin;
-            }
+            let search = s.search.get_or_insert_with(Search::new);
             if root.is_some() {
                 search.query.root = root;
             }
@@ -755,12 +746,7 @@ pub fn open_everywhere() -> CommandSpec {
         enabled: |_| true,
         run: |s, params| {
             object(params)?;
-            let origin = s.layout.focused();
-            let origin_is_files = s.layout.state(origin).is_some_and(|p| p.kind.is_files());
-            let search = s.search.get_or_insert_with(|| Search::new(origin));
-            if origin_is_files {
-                search.origin = origin;
-            }
+            let search = s.search.get_or_insert_with(Search::new);
             search.query.root = Some(VfsUri::root_file());
             Ok(())
         },
@@ -968,8 +954,8 @@ pub fn close() -> CommandSpec {
 pub fn reveal() -> CommandSpec {
     CommandSpec {
         id: "file.reveal",
-        label: "Show in Folder",
-        menu: &["File", "Show in Folder"],
+        label: "Show in Files",
+        menu: &["File", "Show in Files"],
         shortcut: None,
         params: "uri: string",
         enabled: |_| true,
@@ -987,24 +973,16 @@ pub fn reveal() -> CommandSpec {
     }
 }
 
-/// Open `folder` in a Files pane (the search's origin, the focused pane or the first Files
-/// pane; with none, a new one split off the focused pane), focus it and, with `select`,
-/// select and scroll to that item.
+/// Open `folder` in the Files pane focused last (with none, a new one split off the focused
+/// pane), focus it, bring the folder into view in its tree and, with `select`, select and
+/// scroll to that item.
 pub(crate) fn show_in_files(
     s: &mut Session,
     folder: VfsUri,
     select: Option<String>,
 ) -> Result<(), FmError> {
     s.backends.require(&folder)?;
-    let is_files = |s: &Session, p: PaneId| s.layout.state(p).is_some_and(|x| x.kind.is_files());
-    let existing = s
-        .search
-        .as_ref()
-        .map(|x| x.origin)
-        .filter(|p| is_files(s, *p))
-        .or_else(|| Some(s.layout.focused()).filter(|p| is_files(s, *p)))
-        .or_else(|| s.layout.panes().into_iter().find(|p| is_files(s, *p)));
-    let pane = match existing {
+    let pane = match s.reveal_pane(&folder) {
         Some(pane) => pane,
         None => {
             // Only terminals, previews or media here: open a fresh Files pane beside the
@@ -1022,8 +1000,13 @@ pub(crate) fn show_in_files(
     if let Some(state) = s.layout.state_mut(pane) {
         if state.location != folder {
             state.navigate(folder.clone());
+        } else if select.is_some() {
+            // The quick filter could hide the item; navigating clears it as well.
+            state.listing.filter = None;
         }
         state.tree.active = false;
+        // Also when the pane is there already: its tree may be scrolled elsewhere.
+        state.reveal_location_via(&crate::archive_cmds::tree_parent);
         state.listing.reveal = select;
     }
     s.note_visit(&folder);

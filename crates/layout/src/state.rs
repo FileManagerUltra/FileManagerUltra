@@ -342,7 +342,7 @@ pub struct ListingState {
     /// Ask the UI to put the keyboard in the filter field on the next frame.
     #[serde(skip)]
     pub filter_focus: bool,
-    /// Select and scroll to this name once the listing has loaded (Show in Folder).
+    /// Select and scroll to this name once the listing has loaded (Show in Files).
     #[serde(skip)]
     pub reveal: Option<String>,
     /// Ask the UI to scroll the cursor into view on the next frame (after a view mode change

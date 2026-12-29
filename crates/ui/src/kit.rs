@@ -54,6 +54,8 @@ pub enum Glyph {
     Swipe,
     Difference,
     Checker,
+    /// Show the item in the Files pane.
+    Target,
 }
 
 /// The visual weight of a button.
@@ -290,6 +292,12 @@ pub fn paint(p: &Painter, glyph: Glyph, c: Pos2, size: f32, color: Color32) {
         );
     };
     match glyph {
+        Glyph::Target => {
+            p.circle_stroke(c, 5.5 * k, st);
+            for (x, y) in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] {
+                line(&[(x * 2.5, y * 2.5), (x * 7.5, y * 7.5)]);
+            }
+        }
         Glyph::Check => line(&[(-6.0, 0.5), (-2.0, 4.5), (6.5, -4.5)]),
         Glyph::Cross => {
             line(&[(-5.0, -5.0), (5.0, 5.0)]);
@@ -577,7 +585,7 @@ mod tests {
     use super::*;
     use egui_kittest::kittest::Queryable;
 
-    const ALL: [Glyph; 41] = [
+    const ALL: [Glyph; 42] = [
         Glyph::Check,
         Glyph::Cross,
         Glyph::Save,
@@ -619,6 +627,7 @@ mod tests {
         Glyph::Swipe,
         Glyph::Difference,
         Glyph::Checker,
+        Glyph::Target,
     ];
 
     /// Every glyph paints, in both palettes, enabled and disabled, with and without a label,

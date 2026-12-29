@@ -41,6 +41,8 @@ pub struct ContentSlot {
     /// sees the same document every frame.
     table_text: Option<(Arc<fm_content::table::TableDoc>, Arc<Content>)>,
     thumb_window: Option<(usize, usize)>,
+    /// The first selected thumbnail, published by the grid each frame.
+    thumb_selected: Option<VfsUri>,
     video: Option<crate::video_cmds::VideoState>,
     audio: Option<crate::content_audio_cmds::AudioState>,
     pdf: Option<crate::pdf_view::PdfView>,
@@ -119,6 +121,7 @@ impl ContentSlot {
             find: Default::default(),
             table_text: None,
             thumb_window: None,
+            thumb_selected: None,
             video: None,
             audio: None,
             pdf: None,
