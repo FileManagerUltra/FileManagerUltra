@@ -78,11 +78,12 @@ impl Session {
         Ok(())
     }
 
-    /// Open the dock that was pinned when the app closed. Call before the workspaces open.
+    /// Pin the dock again that was pinned when the app closed, with its tool and height but
+    /// closed, as every dock is at the start. Call before the workspaces open.
     pub fn dock_startup(&mut self) {
-        if let Some(dock) = self.prefs.pinned_dock.clone() {
+        if let Some(mut dock) = self.prefs.pinned_dock.clone() {
+            dock.open = false;
             self.layout.pin_restored(dock);
-            self.dock_restore();
         }
     }
 
@@ -227,6 +228,39 @@ mod tests {
         s.dispatch(id, &Params::Null).expect(id);
     }
 
+    /// Close the first tab, "Work", and open it from the saved list.
+    fn open_again(s: &mut Session) {
+        run(s, "workspace.new");
+        s.workspace_close_now(0).expect("close");
+        s.dispatch("workspace.open", &json!({"name": "Work"}))
+            .expect("open");
+    }
+
+    /// Whatever folder the panes show; a terminal in a pane follows them.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_dock_terminal_starts_in_the_home_folder() {
+        let tmp = tempfile::tempdir().expect("tmp");
+        let dir = tmp.path().canonicalize().expect("dir");
+        let home = crate::goto_cmds::home_dir().expect("home");
+        let home = std::path::Path::new(&home).canonicalize().expect("home");
+        let mut s = Session::new().expect("session");
+        let files = s.layout.focused();
+        let uri = VfsUri::parse(&dir.to_string_lossy()).expect("uri");
+        s.layout.state_mut(files).expect("pane").navigate(uri);
+        s.note_files_dir();
+        let cwd = |s: &Session, pane| {
+            let dir = s.terminal(pane).and_then(|t| t.cwd()).expect("folder");
+            std::path::PathBuf::from(dir).canonicalize().expect("cwd")
+        };
+        run(&mut s, "dock.terminal");
+        assert_eq!(cwd(&s, s.layout.focused()), home);
+        run(&mut s, "dock.terminal");
+        s.dispatch("pane.open", &json!({"kind": "terminal"}))
+            .expect("pane");
+        assert_eq!(cwd(&s, s.layout.focused()), dir);
+    }
+
     #[test]
     fn a_tool_opens_below_the_panes_and_closes_again() {
         let mut s = Session::new().expect("session");
@@ -346,7 +380,7 @@ mod tests {
     }
 
     #[test]
-    fn a_pinned_dock_comes_back_after_a_restart() {
+    fn a_pinned_dock_is_pinned_but_closed_after_a_restart() {
         let mut s = Session::new().expect("session");
         s.dispatch("workspace.save", &json!({"name": "Work"}))
             .expect("save");
@@ -365,14 +399,14 @@ mod tests {
         t.dock_startup();
         assert!(t.workspace_startup(&text).is_none());
         assert!(t.layout.dock.pinned());
-        assert_eq!(t.layout.dock.showing(), Some(DockTool::Git));
+        assert!(!t.layout.dock.open, "closed at the start");
+        assert_eq!(t.layout.dock.tool, Some(DockTool::Git));
         assert_eq!(t.layout.dock.height(), 300.0);
-        assert!(t.layout.dock.open_pane().is_some());
-        assert!(
-            t.terminals.is_empty(),
-            "the workspace's own waits, unopened"
-        );
+        assert!(t.terminals.is_empty(), "nothing started");
         assert!(t.workspace_unsaved().is_empty());
+        run(&mut t, "dock.git");
+        run(&mut t, "workspace.new");
+        assert_eq!(t.layout.dock.showing(), Some(DockTool::Git), "pinned");
         run(&mut t, "dock.pin");
         t.poll();
         assert_eq!(t.prefs.pinned_dock, None);
@@ -404,7 +438,7 @@ mod tests {
     }
 
     #[test]
-    fn the_dock_is_saved_per_workspace_without_its_panes() {
+    fn the_dock_is_saved_per_workspace_and_closed_at_the_start() {
         let mut s = Session::new().expect("session");
         s.dispatch("workspace.save", &json!({"name": "Work"}))
             .expect("save");
@@ -425,8 +459,14 @@ mod tests {
 
         let mut t = Session::new().expect("session");
         assert!(t.workspace_startup(&text).is_none());
-        assert_eq!(t.layout.dock.showing(), Some(DockTool::Git));
+        assert!(!t.layout.dock.open, "closed at the start");
+        assert_eq!(t.layout.dock.tool, Some(DockTool::Git));
         assert_eq!(t.layout.dock.height(), 300.0);
+        assert_eq!(t.layout.all_panes(), t.layout.panes());
+        assert!(t.workspace_unsaved().is_empty(), "that is no change");
+        // Opened later on, it is as it was saved.
+        open_again(&mut t);
+        assert_eq!(t.layout.dock.showing(), Some(DockTool::Git));
         let pane = t.layout.dock.open_pane().expect("a new pane");
         assert_eq!(t.pane_kind(pane), Some(PaneKind::Git));
         assert_eq!(t.focused_kind(), Some(PaneKind::Files), "focus stays");
@@ -465,6 +505,8 @@ mod tests {
         };
         let mut t = no_shell();
         assert!(t.workspace_startup(&text).is_none());
+        assert!(t.notice.is_none(), "not tried at the start");
+        open_again(&mut t);
         assert!(!t.layout.dock.open);
         assert!(t.notice.is_some());
         assert_eq!(t.layout.all_panes(), t.layout.panes());

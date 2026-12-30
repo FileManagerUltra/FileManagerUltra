@@ -1471,7 +1471,11 @@ impl Session {
                 continue;
             };
             match self.restore(&value) {
-                Ok(layout) => layouts.push((uid, layout)),
+                Ok(mut layout) => {
+                    // The dock is a helper: closed when the app starts, whatever was saved.
+                    layout.collapse_dock();
+                    layouts.push((uid, layout));
+                }
                 Err(_) => skipped += 1,
             }
         }

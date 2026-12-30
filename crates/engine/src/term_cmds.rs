@@ -87,6 +87,7 @@ impl Session {
     /// Start the pane's shell if it has none, in the first local folder of: the active pane
     /// (a pane being switched to Terminal counts as the Files pane it was), the pane active
     /// before it (a split's source terminal), the last Files folder in any workspace, home.
+    /// The tool dock's own terminal always starts in the home folder.
     /// A terminal pane's stored location is stale and never used; a terminal restored from a
     /// saved workspace starts in the folder it was saved in instead (`PaneState::term_dir`).
     pub fn ensure_terminal(&mut self, pane: PaneId) -> Result<(), FmError> {
@@ -104,6 +105,9 @@ impl Session {
             .and_then(|uri| local_dir(&uri))
         {
             return self.ensure_terminal_in(pane, Some(dir));
+        }
+        if self.layout.is_docked(pane) {
+            return self.ensure_terminal_in(pane, home_dir());
         }
         let (focused, previous) = (self.layout.focus.focused, self.layout.focus.previous);
         let candidate = |s: &Self, id: PaneId| {
