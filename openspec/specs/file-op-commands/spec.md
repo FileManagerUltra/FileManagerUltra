@@ -119,14 +119,18 @@ For a single item that is the root of a local volume (from the cached volume lis
 - **THEN** the dialog shows how much space is free on the share
 
 ### Requirement: Properties counts folders on every backend
-Properties SHALL compute the size and item count of folders on local volumes, SFTP servers and SMB shares with the same background walk and caps (no symlinks, 5 M entries or depth 256, stops when the window closes). Locations without folder contents to count (the Network and Servers folders, an SMB server root) SHALL show the cached listing only, with a note saying so.
+Properties SHALL compute the size and item count of folders on local volumes, SFTP servers and SMB shares with the same background walk, which runs to completion and stops when nothing shows it any more. The walk SHALL be the one Content summaries use: links are counted as files but not followed and add no bytes, and other filesystems below the folder are not entered but reported. Locations without folder contents to count (the Network and Servers folders, an SMB server root) SHALL show the cached listing only, with a note saying so.
 
 #### Scenario: Folder on an SMB share
 - **WHEN** the user opens Properties on `smb://nas/media/Movies`
 - **THEN** the size and the number of files and folders fill in as the walk runs, without the "not counted" note
 
+#### Scenario: Same numbers as Content
+- **WHEN** Properties and a Content summary show the same folder with subfolders included
+- **THEN** both show the same totals from one walk
+
 ### Requirement: Properties explains attributes and access in plain words
-For one item with Windows attributes, Properties SHALL show an Attributes section that states whether it is Read-only and Hidden, and System and Archive when set, each with a short explanation. For a folder the read-only flag SHALL be explained as a customized-folder mark that does not stop anyone from changing the folder's contents. For one local item, Properties SHALL show an Access section listing what the user running the app can do (open, change, delete or rename, and on Windows change who has access), as asked from the operating system off the UI thread, with the reason when changing is not allowed (the read-only mark, or the item's permissions or security settings). On Windows it SHALL also list who has access, each user or group with a level in words (Full control, Modify, Read & run, Read, Write, Special), whether it is allowed or not allowed, whether it comes from the folder above, and what it applies to, and note when the item does not take its access from the folder above.
+For one item with Windows attributes, Properties SHALL show an Attributes section that states whether it is Read-only and Hidden, and System and Archive when set, each with a short explanation. For a folder the read-only flag SHALL be explained as a customized-folder mark that does not stop anyone from changing the folder's contents. For one local item, Properties SHALL show an Access section listing what the user running the app can do (open, change, delete or rename, and on Windows change who has access), as asked from the operating system off the UI thread, with the reason when changing is not allowed (the read-only mark, or the item's permissions or security settings). For one SFTP item it SHALL show the same section, worked out from the item's and its folder's mode, owner and group for the signed-in user, without opening or changing anything. Who that user is SHALL come from the server's account files, else from the owner of the folder the server signs in to, never taking a folder owned by root as proof of being root. Where the user's groups are not known and matter, the answer SHALL be "could not check". On Windows it SHALL also list who has access, each user or group with a level in words (Full control, Modify, Read & run, Read, Write, Special), whether it is allowed or not allowed, whether it comes from the folder above, and what it applies to, and note when the item does not take its access from the folder above.
 
 #### Scenario: Customized folder
 - **WHEN** the user opens Properties on `C:\Users\me\Pictures\Screenshots` (read-only flag set, `desktop.ini` inside, Full control for the user)
@@ -136,20 +140,24 @@ For one item with Windows attributes, Properties SHALL show an Attributes sectio
 - **WHEN** the user opens Properties on a file whose read-only flag is set
 - **THEN** Access shows it cannot be changed because the Read-only mark is on
 
-#### Scenario: Remote item
-- **WHEN** the user opens Properties on an SFTP file
-- **THEN** no Access section is shown and the permission grid behaves as before
+#### Scenario: File on a server
+- **WHEN** the user selects their own file with mode `rw-rw----` on an SFTP server and opens Properties or Information
+- **THEN** Access says they can open, change and delete it and change its permissions
+
+#### Scenario: Unknown groups
+- **WHEN** a file of someone else has mode `rw-rw----` and the server does not reveal the user's groups
+- **THEN** opening and changing say "could not check" and changing its permissions is not allowed
 
 ### Requirement: Properties Advanced panel
-Clicking the Permissions row in Properties (one full-width button showing the item's saved mode, or on Windows its owner, and a chevron) SHALL open a panel to the right of the dialog, and clicking it again or the panel's hide button SHALL close it; the dialog SHALL grow to the right and return to its earlier size when the panel closes. The panel SHALL show, as the location allows: the mode as edited, the permission grid with setuid/setgid/sticky, the Owner and Group with a way to change them, an "Also apply to everything inside" checkbox for folders (off by default), and Apply and Revert, enabled only while something is changed. The row and the panel SHALL show the new values once a change is saved. Where something cannot be changed, the panel SHALL say why in plain words.
+The Permissions tab SHALL replace the expanding side panel. It SHALL show, where supported, symbolic and octal modes, the Owner/Group/Others by Read/Write/Execute grid, setuid/setgid/sticky, owner and group selectors, and Windows access entries and inheritance. Unsupported changes SHALL have plain-language reasons. Folder recursion SHALL be off by default. Apply and Revert SHALL be enabled only for pending changes. Switching tabs SHALL retain edits without applying them. Revert SHALL restore saved values; Apply SHALL use existing permission jobs, confirmations and error reporting and refresh affected values after completion. General SHALL show effective access, not draft permissions.
 
 #### Scenario: Linux folder
-- **WHEN** the user opens Properties on a local folder they own and clicks Permissions
-- **THEN** the panel opens to the right with the grid, an Owner list, a Group list of their groups, and the recursive checkbox
+- **WHEN** the user changes a mode on a folder they own, visits General and returns
+- **THEN** the draft is retained, recursive application remains off and nothing has been written
 
 #### Scenario: SMB file
-- **WHEN** the user opens the panel for a file on an SMB share
-- **THEN** owner and group are shown read-only with the reason
+- **WHEN** ownership editing is unavailable for a share
+- **THEN** owner and group are read-only with the reason visible
 
 ### Requirement: Change owner and group
 `file.chown {owner?, group?, sources?, recursive?, elevate?}` SHALL change the owner and/or group of the items as a file job (numeric ids on Unix and SFTP; an account name or SID on Windows), never following symlinks, recursively when asked, reporting per-item failures and stoppable with Cancel. `file.chmod` SHALL accept `recursive`, giving files execute bits only if they were executable before (like `chmod`'s capital `X`). Bad parameters SHALL return `Err`.
@@ -161,4 +169,22 @@ Clicking the Permissions row in Properties (one full-width button showing the it
 #### Scenario: Recursive group change
 - **WHEN** the user sets group `staff` on a folder with "Also apply to everything inside"
 - **THEN** every item below gets group `staff`, symlinks themselves are changed but not followed, and progress shows in the jobs panel
+
+### Requirement: Properties inspects a fixed selection
+`file.properties` and Alt+Enter SHALL open General for the invoking selection. The dialog SHALL keep its original targets and outer dimensions across tabs, scroll long content internally and keep Close reachable. General SHALL show name, copyable location, kind, modification time, size, applicable counts, volume use and free space when known. Preserve platform attributes. Below Volume retain the existing plain-language Access section for a supported single item: read or list, modify or add, delete and change permissions as applicable. The Access section SHALL stay in view at the bottom of General without scrolling while the lines above it scroll, unless the screen is too small for both. Unknown access SHALL NOT be shown as granted or denied. Only Permissions SHALL edit rights.
+
+#### Scenario: Selection changes behind the dialog
+- **WHEN** Properties opens on folder A and the Files selection moves to B
+- **THEN** tabs, pending metadata and permission actions still refer to A; if A disappears, show the failure without retargeting
+
+### Requirement: Contextual inspector tabs
+Folders and multi-selections SHALL offer Storage with Include subfolders, Refresh, progress, totals, sortable subfolders, proportional bars and initially collapsed File statistics and File types using the shared summary. Drives SHALL show available capacity and usage. Single-file tabs SHALL reflect applicable data: Image and EXIF, Media for video or audio, Tags for audio, Document for supported documents. Omit irrelevant tabs; never launch a preview player in Properties. Retain Permissions where applicable.
+
+#### Scenario: Comparing directories
+- **WHEN** the user sorts subfolders by size for a 46.4 GiB folder containing a 40.1 GiB subtree
+- **THEN** the subtree displays approximately 86% and the volume usage on General is unaffected
+
+#### Scenario: Ordinary file
+- **WHEN** a text file without specialized metadata is inspected
+- **THEN** General and applicable Permissions remain available without empty media or folder-analysis tabs
 

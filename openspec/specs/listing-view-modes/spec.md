@@ -4,60 +4,64 @@
 TBD - created by archiving change add-listing-view-modes. Update Purpose after archive.
 ## Requirements
 ### Requirement: Each Files pane has a view mode
-Every Files pane SHALL have a view mode, one of List, Regular and Details. The mode SHALL be saved per pane in the workspace state (including saved workspaces) and restored with it. A new Files pane (a new workspace, a split, a pane turned into Files) and a pane from a state file saved before view modes existed SHALL start in the default view mode from Preferences (see "The default view mode is a preference"). Changing the mode SHALL NOT re-read the folder, change the selection, the focused entry or the sort, and SHALL keep the focused entry visible.
+Every Files pane SHALL persist List, Regular, Details or Thumbnails independently, including in named workspaces. New panes and pre-mode layouts SHALL use the default preference. Switching SHALL reuse current directory data without re-reading it, preserve sort, selection and focused entry where representable, and keep the cursor visible. Only requested recursion may require an additional walk. When leaving a recursive gallery, descendant-only selections SHALL NOT become targets of commands in the root listing. Keep them as transient gallery state until the root or selection changes.
 
 #### Scenario: Old state files load in the default mode
-- **WHEN** the default view mode preference is Regular and a workspace saved before view modes is restored
-- **THEN** every Files pane shows the Regular layout
+- **WHEN** a layout predates view modes and the default is Regular
+- **THEN** restored Files panes use Regular
 
 #### Scenario: Switching keeps the selection and focus
-- **WHEN** three entries are selected, the cursor is on the 150th entry and the user switches from Regular to List
-- **THEN** the same three entries are selected, the cursor is on the same entry, it is visible, and no job is submitted
+- **WHEN** three entries are selected with the cursor on the 150th entry and the user switches from Regular to List or non-recursive Thumbnails
+- **THEN** selection and cursor remain visible at the same entries without a directory job
 
 #### Scenario: Saved workspaces keep each pane's mode
-- **WHEN** the left pane is in List and the right pane in Details, the workspace is saved, the app restarts and the saved workspace is opened
-- **THEN** each pane comes back in its own mode, whatever the default view mode preference says
+- **WHEN** a user saves a List pane beside a Thumbnails pane and changes the preference before restoring
+- **THEN** both modes restore as saved
 
 ### Requirement: The default view mode is a preference
-Preferences › Files SHALL offer "Default view" as a choice row (List, Regular, Details), Regular out of the box, set through `prefs.listing.view {mode: "list" | "regular" | "details"}`; any other params SHALL return `Err` and change nothing, and a hand-edited prefs file with an unknown value SHALL read as Regular. Changing the preference SHALL apply to Files panes created afterwards and SHALL NOT change the mode of open panes or of panes in saved workspaces.
+Preferences > Files SHALL offer List, Regular, Details and Thumbnails through `prefs.listing.view {mode}` accepting `list`, `regular`, `details`, `thumbnails`. Regular SHALL remain the factory and unknown-on-disk fallback. Invalid commands SHALL return `Err` without mutation. Preference changes SHALL affect only subsequently created panes.
 
 #### Scenario: New panes follow the preference
-- **WHEN** the user sets Default view to Details and splits a pane
-- **THEN** the new Files pane shows Details, and the existing panes keep their modes
+- **WHEN** the default becomes Thumbnails and the user creates another Files pane
+- **THEN** only the new pane adopts Thumbnails
 
 #### Scenario: Bad preference params
-- **WHEN** `prefs.listing.view` is dispatched with `{mode: "grid"}`
-- **THEN** it returns `Err` and the preference is unchanged
+- **WHEN** the mode is `grid`
+- **THEN** the command fails without changing the preference
 
 ### Requirement: View mode commands, menu flyout and shortcuts
-The modes SHALL be set through commands: `view.mode.list`, `view.mode.regular` and `view.mode.details` (params `{pane?}`), and `view.mode.cycle {pane?}` going List → Regular → Details → List. Without `pane` they act on the focused Files pane; on a pane that is not a Files pane they SHALL fail with a notice and change nothing. The View menu SHALL contain a "View mode" flyout submenu holding List, Regular and Details as a radio group that marks the focused pane's mode and shows each shortcut, followed by a separator and "Next view mode" (`view.mode.cycle`); the flyout SHALL be disabled when the focused pane is not a Files pane. Default shortcuts SHALL be Ctrl+F1 (List), Ctrl+F2 (Regular) and Ctrl+F3 (Details), the same in every pane and context; `view.mode.cycle` has no default shortcut but can be bound. Malformed params SHALL return `Err` without changing state.
+`view.mode.list`, `view.mode.regular`, `view.mode.details`, `view.mode.thumbnails` and `view.mode.cycle` SHALL accept `{pane?}`, default to focused Files and reject invalid parameters or unsupported pane kinds without mutation. The View > View mode radio group SHALL mark the active mode and show bound shortcuts, followed by Next view mode. Cycle order SHALL be List, Regular, Details, Thumbnails, List. Retain Ctrl+F1/F2/F3 for the first three; Thumbnails and cycle SHALL be bindable without stealing existing bindings.
 
 #### Scenario: Choose from the flyout
-- **WHEN** the user opens View › View mode and chooses List
-- **THEN** the focused Files pane switches to List and the flyout now marks List
+- **WHEN** Thumbnails is chosen
+- **THEN** that pane changes and the flyout marks Thumbnails
 
 #### Scenario: Shortcut in a Files pane
-- **WHEN** a Files pane has focus and the user presses Ctrl+F1
-- **THEN** that pane switches to List
+- **WHEN** Ctrl+F1 is pressed in Thumbnails
+- **THEN** the pane switches to List
 
 #### Scenario: Flyout with a terminal focused
-- **WHEN** the focused pane is a Terminal pane
-- **THEN** View › View mode is disabled
+- **WHEN** a terminal is focused
+- **THEN** the flyout is disabled
 
 #### Scenario: Bad params
-- **WHEN** `view.mode.list` is dispatched with `{pane: "nope"}` or a non-object params value
-- **THEN** it returns `Err` and no pane changes mode
+- **WHEN** an invalid pane ID is dispatched
+- **THEN** an error is returned and all panes keep their mode
 
 ### Requirement: A header toggle button cycles the mode
-The listing header SHALL be shown in every mode. Its right end SHALL hold one view-mode toggle button whose icon shows the pane's current mode. Clicking it SHALL dispatch `view.mode.cycle` for that pane (List → Regular → Details → List) and the icon SHALL change on the same frame. Its tooltip SHALL name the current mode, the mode a click switches to, and the shortcuts. The button SHALL be a keyboard focus stop activated by Enter or Space, follow the theme tokens and render correctly in dark, light and high-contrast.
+Each Files pane in use (active, or its header hovered or reached by keyboard) SHALL show exactly one keyboard-accessible view-mode button in every mode: in the pane header, among the icons at its right end, or at the right end of the listing header where the pane header is too narrow or Minimal. Its main action SHALL cycle that pane on click, Enter or Space, updating its icon immediately. A separate dropdown affordance SHALL select directly and offer Density. The tooltip SHALL identify current and next modes and shortcuts. Use theme tokens including high contrast.
 
 #### Scenario: Click the toggle in Regular
-- **WHEN** a pane is in Regular and the user clicks the header's view-mode button
-- **THEN** the pane switches to Details and the button shows the Details icon
+- **WHEN** the user cycles Regular
+- **THEN** the pane shows Details
+
+#### Scenario: One view button
+- **WHEN** a Files pane with Full headers is made narrower until the view button no longer fits in its header
+- **THEN** the button appears in the listing header instead, and never in both
 
 #### Scenario: Click the toggle in Details
-- **WHEN** a pane is in Details and the user clicks the button
-- **THEN** the pane switches to List
+- **WHEN** the user cycles Details twice
+- **THEN** the first click shows Thumbnails and the second List
 
 ### Requirement: List view flows names in columns
 In List view the listing SHALL show each entry as an icon and its display name, without size, time or type. Entries SHALL fill a column top to bottom, then continue in the next column to the right; the number of rows per column SHALL be the number of whole rows that fit the pane's height (at least one). The `.` and `..` rows SHALL be the first two cells of the first column. All columns SHALL share one width: the widest display name in the folder plus icon and padding, measured once per directory revision and font scale (never per frame), clamped to 120..=360 logical pixels and never wider than the pane. Dragging the right edge of any column SHALL set that width for all columns (120..=900, never wider than the pane), for the folder shown: it is not saved, another folder fits its own names again, and double-clicking an edge fits the names at once. Longer names SHALL be truncated with an ellipsis inside their cell and show the full name in a tooltip. Git marks, hidden and cut dimming, the selection and the focus SHALL look the same as in Regular.
@@ -137,4 +141,11 @@ In List view the header SHALL show, instead of column headers, a sort dropdown b
 #### Scenario: Choose the current key again
 - **WHEN** the listing is sorted by Name ascending and the user chooses Name in the dropdown
 - **THEN** it sorts by Name descending
+
+### Requirement: Pane density override
+Each Files pane SHALL offer Inherit, Compact, Standard and Comfortable with Inherit as the backward-compatible default. Target unscaled row heights are 22, 28 and 36 logical points, increased as needed for font metrics, line spacing and accessible controls. Persist overrides per pane. Density SHALL NOT change thumbnail resolution or sibling layouts.
+
+#### Scenario: Pane override
+- **WHEN** the left pane is Compact, the right inherits and global density changes
+- **THEN** only the right pane follows the new density and both keep their focused entry in view
 

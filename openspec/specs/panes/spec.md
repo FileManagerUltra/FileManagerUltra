@@ -82,21 +82,25 @@ A split handle SHALL highlight and show a resize cursor on hover, SHALL never sh
 - **THEN** that split's ratio becomes its equalised value
 
 ### Requirement: Panes have a close button
-Every pane header SHALL show a close button while more than one pane exists, dispatching `pane.close {pane}`. The button SHALL be a drawn X in a target of at least 24×24 points, the same size and stroke as the maximize icon beside it, named "Close pane". `pane.close` SHALL accept an optional `pane` id (default: the focused pane) and reject a non-numeric or unknown id with `Err` and no change. Ctrl+Shift+W (Cmd+Shift+W on macOS) SHALL run `pane.close` for the focused pane in every pane kind, a terminal included; Ctrl+W keeps closing the workspace tab.
+In Full headers with room and more than one pane, each pane SHALL always show a drawn X named "Close pane" as the last control at the top right of its header, after the type picker, whether or not the pane is active, at least 24 by 24 points, matching maximize. `pane.close {pane?}` SHALL close the specified or focused pane and reject unknown or invalid IDs without changes. Ctrl+Shift+W (Cmd+Shift+W on macOS) SHALL close the focused pane even in terminals. Ctrl+W remains workspace close.
 
 #### Scenario: Close by id
-- **WHEN** `pane.close {"pane": <id>}` is dispatched with three panes open
-- **THEN** exactly that pane is closed and the other two remain
+- **WHEN** a user clicks Close on an inactive pane in a three-pane layout
+- **THEN** only that pane closes
+
+#### Scenario: Close is always in the corner
+- **WHEN** a pane is inactive and the pointer is elsewhere
+- **THEN** its X is visible in the top right corner, and nothing in the header moves when the pointer reaches it
 
 #### Scenario: Close from the keyboard
-- **WHEN** a terminal pane is focused beside another pane and the user presses Ctrl+Shift+W
-- **THEN** the terminal pane closes and the workspace tab stays open
+- **WHEN** a terminal beside a Files pane has focus and Ctrl+Shift+W is pressed
+- **THEN** the terminal pane closes and the workspace stays open
 
 ### Requirement: Pane zoom
-Every pane header SHALL have a zoom button (a magnifying glass with a plus) just left of the pane type selector. Clicking it, or Enter/Space while it has keyboard focus, SHALL open the pane's zoom controls stacked vertically: zoom in (+), the current percentage (which resets to 100%) and zoom out (−). The popup SHALL close on a click outside it or on Escape, and Escape SHALL return keyboard focus to the zoom button. A double click on the zoom button of a zoomed pane SHALL reset that pane to 100% and leave the popup closed. The controls SHALL meet WCAG 2.2 AA: while the pane's zoom is not 100% the button SHALL show the percentage as text left of the icon, plus an outline, so the state is not shown by colour alone (1.4.1); the button SHALL always reserve the width of the widest percentage, so showing or changing the percentage moves neither the button, the header beside it nor the open popup (no layout shift); the button and each popup button SHALL be at least 24×24 points (2.5.8); icon and text SHALL have at least 4.5:1 contrast and the outline and focus ring at least 3:1 against the header and its hover fill, in both themes and for any accent colour (1.4.3, 1.4.11); the button SHALL be named "Zoom" (or "Zoom, N%" while zoomed) and report whether its popup is open (expanded), and the popup buttons SHALL be named "Zoom … in", "Reset … zoom (N%)" and "Zoom … out" (1.1.1, 2.5.3, 4.1.2); Tab SHALL move from the button into the popup (2.1.1, 2.4.3). The controls SHALL dispatch `pane.scale.in`, `pane.scale.out` and `pane.scale.reset` (`{pane?}`, default the focused pane), which change the zoom of that pane only: a Terminal pane's terminal zoom, a Content pane's preview zoom, and for Files, Network, SFTP, Trash and Media panes a pane zoom from 50% to 400% in ×1.2 steps that scales the pane's text, row height and spacing, and in a Media pane also its player controls (transport and toolbar buttons with their icons, seek and volume bars, clock, title, cover art, playlist numbers, marks and indents) (not its header), is saved with the pane in its workspace, and leaves the interface zoom and other panes unchanged. A stored pane zoom that is not a finite number in range SHALL be read as bounded (100% when not a number). Every zoom step (pane, terminal and preview zoom) SHALL land on a level 1.2^k clamped to the bounds, so zooming out to a bound and back in returns to exactly 100%, and a stored value between levels moves to the next level. These commands have no default shortcut. Ctrl+mouse wheel (Cmd on macOS) and a trackpad pinch over a pane SHALL run `pane.scale.in` / `pane.scale.out` for the pane under the pointer, focused or not and of any kind, one step per wheel notch (small pinch factors add up to a step), and never through a window or popup lying over the pane; the wheel without Ctrl keeps scrolling. Ctrl+= / - / 0 still zoom a focused Preview; Ctrl+Shift+= / - / 0 SHALL be the interface zoom in every pane, a terminal or Preview included.
+Every pane header SHALL have a zoom button (a magnifying glass with a plus) in the group of icons before the pane type selector, shown and hidden as "Quiet and minimal pane headers" says. Clicking it, or Enter/Space while it has keyboard focus, SHALL open the pane's zoom controls stacked vertically: zoom in (+), the current percentage (which resets to 100%) and zoom out (−). The popup SHALL close on a click outside it or on Escape, and Escape SHALL return keyboard focus to the zoom button. A double click on the zoom button of a zoomed pane SHALL reset that pane to 100% and leave the popup closed. The controls SHALL meet WCAG 2.2 AA: while the pane's zoom is not 100% the button SHALL show the percentage as text left of the icon, plus an outline, so the state is not shown by colour alone (1.4.1); the button SHALL always reserve the width of the widest percentage, so showing or changing the percentage moves neither the button, the header beside it nor the open popup (no layout shift); the button and each popup button SHALL be at least 24×24 points (2.5.8); icon and text SHALL have at least 4.5:1 contrast and the outline and focus ring at least 3:1 against the header and its hover fill, in both themes and for any accent colour (1.4.3, 1.4.11); the button SHALL be named "Zoom" (or "Zoom, N%" while zoomed) and report whether its popup is open (expanded), and the popup buttons SHALL be named "Zoom … in", "Reset … zoom (N%)" and "Zoom … out" (1.1.1, 2.5.3, 4.1.2); Tab SHALL move from the button into the popup (2.1.1, 2.4.3). The controls SHALL dispatch `pane.scale.in`, `pane.scale.out` and `pane.scale.reset` (`{pane?}`, default the focused pane), which change the zoom of that pane only: a Terminal pane's terminal zoom, a Content pane's preview zoom, and for Files, Network, SFTP, Trash and Media panes a pane zoom from 50% to 400% in ×1.2 steps that scales the pane's text, row height and spacing, and in a Media pane also its player controls (transport and toolbar buttons with their icons, seek and volume bars, clock, title, cover art, playlist numbers, marks and indents) (not its header), is saved with the pane in its workspace, and leaves the interface zoom and other panes unchanged. A stored pane zoom that is not a finite number in range SHALL be read as bounded (100% when not a number). Every zoom step (pane, terminal and preview zoom) SHALL land on a level 1.2^k clamped to the bounds, so zooming out to a bound and back in returns to exactly 100%, and a stored value between levels moves to the next level. These commands have no default shortcut. Ctrl+mouse wheel (Cmd on macOS) and a trackpad pinch over a pane SHALL run `pane.scale.in` / `pane.scale.out` for the pane under the pointer, focused or not and of any kind, one step per wheel notch (small pinch factors add up to a step), and never through a window or popup lying over the pane; the wheel without Ctrl keeps scrolling. Ctrl+= / - / 0 still zoom a focused Preview; Ctrl+Shift+= / - / 0 SHALL be the interface zoom in every pane, a terminal or Preview included.
 
 #### Scenario: Controls stay out of the way
-- **WHEN** a pane is shown
+- **WHEN** a pane is active
 - **THEN** its header shows only the zoom button (and the percentage while zoomed), not the zoom controls, until the button is clicked or activated from the keyboard
 
 #### Scenario: Double click resets
@@ -132,26 +136,32 @@ Every pane header SHALL have a zoom button (a magnifying glass with a plus) just
 - **THEN** it returns an error and no zoom changes
 
 ### Requirement: Quiet and minimal pane headers
-The icon buttons in a pane header (zoom magnifier, maximize/restore, close) SHALL be drawn in the muted text colour at rest, and in the full text colour while hovered or keyboard-focused or while their state is active (the pane is zoomed or maximized); the muted colour SHALL keep at least 4.5:1 contrast against the header in both themes. Preferences › Appearance SHALL offer a **Pane headers** choice, Full or Minimal, right below Density (`prefs.set {key: "minimal_pane_headers", value: bool}`, off by default, saved with the preferences). When on, pane headers SHALL leave out the zoom magnifier, the maximize/restore button, the close button and the back/forward arrows, which keys, the mouse and the menus still reach (Ctrl+mouse wheel and View › Pane, Ctrl+Shift+X, Ctrl+Shift+W and Panes › Close, Alt+Left/Right and the mouse's thumb buttons); the pane title or location and the pane type picker SHALL stay.
+Preferences > Appearance SHALL retain Full and Minimal headers (`prefs.set` key `minimal_pane_headers`, default false). Full headers SHALL keep title/location, type picker, pane-local zoom and applicable targets. The target, maximize, view-mode button and zoom SHALL appear on header hover, keyboard focus or active pane focus without moving existing controls; close and the type picker SHALL always be visible. The right end SHALL be the same in every pane: `…`, type picker, close. The other icons SHALL form one group before it, and before Disconnect and Connect in SFTP and Network panes. Hidden controls SHALL leave no gap between the others and not change the height of the header. A zoom other than 100 % SHALL stay visible. Use muted icons at rest (4.5:1 minimum), full foreground on focus, hover or active state. Minimal SHALL retain title/location, the type picker and, on the same terms, the Files target, omitting zoom, maximize, close and back/forward buttons. Omitted actions SHALL remain reachable by commands, shortcuts and menus.
 
 #### Scenario: Minimal headers
-- **WHEN** Pane headers is set to Minimal and two Files panes are open
-- **THEN** each header shows the location and the pane type picker only, and Ctrl+Shift+X, Ctrl+Shift+W and Alt+Left still maximize, close and go back
+- **WHEN** two Files panes use Minimal headers
+- **THEN** both show their type, the active one its target, and Ctrl+Shift+X, Ctrl+Shift+W and Alt+Left still maximize, close and go back respectively
 
 #### Scenario: Quiet icons light up
-- **WHEN** the pointer rests on a pane's close button
-- **THEN** its X is drawn in the full text colour on the hover fill, while the other header icons stay muted
+- **WHEN** a close button is hovered
+- **THEN** its icon uses full foreground while inactive controls remain muted
 
 ### Requirement: Target button in the header
-Files panes (also SFTP and Network panes), Content panes and Git panes SHALL show a target icon (a crosshair) between the zoom button and the pane type selector that dispatches `pane.reveal` for that pane. It SHALL be at least 24×24 points, keyboard reachable, drawn muted at rest like the other header icons, disabled while a Content pane shows nothing or a Git pane has no row selected, and left out of minimal pane headers and of headers too narrow to hold it beside the title. For screen readers it SHALL be a button named "Show current folder in the tree" in Files panes and "Show in Files" in Content and Git panes. Other pane kinds SHALL NOT show it.
+Every Files pane (including SFTP and Network) SHALL offer a keyboard-reachable crosshair, first of the header icons, named "Show current folder in the tree". It SHALL show in the active pane, on header hover and on keyboard focus, including in Minimal and narrow headers, and be hidden at rest. The header SHALL shorten the path rather than leave the target out or move it into overflow; where even a short path does not fit beside it, a Files header leaves out other controls first (back/forward, zoom, the Connect label, then maximize), all of which keys and menus still reach.
+
+Content and Git panes SHALL show the crosshair named "Show in Files" before maximize on the same terms, except in Minimal headers or when too narrow to fit it beside the title. It SHALL be disabled for empty Content or Git without a selected row. Other pane kinds SHALL NOT show it. All targets SHALL be at least 24×24 points, keyboard reachable, muted at rest and dispatch `pane.reveal` with the invoking pane's ID.
+
+#### Scenario: Two independent Files panes
+- **WHEN** both trees are scrolled away and the user points at the inactive pane's header and clicks its target
+- **THEN** its tree expands and scrolls to its current folder, preserving selection and leaving the other pane's tree unchanged
 
 #### Scenario: A narrow pane
-- **WHEN** a Content pane is 360 points wide
-- **THEN** its header shows no target, nothing overlaps, and Ctrl+Shift+L still works
+- **WHEN** a Files pane and a Content pane are each 360 points wide
+- **THEN** only Files shows its target when in use, nothing overlaps, and Ctrl+Shift+L still works
 
 #### Scenario: Minimal headers
 - **WHEN** Pane headers is set to Minimal
-- **THEN** no header shows the target and Ctrl+Shift+L still works
+- **THEN** Files headers in use retain their targets, Content and Git omit them, and Ctrl+Shift+L still works
 
 ### Requirement: The pin has one place
 Panes that can be pinned (Content and Git) SHALL show their pin as the first control at the left of their toolbar.
@@ -159,4 +169,22 @@ Panes that can be pinned (Content and Git) SHALL show their pin as the first con
 #### Scenario: Git and Content pane
 - **WHEN** a Git pane and a Content pane are open
 - **THEN** both show their pin at the left end of the row below the header
+
+### Requirement: Independent Files navigation
+Each Files pane SHALL own a resizable, independently collapsible sidebar with Places, Bookmarks, Devices and the folder tree. A visible, named sidebar toggle SHALL restore the prior width. No listing mode SHALL move the tree into Name. Each pane SHALL show its own item count, selected count and known selection size and free space as space permits. It SHALL NOT initiate a recursive summary for the footer. In a low pane the places list SHALL take up to about two thirds of the sidebar; a list that does not fit SHALL end partway through a row, so that it never looks complete, and opening Bookmarks SHALL scroll them into view.
+
+#### Scenario: Bookmarks in a low pane
+- **WHEN** the user opens Bookmarks in a pane too low for the whole places list
+- **THEN** the bookmarks scroll into view and the folder tree keeps at least a third of the sidebar
+
+#### Scenario: Copying between two views
+- **WHEN** the left Files pane changes from Details to Thumbnails and the right sidebar is collapsed
+- **THEN** the left tree retains its width, expanded paths and scroll position and the right folder, mode and selection do not change
+
+### Requirement: Pane-local actions
+Full headers SHALL keep zoom local with the existing zoom menu, reset and non-default percentage. Ctrl+wheel or pinch SHALL target the pane under the pointer, not the active pane behind a popup. Content and Git SHALL keep pin first in their own toolbar with persistent pressed indication. Hover or focus on a Content pin SHALL identify the linked source. Git SHALL retain branch access, counts, refresh and selection actions even for long branch names. Media SHALL keep transport, timeline, volume and playlist accessible. Secondary controls MAY move to a named More menu.
+
+#### Scenario: Long branch and pinned preview
+- **WHEN** six panes are visible and a long branch name exceeds available width
+- **THEN** the name truncates with its full value accessible, pin and refresh remain operable, and the preview's pin remains visible while a terminal is focused
 

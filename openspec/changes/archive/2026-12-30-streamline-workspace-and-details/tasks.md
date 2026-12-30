@@ -57,6 +57,7 @@ Automated tests, lint and the light/dark pictures pass for all six phases. Still
 - 1.1: no separate six-pane baseline was captured first; changes were reviewed against the committed pictures instead.
 - 4.7: PDFs, videos and unsupported files in a gallery have no test of their own in Files; try them by hand. The Content grid was removed.
 - 5.5: the Properties window was reviewed in pictures, not side by side with the mock.
-- 6.4: Windows and macOS have not been run; `cargo deny` reports RUSTSEC-2026-0740 in `zbus` 5.19.0, which this change did not add or update.
+- 6.4: the app has not been tried by hand on Windows and macOS; the automated checks there pass. The `zbus` advisory (RUSTSEC-2026-0740) is solved by the update to 5.19.2.
+- Archived 2026-12-30 with these points open.
 - By hand: Orca, a real phone (own previews, HEIC), SFTP and SMB, dragging columns and the dock edge.
 - Found, not part of this change: the column headings of the Regular view have no accessible names.
