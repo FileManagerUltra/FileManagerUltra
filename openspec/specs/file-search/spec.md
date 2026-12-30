@@ -56,11 +56,19 @@ The last 20 searches (folder, name, text and hidden setting; newest first, witho
 - **THEN** the form is filled with it and the search runs again
 
 ### Requirement: Results are actionable in place
-Each found item SHALL show Open, Show in Files and Copy Path icon buttons (Show in Files is the target icon) before its name (one line per item, with its Folder, Size and Modified columns), and a right-click menu with Open, Open With…, Show in Files, Copy Path, Copy Name and Properties acting on that item. The window title bar SHALL carry Minimize and Close buttons, and Minimize SHALL be available whether or not a search is running. Show in Files SHALL scroll the Files pane so the item sits in the middle of the list where the folder is long enough.
+Find Files SHALL show Name, Folder, Size and Modified with one row per result, without repeated action buttons. A single keyboard-accessible footer SHALL offer Open, Show in Files (target icon) and Copy Path for the selected result. Selection SHALL follow the result address through sorting and incoming matches, clear on a new search and never enable actions for a result absent from the filtered list. Right-click SHALL offer Open, Open With…, Show in Files, Copy Path, Copy Name and Properties for the clicked item. The title bar SHALL offer Minimize and Close even during search. Show in Files SHALL center the revealed item where the folder is long enough.
 
 #### Scenario: Reveal a result
-- **WHEN** the user clicks the Show in Files icon on a result deep in a long folder
-- **THEN** the Files pane selects the item and scrolls it to the middle of the list
+- **WHEN** the user selects a result deep in a long folder, re-sorts and invokes Show in Files
+- **THEN** the Files pane selects that same item and scrolls it to the middle of the list
+
+#### Scenario: No matching selection
+- **WHEN** no result is selected or a filter excludes the selected result
+- **THEN** all three footer actions are disabled and dispatch nothing
+
+#### Scenario: Different context target
+- **WHEN** the user selects one result and chooses Copy Path from another result's context menu
+- **THEN** the clipboard receives the second result's path
 
 ### Requirement: Results sort and filter like a file list
 The results SHALL be listed one per line under a column header: Name, Folder, Size and Modified. Clicking Name, Size or Modified (`search.sort {key: "name"|"size"|"modified"|"found", dir?}`) SHALL sort the results by that column with folders first, as in a Files pane (names in natural order); clicking the sorted column again SHALL reverse it, and the header SHALL show the direction with the Files pane's arrow. Until a column is chosen, results stay in the order they were found. A filter field (`search.filter {text}`) SHALL list only the results whose name matches, with the Files pane quick filter's rules (case-insensitive text, `* ? [a-z]`, alternatives split by `;`); the status SHALL then read "M of N matches", and an empty list SHALL say that no results match the filter. Sorting and filtering SHALL work on the results in memory, never search again, and SHALL keep up while a search is still running (a sorted list is re-sorted at most every 300 ms). A new search SHALL keep the sort and clear the filter. A selected result SHALL stay selected when the list is re-sorted. For screen readers, the sortable headers SHALL be buttons named "Sort by Name/Size/Modified" whose description says the current direction, the filter field SHALL be named "Filter results", and each result SHALL be named by its file name with its folder, size and date as description.
@@ -93,4 +101,49 @@ Typing in the folder field (or pressing Down there) SHALL open the same suggesti
 #### Scenario: Relative folder text
 - **WHEN** `search.start` gets `{"root": "Documents", "name": "x"}`
 - **THEN** it returns an error and no search starts
+
+### Requirement: Text searches show the number of matches
+A search with text in Containing SHALL list one row per matching file with a Matches column, sortable like the other columns, giving the number of matches that do not overlap. Counting SHALL stop at 1000 per file or at the 64 MiB read limit, and the number SHALL then end in "+". A search without text SHALL NOT have the column. For screen readers the number SHALL be part of the row's description.
+
+#### Scenario: Several matches in one file
+- **WHEN** the user searches for `code` and a file has it on lines 11 and 53 and twice on line 69
+- **THEN** the file is listed once with 4 in Matches
+
+#### Scenario: Most matches first
+- **WHEN** the user clicks Matches until its arrow points down
+- **THEN** the file with the most matches is on top and the selected file stays selected
+
+#### Scenario: Name search
+- **WHEN** the user searches for `*.pdf` without text
+- **THEN** the list has Name, Folder, Size and Modified as before, and there is no preview
+
+### Requirement: Preview of the selected file
+In a text search Find Files SHALL show the selected file below the list, with line numbers and code colours, scrolled to its first match, with all matches marked and the current one set apart by more than colour. Its heading SHALL give the file's name, folder and the current match ("2 of 14"), with Previous and Next, which go round within the file. Loading SHALL never block the window or a job lane, and only the latest selection SHALL be shown. A file that cannot be shown SHALL give the reason in the preview, and one shown in part SHALL say so. File text SHALL be shown as plain text and SHALL never be logged. The border between list and preview SHALL be adjustable and the preview SHALL be hideable; both SHALL be remembered. Where the room is too low, the preview SHALL be left out before the list or the buttons.
+
+#### Scenario: Step through the matches
+- **WHEN** a file with 4 matches is selected and the user chooses Next twice
+- **THEN** the third match is marked as current and in view, and the heading reads "3 of 4"
+
+#### Scenario: Quick selection
+- **WHEN** the user presses Down three times quickly in the list
+- **THEN** the preview ends on the third file and never returns to an earlier one
+
+#### Scenario: Slow server
+- **WHEN** the selected file is on a server that does not answer
+- **THEN** the preview shows that it is loading, and the list, the search and file jobs keep working
+
+#### Scenario: File deleted after the search
+- **WHEN** the user selects a file that no longer exists
+- **THEN** the preview says so and the other rows still work
+
+### Requirement: Open a match in a Content pane
+Find Files SHALL offer Open in Content for the selected file, below the list and in its right-click menu. It SHALL show the file in the Files pane and in the Content pane that follows it, or in a new one beside it when there is none. After a text search Find SHALL be open there with the searched text and with the match of the preview as the current one, without taking the keyboard from Find Files. It SHALL accept only results of the search. Folders SHALL NOT offer it.
+
+#### Scenario: Third match
+- **WHEN** the preview is on the third of 4 matches and the user chooses Open in Content
+- **THEN** a Content pane shows the file with the third match current and in view, and its Find says so
+
+#### Scenario: Used again
+- **WHEN** the user chooses it for another result
+- **THEN** the same Content pane shows that file
 
