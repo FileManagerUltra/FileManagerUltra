@@ -611,7 +611,7 @@ fn controls(
     }
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Diff options"));
     // The bundled fonts have no hamburger glyph: draw it.
-    let stroke = ui.style().interact(&response).fg_stroke;
+    let stroke = egui::Stroke::new(1.5, ui.visuals().text_color());
     let c = response.rect.center();
     for dy in [-4.0, 0.0, 4.0] {
         ui.painter().hline(c.x - 7.0..=c.x + 7.0, c.y + dy, stroke);

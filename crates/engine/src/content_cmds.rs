@@ -6,7 +6,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, RwLock};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
 use fm_content::log::{
     self, FollowUpdate, Level, LogDoc, LogFilter, LogLimits, apply_filter, parse_bound,
@@ -23,6 +23,7 @@ use crate::content_slot::render::{Context, Request, Step, Wanted};
 use crate::file_cmds::object;
 use crate::registry::{CommandSpec, Params};
 use crate::session::Session;
+use crate::summary::Reuse;
 
 /// Follow re-checks the file this often.
 /// A render that takes longer is abandoned with an error card.
@@ -136,6 +137,12 @@ pub(crate) enum Msg {
         token: u64,
         body: Body,
     },
+    /// A report of a shared folder scan.
+    Summary {
+        pane: PaneId,
+        token: u64,
+        content: Arc<Content>,
+    },
     Rendered {
         pane: PaneId,
         token: u64,
@@ -165,8 +172,10 @@ pub struct ContentHub {
     pub text_part_bytes: Option<usize>,
     /// Most bytes of unsaved text a live preview renders (tests shrink it).
     pub(crate) live_max_bytes: Option<usize>,
-    /// Slow recursive folder scans kept for reuse; the scan threads add to it.
-    pub scans: Arc<Mutex<crate::dir_scan_cache::ScanCache>>,
+    /// Folder scans, shared with Properties; slow ones are kept for reuse.
+    pub summaries: crate::summary::SummaryHub,
+    /// What the panes showing Information know about their selection.
+    pub(crate) inspections: HashMap<PaneId, crate::inspection::Inspection>,
 }
 
 impl ContentHub {
@@ -217,6 +226,11 @@ pub fn run_budgeted<T: Send + 'static>(
 
 impl Session {
     fn content_entries(&mut self, pane: PaneId) -> Vec<Entry> {
+        if let Some(picked) = self.gallery_entries(pane, crate::content_multi::MAX_SOURCES + 1)
+            && !picked.is_empty()
+        {
+            return picked;
+        }
         let Some(state) = self.layout.state(pane) else {
             return Vec::new();
         };
@@ -239,6 +253,10 @@ impl Session {
     /// The entry under the cursor of Files pane `pane` (`None` on `..` or when empty).
     /// On `.` this is the pane's own folder, so a following Content pane shows the folder.
     pub(crate) fn cursor_entry(&mut self, pane: PaneId) -> Option<Entry> {
+        let deep = self.gallery_cursor_entry(pane);
+        if let Some(Some(entry)) = deep {
+            return Some(entry).filter(|e| e.meta.unusable.is_none());
+        }
         let (on_current, on_parent, row, location) = {
             let state = self.layout.state(pane)?;
             (
@@ -251,7 +269,8 @@ impl Session {
         if on_parent {
             return None;
         }
-        if on_current {
+        // With no tile under the cursor a gallery with subfolders is about its own folder.
+        if on_current || deep.is_some() {
             let mut entry = Entry::new(location, EntryKind::Dir);
             entry.name = ".".to_string();
             return Some(entry);
@@ -326,6 +345,8 @@ impl Session {
             changed |= self.advance_slot(pane, desired, now);
         }
         changed |= self.drain_contents();
+        self.contents.summaries.pump();
+        changed |= self.refresh_inspections(now);
         changed |= self.thumbs.take_changed();
         changed |= self.video_tick();
         changed |= self.audio_content_tick();
@@ -337,16 +358,17 @@ impl Session {
     /// recursive) re-render in place without flashing a spinner.
     pub(crate) fn dir_changed(&mut self, dir: &VfsUri) {
         self.editor_dir_changed(dir);
-        if let Ok(mut scans) = self.contents.scans.lock() {
-            scans.changed(dir);
-        }
+        self.contents.summaries.changed(dir);
+        self.inspected_dir_changed(dir);
+        self.galleries.dir_changed(dir);
         for slot in self.contents.slots.values_mut() {
             let Some(subject) = slot.subject().filter(|e| e.is_dir_like()) else {
                 continue;
             };
             let mut at = Some(dir.clone());
             while let Some(d) = at {
-                if d == subject.uri {
+                // A scan the user stopped is only made again when asked.
+                if d == subject.uri && !slot.shows_stopped_scan() {
                     slot.mark_changed();
                     break;
                 }
@@ -498,77 +520,34 @@ impl Session {
             return None;
         }
         if recursive && entry.is_dir_like() && entry.uri.scheme() == fm_vfs::Scheme::File {
-            let thumbs = self.contents.slot(pane).is_some_and(|s| s.pane().thumbs);
-            let kept = self
-                .contents
-                .scans
-                .lock()
-                .ok()
-                .filter(|_| !thumbs)
-                .and_then(|mut scans| scans.get(&entry, show_hidden));
-            if let Some(content) = kept {
-                return Some(Body::Static(content));
-            }
-            let scans = self.contents.scans.clone();
-            // A full scan has no time budget, so it gets its own thread instead of holding a job lane.
-            let spawned = std::thread::Builder::new()
-                .name("fm-dirscan".into())
-                .spawn(move || {
-                    let (progress_inbox, progress_flag) = (inbox.clone(), flag.clone());
-                    let progress = move |doc: fm_content::DirDoc| {
-                        if !progress_flag.load(std::sync::atomic::Ordering::Relaxed) {
-                            ContentHub::push(
-                                &progress_inbox,
-                                Msg::Rendered {
-                                    pane,
-                                    token,
-                                    content: Box::new(Content::Dir(doc)),
-                                },
-                            );
-                        }
-                    };
-                    let started = Instant::now();
-                    let run = std::panic::AssertUnwindSafe(|| {
-                        fm_content::dir::summarize_cancellable(
-                            &*vfs,
-                            &entry,
-                            &Limits::unbounded_scan(),
-                            true,
-                            show_hidden,
-                            Some(&flag),
-                            Some(&progress),
-                        )
-                    });
-                    let content = match std::panic::catch_unwind(run) {
-                        Ok(Ok(mut doc)) => {
-                            let took = started.elapsed();
-                            if took >= crate::dir_scan_cache::SLOW_SCAN
-                                && !flag.load(std::sync::atomic::Ordering::Relaxed)
-                                && let Ok(mut scans) = scans.lock()
-                            {
-                                let now = SystemTime::now();
-                                scans.put(&entry, show_hidden, &mut doc, now, took);
-                            }
-                            Content::Dir(doc)
-                        }
-                        Ok(Err(e)) => Content::Error(e.to_string()),
-                        Err(_) => Content::Error("the folder scan failed".into()),
-                    };
+            let deliver = {
+                let flag = flag.clone();
+                move |content| {
                     if !flag.load(std::sync::atomic::Ordering::Relaxed) {
                         ContentHub::push(
                             &inbox,
-                            Msg::Rendered {
+                            Msg::Summary {
                                 pane,
                                 token,
-                                content: Box::new(content),
+                                content,
                             },
                         );
                     }
-                });
-            return match spawned {
-                Ok(_) => None,
-                Err(_) => failed("could not start the folder scan".into()),
+                }
             };
+            return self
+                .contents
+                .summaries
+                .subscribe(crate::summary::Wanted {
+                    vfs,
+                    folder: entry,
+                    recursive: true,
+                    show_hidden,
+                    reuse: Reuse::Kept,
+                    released: flag,
+                    deliver: Box::new(deliver),
+                })
+                .map(Body::Static);
         }
         let lane = lane_for(entry.uri.scheme());
         let job = RenderJob {
@@ -766,7 +745,6 @@ impl Session {
         };
         let mut changed = false;
         let mut refilter = Vec::new();
-        let mut rewant = Vec::new();
         for msg in msgs {
             match msg {
                 Msg::BatchRendered {
@@ -795,6 +773,20 @@ impl Session {
                     }
                     slot.show(body);
                     refilter.push(pane);
+                    changed = true;
+                }
+                Msg::Summary {
+                    pane,
+                    token,
+                    content,
+                } => {
+                    let Some(slot) = self.contents.slots.get_mut(&pane) else {
+                        continue;
+                    };
+                    if !slot.accept(token) {
+                        continue;
+                    }
+                    slot.show(Body::Static(content));
                     changed = true;
                 }
                 Msg::Rendered {
@@ -842,10 +834,6 @@ impl Session {
                         other => Body::Static(Arc::new(other)),
                     };
                     slot.show(body);
-                    // New items (after a paste, say) need thumbnails even if the window is unchanged.
-                    if let Some(w) = slot.thumb_window() {
-                        rewant.push((pane, w));
-                    }
                     changed = true;
                 }
                 Msg::LogDone {
@@ -899,10 +887,6 @@ impl Session {
         }
         for pane in refilter {
             self.start_filter(pane);
-        }
-        for (pane, window) in rewant {
-            // A vanished backend just means no thumbnails; the listing itself reports errors.
-            let _ = crate::thumb_cmds::request(self, pane, window);
         }
         changed
     }
@@ -1046,6 +1030,10 @@ impl Session {
     /// keeping the old totals on screen until the first progress arrives.
     pub(crate) fn rescan_content(&mut self, params: &Params) -> Result<(), FmError> {
         let pane = self.content_pane(params)?;
+        if let Some(inspection) = self.contents.inspections.get_mut(&pane) {
+            inspection.refresh();
+            return Ok(());
+        }
         let slot = self.contents.slots.get(&pane).ok_or_else(no_content)?;
         let subject = match (slot.subject(), slot.subjects()) {
             (Some(subject), [] | [_]) if slot.shows_finished_folder_scan() => subject.clone(),
@@ -1055,28 +1043,9 @@ impl Session {
                 ));
             }
         };
-        if let Ok(mut scans) = self.contents.scans.lock() {
-            scans.forget(&subject.uri);
-        }
+        self.contents.summaries.forget(&subject.uri);
         self.render_entries(pane, vec![subject]);
         Ok(())
-    }
-
-    /// Thumbnails were turned on over a kept folder summary that holds no entry list:
-    /// load the folder again so the grid has its entries.
-    pub(crate) fn fill_thumbnail_grid(&mut self, pane: PaneId) {
-        let Some(slot) = self.contents.slots.get(&pane) else {
-            return;
-        };
-        let lean = matches!(slot.body(), Body::Static(c) if matches!(c.as_ref(),
-            Content::Dir(d) if d.scanned_at.is_some() && d.items.is_empty()
-                && d.files + d.dirs + d.other > 0));
-        if slot.pane().thumbs
-            && lean
-            && let Some(subject) = slot.subject().cloned()
-        {
-            self.render_entries(pane, vec![subject]);
-        }
     }
 
     /// The Content pane a `content.*` command acts on.

@@ -71,8 +71,6 @@ pub struct Session {
     pub unsaved_prompt: Option<crate::workspace::UnsavedPrompt>,
     /// Saves started from that prompt; the quit or close goes on when they finish.
     pub(crate) pending_close: Option<crate::close_guard::PendingClose>,
-    /// The focused thumbnail grid's selection, published by the UI each frame.
-    pub grid_selection: Option<crate::file_cmds::GridSelection>,
     /// Files cut or copied for a later paste.
     pub clipboard: Option<crate::clipboard_cmds::Clipboard>,
     /// Text for the app to put on the OS clipboard (taken once per frame).
@@ -94,6 +92,8 @@ pub struct Session {
     pub show_link_targets: bool,
     /// The pane location being edited (`nav.goto`), with its suggestions.
     pub path_edit: Option<crate::goto_cmds::PathEdit>,
+    /// The open Details column chooser (`view.details.choose`).
+    pub(crate) column_chooser: Option<crate::column_chooser_cmds::ColumnChooser>,
     /// Whether the server typed there answers, asked before its sign-in window opens.
     pub reach: crate::reach::Reach,
     /// A typed location that may name a file: if reading it fails with "not a directory",
@@ -118,6 +118,8 @@ pub struct Session {
     pub content_text_selection: Option<crate::content_text_cmds::TextSelection>,
     /// Thumbnails for directory previews (own worker pool, memory + disk cache).
     pub thumbs: crate::thumbs::ThumbService,
+    /// Thumbnails view of Files panes (capability `content-thumbnails`).
+    pub galleries: crate::gallery::GalleryHub,
     /// Images of the Markdown preview (own worker pools, byte-capped memory cache).
     pub md_images: crate::md_images::MdImageService,
     pub md_diagrams: crate::md_diagrams::MdDiagramService,
@@ -253,7 +255,6 @@ impl Default for Session {
             workspaces: crate::workspace::Workspaces::new(&first_layout),
             unsaved_prompt: None,
             pending_close: None,
-            grid_selection: None,
             clipboard: None,
             clipboard_outbox: None,
             question_wanted: false,
@@ -265,6 +266,7 @@ impl Default for Session {
             show_hidden: false,
             show_link_targets: true,
             path_edit: None,
+            column_chooser: None,
             reach: Default::default(),
             file_goto: None,
             path_history: Vec::new(),
@@ -277,6 +279,7 @@ impl Default for Session {
             editors: Default::default(),
             content_text_selection: None,
             thumbs: Default::default(),
+            galleries: Default::default(),
             md_images: Default::default(),
             md_diagrams: Default::default(),
             pdf: Default::default(),
@@ -565,6 +568,7 @@ impl Session {
             || self.playlist_job.is_busy()
             || self.media_source.is_busy()
             || self.thumbs.is_busy()
+            || self.galleries.is_busy()
             || self.pdf.is_busy()
             || self.image_clip.is_busy()
             || self.text_copies.is_busy()
@@ -606,11 +610,15 @@ impl Session {
         self.sync_servers();
         self.normalize_sftp_panes();
         self.remote_tick();
+        crate::view_mode_cmds::apply_default_view(self);
+        changed |= crate::gallery::tick(self);
         changed |= self.refresh_contents();
         changed |= self.pump_editors();
         changed |= self.pump_pdf();
         self.note_files_dir();
-        crate::view_mode_cmds::apply_default_view(self);
+        self.settle_column_chooser();
+        self.dock_remember();
+        self.close_others_tick();
         changed |= crate::props::pump(self);
         changed |= crate::archive_cmds::reveal_in_trees(self);
         crate::archive_cmds::idle_tick(self, std::time::Instant::now());

@@ -17,7 +17,7 @@ use crate::theme::Tokens;
 
 /// Height of everything below the dialog's top bar, equal to the guided setup's, so switching
 /// views never resizes the window.
-pub(crate) const PAGE_HEIGHT: f32 = 708.0;
+pub(crate) const PAGE_HEIGHT: f32 = 716.0;
 const LABEL_WIDTH: f32 = 150.0;
 /// Room for the save row and the Synchronize button under the table.
 const BOTTOM_HEIGHT: f32 = 124.0;

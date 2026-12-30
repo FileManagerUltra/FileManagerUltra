@@ -10,6 +10,7 @@ use std::collections::BTreeSet;
 use fm_vfs::FmError;
 
 use crate::file_cmds::object;
+use crate::gallery::Select;
 use crate::glob::{Glob, MAX_PATTERN_LEN};
 use crate::registry::{CommandSpec, Params};
 use crate::session::Session;
@@ -34,18 +35,26 @@ fn visible_names(s: &mut Session) -> Result<(fm_layout::PaneId, Vec<String>), Fm
     Ok((pane, names))
 }
 
+/// `deep` is what the command means in a gallery with subfolders, which selects files by
+/// their whole path. Returns how many names matched there.
 fn with_listing(
     s: &mut Session,
     params: &Params,
+    deep: Select<'_>,
     f: impl FnOnce(&mut fm_layout::ListingState, &[String]),
-) -> Result<(), FmError> {
+) -> Result<Option<usize>, FmError> {
     object(params)?;
+    if s.focused_is_files()
+        && let Some(matched) = s.gallery_select(s.layout.focused(), deep)
+    {
+        return Ok(Some(matched));
+    }
     let (pane, names) = visible_names(s)?;
     if let Some(state) = s.layout.state_mut(pane) {
         state.tree.active = false;
         f(&mut state.listing, &names);
     }
-    Ok(())
+    Ok(None)
 }
 
 fn files_focused(s: &Session) -> bool {
@@ -66,7 +75,9 @@ pub fn select_all() -> CommandSpec {
         shortcut: Some("Ctrl+A"),
         params: "none",
         enabled: files_focused,
-        run: |s, params| with_listing(s, params, |l, names| l.select_all(names)),
+        run: |s, params| {
+            with_listing(s, params, Select::All, |l, names| l.select_all(names)).map(drop)
+        },
     }
 }
 
@@ -78,7 +89,9 @@ pub fn select_none() -> CommandSpec {
         shortcut: Some("Ctrl+Shift+A"),
         params: "none",
         enabled: files_focused,
-        run: |s, params| with_listing(s, params, |l, _| l.clear_selection()),
+        run: |s, params| {
+            with_listing(s, params, Select::None, |l, _| l.clear_selection()).map(drop)
+        },
     }
 }
 
@@ -90,7 +103,9 @@ pub fn invert() -> CommandSpec {
         shortcut: Some("Ctrl+Shift+I"),
         params: "none",
         enabled: files_focused,
-        run: |s, params| with_listing(s, params, |l, names| l.invert(names)),
+        run: |s, params| {
+            with_listing(s, params, Select::Invert, |l, names| l.invert(names)).map(drop)
+        },
     }
 }
 
@@ -123,12 +138,20 @@ pub fn select_pattern() -> CommandSpec {
                 },
             };
             let mut matched = 0;
-            with_listing(s, &Params::Null, |l, names| {
+            if mode == "replace" {
+                s.gallery_select(s.layout.focused(), Select::None);
+            }
+            let deep = Select::Matching {
+                test: &|n| glob.matches(n),
+                add: mode != "remove",
+            };
+            let in_gallery = with_listing(s, &Params::Null, deep, |l, names| {
                 if mode == "replace" {
                     l.clear_selection();
                 }
                 matched = l.select_matching(names, mode != "remove", |n| glob.matches(n));
             })?;
+            let matched = in_gallery.unwrap_or(matched);
             let noun = if matched == 1 { "item" } else { "items" };
             s.info = Some((
                 format!("{matched} {noun} match “{text}”"),

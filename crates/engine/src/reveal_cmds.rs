@@ -20,16 +20,13 @@ impl Session {
         }
     }
 
-    /// What a Content pane is about: the edited file, the thumbnail selected in it, or the
-    /// file or folder it shows (the first of several); and whether to open it as a folder.
+    /// What a Content pane is about: the edited file, or the file or
+    /// folder it shows (the first of several); and whether to open it as a folder.
     fn content_place(&self, pane: PaneId) -> Option<(VfsUri, bool)> {
         if let Some(doc) = self.editor(pane) {
             return Some((doc.uri.clone(), false));
         }
         let slot = self.content_slot(pane)?;
-        if let Some(uri) = slot.thumb_selected() {
-            return Some((uri.clone(), false));
-        }
         let entry = slot.subject()?;
         Some((entry.uri.clone(), entry.is_dir_like()))
     }
@@ -72,6 +69,17 @@ impl Session {
             .state(pane)
             .map(|p| p.kind)
             .ok_or_else(|| FmError::NotFound(format!("pane {pane}")))?;
+        self.reveal_in(pane, kind)?;
+        // Whichever Files pane shows it now has the focus: its tree must be there to see.
+        if let Some(state) = self.layout.state_mut(self.layout.focused())
+            && state.sidebar_hidden
+        {
+            state.show_sidebar(true);
+        }
+        Ok(())
+    }
+
+    fn reveal_in(&mut self, pane: PaneId, kind: PaneKind) -> Result<(), FmError> {
         let nothing = || FmError::InvalidParams("nothing to show in Files".to_string());
         match kind {
             kind if kind.is_files() => {
@@ -197,6 +205,27 @@ mod tests {
         assert_eq!(st.listing.reveal.as_deref(), Some("x.txt"));
         assert_eq!(st.listing.filter, None);
         assert_eq!(s.layout.state(first).expect("pane").location, uri("/w"));
+    }
+
+    /// A collapsed sidebar opens in the pane that shows the item, and in no other.
+    #[test]
+    fn revealing_brings_back_a_collapsed_sidebar_in_that_pane_only() {
+        let (mut s, first, second, content) = session();
+        for pane in [first, second] {
+            let st = s.layout.state_mut(pane).expect("pane");
+            st.navigate(uri("/w/a/b"));
+            st.tree_width = 260.0;
+            st.show_sidebar(false);
+        }
+        s.layout.note_files_focus(second);
+        s.layout.focus_pane(content).expect("focus");
+        assert!(s.dispatch("pane.reveal", &json!({"pane": 999})).is_err());
+        assert!(s.layout.state(first).expect("pane").sidebar_hidden);
+        s.dispatch("pane.reveal", &json!({"pane": first}))
+            .expect("reveal");
+        let st = s.layout.state(first).expect("pane");
+        assert!(!st.sidebar_hidden && st.tree.reveal && st.tree_width == 260.0);
+        assert!(s.layout.state(second).expect("pane").sidebar_hidden);
     }
 
     #[test]

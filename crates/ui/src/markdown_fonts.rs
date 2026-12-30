@@ -1,11 +1,12 @@
-//! The font set: egui's faces, the document-only reading faces (the application's own
-//! families are left unchanged) and, once the app has loaded them, the operating system's
+//! The font set: Noto Sans for labels before egui's own faces (the proportional family falls back to the fixed-width face,
+//! which has arrows it lacks), the document-only reading faces and, once the app has loaded them, the operating system's
 //! fallback faces (CJK, symbols) after every family's own faces.
 
 use std::sync::Arc;
 
 use egui::{Context, FontData, FontFamily, FontId};
 
+const LABEL: &str = "label-regular";
 const REGULAR: &str = "markdown-regular";
 const BOLD: &str = "markdown-bold";
 
@@ -49,6 +50,28 @@ pub fn install(ctx: &Context) {
         return;
     }
     let mut fonts = egui::FontDefinitions::default();
+    fonts.font_data.insert(
+        LABEL.into(),
+        FontData::from_static(fm_content::fonts::LABEL).into(),
+    );
+    // First, so the faces egui brings only draw what it lacks.
+    fonts
+        .families
+        .entry(FontFamily::Proportional)
+        .or_default()
+        .insert(0, LABEL.into());
+    if let Some(mono) = fonts
+        .families
+        .get(&FontFamily::Monospace)
+        .and_then(|faces| faces.first())
+        .cloned()
+    {
+        // Names and labels hold arrows and box characters only the fixed-width face draws.
+        let labels = fonts.families.entry(FontFamily::Proportional).or_default();
+        if !labels.contains(&mono) {
+            labels.push(mono);
+        }
+    }
     let system: Option<Faces> = ctx.data(|d| d.get_temp(fallbacks_id()));
     for (name, data) in system.iter().flat_map(|v| v.iter()) {
         fonts.font_data.insert(name.clone(), data.clone());

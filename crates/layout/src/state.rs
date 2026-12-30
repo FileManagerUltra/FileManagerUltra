@@ -6,6 +6,8 @@ use fm_vfs::{Entry, EntryKind, Scheme, VfsUri};
 
 use crate::PaneId;
 use crate::columns::{ColumnId, DetailsColumns, ListingView};
+use crate::density::PaneDensity;
+use crate::gallery::GallerySettings;
 
 /// Sort column.
 #[derive(
@@ -108,7 +110,13 @@ impl SortSpec {
             }
             SortKey::Name => natural_cmp(&a.name, &b.name),
             SortKey::Size => a.size.unwrap_or(0).cmp(&b.size.unwrap_or(0)),
-            SortKey::Mtime => a.modified.cmp(&b.modified),
+            SortKey::Mtime => match (a.modified, b.modified) {
+                // Entries without a date sort last in both directions, like the columns.
+                (None, None) => return std::cmp::Ordering::Equal,
+                (None, Some(_)) => return std::cmp::Ordering::Greater,
+                (Some(_), None) => return std::cmp::Ordering::Less,
+                (Some(x), Some(y)) => x.cmp(&y),
+            },
             SortKey::Type => {
                 let ta = kind_rank(&a.kind);
                 let tb = kind_rank(&b.kind);
@@ -136,9 +144,9 @@ impl SortSpec {
     }
 }
 
-/// A comparable value of a listing-provided column; `None` when unknown or not listing data.
-#[derive(PartialEq, Eq)]
-enum ColKey {
+/// A comparable value of a listing-provided column.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ColKey {
     Num(u64),
     Time(std::time::SystemTime),
     Text(String),
@@ -177,7 +185,8 @@ pub fn extension_of(name: &str) -> Option<&str> {
     (!stem.is_empty() && !ext.is_empty()).then_some(ext)
 }
 
-fn column_key(id: ColumnId, e: &Entry) -> Option<ColKey> {
+/// The value column `id` has for `e`; `None` when unknown or not listing data.
+pub fn column_key(id: ColumnId, e: &Entry) -> Option<ColKey> {
     let principal = |name: &Option<std::sync::Arc<str>>, id: Option<u32>| {
         name.as_deref()
             .map(|n| ColKey::Text(n.to_string()))
@@ -770,6 +779,10 @@ pub struct PaneState {
     /// Width of the tree column in px (drag-resized, persisted per pane).
     #[serde(default = "default_tree_width")]
     pub tree_width: f32,
+    /// Files panes: Places, Bookmarks, Devices and the tree are collapsed; `tree_width` keeps
+    /// the width they come back with.
+    #[serde(default)]
+    pub sidebar_hidden: bool,
     /// Preferred Size, Modified and Type widths in px; zero means fit to content.
     #[serde(default = "default_col_widths")]
     pub col_widths: [f32; 3],
@@ -800,7 +813,7 @@ pub struct PaneState {
     /// text itself; a restored pane reloads the file (capability `text-editor`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub edit: Option<EditViewState>,
-    /// Files panes: List, Regular or Details. `None` until the engine applies the default
+    /// Files panes: List, Regular, Details or Thumbnails. `None` until the engine applies the default
     /// view preference (new panes, splits, state files from before view modes).
     #[serde(default)]
     pub view: Option<ListingView>,
@@ -815,6 +828,15 @@ pub struct PaneState {
         skip_serializing_if = "is_zero"
     )]
     pub details_name: f32,
+    /// Files panes: this pane's own row height; by default the one from Preferences.
+    #[serde(default, skip_serializing_if = "PaneDensity::is_inherit")]
+    pub density: PaneDensity,
+    /// Files panes: tile size, grouping and subfolders of Thumbnails view.
+    #[serde(default, skip_serializing_if = "GallerySettings::is_default")]
+    pub gallery: GallerySettings,
+    /// The view the pane had before Thumbnails (`content.thumbs.toggle` goes back to it).
+    #[serde(skip)]
+    pub view_before: Option<ListingView>,
 }
 
 fn is_zero(w: &f32) -> bool {
@@ -1115,6 +1137,7 @@ impl PaneState {
             location,
             listing: ListingState::default(),
             tree_width: DEFAULT_TREE_WIDTH,
+            sidebar_hidden: false,
             col_widths: DEFAULT_COL_WIDTHS,
             content_source: ContentSource::Follow,
             places: PlacesState::default(),
@@ -1127,6 +1150,9 @@ impl PaneState {
             view: None,
             details: DetailsColumns::default(),
             details_name: 0.0,
+            density: PaneDensity::default(),
+            gallery: GallerySettings::default(),
+            view_before: None,
         };
         if pane.location != pane.tree.root {
             pane.reveal_location();
@@ -1144,6 +1170,7 @@ impl PaneState {
         pane.kind = self.kind;
         pane.listing.sort = self.listing.sort.clone();
         pane.tree_width = self.tree_width;
+        pane.sidebar_hidden = self.sidebar_hidden;
         pane.col_widths = self.col_widths;
         pane.content_source = self.content_source;
         pane.places = self.places;
@@ -1153,7 +1180,19 @@ impl PaneState {
         pane.view = self.view;
         pane.details = self.details.clone();
         pane.details_name = self.details_name;
+        pane.density = self.density;
+        pane.gallery = self.gallery;
+        pane.view_before = self.view_before;
         pane
+    }
+
+    /// Collapse or bring back the sidebar. Its width, expanded folders and scroll position
+    /// stay; the keyboard goes to the list when the tree that had it goes away.
+    pub fn show_sidebar(&mut self, show: bool) {
+        self.sidebar_hidden = !show;
+        if !show {
+            self.tree.active = false;
+        }
     }
 
     /// The pane's view mode, or `default` while the engine has not set one yet.
@@ -1399,6 +1438,37 @@ mod tests {
             edited.setup_only(),
             "editing is using a pane"
         );
+    }
+
+    #[test]
+    fn the_sidebar_keeps_its_width_tree_and_scroll_and_old_states_load() {
+        let uri = |s: &str| VfsUri::parse(s).expect("uri");
+        let mut pane = PaneState::new_rooted(uri("/home/u"), VfsUri::root_file());
+        let mut old = serde_json::to_value(&pane).expect("json");
+        assert!(
+            old.as_object_mut()
+                .expect("map")
+                .remove("sidebar_hidden")
+                .is_some()
+        );
+        let old: PaneState = serde_json::from_value(old).expect("a state from before");
+        assert!(!old.sidebar_hidden, "shown, as it was");
+
+        pane.tree_width = 300.0;
+        pane.tree.expand(uri("/usr"));
+        pane.tree.scroll = 120.0;
+        pane.tree.active = true;
+        let shown = pane.clone();
+        pane.show_sidebar(false);
+        assert!(!pane.tree.active, "the list takes the keyboard");
+        assert_ne!(pane.setup_only(), shown.setup_only(), "it is saved");
+        let json = serde_json::to_value(&pane).expect("json");
+        let mut again: PaneState = serde_json::from_value(json).expect("round trip");
+        assert!(again.sidebar_hidden);
+        again.show_sidebar(true);
+        assert_eq!(again.tree_width, 300.0);
+        assert!(again.tree.is_expanded(&uri("/usr")) && again.tree.scroll == 120.0);
+        assert_eq!(again.setup_only(), shown.setup_only());
     }
 
     #[test]
@@ -2258,5 +2328,54 @@ mod view_tests {
             layout.state(first).and_then(|s| s.view),
             Some(ListingView::List)
         );
+    }
+
+    #[test]
+    fn gallery_settings_are_kept_and_the_defaults_are_not_written() {
+        let mut pane = PaneState::new(VfsUri::parse("/d").expect("uri"));
+        let json = serde_json::to_value(&pane).expect("json");
+        assert!(
+            json.get("gallery").is_none(),
+            "older versions see no change"
+        );
+        pane.gallery = GallerySettings {
+            size: 2,
+            group: false,
+            recursive: true,
+        };
+        assert_eq!(pane.setup_only().gallery, pane.gallery);
+        let json = serde_json::to_value(&pane).expect("json");
+        let back: PaneState = serde_json::from_value(json).expect("back");
+        assert_eq!(back.gallery, pane.gallery);
+    }
+
+    #[test]
+    fn entries_without_a_date_sort_last_both_ways() {
+        let entry = |name: &str, secs: Option<u64>| {
+            let mut e = Entry::new(
+                VfsUri::parse(&format!("/d/{name}")).expect("uri"),
+                EntryKind::File,
+            );
+            e.name = name.to_string();
+            e.modified = secs.map(|n| std::time::UNIX_EPOCH + std::time::Duration::from_secs(n));
+            e
+        };
+        for (dir, expected) in [
+            (SortDir::Asc, ["old", "new", "none"]),
+            (SortDir::Desc, ["new", "old", "none"]),
+        ] {
+            let mut all = [
+                entry("none", None),
+                entry("new", Some(9)),
+                entry("old", Some(1)),
+            ];
+            let sort = SortSpec {
+                key: SortKey::Mtime,
+                dir,
+                ..SortSpec::default()
+            };
+            all.sort_by(|a, b| sort.compare(a, b));
+            assert_eq!(all.each_ref().map(|e| e.name.as_str()), expected);
+        }
     }
 }

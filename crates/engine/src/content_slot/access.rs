@@ -27,15 +27,6 @@ impl ContentSlot {
         &self.subjects
     }
 
-    /// The first thumbnail selected in this pane's grid.
-    pub fn thumb_selected(&self) -> Option<&VfsUri> {
-        self.thumb_selected.as_ref()
-    }
-
-    pub fn set_thumb_selected(&mut self, uri: Option<VfsUri>) {
-        self.thumb_selected = uri;
-    }
-
     pub fn body(&self) -> &Body {
         &self.body
     }
@@ -125,19 +116,6 @@ impl ContentSlot {
 
     pub(crate) fn set_target(&mut self, target: Option<PaneId>) {
         self.target = target;
-    }
-
-    /// Entries the grid last asked for: `(first, count)`.
-    pub fn thumb_window(&self) -> Option<(usize, usize)> {
-        self.thumb_window
-    }
-
-    /// Returns the window it replaces.
-    pub(crate) fn set_thumb_window(
-        &mut self,
-        window: Option<(usize, usize)>,
-    ) -> Option<(usize, usize)> {
-        std::mem::replace(&mut self.thumb_window, window)
     }
 
     /// Another body for the source that is on screen: an accepted result, or the same document

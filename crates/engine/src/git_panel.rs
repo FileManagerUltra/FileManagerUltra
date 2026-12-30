@@ -709,7 +709,7 @@ impl Session {
         let focused = self.layout.focused();
         let git_panes: Vec<PaneId> = self
             .layout
-            .panes()
+            .visible_panes()
             .into_iter()
             .filter(|id| {
                 self.layout

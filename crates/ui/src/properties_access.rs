@@ -469,7 +469,8 @@ pub fn access(
     let windows_rules = has_rules(info);
     crate::dialog_style::section_heading(ui, tokens, "Access");
     ui.scope(|ui| {
-        ui.set_max_width(tokens.font_size * TEXT_EMS);
+        // Room for two columns of words without wrapping.
+        ui.set_max_width(ui.available_width().min(tokens.font_size * TEXT_EMS * 1.3));
         crate::dialog_style::hint(ui, tokens, can_heading(name, folder));
         // Two by two: read and change, then delete and who has access.
         let lines = can_lines(&info.you, folder, windows_rules);
@@ -485,11 +486,7 @@ pub fn access(
             wrapped(ui, why, tokens.warning);
         }
         if windows_rules {
-            crate::dialog_style::hint(
-                ui,
-                tokens,
-                "Who has access is listed in the panel the line below opens.",
-            );
+            crate::dialog_style::hint(ui, tokens, "Who has access is listed under Permissions.");
         }
     });
 }
@@ -513,7 +510,7 @@ fn can_line(ui: &mut Ui, tokens: &Tokens, can: &Can) {
     });
 }
 
-/// The "Who has access" section, for the Permissions panel: one line per rule, grouped by
+/// The "Who has access" section, for the Permissions page: one line per rule, grouped by
 /// where the rules come from.
 pub fn who_has_access(ui: &mut Ui, tokens: &Tokens, info: &AccessInfo, folder: bool) {
     crate::dialog_style::section_heading(ui, tokens, "Who has access");
@@ -527,12 +524,7 @@ pub fn who_has_access(ui: &mut Ui, tokens: &Tokens, info: &AccessInfo, folder: b
         }
         let me = me();
         let me = me.as_ref().map(|(d, n)| (d.as_str(), n.as_str()));
-        // A long list scrolls rather than stretching the window.
-        egui::ScrollArea::vertical()
-            .max_height(tokens.font_size * 24.0)
-            .show(ui, |ui| {
-                rules_table(ui, tokens, &merged(&info.entries), folder, me);
-            });
+        rules_table(ui, tokens, &merged(&info.entries), folder, me);
         if info.more_entries > 0 {
             crate::dialog_style::hint(
                 ui,

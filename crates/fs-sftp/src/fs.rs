@@ -16,6 +16,7 @@ use russh_sftp::client::{RawSftpSession, SftpSession};
 use russh_sftp::protocol::{FileAttributes, OpenFlags, StatusCode};
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 
+use crate::access::{Me, Owned};
 use crate::connect::Handler;
 use crate::rt::{block_on_timeout, transport_error};
 use crate::trace::Trace;
@@ -39,6 +40,8 @@ struct Inner {
     /// Owner and group names seen in listings (long names), for the owner pickers when the
     /// server's account files cannot be read. Capped per kind.
     seen: std::sync::Mutex<Seen>,
+    /// Who we are on the server, once that is known.
+    me: std::sync::OnceLock<Me>,
 }
 
 /// uid/gid → name, as listings showed them.
@@ -101,6 +104,7 @@ impl SftpFs {
                 trace,
                 max_entries: MAX_DIR_ENTRIES,
                 seen: std::sync::Mutex::new(Seen::default()),
+                me: std::sync::OnceLock::new(),
             }),
         }
     }
@@ -452,6 +456,59 @@ impl SftpFs {
             .read_to_string(&mut text)
             .ok()?;
         Some(text)
+    }
+
+    /// Mode, owner and group of what `path` leads to.
+    fn owned(&self, path: &str) -> Result<(Owned, bool), FmError> {
+        let inner = self.inner.clone();
+        let path = path.to_string();
+        block_on_timeout(async move {
+            let found = inner.sftp.metadata(path.clone()).await;
+            let a = found.map_err(|e| map_err(e, &path))?;
+            let owned = Owned {
+                mode: a.permissions.map(|m| m & 0o7777),
+                uid: a.uid,
+                gid: a.gid,
+            };
+            Ok((owned, a.is_dir()))
+        })?
+    }
+
+    /// Who we are on the server: from its account files, else from the folder it puts us in
+    /// after signing in (which need not be the folder the connection was opened in).
+    fn me(&self) -> Me {
+        if let Some(me) = self.inner.me.get() {
+            return me.clone();
+        }
+        let name = self.inner.authority.user.clone().unwrap_or_default();
+        let from_files = || {
+            let passwd = self.read_text("/etc/passwd")?;
+            Me::from_files(&name, &passwd, self.read_text("/etc/group").as_deref())
+        };
+        let me = from_files().or_else(|| {
+            let inner = self.inner.clone();
+            let folder = block_on_timeout(async move { inner.sftp.canonicalize(".").await });
+            let (folder, _) = self.owned(&folder.ok()?.ok()?).ok()?;
+            Some(Me::from_login_folder(&name, folder))
+        });
+        let me = me.unwrap_or_default();
+        // Asked again when it failed, for example on a link that just dropped.
+        if me.uid.is_some() {
+            let _ = self.inner.me.set(me.clone());
+        }
+        me
+    }
+
+    fn access_raw(&self, uri: &VfsUri) -> Result<fm_vfs::AccessInfo, FmError> {
+        let (item, is_dir) = self.owned(self.path(uri)?)?;
+        let folder = uri.parent().and_then(|p| {
+            let (folder, _) = self.owned(self.path(&p).ok()?).ok()?;
+            Some(folder)
+        });
+        Ok(fm_vfs::AccessInfo {
+            you: self.me().access(item, is_dir, folder),
+            ..Default::default()
+        })
     }
 
     fn stat_raw(&self, uri: &VfsUri) -> Result<Entry, FmError> {
@@ -875,6 +932,16 @@ impl Vfs for SftpFs {
         )
     }
 
+    /// What the signed-in user may do, worked out from the permissions (see `access.rs`).
+    fn access(&self, uri: &VfsUri) -> Result<Option<fm_vfs::AccessInfo>, FmError> {
+        self.traced(
+            "SSH_FXP_STAT (access)",
+            uri,
+            |_| "ok".into(),
+            || self.access_raw(uri).map(Some),
+        )
+    }
+
     /// Users and groups for the owner pickers: the server's `/etc/passwd` and `/etc/group`
     /// when it lets us read them, plus every name a listing showed (chrooted servers).
     /// Whether a change is allowed stays the server's decision.
@@ -894,12 +961,9 @@ impl Vfs for SftpFs {
                 p.push_group(*id, name);
             }
         }
-        // Who we are: the owner of the folder the connection opened in.
-        p.me = self
-            .uri_for(&self.inner.home)
-            .and_then(|home| self.stat(&home))
-            .ok()
-            .and_then(|e| e.meta.uid);
+        let me = self.me();
+        p.me = me.uid;
+        p.my_groups = me.groups;
         p.admin = p.me == Some(0);
         p.finish();
         p.me_name = p.me.and_then(|me| p.user_name(me)).map(str::to_string);

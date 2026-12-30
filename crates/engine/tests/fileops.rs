@@ -598,57 +598,21 @@ fn credentials_never_surface_in_errors_or_job_reports() {
     assert!(!text.contains("hunter2"), "credential leaked: {text}");
 }
 
-#[test]
-fn a_focused_thumbnail_grid_drives_the_file_commands() {
-    use fm_engine::file_cmds::{GridSelection, focused_dir, focused_selection, other_pane_dir};
-    let mut s = session_on(Arc::new(MemFs::new()));
-    s.dispatch("pane.split.horizontal", &json!(null))
-        .expect("split");
-    let panes = s.layout.panes();
-    let (files, grid) = (panes[0], panes[1]);
-    s.layout.state_mut(files).expect("pane").location = uri("/d");
-    s.layout.focus_pane(grid).expect("focus");
-    s.dispatch("pane.kind.set", &json!({"kind": "content"}))
-        .expect("kind");
-    s.grid_selection = Some(GridSelection {
-        pane: grid,
-        dir: uri("/d/pics"),
-        items: vec![uri("/d/pics/a.png")],
-    });
-    assert_eq!(focused_selection(&s), vec![uri("/d/pics/a.png")]);
-    assert_eq!(focused_dir(&s), Some(uri("/d/pics")));
-    assert!(s.command_enabled("file.delete"));
-    assert!(s.command_enabled("file.mkdir"));
-    assert_eq!(
-        other_pane_dir(&s),
-        None,
-        "the grid's own source is not a destination"
-    );
-    s.grid_selection = None;
-    assert!(focused_selection(&s).is_empty());
+/// The first pane as a Files pane on `dir` with `name` selected.
+fn select(s: &mut Session, name: &str, dir: &str) {
+    let pane = s.layout.focused();
+    let state = s.layout.state_mut(pane).expect("pane");
+    state.location = uri(dir);
+    state.listing.select_only(Some(name), 0);
 }
 
 #[test]
 fn clipboard_copy_cut_and_paste_run_the_pipelines() {
-    use fm_engine::file_cmds::GridSelection;
     let fs = MemFs::new();
     fs.put_str("/src/a.txt", b"hello").expect("put");
     fs.put_str("/src/b.txt", b"bye").expect("put");
     fs.mkdirs_str("/dst").expect("dst");
     let mut s = session_on(Arc::new(fs.clone()));
-    s.dispatch("pane.split.horizontal", &json!(null))
-        .expect("split");
-    let grid = s.layout.panes()[1];
-    s.layout.focus_pane(grid).expect("focus");
-    s.dispatch("pane.kind.set", &json!({"kind": "content"}))
-        .expect("kind");
-    let select = |s: &mut Session, name: &str, dir: &str| {
-        s.grid_selection = Some(GridSelection {
-            pane: grid,
-            dir: uri(dir),
-            items: vec![uri(&format!("/src/{name}"))],
-        });
-    };
 
     select(&mut s, "a.txt", "/src");
     assert!(!s.command_enabled("file.clip_paste"), "nothing copied yet");
@@ -687,19 +651,8 @@ fn clipboard_copy_cut_and_paste_run_the_pipelines() {
 
 #[test]
 fn paste_refuses_when_the_os_clipboard_changed_or_params_are_bad() {
-    use fm_engine::file_cmds::GridSelection;
     let mut s = session_on(Arc::new(MemFs::new()));
-    s.dispatch("pane.split.horizontal", &json!(null))
-        .expect("split");
-    let grid = s.layout.panes()[1];
-    s.layout.focus_pane(grid).expect("focus");
-    s.dispatch("pane.kind.set", &json!({"kind": "content"}))
-        .expect("kind");
-    s.grid_selection = Some(GridSelection {
-        pane: grid,
-        dir: uri("/d"),
-        items: vec![uri("/d/a")],
-    });
+    select(&mut s, "a", "/d");
     dispatch(&mut s, "file.clip_copy", Params::Null).expect("copy");
     assert!(
         dispatch(

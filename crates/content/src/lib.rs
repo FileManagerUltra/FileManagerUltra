@@ -3,7 +3,6 @@
 //! the engine runs [`render`] on a job lane. Everything read from disk is hostile:
 //! sizes are capped, dimensions are checked from headers, and parsers are depth-limited.
 
-pub mod arrange;
 pub mod audio;
 pub mod dir;
 pub mod dvd_iso;
@@ -89,6 +88,7 @@ impl Limits {
             dir_scan_dirs: 10_000_000,
             dir_scan_depth: 512,
             dir_scan_millis: 24 * 3600 * 1000,
+            dir_entries: 100_000_000,
             ..Self::default()
         }
     }
@@ -190,9 +190,72 @@ pub struct DirDoc {
     pub scanned_at: Option<SystemTime>,
     /// Something changed under the folder after this kept scan was made.
     pub outdated: bool,
+    /// The user stopped the scan: the totals only cover what was counted before that.
+    pub stopped: bool,
+    /// File type (lower-case extension, empty for none) → (files, bytes); at most
+    /// `TYPES_MAX`, what does not fit any more is counted under [`OTHER_TYPES`].
+    pub types: std::collections::BTreeMap<String, (usize, u64)>,
+}
+
+impl DirDoc {
+    /// A copy without the entry list (which can take megabytes), for who only shows totals.
+    pub fn without_items(&self) -> Self {
+        Self {
+            files: self.files,
+            dirs: self.dirs,
+            other: self.other,
+            bytes: self.bytes,
+            newest: self.newest.clone(),
+            truncated: self.truncated,
+            items: Vec::new(),
+            items_truncated: self.items_truncated,
+            recursive: self.recursive,
+            unreadable: self.unreadable,
+            other_filesystems: self.other_filesystems,
+            oldest: self.oldest.clone(),
+            largest: self.largest.clone(),
+            hidden: self.hidden,
+            subdirs: self.subdirs.clone(),
+            scanning: self.scanning,
+            scanned_at: self.scanned_at,
+            outdated: self.outdated,
+            stopped: self.stopped,
+            types: self.types.clone(),
+        }
+    }
+
+    /// Totals of nothing yet.
+    pub fn empty(recursive: bool) -> Self {
+        Self {
+            files: 0,
+            dirs: 0,
+            other: 0,
+            bytes: 0,
+            newest: None,
+            truncated: false,
+            items: Vec::new(),
+            items_truncated: false,
+            recursive,
+            unreadable: 0,
+            other_filesystems: 0,
+            oldest: None,
+            largest: None,
+            hidden: 0,
+            subdirs: Default::default(),
+            scanning: false,
+            scanned_at: None,
+            outdated: false,
+            stopped: false,
+            types: Default::default(),
+        }
+    }
 }
 
 pub const SUBDIRS_MAX: usize = 10_000;
+pub const TYPES_MAX: usize = 1_000;
+/// The key in `DirDoc::types` for files of all types beyond `TYPES_MAX`; no extension
+/// holds a `/`.
+pub const OTHER_TYPES: &str = "/other";
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct MetaDoc {

@@ -6,7 +6,11 @@ use std::collections::BTreeMap;
 use fm_vfs::{FmError, VfsUri};
 
 pub mod columns;
+mod density;
+mod dock;
+mod gallery;
 mod node;
+mod presets;
 pub mod selection;
 mod state;
 
@@ -15,12 +19,16 @@ pub use columns::{
     ListingView, MAX_DETAILS_COLUMNS, MAX_DETAILS_NAME_WIDTH, MAX_DETAILS_WIDTH,
     MIN_DETAILS_NAME_WIDTH, MIN_DETAILS_WIDTH, details_name_width_ok,
 };
+pub use density::PaneDensity;
+pub use dock::{DEFAULT_DOCK_HEIGHT, Dock, DockTool, MAX_DOCK_HEIGHT, MIN_DOCK_HEIGHT};
+pub use gallery::{GallerySettings, THUMB_SIZES};
 pub use node::{Axis, Edge, MAX_RATIO, MIN_RATIO, PaneNode};
+pub use presets::ColumnPreset;
 pub use state::{
-    ContentSource, DEFAULT_COL_WIDTHS, DEFAULT_TREE_WIDTH, DiffMode, DiffSide, DiffState,
+    ColKey, ContentSource, DEFAULT_COL_WIDTHS, DEFAULT_TREE_WIDTH, DiffMode, DiffSide, DiffState,
     EditViewState, Focus, GitPaneState, History, ImageCompare, ListingState, MAX_COL_WIDTH,
     MAX_TERM_SCALE, MIN_COL_WIDTH, MIN_TERM_SCALE, MediaPaneState, PaneKind, PaneState,
-    PlacesState, SortDir, SortKey, SortSpec, TreeState, extension_of, zoom_step,
+    PlacesState, SortDir, SortKey, SortSpec, TreeState, column_key, extension_of, zoom_step,
 };
 
 /// Stable id of a pane (leaf). Never reused within a layout.
@@ -39,6 +47,9 @@ pub struct Layout {
     /// name too, so sessions saved before the rename keep their maximized pane.
     #[serde(default, alias = "zoomed")]
     pub maximized: Option<PaneId>,
+    /// The tool dock below the panes (absent in older files: collapsed).
+    #[serde(default, skip_serializing_if = "Dock::is_default")]
+    pub dock: Dock,
     next_id: PaneId,
 }
 
@@ -66,6 +77,7 @@ impl Layout {
                 last_editor: None,
             },
             maximized: None,
+            dock: Dock::default(),
             next_id: 2,
         }
     }
@@ -81,6 +93,8 @@ impl Layout {
     /// old → new map. Per-pane engine state is keyed by id, so every layout of a session
     /// takes ids from its own range.
     pub fn relabel(&mut self, first_id: PaneId) -> BTreeMap<PaneId, PaneId> {
+        // The dock's panes are not in the tree; the engine makes new ones.
+        *self = self.clone().without_dock_panes();
         let map: BTreeMap<PaneId, PaneId> = self
             .panes()
             .into_iter()
@@ -169,6 +183,12 @@ impl Layout {
     /// inherits a copy of the target's state and becomes focused; its view mode is left
     /// unset so the engine gives it the default view preference.
     pub fn split(&mut self, target: PaneId, axis: Axis, ratio: f32) -> Result<PaneId, FmError> {
+        // From the dock, the pane used before it is split.
+        let target = if self.is_docked(target) {
+            self.tree_focused()
+        } else {
+            target
+        };
         if !self.root.contains(target) {
             return Err(FmError::NotFound(format!("pane {target}")));
         }
@@ -190,6 +210,10 @@ impl Layout {
 
     /// Close `target`, promoting its sibling. The last pane cannot be closed.
     pub fn close(&mut self, target: PaneId) -> Result<(), FmError> {
+        if self.is_docked(target) {
+            self.close_docked(target);
+            return Ok(());
+        }
         if matches!(self.root, PaneNode::Leaf(_)) {
             return Err(FmError::Unsupported("cannot close the last pane"));
         }
@@ -198,7 +222,9 @@ impl Layout {
         }
         let panes = self.panes();
         let survivors: Vec<PaneId> = panes.iter().copied().filter(|p| *p != target).collect();
-        let old_focused = self.focus.focused;
+        // A focused dock keeps the keyboard.
+        let docked = Some(self.focus.focused).filter(|p| self.is_docked(*p));
+        let old_focused = self.tree_focused();
         let old_previous = self.focus.previous;
         let focused_after = if old_focused != target && survivors.contains(&old_focused) {
             old_focused
@@ -229,6 +255,9 @@ impl Layout {
         self.focus.previous = old_previous
             .filter(|p| *p != target && *p != focused_after && survivors.contains(p))
             .or_else(|| survivors.iter().copied().find(|p| *p != focused_after));
+        if let Some(pane) = docked {
+            self.move_focus(pane);
+        }
         self.fix_maximize();
         Ok(())
     }
@@ -296,7 +325,9 @@ impl Layout {
     pub fn toggle_maximize(&mut self) {
         self.maximized = match self.maximized {
             Some(_) => None,
-            None if self.panes().len() > 1 => Some(self.focus.focused),
+            None if self.panes().len() > 1 && !self.is_docked(self.focus.focused) => {
+                Some(self.focus.focused)
+            }
             None => None,
         };
     }
@@ -304,6 +335,7 @@ impl Layout {
     /// Remember the focused pane as the latest Files, Git or editor pane. Call once per
     /// frame/poll.
     pub fn touch_files_focus(&mut self) {
+        self.note_tool_focus();
         let f = self.focus.focused;
         match self.states.get(&f).map(|s| s.kind) {
             Some(kind) if kind.is_files() => {
@@ -412,7 +444,7 @@ impl Layout {
     fn fix_maximize(&mut self) {
         if self
             .maximized
-            .is_some_and(|z| z != self.focus.focused || !self.root.contains(z))
+            .is_some_and(|z| z != self.tree_focused() || !self.root.contains(z))
         {
             self.maximized = None;
         }
@@ -436,6 +468,9 @@ impl Layout {
         for state in layout.states.values_mut() {
             *state = state.setup_only();
         }
+        // A collapsed dock is no set-up, whatever it showed last.
+        let dock = layout.dock.saved_part();
+        layout.dock = if dock.open { dock } else { Dock::default() };
         if let Some(first) = layout.panes().first().copied() {
             layout.focus = Focus {
                 focused: first,
@@ -482,10 +517,12 @@ impl Layout {
         if !self.states.contains_key(&id) {
             return Err(FmError::NotFound(format!("pane {id}")));
         }
-        if self.focus.focused != id {
-            self.focus.previous = Some(self.focus.focused);
-            self.focus.focused = id;
+        if self.is_waiting(id) {
+            return Err(FmError::Unsupported(
+                "this pane is behind the dock kept open in all workspaces",
+            ));
         }
+        self.move_focus(id);
         self.fix_maximize();
         Ok(())
     }
@@ -496,7 +533,7 @@ impl Layout {
 
     /// Focus the next leaf in painting order, wrapping.
     pub fn focus_next(&mut self) {
-        let panes = self.panes();
+        let panes = self.visible_panes();
         if panes.is_empty() {
             return;
         }
@@ -509,13 +546,24 @@ impl Layout {
         };
         // focus_next cycles without stashing "previous" as the swap partner —
         // Tab-swap uses `swap_focused_with_previous`, not this.
-        self.focus.focused = next;
+        if self.is_docked(next) || self.is_docked(self.focus.focused) {
+            let previous = self.focus.previous;
+            self.move_focus(next);
+            self.focus.previous = previous;
+        } else {
+            self.focus.focused = next;
+        }
         self.fix_maximize();
     }
 
     /// Commander-style Tab: swap the focused pane with the previously focused
     /// one; focus lands on the swap partner (the pane that was focused before).
     pub fn swap_focused_with_previous(&mut self) -> Result<(), FmError> {
+        // The dock swaps with nothing: Tab goes back to the pane used before it.
+        if self.is_docked(self.focus.focused) {
+            self.focus.focused = self.tree_focused();
+            return Ok(());
+        }
         let prev = self
             .focus
             .previous
@@ -530,8 +578,7 @@ impl Layout {
     }
 
     fn focus_new(&mut self, id: PaneId) {
-        self.focus.previous = Some(self.focus.focused);
-        self.focus.focused = id;
+        self.move_focus(id);
     }
 }
 

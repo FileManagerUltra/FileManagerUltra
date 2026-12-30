@@ -1,13 +1,14 @@
 //! Details view of a Files pane (capability `listing-columns`): Name plus the pane's chosen
 //! columns. Name stays pinned on the left; when the columns do not fit beside it they scroll
-//! sideways (Shift+wheel or a horizontal swipe), header and rows together. Right-click the
-//! header to choose columns; drag a column's left edge to resize it, double-click to fit it.
+//! sideways (Shift+wheel or a horizontal swipe), header and rows together. The Columns button
+//! or a right-click on the header opens the column chooser; drag a column's left edge to
+//! resize it, double-click to fit it, and drag the header itself to move the column.
 
 use std::time::SystemTime;
 
 use egui::Ui;
 use fm_engine::{DirState, Session};
-use fm_layout::{ColumnGroup, ColumnId, ColumnSource, DetailsColumns, PaneId, SortKey};
+use fm_layout::{ColumnId, DetailsColumns, PaneId, SortKey};
 use fm_vfs::{Entry, EntryKind, VfsUri};
 
 use crate::listing::{GRIP_W, format_mtime, human_size, paint_cell, paint_sort_arrow, shrink_to};
@@ -75,6 +76,17 @@ pub(crate) fn layout(width: f32, preferred: &[f32], name_pref: f32) -> (f32, f32
     let name = (width - sum).max(floor.min(width)).max(0.0);
     let area = (width - name).max(0.0);
     (name, (sum - area).max(0.0))
+}
+
+/// Values that are read letter by letter line up; the rest uses the interface font, whose
+/// digits are all equally wide.
+fn cell_font(id: ColumnId, tokens: &Tokens) -> egui::FontId {
+    match id {
+        ColumnId::Permissions | ColumnId::PermissionsOctal | ColumnId::Attributes => {
+            egui::FontId::monospace(tokens.font_size)
+        }
+        _ => tokens.font(),
+    }
 }
 
 /// Text of one cell, or empty when the value is unknown.
@@ -212,12 +224,13 @@ fn content_widths(
             return cache.widths;
         }
     }
-    let measure = |text: &str| {
+    let measure_in = |text: &str, font: egui::FontId| {
         ui.painter()
-            .layout_no_wrap(text.into(), tokens.font(), tokens.text)
+            .layout_no_wrap(text.into(), font, tokens.text)
             .size()
             .x
     };
+    let measure = |text: &str| measure_in(text, tokens.font());
     let entries: &[Entry] = match state {
         DirState::Ready { entries, .. } => entries,
         _ => &[],
@@ -245,9 +258,9 @@ fn content_widths(
                 | ColumnId::Accessed
                 | ColumnId::DateTaken => regular[1] - 2.0 * tokens.padding,
                 ColumnId::Type => regular[2] - 2.0 * tokens.padding,
-                ColumnId::Permissions => measure("rwxrwxrwx"),
-                ColumnId::PermissionsOctal => measure("0000"),
-                ColumnId::Attributes => measure("RHSA"),
+                ColumnId::Permissions => measure_in("rwxrwxrwx", cell_font(*col, tokens)),
+                ColumnId::PermissionsOctal => measure_in("0000", cell_font(*col, tokens)),
+                ColumnId::Attributes => measure_in("RHSA", cell_font(*col, tokens)),
                 ColumnId::Owner => distinct(&|e| {
                     e.meta
                         .owner
@@ -516,13 +529,13 @@ pub(crate) fn header(
         .map(|(c, fit)| if c.width > 0.0 { c.width } else { *fit })
         .collect();
 
-    // Clicks to sort. Registered before the column lines so those lie on top: egui gives a
+    // Clicks to sort, drags to move a column. Registered before the column lines so those lie on top: egui gives a
     // click to the topmost widget that takes clicks, and a double-click on a line must fit
     // that column rather than sort.
     let response = ui.interact(
         rect,
         ui.make_persistent_id(("listing-details-header", pane)),
-        egui::Sense::click(),
+        egui::Sense::click_and_drag(),
     );
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Column headers"));
 
@@ -625,6 +638,16 @@ pub(crate) fn header(
             ui.input_mut(|i| i.smooth_scroll_delta.x = 0.0);
         }
     }
+    // A column moved from the chooser comes into view.
+    if let Some(id) = ui.data(|d| d.get_temp::<ColumnId>(reveal_key(pane)))
+        && let Some(ix) = set.position(id)
+    {
+        ui.data_mut(|d| d.remove::<ColumnId>(reveal_key(pane)));
+        let left: f32 = widths.iter().take(ix).sum();
+        let right = left + widths.get(ix).copied().unwrap_or(0.0);
+        let view = rect.width() - name_w;
+        scroll_x = scroll_x.max(right - view).min(left).clamp(0.0, max_scroll);
+    }
     if let Some(st) = s.layout.state_mut(pane) {
         st.listing.scroll_x = scroll_x;
     }
@@ -713,6 +736,16 @@ pub(crate) fn header(
             egui::Stroke::new(tokens.border_width.max(2.0), tokens.accent),
         );
     }
+    let columns = cells.get(1..).unwrap_or_default();
+    let moving = crate::column_reorder::drag(ui, pane, &response, &set, columns, area, tokens);
+    if let Some(next) = &moving.set {
+        dispatch_columns(s, pane, next, None);
+    }
+    if moving.scroll != 0.0
+        && let Some(st) = s.layout.state_mut(pane)
+    {
+        st.listing.scroll_x = (scroll_x + moving.scroll).clamp(0.0, max_scroll);
+    }
     if response.clicked()
         && let Some(pos) = response.interact_pointer_pos()
         && let Some((id, _)) = cells
@@ -733,13 +766,28 @@ pub(crate) fn header(
     });
     let tip = header_tip(hovered, location, sort.key.column(), progress);
     // The header spans the pane: the tip about one column shows at the pointer, under it.
-    let response = response.on_hover_text_at_pointer(tip);
-    // Stays open while columns are ticked (people usually pick several); a click outside,
-    // Escape or a click on the header closes it.
-    egui::Popup::context_menu(&response)
-        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-        .show(|ui| column_chooser(ui, s, pane, &set));
+    let response = if crate::column_reorder::held(ui, pane).is_some() {
+        response
+    } else {
+        response.on_hover_text_at_pointer(tip)
+    };
+    if response.secondary_clicked() {
+        s.dispatch_or_notice(
+            "view.details.choose",
+            &serde_json::json!({"pane": pane, "open": true}),
+        );
+    }
     Some(geo)
+}
+
+fn reveal_key(pane: PaneId) -> egui::Id {
+    egui::Id::NULL.with(("fm-details-reveal", pane))
+}
+
+/// Scroll the column `id` into view in the next frame.
+pub(crate) fn reveal(ui: &Ui, pane: PaneId, id: ColumnId) {
+    ui.data_mut(|d| d.insert_temp(reveal_key(pane), id));
+    ui.ctx().request_repaint();
 }
 
 const PERMISSIONS_HELP: &str = "Who may do what with the item, in three groups of three letters: \
@@ -811,7 +859,10 @@ fn header_tip(
     sorted: ColumnId,
     progress: Option<(usize, usize)>,
 ) -> String {
-    let base = "Click to sort · right-click to choose columns";
+    let base = match hovered {
+        None | Some(ColumnId::Name) => "Click to sort · right-click to choose columns",
+        _ => "Click to sort · drag to move · right-click to choose columns",
+    };
     match hovered {
         Some(id) if !fm_engine::props::available_at(location, id) => {
             format!(
@@ -831,7 +882,12 @@ fn header_tip(
 }
 
 /// `name` sets the Name width too (0 = automatic); `None` leaves it.
-fn dispatch_columns(s: &mut Session, pane: PaneId, set: &DetailsColumns, name: Option<f32>) {
+pub(crate) fn dispatch_columns(
+    s: &mut Session,
+    pane: PaneId,
+    set: &DetailsColumns,
+    name: Option<f32>,
+) {
     let columns: Vec<_> = set
         .columns()
         .iter()
@@ -842,52 +898,6 @@ fn dispatch_columns(s: &mut Session, pane: PaneId, set: &DetailsColumns, name: O
         map.insert("name_width".into(), serde_json::json!(name));
     }
     s.dispatch_or_notice("view.details.columns", &params);
-}
-
-/// The header's right-click menu: one submenu per group with a check per column.
-fn column_chooser(ui: &mut Ui, s: &mut Session, pane: PaneId, set: &DetailsColumns) {
-    let mut next: Option<DetailsColumns> = None;
-    let mut reset = false;
-    for group in ColumnGroup::ALL {
-        ui.menu_button(group.label(), |ui| {
-            let ids: Vec<ColumnId> = ColumnId::ALL
-                .iter()
-                .copied()
-                .filter(|c| c.group() == group && *c != ColumnId::Name)
-                .collect();
-            // Read from file contents: one note per menu instead of a suffix on every item.
-            if ids.iter().all(|c| c.source() == ColumnSource::Content) {
-                ui.label(egui::RichText::new("Local files only").weak().small());
-                ui.separator();
-            }
-            for id in ids.iter() {
-                let mut on = set.contains(*id);
-                let full = !on && set.columns().len() >= fm_layout::MAX_DETAILS_COLUMNS;
-                let label = if id.source() == ColumnSource::Content
-                    && ids.iter().any(|c| c.source() != ColumnSource::Content)
-                {
-                    format!("{} (local files)", id.label())
-                } else {
-                    id.label().to_string()
-                };
-                if ui
-                    .add_enabled(!full, egui::Checkbox::new(&mut on, label))
-                    .changed()
-                {
-                    next = Some(set.toggled(*id));
-                }
-            }
-        });
-    }
-    ui.separator();
-    if ui.button("Reset to default columns").clicked() {
-        next = Some(DetailsColumns::default());
-        reset = true;
-        ui.close();
-    }
-    if let Some(next) = next {
-        dispatch_columns(s, pane, &next, reset.then_some(0.0));
-    }
 }
 
 /// Paint the chosen columns of one row (Name is painted by the shared row code). Returns
@@ -904,7 +914,6 @@ pub(crate) fn paint_cells(
     tokens: &Tokens,
 ) -> Option<String> {
     let mut tip = None;
-    let row = crate::listing::columns_rect(row);
     let area = geo.area(row);
     let color = if selected {
         tokens.selection_text
@@ -923,7 +932,7 @@ pub(crate) fn paint_cells(
                 &painter,
                 cell.shrink2(egui::vec2(tokens.padding, 0.0)),
                 &text,
-                tokens.font(),
+                cell_font(id, tokens),
                 color,
                 id.right_aligned(),
             );
@@ -943,20 +952,12 @@ pub(crate) fn paint_cells(
                 tokens.border,
             );
         }
-        if cell.left() > area.left() + 1.0 {
-            painter.line_segment(
-                [
-                    egui::pos2(cell.left(), row.top()),
-                    egui::pos2(cell.left(), row.bottom()),
-                ],
-                egui::Stroke::new(tokens.border_width, tokens.border),
-            );
-        }
     }
     tip
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used)]
 mod tests {
     use super::*;
 
@@ -1066,7 +1067,7 @@ mod tests {
         ] {
             let tip = header_tip(Some(id), &local, ColumnId::Name, None);
             assert!(
-                tip.ends_with("Click to sort · right-click to choose columns"),
+                tip.ends_with("Click to sort · drag to move · right-click to choose columns"),
                 "{tip}"
             );
             assert!(tip.len() > 100, "{tip}");
@@ -1081,5 +1082,66 @@ mod tests {
         assert_eq!(permission_string(0o2644), "rw-r-Sr--");
         assert_eq!(permission_string(0o1777), "rwxrwxrwt");
         assert_eq!(permission_string(0), "---------");
+    }
+
+    /// Every digit takes the same room, so right-aligned times and sizes line up digit by
+    /// digit; permissions line up letter by letter in any interface font.
+    #[test]
+    fn times_and_permissions_line_up() {
+        let tokens = Tokens::dark();
+        let ctx = egui::Context::default();
+        crate::theme::apply_to(&ctx, &tokens);
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let width = |text: &str, id| {
+                ui.painter()
+                    .layout_no_wrap(text.into(), cell_font(id, &tokens), tokens.text)
+                    .size()
+                    .x
+            };
+            for digit in '0'..='9' {
+                let text = digit.to_string().repeat(10);
+                let zeros = width(&"0".repeat(10), ColumnId::Modified);
+                assert!(
+                    (width(&text, ColumnId::Modified) - zeros).abs() < 0.5,
+                    "{digit}"
+                );
+            }
+            let id = ColumnId::Permissions;
+            assert!((width("rwxrwxrwx", id) - width("---------", id)).abs() < 0.5);
+            assert_eq!(cell_font(id, &tokens).family, egui::FontFamily::Monospace);
+        });
+        output.textures_delta.clear();
+        assert!(ColumnId::Size.right_aligned() && ColumnId::Modified.right_aligned());
+    }
+
+    /// Scrolled sideways, the highlight of a selected row is one piece from Name to the
+    /// last column.
+    #[test]
+    fn a_selected_row_is_highlighted_across_pinned_and_scrolled_columns() {
+        use egui_kittest::kittest::Queryable;
+        let mut h = crate::column_chooser::tests::harness(500.0);
+        let pane = h.state().layout.focused();
+        {
+            let listing = &mut h.state_mut().layout.state_mut(pane).expect("pane").listing;
+            listing.select_only(Some("f2.txt"), 2);
+            listing.scroll_x = 1e6;
+        }
+        h.run_steps(3);
+        assert!(h.state().layout.state(pane).expect("pane").listing.scroll_x > 0.0);
+        let row = h.get_by_label("f2.txt").rect();
+        let fill = Tokens::dark().selection_bg;
+        let painted: Vec<egui::Rect> = h
+            .output()
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Rect(r) if r.fill == fill => Some(r.rect.intersect(s.clip_rect)),
+                _ => None,
+            })
+            .collect();
+        let [one] = painted.as_slice() else {
+            panic!("{painted:?}");
+        };
+        assert!(one.width() > row.width() - 5.0 && one.height() > row.height() - 3.0);
     }
 }

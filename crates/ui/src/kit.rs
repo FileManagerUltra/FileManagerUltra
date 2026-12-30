@@ -10,6 +10,17 @@ use egui::{
     pos2, vec2,
 };
 
+/// The keyboard cursor of a list: an accent outline just inside the row, over whatever fill the
+/// row has, so it is never mistaken for the selection. Only the focused pane draws it.
+pub(crate) fn cursor_outline(painter: &Painter, rect: Rect, tokens: &crate::theme::Tokens) {
+    painter.rect_stroke(
+        rect.shrink2(vec2(2.0, 1.0)),
+        tokens.corner_radius,
+        Stroke::new(tokens.border_width.max(1.5), tokens.accent),
+        StrokeKind::Inside,
+    );
+}
+
 /// What a button shows. Drawn on a 16-unit grid.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Glyph {
@@ -154,6 +165,14 @@ pub fn cancel(ui: &mut Ui, label: &str, tip: &str) -> Response {
     button(ui, Glyph::Cross, label, tip)
 }
 
+/// Height of a button with a label. A bottom-up layout needs it for a row of them: what is
+/// taller than the room a row asks for sticks out below.
+pub fn button_height(ui: &Ui) -> f32 {
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let text = ui.fonts_mut(|f| f.row_height(&font));
+    (text + ui.spacing().button_padding.y * 2.0).max(ui.spacing().interact_size.y)
+}
+
 fn styled(
     ui: &mut Ui,
     glyph: Glyph,
@@ -164,7 +183,9 @@ fn styled(
 ) -> Response {
     let visuals = ui.visuals().clone();
     let pad = ui.spacing().button_padding;
-    let icon = ui.text_style_height(&egui::TextStyle::Body).max(12.0) * 1.05;
+    // From the size of the text, not its line height: that differs between fonts, and the
+    // icons beside this one do not follow it.
+    let icon = (egui::TextStyle::Body.resolve(ui.style()).size * 1.2).max(12.6);
     let accent = visuals.hyperlink_color;
     let fg = match tone {
         Tone::Primary => visuals.extreme_bg_color,

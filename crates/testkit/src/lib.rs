@@ -35,6 +35,8 @@ struct Inner {
     caps: Option<AttrSet>,
     /// Most bytes all files may hold together; writes beyond fail as a full disk.
     capacity: Option<u64>,
+    /// Small previews the filesystem has of its own, by uri.
+    thumbs: BTreeMap<String, Vec<u8>>,
 }
 
 impl Inner {
@@ -72,6 +74,11 @@ impl MemFs {
     pub fn with_scheme(mut self, scheme: Scheme) -> Self {
         self.scheme = Some(scheme);
         self
+    }
+
+    /// Give `uri` a small preview of its own, as a phone has for its photos.
+    pub fn set_thumbnail(&self, uri: &VfsUri, bytes: &[u8]) {
+        self.lock().thumbs.insert(uri.to_string(), bytes.to_vec());
     }
 
     /// Restrict the attribute groups this filesystem can store, to stand in for a
@@ -607,6 +614,10 @@ impl Vfs for MemFs {
             total: 1 << 40,
             available: 1 << 39,
         }))
+    }
+
+    fn thumbnail(&self, uri: &VfsUri) -> Result<Option<Vec<u8>>, FmError> {
+        Ok(self.lock().thumbs.get(&uri.to_string()).cloned())
     }
 }
 

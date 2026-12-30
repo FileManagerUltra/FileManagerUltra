@@ -219,8 +219,8 @@ pub fn content_wrap() -> CommandSpec {
     }
 }
 
-/// `prefs.content.recursive` — whether a folder in the Content pane counts and thumbnails
-/// every file below it. Without `value` the setting is toggled.
+/// `prefs.content.recursive` — whether a folder in the Content pane counts every
+/// file below it. Without `value` the setting is toggled.
 pub fn recursive_content() -> CommandSpec {
     CommandSpec {
         id: "prefs.content.recursive",
@@ -236,18 +236,8 @@ pub fn recursive_content() -> CommandSpec {
                     FmError::InvalidParams("value must be true or false".to_string())
                 })?,
             };
-            if value != session.prefs.recursive_content {
-                session.prefs.recursive_content = value;
-                // The render key includes the scope, so folders re-render; the grids ask
-                // for their window again once the new item list lands.
-                let panes: Vec<_> = session.contents.slots.keys().copied().collect();
-                for pane in panes {
-                    if let Some(slot) = session.contents.slots.get_mut(&pane) {
-                        slot.set_thumb_window(None);
-                    }
-                    session.thumbs.cancel(pane);
-                }
-            }
+            // The render key includes the scope, so folders re-render.
+            session.prefs.recursive_content = value;
             Ok(())
         },
     }

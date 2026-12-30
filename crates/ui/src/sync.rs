@@ -711,6 +711,12 @@ pub(crate) fn caption(ui: &mut egui::Ui, tokens: &Tokens, text: &str) -> egui::R
     )
 }
 
+/// The height one line of [`caption`] takes, with the gap below it.
+pub(crate) fn caption_height(ui: &egui::Ui, tokens: &Tokens) -> f32 {
+    let font = egui::FontId::proportional(tokens.font_size - 1.0);
+    ui.fonts_mut(|f| f.row_height(&font)) + ui.spacing().item_spacing.y
+}
+
 /// A stored folder in the notation of the OS (`C:\data`, `/home/me`); remote ones stay uris.
 pub(crate) fn shown(stored: &str) -> String {
     fm_sync::profile::parse_endpoint(stored)
@@ -1050,7 +1056,8 @@ pub(crate) fn part_height(
     let (Some(to_anchor), Some(tail)) = (get("to-anchor"), tail) else {
         return designed.max(min);
     };
-    (ui.available_height() - to_anchor - tail - 1.0).max(min)
+    // Half a point free: text ends on whole pixels, so a page can come out that much taller.
+    (ui.available_height() - to_anchor - tail - 0.5).max(min)
 }
 
 /// Record where page `page`'s anchor row started (`anchor_top`) relative to the end of the

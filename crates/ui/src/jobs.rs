@@ -5,7 +5,6 @@ use egui::{Context, Id, RichText, Ui};
 use fm_engine::{OpState, Session};
 use serde_json::json;
 
-use crate::progress_meter::ProgressMeter;
 use crate::theme::Tokens;
 
 fn open_id() -> Id {
@@ -161,6 +160,26 @@ pub fn indicator_text(s: &Session) -> String {
     }
 }
 
+/// `3 done, 1 failed`: only what happened.
+fn result_text(done: u64, skipped: u64, failed: usize) -> String {
+    let mut text = format!("{done} done");
+    for (count, what) in [(skipped, "skipped"), (failed as u64, "failed")] {
+        if count > 0 {
+            text.push_str(&format!(", {count} {what}"));
+        }
+    }
+    text
+}
+
+/// `12 s ago`, `5 min ago`, `2 h ago`.
+fn age_text(secs: u64) -> String {
+    match secs {
+        0..60 => format!("{secs} s ago"),
+        60..3600 => format!("{} min ago", secs / 60),
+        _ => format!("{} h ago", secs / 3600),
+    }
+}
+
 /// Shown wherever a job waits for an answer; choosing it shows the question.
 const WAITING: &str = "Waiting for your answer";
 
@@ -210,64 +229,50 @@ pub fn indicator(ui: &mut Ui, s: &mut Session, tokens: &Tokens) {
             )
             .frame(false),
         )
-        .on_hover_text("Show or hide the Activity panel with running jobs")
+        .on_hover_text("Show or hide the running jobs")
         .clicked()
     {
-        let ctx = ui.ctx().clone();
-        let now = panel_visible(&ctx, s);
-        ctx.data_mut(|d| d.insert_temp(open_id(), !now));
+        s.dispatch_or_notice("dock.jobs", &serde_json::Value::Null);
     }
 }
 
-/// Always-visible status-bar icon (a list with a badge dot while there is something to see);
-/// toggles the panel.
-pub fn icon_button(ui: &mut Ui, s: &Session, tokens: &Tokens) {
-    let size = egui::vec2(tokens.font_size + 6.0, tokens.font_size + 6.0);
-    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
-    let ctx = ui.ctx().clone();
-    let open = panel_visible(&ctx, s);
+/// What the Jobs button of the dock marks, also while the dock is collapsed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Mark {
+    Busy,
+    Attention,
+}
+
+pub(crate) fn mark(s: &Session) -> Option<Mark> {
+    let syncs = crate::sync::activity(s);
     let attention = !s.messages.is_empty()
         || s.fileops.jobs().iter().any(|j| {
             matches!(j.state, OpState::Failed(_))
                 || j.summary.as_ref().is_some_and(|x| x.failed_count > 0)
-        });
-    let syncs = crate::sync::activity(s);
-    let attention = attention || syncs.iter().any(|x| x.attention);
+        })
+        || syncs.iter().any(|x| x.attention);
     let busy = s.fileops.running() > 0
         || syncs.iter().any(|x| x.running || x.confirming)
         || crate::firewall_card::available(s);
-    let color = if open || response.hovered() {
-        tokens.accent_text
+    if attention {
+        Some(Mark::Attention)
     } else {
-        tokens.text_muted
-    };
-    let painter = ui.painter();
-    let inner = rect.shrink(5.0);
-    for i in 0..3 {
-        let y = inner.top() + inner.height() * (0.15 + 0.35 * i as f32);
-        painter.line_segment(
-            [egui::pos2(inner.left(), y), egui::pos2(inner.right(), y)],
-            egui::Stroke::new(1.5, color),
-        );
-    }
-    if attention || busy {
-        let dot = if attention {
-            tokens.error
-        } else {
-            tokens.accent
-        };
-        painter.circle_filled(rect.right_top() + egui::vec2(-3.0, 4.0), 3.0, dot);
-    }
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Activity"));
-    if response
-        .on_hover_text("Activity: jobs and recent messages")
-        .clicked()
-    {
-        ctx.data_mut(|d| d.insert_temp(open_id(), !open));
+        busy.then_some(Mark::Busy)
     }
 }
 
-/// The panel as a bottom-right window. Call once per frame.
+/// Whether the dock has the jobs on screen, so that no window is needed.
+fn in_dock(s: &Session) -> bool {
+    s.layout.dock.showing() == Some(fm_layout::DockTool::Jobs) && !s.media_fullscreen_active()
+}
+
+/// The jobs and messages inside the dock.
+pub(crate) fn docked(ui: &mut Ui, s: &mut Session, tokens: &Tokens) {
+    let ctx = ui.ctx().clone();
+    contents(&ctx, s, tokens, Some(ui));
+}
+
+/// The panel as a bottom-right window, unless the dock shows it. Call once per frame.
 pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
     if s.drain_notices() {
         ctx.request_repaint();
@@ -299,9 +304,19 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
     {
         ctx.request_repaint_after(left);
     }
-    if !panel_visible(ctx, s) {
+    if in_dock(s) {
+        // Collapsing the dock hides them: the window comes back for something new only.
+        ctx.data_mut(|d| d.insert_temp(open_id(), false));
         return;
     }
+    if panel_visible(ctx, s) {
+        contents(ctx, s, tokens, None);
+    }
+}
+
+/// The cards, in `host` or in a window of their own.
+fn contents(ctx: &Context, s: &mut Session, tokens: &Tokens, host: Option<&mut Ui>) {
+    let docked = host.is_some();
     struct Row {
         id: u64,
         label: String,
@@ -347,10 +362,7 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
                     (text, Vec::new())
                 }
                 (_, Some(sum)) => (
-                    format!(
-                        "{} done, {} skipped, {} failed",
-                        sum.done, sum.skipped, sum.failed_count
-                    ),
+                    result_text(sum.done, sum.skipped, sum.failed_count),
                     sum.failed.clone(),
                 ),
                 _ => (String::new(), Vec::new()),
@@ -462,47 +474,44 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
     // While the pointer is over the panel it keeps its height: it is anchored at the bottom,
     // so shrinking (Clear all, a dismissed card) would move every card above under the pointer.
     let hold_id = Id::NULL.with("fm-jobs-hold");
-    let held: Option<f32> = ctx.data(|d| d.get_temp(hold_id));
+    let held: Option<f32> = ctx.data(|d| d.get_temp(hold_id)).filter(|_| !docked);
     let mut content_h = 0.0_f32;
-    let home = ctx.content_rect().right_bottom() + egui::vec2(-8.0, -32.0);
-    let shown = crate::dialog_style::panel_at(
-        ctx,
-        tokens,
-        "Activity",
-        &mut open,
-        egui::Align2::RIGHT_BOTTOM,
-        home,
-    )
-    .id(Id::NULL.with("fm-jobs-panel"))
-        .show(ctx, |ui| {
-            use crate::activity_card::{self as card, Tone};
+    let cards = |ui: &mut Ui| {
+        use crate::activity_card::{self as card, Row as Entry, State};
+        if docked {
+            // Clear of the scroll bar.
+            ui.set_width((ui.available_width() - 10.0).max(0.0));
+        } else {
             crate::dialog_style::apply(ui, tokens);
             ui.set_width(420.0);
-            if let Some(h) = held {
-                ui.set_min_height(h);
-            }
-            ui.spacing_mut().item_spacing.y = 8.0;
-            if crate::updates::available(s) {
-                crate::updates::show(ui, s, tokens);
-            }
-            crate::firewall_card::show(ui, s, tokens);
-            if rows.is_empty()
-                && search_row.is_none()
-                && sync_lines.is_empty()
-                && messages.is_empty()
-                && !crate::updates::available(s)
-                && !crate::firewall_card::available(s)
-            {
-                crate::dialog_style::hint(ui, tokens, "No jobs or messages");
-            }
-            if anything_to_clear {
-                ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new("Recent")
-                            .font(egui::FontId::proportional(tokens.font_size - 1.0))
-                            .color(tokens.text_muted),
-                    );
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        }
+        if let Some(h) = held {
+            ui.set_min_height(h);
+        }
+        ui.spacing_mut().item_spacing.y = 0.0;
+        if crate::updates::available(s) {
+            crate::updates::show(ui, s, tokens);
+        }
+        crate::firewall_card::show(ui, s, tokens);
+        if rows.is_empty()
+            && search_row.is_none()
+            && sync_lines.is_empty()
+            && messages.is_empty()
+            && !crate::updates::available(s)
+            && !crate::firewall_card::available(s)
+        {
+            crate::dialog_style::hint(ui, tokens, "No jobs or messages");
+        }
+        // What runs comes first; what ended follows, under its own heading.
+        for ended in [false, true] {
+            if ended && anything_to_clear {
+                ui.add_space(6.0);
+                egui::Sides::new().show(
+                    ui,
+                    |ui| {
+                        ui.label(RichText::new("Recent").color(tokens.text_muted));
+                    },
+                    |ui| {
                         if card::quiet(ui, tokens, "Clear all")
                             .on_hover_text(
                                 "Remove every finished job, message and report; running work keeps going",
@@ -511,52 +520,47 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
                         {
                             clear_all = true;
                         }
-                    });
-                });
+                    },
+                );
             }
             for line in &sync_lines {
-                let tone = if line.attention {
-                    Tone::Error
-                } else {
-                    Tone::Info
-                };
-                let heading = if line.watching {
+                let closable = !line.watching && !line.running && !line.confirming;
+                if closable != ended {
+                    continue;
+                }
+                let what = if line.watching {
                     "Keeping in sync"
                 } else {
                     "Sync"
                 };
-                let closable = !line.watching && !line.running && !line.confirming;
-                let mut closed = false;
-                card::card_with(ui, tokens, tone, heading, None, closable.then_some(&mut closed), |ui| {
-                    ui.add(
-                        egui::Label::new(RichText::new(&line.name).color(tokens.text)).truncate(),
-                    );
-                    if let Some(f) = line.fraction {
-                        ui.add(ProgressMeter::new(f).fill(tokens.accent));
-                    }
-                    ui.horizontal(|ui| {
-                        if line.running {
-                            ui.add(crate::spinner::Spinner::new());
-                        }
-                        let color = if line.attention {
-                            tokens.error
+                let heading = format!("{what}: {}", line.name);
+                let entry = Entry {
+                    live: line.running,
+                    progress: line.fraction,
+                    actions: true,
+                    body: !line.detail.is_empty(),
+                    ..Entry::new(
+                        if line.attention {
+                            State::Error
+                        } else if line.running {
+                            State::Busy
+                        } else if line.confirming {
+                            State::Waiting
                         } else {
-                            tokens.text_muted
-                        };
-                        ui.add(
-                            egui::Label::new(
-                                RichText::new(&line.text)
-                                    .font(egui::FontId::proportional(tokens.font_size - 1.0))
-                                    .color(color),
-                            )
-                            .truncate(),
-                        );
-                    });
-                    if !line.detail.is_empty() {
-                        card::detail(ui, tokens, &line.detail, None);
-                    }
-                    card::buttons(ui, |ui| {
-                        if card::primary(ui, tokens, "Show", true)
+                            State::Info
+                        },
+                        &heading,
+                        &line.text,
+                    )
+                };
+                let mut closed = false;
+                card::row(
+                    ui,
+                    tokens,
+                    &entry,
+                    closable.then_some(&mut closed),
+                    |ui| {
+                        if card::secondary(ui, "Show")
                             .on_hover_text("Open the Synchronize Folders window")
                             .clicked()
                         {
@@ -569,41 +573,39 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
                         {
                             sync_action = Some(("sync.watch.cancel", json!({ "id": line.id })));
                         }
-                        if line.watching
-                            && card::primary(ui, tokens, "Stop syncing", true).clicked()
-                        {
+                        if line.watching && card::secondary(ui, "Stop syncing").clicked() {
                             sync_action = Some(("sync.watch.stop", json!({ "id": line.id })));
                         }
                         if line.running && card::secondary(ui, "Cancel").clicked() {
                             sync_action = Some(("sync.cancel", json!({ "id": line.id })));
                         }
-                    });
-                });
+                    },
+                    |ui| card::detail(ui, tokens, &line.detail, None),
+                );
                 if closed {
                     sync_action = Some(("sync.close", serde_json::Value::Null));
                 }
             }
-            if let Some((label, status, running)) = &search_row {
+            if let Some((label, status, running)) = &search_row
+                && *running != ended
+            {
+                let entry = Entry {
+                    live: true,
+                    actions: true,
+                    ..Entry::new(
+                        if *running { State::Busy } else { State::Info },
+                        label,
+                        status,
+                    )
+                };
                 let mut closed = false;
-                let heading = "Search";
-                card::card_with(ui, tokens, Tone::Info, heading, None, (!*running).then_some(&mut closed), |ui| {
-                    ui.add(egui::Label::new(RichText::new(label).color(tokens.text)).truncate());
-                    ui.horizontal(|ui| {
-                        if *running {
-                            ui.add(crate::spinner::Spinner::new());
-                        }
-                        // The status carries the current path: never let it widen the panel.
-                        ui.add(
-                            egui::Label::new(
-                                RichText::new(status)
-                                    .font(egui::FontId::proportional(tokens.font_size - 1.0))
-                                    .color(tokens.text_muted),
-                            )
-                            .truncate(),
-                        );
-                    });
-                    card::buttons(ui, |ui| {
-                        if card::primary(ui, tokens, "Show", true)
+                card::row(
+                    ui,
+                    tokens,
+                    &entry,
+                    ended.then_some(&mut closed),
+                    |ui| {
+                        if card::secondary(ui, "Show")
                             .on_hover_text("Open the Find Files window")
                             .clicked()
                         {
@@ -616,161 +618,191 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
                         {
                             search_action = Some("search.stop");
                         }
-                    });
-                });
+                    },
+                    |_| {},
+                );
                 if closed {
                     search_action = Some("search.close");
                 }
             }
-            if !messages.is_empty() {
-                egui::ScrollArea::vertical()
-                    .max_height(260.0)
-                    .id_salt("fm-jobs-messages")
-                    .show(ui, |ui| {
-                        ui.spacing_mut().item_spacing.y = 8.0;
-                        for line in &messages {
-                            let (tone, heading) = if line.hint {
-                                (Tone::Info, "Tip")
-                            } else if line.info {
-                                (Tone::Info, "Info")
-                            } else {
-                                (Tone::Error, "Error")
-                            };
-                            let age = format!("{} s ago", line.age);
-                            let mut closed = false;
-                            card::card_with(ui, tokens, tone, heading, Some(&age), Some(&mut closed), |ui| {
-                                card::text(ui, tokens, &line.text);
-                                if line.actions.is_empty() {
-                                    return;
-                                }
-                                let main: Vec<_> = line
-                                    .actions
-                                    .iter()
-                                    .enumerate()
-                                    .filter(|(_, (_, dismiss))| !dismiss)
-                                    .collect();
-                                if main.is_empty() {
-                                    return;
-                                }
-                                card::buttons(ui, |ui| {
-                                    for (n, (index, (label, _))) in main.iter().enumerate() {
-                                        let response = if n == 0 {
-                                            card::primary(ui, tokens, label, true)
-                                        } else {
-                                            card::secondary(ui, label)
-                                        };
-                                        let clicked = response.on_hover_text(label.as_str()).clicked();
-                                        if clicked {
-                                            message_action = Some((line.id, *index));
-                                        }
+            if ended && !messages.is_empty() {
+                let mut list = |ui: &mut Ui| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    for line in &messages {
+                        let (state, heading) = if line.hint {
+                            (State::Info, "Tip")
+                        } else if line.info {
+                            (State::Info, "Info")
+                        } else {
+                            (State::Error, "Error")
+                        };
+                        let main: Vec<_> = line
+                            .actions
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, (_, dismiss))| !dismiss)
+                            .collect();
+                        let age = age_text(line.age);
+                        let entry = Entry {
+                            meta: &age,
+                            actions: !main.is_empty(),
+                            ..Entry::new(state, heading, &line.text)
+                        };
+                        let mut closed = false;
+                        card::row(
+                            ui,
+                            tokens,
+                            &entry,
+                            Some(&mut closed),
+                            |ui| {
+                                for (n, (index, (label, _))) in main.iter().enumerate() {
+                                    let response = if n == 0 {
+                                        card::primary(ui, tokens, label, true)
+                                    } else {
+                                        card::secondary(ui, label)
+                                    };
+                                    if response.on_hover_text(label.as_str()).clicked() {
+                                        message_action = Some((line.id, *index));
                                     }
-                                });
-                            });
-                            if closed {
-                                // A tip's own dismiss action also remembers that it was seen.
-                                match line.actions.iter().position(|(_, dismiss)| *dismiss) {
-                                    Some(index) => message_action = Some((line.id, index)),
-                                    None => message_dismiss = Some(line.id),
                                 }
+                            },
+                            |_| {},
+                        );
+                        if closed {
+                            // A tip's own dismiss action also remembers that it was seen.
+                            match line.actions.iter().position(|(_, dismiss)| *dismiss) {
+                                Some(index) => message_action = Some((line.id, index)),
+                                None => message_dismiss = Some(line.id),
                             }
                         }
-                    });
-            }
-            for row in &rows {
-                let mut answer = |ui: &mut Ui| {
-                    if card::primary(ui, tokens, WAITING, true)
-                        .on_hover_text("Show the question this job needs an answer to")
-                        .clicked()
-                    {
-                        // A password question belongs to a job that has ended: none to name.
-                        show_question = Some(if row.running {
-                            serde_json::json!({"job": row.id})
-                        } else {
-                            serde_json::Value::Null
-                        });
                     }
                 };
-                let failed = row.status.starts_with("Failed") || !row.failures.is_empty();
-                let tone = if failed { Tone::Error } else { Tone::Info };
+                if docked {
+                    list(ui);
+                } else {
+                    egui::ScrollArea::vertical()
+                        .max_height(260.0)
+                        .id_salt("fm-jobs-messages")
+                        .show(ui, list);
+                }
+            }
+            for row in rows.iter().filter(|row| row.running != ended) {
+                let failed = row.status.starts_with("Failed")
+                    || !row.failures.is_empty()
+                    || row.more_failed > 0;
+                let state = if row.waiting {
+                    State::Waiting
+                } else if row.running {
+                    State::Busy
+                } else if failed {
+                    State::Error
+                } else if row.status == "Cancelled" {
+                    State::Stopped
+                } else {
+                    State::Done
+                };
+                let answered = row.running && row.status.is_empty();
+                let entry = Entry {
+                    live: answered,
+                    progress: row.fraction.filter(|_| row.running).map(|f| f as f32),
+                    meta: &row.rate,
+                    actions: row.running || row.waiting || row.retry,
+                    body: !ended && row.waiting && !row.status.is_empty()
+                        || ended
+                            && (row.more_failed > 0
+                                || !row.failures.is_empty()
+                                || !row.left_out.is_empty()),
+                    ..Entry::new(
+                        state,
+                        &row.label,
+                        if answered { &row.current } else { &row.status },
+                    )
+                };
                 let mut closed = false;
-                card::card_with(ui, tokens, tone, &row.label, None, (!row.running).then_some(&mut closed), |ui| {
-                    if row.running {
-                        ui.add(
-                            ProgressMeter::new(row.fraction.unwrap_or(0.0) as f32)
-                                .fill(tokens.accent),
-                        );
-                        if !row.rate.is_empty() {
-                            card::detail(ui, tokens, &row.rate, None);
+                card::row(
+                    ui,
+                    tokens,
+                    &entry,
+                    ended.then_some(&mut closed),
+                    |ui| {
+                        if row.waiting
+                            && card::primary(ui, tokens, WAITING, true)
+                                .on_hover_text("Show the question this job needs an answer to")
+                                .clicked()
+                        {
+                            // A password question belongs to a job that has ended: none to name.
+                            show_question = Some(if row.running {
+                                json!({"job": row.id})
+                            } else {
+                                serde_json::Value::Null
+                            });
                         }
-                        if row.waiting && !row.status.is_empty() {
-                            card::detail(ui, tokens, "Everything else is done.", None);
-                        } else {
-                            card::detail(ui, tokens, &row.current, None);
-                        }
-                        if !row.status.is_empty() {
-                            card::detail(ui, tokens, &row.status, None);
-                        }
-                        card::buttons(ui, |ui| {
-                            if row.waiting {
-                                answer(ui);
-                            }
+                        if row.running {
                             let tip = if row.waiting && !row.status.is_empty() {
                                 "Leave these files alone; what was copied stays"
                             } else {
                                 "Stop this job"
                             };
-                            if card::secondary(ui, "Cancel")
-                                .on_hover_text(tip)
-                                .clicked()
-                            {
+                            if card::secondary(ui, "Cancel").on_hover_text(tip).clicked() {
                                 cancel.push(row.id);
                             }
-                        });
-                    } else {
-                        card::detail(ui, tokens, &row.status, None);
+                        }
+                        if row.retry
+                            && card::secondary(ui, "Retry")
+                                .on_hover_text("Run the items that failed again")
+                                .clicked()
+                        {
+                            retry.push(row.id);
+                        }
+                    },
+                    |ui| {
+                        if row.running {
+                            card::detail(ui, tokens, "Everything else is done.", None);
+                        }
                         for (item, err) in &row.failures {
                             card::detail(ui, tokens, &format!("{item}: {err}"), Some(tokens.error));
                         }
                         if row.more_failed > 0 {
-                            card::detail(
-                                ui,
-                                tokens,
-                                &format!(
-                                    "… and {} more failed: the Console lists them all",
-                                    row.more_failed
-                                ),
-                                Some(tokens.error),
+                            let more = format!(
+                                "… and {} more failed: the Console lists them all",
+                                row.more_failed
                             );
+                            card::detail(ui, tokens, &more, Some(tokens.error));
                         }
                         for (item, why) in &row.left_out {
-                            card::detail(
-                                ui,
-                                tokens,
-                                &format!("Left out {item}: {why}"),
-                                Some(tokens.text_muted),
-                            );
+                            card::detail(ui, tokens, &format!("Left out {item}: {why}"), None);
                         }
-                        if row.waiting {
-                            card::buttons(ui, &mut answer);
-                        }
-                        if row.retry {
-                            card::buttons(ui, |ui| {
-                                if card::primary(ui, tokens, "Retry", true)
-                                    .on_hover_text("Run the items that failed again")
-                                    .clicked()
-                                {
-                                    retry.push(row.id);
-                                }
-                            });
-                        }
-                    }
-                });
+                    },
+                );
                 if closed {
                     dismiss.push(row.id);
                 }
             }
-            content_h = ui.min_rect().height();
-        });
+        }
+        content_h = ui.min_rect().height();
+    };
+    let shown = match host {
+        Some(ui) => {
+            egui::ScrollArea::vertical()
+                .id_salt("fm-jobs-docked")
+                .auto_shrink([false, false])
+                .show(ui, cards);
+            None
+        }
+        None => {
+            let home = ctx.content_rect().right_bottom() + egui::vec2(-8.0, -32.0);
+            crate::dialog_style::panel_at(
+                ctx,
+                tokens,
+                "Activity",
+                &mut open,
+                egui::Align2::RIGHT_BOTTOM,
+                home,
+            )
+            .id(Id::NULL.with("fm-jobs-panel"))
+            .show(ctx, cards)
+        }
+    };
     if !open {
         ctx.data_mut(|d| d.insert_temp(open_id(), false));
     }
@@ -925,8 +957,117 @@ mod tests {
         ctx.data_mut(|d| d.insert_temp(until_id(), past));
         assert!(!panel_visible(&ctx, &s), "closes by itself");
         assert_eq!(s.messages.len(), 1);
-        ctx.data_mut(|d| d.insert_temp(open_id(), true));
-        assert!(panel_visible(&ctx, &s), "the icon reopens it");
+        assert_eq!(mark(&s), Some(Mark::Attention), "the Jobs button says so");
+        // The dock shows them instead of the window, and collapsing it brings no window back.
+        s.dispatch("dock.jobs", &serde_json::Value::Null)
+            .expect("dock");
+        s.notice = Some("Something else".into());
+        frame(&ctx, &mut s);
+        assert!(!panel_visible(&ctx, &s));
+        s.dispatch("dock.jobs", &serde_json::Value::Null)
+            .expect("collapse");
+        frame(&ctx, &mut s);
+        assert!(!panel_visible(&ctx, &s));
+        assert_eq!(mark(&s), Some(Mark::Attention), "still marked");
+        s.notice = Some("New".into());
+        frame(&ctx, &mut s);
+        assert!(panel_visible(&ctx, &s), "a new message shows itself");
+    }
+
+    /// In the wide dock an entry is one line over the full width, with what runs first and the
+    /// dismiss crosses in one column at the right end; in a narrow place nothing is lost.
+    #[test]
+    fn docked_jobs_are_full_width_rows_in_both_themes() {
+        use egui_kittest::kittest::Queryable;
+        for (tokens, width) in [
+            (Tokens::dark(), 1400.0),
+            (Tokens::light(), 1400.0),
+            (Tokens::dark(), 460.0),
+        ] {
+            let mut s = Session::new().expect("session");
+            s.backends
+                .register(std::sync::Arc::new(fm_testkit::MemFs::new()));
+            let mkdir = |s: &mut Session, name: &str| {
+                s.submit_op(fm_engine::OpRequest::Mkdir {
+                    parent: fm_vfs::VfsUri::root_file(),
+                    name: name.into(),
+                })
+                .expect("submit")
+            };
+            let done = mkdir(&mut s, "holiday");
+            let limit = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            while s.fileops.get(done).is_some_and(|j| !j.state.is_finished()) {
+                assert!(std::time::Instant::now() < limit, "job never ended");
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                s.poll();
+            }
+            s.notice = Some("Cannot open notes.txt: it was moved or deleted".into());
+            s.drain_notices();
+            // Not polled again: it stays as it was submitted, still to run.
+            mkdir(&mut s, "photos");
+            let mut h = egui_kittest::Harness::builder()
+                .with_size(egui::vec2(width, 260.0))
+                .build_ui_state(
+                    move |ui, s: &mut Session| {
+                        ui.ctx().set_theme(if tokens.dark {
+                            egui::Theme::Dark
+                        } else {
+                            egui::Theme::Light
+                        });
+                        crate::theme::apply_to(ui.ctx(), &tokens);
+                        ui.painter()
+                            .rect_filled(ui.ctx().content_rect(), 0.0, tokens.bg);
+                        docked(ui, s, &tokens);
+                    },
+                    s,
+                );
+            h.run_steps(3);
+            let running = h.get_by_label_contains("photos").rect();
+            let recent = h.get_by_label("Recent").rect();
+            let ended = h.get_by_label_contains("holiday").rect();
+            assert!(running.bottom() < recent.top() && recent.bottom() < ended.top());
+            let result = h.get_by_label("1 done").rect();
+            assert!((result.center().y - ended.center().y).abs() < 1.0);
+            let crosses: Vec<_> = h
+                .get_all_by_label("Dismiss this entry")
+                .map(|n| n.rect())
+                .collect();
+            assert_eq!(crosses.len(), 2);
+            for cross in &crosses {
+                assert!(
+                    cross.right() > width - 30.0 && cross.right() <= width,
+                    "{cross}"
+                );
+                assert!(cross.width() >= crate::theme::MIN_TARGET);
+            }
+            let text = h.get_by_label("Cannot open notes.txt: it was moved or deleted");
+            assert!(text.rect().right() <= width);
+            let error = h.get_by_label("Error").rect();
+            assert_eq!(
+                text.rect().center().y - error.center().y < 1.0,
+                width > 1000.0
+            );
+            if let (Ok(dir), Ok(image)) = (std::env::var("FM_LOOK"), h.render()) {
+                let look = if tokens.dark { "dark" } else { "light" };
+                let _ = image.save(format!("{dir}/jobs_{look}_{width}.png"));
+            }
+            h.get_all_by_label("Dismiss this entry")
+                .last()
+                .expect("cross")
+                .click();
+            h.run_steps(3);
+            assert!(h.query_by_label_contains("holiday").is_none());
+        }
+    }
+
+    #[test]
+    fn results_and_ages_say_only_what_matters() {
+        assert_eq!(result_text(1, 0, 0), "1 done");
+        assert_eq!(result_text(3, 2, 1), "3 done, 2 skipped, 1 failed");
+        assert_eq!(result_text(0, 0, 4), "0 done, 4 failed");
+        assert_eq!(age_text(59), "59 s ago");
+        assert_eq!(age_text(125), "2 min ago");
+        assert_eq!(age_text(7300), "2 h ago");
     }
 
     #[test]

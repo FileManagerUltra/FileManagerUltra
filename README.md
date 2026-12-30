@@ -155,4 +155,4 @@ cargo xtask ci           # everything CI runs, locally
 
 ## License
 
-Apache License 2.0, see [LICENSE](LICENSE). Logo source: `packaging/logo.svg`. Bundled Atkinson Hyperlegible fonts use the [SIL Open Font License](crates/content/assets/fonts/OFL.txt). Mermaid diagrams are laid out with a Rust port of Eclipse ELK under the [Eclipse Public License 2.0](crates/content/licenses/EPL-2.0.txt); see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+Apache License 2.0, see [LICENSE](LICENSE). Logo source: `packaging/logo.svg`. The bundled Atkinson Hyperlegible and Noto Sans fonts use the SIL Open Font License ([Atkinson Hyperlegible](crates/content/assets/fonts/OFL.txt), [Noto Sans](crates/content/assets/fonts/NotoSans-OFL.txt)). Mermaid diagrams are laid out with a Rust port of Eclipse ELK under the [Eclipse Public License 2.0](crates/content/licenses/EPL-2.0.txt); see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

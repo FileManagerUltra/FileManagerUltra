@@ -217,6 +217,13 @@ The proposal must settle rule ordering, regex support, backend-specific naming a
 case-sensitivity rules, temporary-name handling, cancellation and undo guarantees.
 This is a planned feature idea, not approved implementation scope.
 
+### Media player in the tool dock
+
+A future change: Media as a tool in the dock below the panes, next to Git, Terminal and
+Jobs, so the player stays in view and can stay open in all workspaces. The proposal must
+settle how it goes with a Media pane in a split and with full screen video. The Console
+keeps its own panel (user decision, 2026-12-30). A planned idea, not approved scope.
+
 ## Working agreement
 
 - Nothing is "done" until `cargo test`, `cargo clippy -D warnings`, `cargo xtask layers`, `cargo xtask brand-check` and `cargo fmt --check` are green, tests are added, and `log/devlog.md` has an entry.

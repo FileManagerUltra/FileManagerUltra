@@ -13,13 +13,16 @@ pub enum ListingView {
     Regular,
     /// Name plus the pane's chosen columns.
     Details,
+    /// Tiles with a picture of each file (capability `content-thumbnails`).
+    Thumbnails,
 }
 
 impl ListingView {
-    pub const ALL: [ListingView; 3] = [
+    pub const ALL: [ListingView; 4] = [
         ListingView::List,
         ListingView::Regular,
         ListingView::Details,
+        ListingView::Thumbnails,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -27,6 +30,7 @@ impl ListingView {
             Self::List => "list",
             Self::Regular => "regular",
             Self::Details => "details",
+            Self::Thumbnails => "thumbnails",
         }
     }
 
@@ -35,6 +39,7 @@ impl ListingView {
             "list" => Some(Self::List),
             "regular" => Some(Self::Regular),
             "details" => Some(Self::Details),
+            "thumbnails" => Some(Self::Thumbnails),
             _ => None,
         }
     }
@@ -44,15 +49,17 @@ impl ListingView {
             Self::List => "List",
             Self::Regular => "Regular",
             Self::Details => "Details",
+            Self::Thumbnails => "Thumbnails",
         }
     }
 
-    /// List → Regular → Details → List.
+    /// List → Regular → Details → Thumbnails → List.
     pub fn next(self) -> Self {
         match self {
             Self::List => Self::Regular,
             Self::Regular => Self::Details,
-            Self::Details => Self::List,
+            Self::Details => Self::Thumbnails,
+            Self::Thumbnails => Self::List,
         }
     }
 }
@@ -72,7 +79,7 @@ impl<'de> Deserialize<'de> for ListingView {
 }
 
 /// A string if the value is one, else nothing (never an error).
-struct Lenient(Option<String>);
+pub(crate) struct Lenient(pub(crate) Option<String>);
 
 impl<'de> Deserialize<'de> for Lenient {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
@@ -407,6 +414,11 @@ impl DetailsColumns {
         Ok(Self { columns })
     }
 
+    /// For sets made from valid ones: the caller keeps the rules of [`Self::new`].
+    pub(crate) fn from_valid(columns: Vec<ColumnPref>) -> Self {
+        Self { columns }
+    }
+
     pub fn columns(&self) -> &[ColumnPref] {
         &self.columns
     }
@@ -671,7 +683,8 @@ mod tests {
     fn view_cycles_and_round_trips() {
         assert_eq!(ListingView::List.next(), ListingView::Regular);
         assert_eq!(ListingView::Regular.next(), ListingView::Details);
-        assert_eq!(ListingView::Details.next(), ListingView::List);
+        assert_eq!(ListingView::Details.next(), ListingView::Thumbnails);
+        assert_eq!(ListingView::Thumbnails.next(), ListingView::List);
         for v in ListingView::ALL {
             let json = serde_json::to_string(&v).expect("ser");
             assert_eq!(serde_json::from_str::<ListingView>(&json).expect("de"), v);

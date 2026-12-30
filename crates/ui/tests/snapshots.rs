@@ -33,14 +33,29 @@ fn wait_ready(s: &mut Session, uri: &VfsUri) {
         s.poll();
         let state = s.dirs.state(uri);
         if state.is_ready() || matches!(state, fm_engine::DirState::Failed { .. }) {
-            return;
+            break;
         }
         assert!(Instant::now() < deadline, "read never settled");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    // The free space below the list comes from a job of its own: have the in-memory disk's
+    // answer before the picture is taken.
+    let known = s
+        .backends
+        .get_for(uri)
+        .and_then(|b| b.space(uri).ok().flatten());
+    while known.is_some_and(|k| k.total == 1 << 40) && s.free_space(uri).is_none() {
+        s.poll();
+        assert!(Instant::now() < deadline, "free space never arrived");
         std::thread::sleep(Duration::from_millis(5));
     }
 }
 
 fn fixture_session() -> Session {
+    fixture_in(test_session())
+}
+
+fn fixture_in(mut s: Session) -> Session {
     let mem = MemFs::new();
     mem.mkdirs_str("/home/alice/docs").expect("mkdirs");
     mem.mkdirs_str("/home/alice/pics").expect("mkdirs");
@@ -56,7 +71,6 @@ fn fixture_session() -> Session {
         FIXED_MTIME,
     )
     .expect("put");
-    let mut s = test_session();
     s.backends.register(Arc::new(mem));
     let uri = VfsUri::parse("/home/alice").expect("uri");
     s.layout.state_mut(1).expect("pane").location = uri.clone();
@@ -662,15 +676,20 @@ fn listing_line_spacing_dark_light() {
     }
 }
 
-/// Details with photo columns (values seeded as if read), and the two header menus open.
+/// Details with photo columns (values seeded as if read), the column chooser beside the listing,
+/// searching, with the presets open, with a row's Move buttons, and over a narrow one, a
+/// header being dragged, and the sort menu.
 #[test]
 fn listing_details_menus_dark_light() {
     use fm_layout::{ColumnId, ColumnPref, DetailsColumns};
     let _gpu = lock_gpu();
     let mut results = SnapshotResults::new();
     for (tokens, theme) in [(Tokens::dark(), "dark"), (Tokens::light(), "light")] {
-        for shot in ["exif", "chooser", "sort"] {
+        for shot in [
+            "exif", "chooser", "search", "presets", "move", "narrow", "drag", "sort",
+        ] {
             let mut session = photo_dump_session();
+            session.registry = Session::new().expect("session").registry;
             let view = if shot == "sort" {
                 fm_layout::ListingView::List
             } else {
@@ -718,16 +737,53 @@ fn listing_details_menus_dark_light() {
             let name = format!("listing_details_{shot}_{theme}");
             let mut harness = Harness::builder().renderer(renderer).build_ui(move |ui| {
                 theme::apply_to(ui.ctx(), &tokens);
+                ui.ctx().set_theme(if tokens.dark {
+                    egui::Theme::Dark
+                } else {
+                    egui::Theme::Light
+                });
                 let _ = pane::show(ui, &mut session, 1, &tokens);
             });
-            harness.set_size(egui::vec2(1000.0, 420.0));
+            let width = if shot == "narrow" { 520.0 } else { 1000.0 };
+            harness.set_size(egui::vec2(width, 420.0));
             harness.run();
             match shot {
-                "chooser" => {
-                    harness.get_by_label("Column headers").click_secondary();
-                    harness.run();
-                    harness.get_by_label("Photo (EXIF)").hover();
-                    harness.run();
+                "chooser" | "search" | "narrow" | "presets" | "move" => {
+                    harness.get_by_label("Columns").click();
+                    harness.run_steps(4);
+                    if shot == "search" {
+                        harness.event(egui::Event::Text("date".into()));
+                        harness.run_steps(4);
+                    }
+                    if shot == "presets" {
+                        harness
+                            .get_by_role_and_label(egui::accesskit::Role::ComboBox, "Preset")
+                            .click();
+                        harness.run_steps(4);
+                    }
+                    if shot == "move" {
+                        harness.event(egui::Event::Text("taken".into()));
+                        harness.run_steps(4);
+                        harness.get_by_label("Date taken").hover();
+                        harness.run_steps(4);
+                    }
+                }
+                "drag" => {
+                    let header = harness.get_by_label("Column headers").rect();
+                    let from = header.right_center() - egui::vec2(20.0, 0.0);
+                    harness.event(egui::Event::PointerMoved(from));
+                    harness.run_steps(1);
+                    harness.event(egui::Event::PointerButton {
+                        pos: from,
+                        button: egui::PointerButton::Primary,
+                        pressed: true,
+                        modifiers: egui::Modifiers::NONE,
+                    });
+                    harness.run_steps(1);
+                    for x in [40.0, 330.0] {
+                        harness.event(egui::Event::PointerMoved(from - egui::vec2(x, 0.0)));
+                        harness.run_steps(1);
+                    }
                 }
                 "sort" => {
                     harness.get_by_label_contains("Sort:").click();
@@ -741,43 +797,170 @@ fn listing_details_menus_dark_light() {
     }
 }
 
-/// The column chooser stays open while columns are ticked, so several can be added in one go.
+/// Capability `listing-view-modes`: the same folder at each density a pane can choose.
 #[test]
-fn the_column_chooser_stays_open_for_several_columns() {
-    use fm_layout::ColumnId;
-    let mut session = photo_dump_session();
-    // The snapshot session has no commands; ticking a column dispatches one.
-    session.registry = Session::new().expect("session").registry;
-    session.layout.state_mut(1).expect("pane").view = Some(fm_layout::ListingView::Details);
-    let tokens = Tokens::dark();
-    let mut harness = Harness::builder()
-        .with_size(egui::vec2(1000.0, 420.0))
-        .build_ui_state(
-            move |ui, s: &mut Session| {
+fn listing_density_dark_light() {
+    let _gpu = lock_gpu();
+    let mut results = SnapshotResults::new();
+    for (tokens, theme) in [(Tokens::dark(), "dark"), (Tokens::light(), "light")] {
+        for density in [
+            fm_layout::PaneDensity::Compact,
+            fm_layout::PaneDensity::Standard,
+            fm_layout::PaneDensity::Comfortable,
+        ] {
+            let mut session = photo_dump_session();
+            {
+                let state = session.layout.state_mut(1).expect("pane");
+                state.view = Some(fm_layout::ListingView::Details);
+                state.density = density;
+                state.listing.select_only(Some("P1140305.JPG"), 6);
+            }
+            let Some(renderer) = renderer_or_skip() else {
+                return;
+            };
+            let mut harness = Harness::builder().renderer(renderer).build_ui(move |ui| {
                 theme::apply_to(ui.ctx(), &tokens);
-                let _ = pane::show(ui, s, 1, &tokens);
-            },
-            session,
-        );
-    harness.run();
-    harness.get_by_label("Column headers").click_secondary();
-    harness.run();
-    harness.get_by_label("Times").hover();
-    harness.run();
-    harness.get_by_label("Created").hover();
-    harness.run();
-    harness.get_by_label("Created").click();
-    harness.run();
-    harness.get_by_label("Accessed").hover();
-    harness.run();
-    harness.get_by_label("Accessed").click();
-    harness.run();
-    let set = &harness.state().layout.state(1).expect("pane").details;
-    assert!(set.contains(ColumnId::Created), "first tick");
-    assert!(
-        set.contains(ColumnId::Accessed),
-        "second tick, menu still open"
-    );
+                ui.ctx().set_theme(if tokens.dark {
+                    egui::Theme::Dark
+                } else {
+                    egui::Theme::Light
+                });
+                let _ = pane::show(ui, &mut session, 1, &tokens);
+            });
+            harness.set_size(egui::vec2(760.0, 400.0));
+            harness.run();
+            harness.snapshot(format!("listing_density_{}_{theme}", density.as_str()));
+            results.extend_harness(&mut harness);
+        }
+    }
+}
+
+/// The workspace tabs: all fitting with one hovered (its close button shows), and a narrow
+/// window with the active tab in view and the rest behind "N more".
+#[test]
+fn workspace_tabs_dark_light() {
+    let _gpu = lock_gpu();
+    let mut results = SnapshotResults::new();
+    for (tokens, theme) in [(Tokens::dark(), "dark"), (Tokens::light(), "light")] {
+        for (shot, width) in [("wide", 1100.0), ("overflow", 560.0)] {
+            let mut session = Session::new().expect("session");
+            for name in [
+                "FileViewer",
+                "SFTP Space",
+                "Network test",
+                "Media",
+                "Sync",
+                "PimCore",
+            ] {
+                session
+                    .dispatch("workspace.new", &serde_json::json!({ "name": name }))
+                    .expect("new");
+            }
+            let n = if shot == "wide" { 2 } else { 6 };
+            session
+                .dispatch("workspace.switch", &serde_json::json!({ "n": n }))
+                .expect("switch");
+            if let Some(tab) = session.workspaces.tabs.get_mut(4) {
+                tab.dirty = true;
+            }
+            let Some(renderer) = renderer_or_skip() else {
+                return;
+            };
+            let mut dialogs = fm_ui::dialogs::Dialogs::default();
+            let mut harness = Harness::builder().renderer(renderer).build_ui(move |ui| {
+                theme::apply_to(ui.ctx(), &tokens);
+                ui.ctx().set_theme(if tokens.dark {
+                    egui::Theme::Dark
+                } else {
+                    egui::Theme::Light
+                });
+                fm_ui::workspaces::tab_bar(ui, &mut session, &tokens, &mut dialogs);
+            });
+            harness.set_size(egui::vec2(width, 60.0));
+            harness.run_steps(3);
+            if shot == "wide" {
+                let tab = harness.get_by_label("3 SFTP Space").rect();
+                harness.hover_at(tab.left_center() + egui::vec2(8.0, 0.0));
+                harness.run_steps(3);
+            }
+            harness.snapshot(format!("workspace_tabs_{shot}_{theme}"));
+            results.extend_harness(&mut harness);
+        }
+    }
+}
+
+/// The strip in the status bar with the dock open below a Files pane, and the workspace list.
+#[test]
+fn workspace_dock_and_list_dark_light() {
+    let _gpu = lock_gpu();
+    let mut results = SnapshotResults::new();
+    for (tokens, theme) in [(Tokens::dark(), "dark"), (Tokens::light(), "light")] {
+        for shot in ["git", "jobs", "list"] {
+            let mut session = with_fixed_places(fixture_in(Session::new().expect("session")));
+            for name in ["AI workspace", "Server", "Media", "Sync", "Photos"] {
+                session
+                    .dispatch("workspace.new", &serde_json::json!({ "name": name }))
+                    .expect("new");
+            }
+            session
+                .dispatch("workspace.switch", &serde_json::json!({ "n": 1 }))
+                .expect("first");
+            session
+                .dispatch("workspace.pin", &serde_json::json!({ "tab": 0 }))
+                .expect("pin");
+            match shot {
+                "git" => session.dispatch("dock.git", &serde_json::Value::Null),
+                "jobs" => {
+                    session.notice = Some("Cannot open notes.txt: permission denied".into());
+                    session
+                        .dispatch("dock.jobs", &serde_json::Value::Null)
+                        .and_then(|()| session.dispatch("dock.pin", &serde_json::Value::Null))
+                }
+                _ => Ok(()),
+            }
+            .expect("dock");
+            let Some(renderer) = renderer_or_skip() else {
+                return;
+            };
+            let mut dialogs = fm_ui::dialogs::Dialogs::default();
+            let mut harness = Harness::builder().renderer(renderer).build_ui(move |ui| {
+                theme::apply_to(ui.ctx(), &tokens);
+                ui.ctx().set_theme(if tokens.dark {
+                    egui::Theme::Dark
+                } else {
+                    egui::Theme::Light
+                });
+                let _ = session.poll();
+                egui::Panel::top("workspace_tabs").show(ui, |ui| {
+                    fm_ui::workspaces::tab_bar(ui, &mut session, &tokens, &mut dialogs);
+                });
+                egui::Panel::bottom("status_bar").show(ui, |ui| {
+                    ui.horizontal(|ui| fm_ui::dock::strip(ui, &mut session, &tokens));
+                });
+                fm_ui::dock::show(ui, &mut session, &tokens);
+                egui::CentralPanel::default()
+                    .frame(egui::Frame::NONE)
+                    .show(ui, |ui| {
+                        pane::show(ui, &mut session, 1, &tokens);
+                    });
+                fm_ui::jobs::show(ui.ctx(), &mut session, &tokens);
+            });
+            let width = if shot == "list" { 460.0 } else { 900.0 };
+            harness.set_size(egui::vec2(width, 560.0));
+            harness.run_steps(3);
+            if shot == "git" {
+                // The folder is looked up in the background.
+                std::thread::sleep(Duration::from_millis(300));
+                harness.run_steps(3);
+            }
+            if shot == "list" {
+                harness.get_by_label_contains("more workspace").click();
+                harness.run_steps(4);
+            }
+            harness.snapshot(format!("workspace_dock_{shot}_{theme}"));
+            results.extend_harness(&mut harness);
+        }
+    }
 }
 
 #[test]
@@ -804,6 +987,68 @@ fn tree_expanded_dark_light() {
         harness.run();
         harness.snapshot(&name);
         results.extend_harness(&mut harness);
+    }
+}
+
+/// Two Files panes with their own path, sidebar and status line: a deep path cut from its
+/// start beside one with its sidebar collapsed; wide and narrow.
+#[test]
+fn dual_files_headers_and_status_lines_dark_light() {
+    let _gpu = lock_gpu();
+    let mut results = SnapshotResults::new();
+    for (tokens, theme) in [(Tokens::dark(), "dark"), (Tokens::light(), "light")] {
+        for (width, size) in [(1500.0, "wide"), (736.0, "narrow")] {
+            let Some(renderer) = renderer_or_skip() else {
+                return;
+            };
+            let mem = MemFs::new();
+            let deep = VfsUri::parse("/home/alice/projects/website/assets/images").expect("uri");
+            let short = VfsUri::parse("/home/alice").expect("uri");
+            mem.mkdirs_str(&deep.to_string()).expect("mkdirs");
+            for name in ["logo.svg", "header.png"] {
+                let file = deep.join(name).expect("join");
+                mem.put_file_at(&file, &[b'x'; 2048], FIXED_MTIME)
+                    .expect("put");
+            }
+            let mut s = test_session();
+            s.backends.register(Arc::new(mem));
+            let right = s
+                .layout
+                .split(1, fm_layout::Axis::Horizontal, 0.5)
+                .expect("split");
+            for (pane, uri) in [(1, &deep), (right, &short)] {
+                *s.layout.state_mut(pane).expect("pane") =
+                    fm_layout::PaneState::new_rooted(uri.clone(), VfsUri::root_file());
+                s.submit_read(uri.clone()).expect("submit");
+                wait_ready(&mut s, uri);
+            }
+            let state = s.layout.state_mut(1).expect("pane");
+            state.listing.select_only(Some("logo.svg"), 1);
+            s.layout.state_mut(right).expect("pane").show_sidebar(false);
+            s.layout.focus_pane(1).expect("focus");
+            let mut harness = Harness::builder()
+                .renderer(renderer)
+                .with_accessibility_check(false)
+                .build_ui(move |ui| {
+                    theme::apply_to(ui.ctx(), &tokens);
+                    ui.ctx().set_theme(if tokens.dark {
+                        egui::Theme::Dark
+                    } else {
+                        egui::Theme::Light
+                    });
+                    s.poll();
+                    let area = ui.available_rect_before_wrap();
+                    let (left, rest) = area.split_left_right_at_fraction(0.5);
+                    for (rect, pane) in [(left.shrink(2.0), 1), (rest.shrink(2.0), right)] {
+                        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+                        let _ = pane::show(&mut child, &mut s, pane, &tokens);
+                    }
+                });
+            harness.set_size(egui::vec2(width, 480.0));
+            harness.run_steps(12);
+            harness.snapshot(format!("dual_files_{size}_{theme}"));
+            results.extend_harness(&mut harness);
+        }
     }
 }
 
@@ -2697,7 +2942,7 @@ fn content_zoom_shortcuts_scale_each_renderer_without_changing_ui() {
                 egui::RawInput {
                     screen_rect: Some(egui::Rect::from_min_size(
                         egui::Pos2::ZERO,
-                        egui::vec2(650.0, 400.0),
+                        egui::vec2(650.0, 440.0),
                     )),
                     events: key
                         .map(|key| egui::Event::Key {
@@ -3451,6 +3696,130 @@ fn svg_content_picture_source_and_error_dark_light() {
     }
 }
 
+/// The first pane on `path` in Thumbnails view.
+fn in_thumbnails(session: &mut Session, path: &str) -> fm_layout::PaneId {
+    let pane = session.layout.focused();
+    let dir = VfsUri::parse(path).expect("uri");
+    session
+        .layout
+        .state_mut(pane)
+        .expect("pane")
+        .navigate(dir.clone());
+    session.submit_read(dir.clone()).expect("submit");
+    wait_ready(session, &dir);
+    session
+        .dispatch("view.mode.thumbnails", &serde_json::json!({"pane": pane}))
+        .expect("thumbnails");
+    pane
+}
+
+/// Draw until every one of `entries` has its small picture.
+fn pictures_ready(h: &mut Harness<'_, Session>, entries: &[fm_vfs::Entry]) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let small = fm_content::thumbs::EDGES[0];
+    while !entries.iter().all(|e| {
+        matches!(
+            h.state().thumbs.get(e, small),
+            fm_engine::thumbs::ThumbState::Ready(_)
+        )
+    }) {
+        h.state_mut().poll();
+        h.step();
+        std::thread::sleep(Duration::from_millis(5));
+        assert!(Instant::now() < deadline, "thumbnails never arrived");
+    }
+}
+
+/// A landscape in one colour, so tiles differ.
+fn photo(hue: usize) -> Vec<u8> {
+    format!(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80"><path d="M0 0h120v80H0z" fill="hsl({hue},60%,70%)"/><path d="M0 80L40 30 70 60 90 40 120 80z" fill="hsl({hue},45%,35%)"/></svg>"##
+    )
+    .into_bytes()
+}
+
+/// Thumbnails view of a Files pane: with subfolders under headings and as one run, in a
+/// wide and a narrow pane, and on a server.
+#[test]
+fn gallery_dark_light() {
+    use egui_kittest::kittest::Queryable;
+    let _gpu = lock_gpu();
+    let mut results = SnapshotResults::new();
+    for (tokens, theme) in [(Tokens::dark(), "dark"), (Tokens::light(), "light")] {
+        for (width, size) in [(900.0, "wide"), (300.0, "narrow")] {
+            let Some(renderer) = renderer_or_skip() else {
+                return;
+            };
+            let mem = MemFs::new();
+            let files = [
+                "Holiday/cover.svg",
+                "Holiday/France/Paris/IMG_1.svg",
+                "Holiday/France/Paris/IMG_2.svg",
+                "Holiday/France/Provence/IMG_1.svg",
+                "Holiday/Italy/IMG_7.svg",
+            ];
+            let mut entries = Vec::new();
+            for (i, name) in files.iter().enumerate() {
+                let uri = VfsUri::parse(&format!("/home/alice/{name}")).expect("uri");
+                mem.put_file(&uri, &photo(i * 60)).expect("put");
+                entries.push(mem.stat(&uri).expect("stat"));
+            }
+            mem.put_str("/home/alice/Holiday/Italy/notes.txt", b"x")
+                .expect("put");
+            let mut session = with_fixed_places(Session::new().expect("session"));
+            session.backends.register(Arc::new(mem));
+            let pane = in_thumbnails(&mut session, "/home/alice/Holiday");
+            session
+                .dispatch("content.thumbs.recursive", &serde_json::json!({"on": true}))
+                .expect("subfolders");
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while session.gallery_scanning(pane)
+                || session.gallery_view(pane).is_none_or(|v| v.files < 6)
+            {
+                session.poll();
+                assert!(Instant::now() < deadline, "search never ended");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let mut h = Harness::builder()
+                .renderer(renderer)
+                .with_accessibility_check(false)
+                .with_size(egui::vec2(width, 700.0))
+                .build_ui_state(
+                    move |ui, session: &mut Session| {
+                        theme::apply_to(ui.ctx(), &tokens);
+                        ui.ctx().set_theme(if tokens.dark {
+                            egui::Theme::Dark
+                        } else {
+                            egui::Theme::Light
+                        });
+                        let _ = listing::show(ui, session, pane, &tokens, true);
+                    },
+                    session,
+                );
+            h.run_steps(3);
+            // Whatever the width, the choice to include subfolders is on screen.
+            let option = h.get_by_label("Include subfolders").rect();
+            assert!(option.left() >= 0.0 && option.right() <= width, "{option}");
+            h.get_by_label("Choose view mode");
+            if size == "wide" {
+                pictures_ready(&mut h, &entries);
+                let picked = VfsUri::parse("/home/alice/Holiday/France/Paris/IMG_2.svg");
+                h.state_mut()
+                    .gallery_select_uri(pane, &picked.expect("uri"));
+            }
+            h.run_steps(4);
+            h.snapshot(format!("gallery_grouped_{size}_{theme}"));
+            h.state_mut()
+                .dispatch("content.thumbs.group", &serde_json::json!({"on": false}))
+                .expect("one run");
+            h.run_steps(4);
+            assert!(h.query_by_label("This folder, 1 file").is_none());
+            h.snapshot(format!("gallery_flat_{size}_{theme}"));
+            results.extend_harness(&mut h);
+        }
+    }
+}
+
 /// Folder thumbnails draw SVG and SVGZ files over the chosen SVG background.
 #[test]
 fn svg_thumbnails_dark_light() {
@@ -3485,19 +3854,7 @@ fn svg_thumbnails_dark_light() {
         let mem = Arc::new(mem);
         let mut session = with_fixed_places(Session::new().expect("session"));
         session.backends.register(mem);
-        let dir = VfsUri::parse("/home/alice").expect("uri");
-        {
-            let st = session.layout.state_mut(1).expect("pane");
-            st.location = dir.clone();
-            st.listing.on_parent = false;
-            st.listing.focused_row = 0;
-        }
-        session.submit_read(dir.clone()).expect("submit");
-        wait_ready(&mut session, &dir);
-        session
-            .dispatch("view.content.toggle", &serde_json::json!({}))
-            .expect("toggle");
-        let pane = *session.layout.panes().last().expect("panes");
+        let pane = in_thumbnails(&mut session, "/home/alice/icons");
         let mut h = Harness::builder()
             .renderer(renderer)
             .with_accessibility_check(false)
@@ -3510,48 +3867,13 @@ fn svg_thumbnails_dark_light() {
                     } else {
                         egui::Theme::Light
                     });
-                    fm_ui::content::show(ui, session, pane, &tokens);
+                    let focused = session.layout.focused() == pane;
+                    let _ = listing::show(ui, session, pane, &tokens, focused);
                     fm_ui::preferences::show(ui.ctx(), session, &tokens);
                 },
                 session,
             );
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while !h
-            .state()
-            .content_slot(pane)
-            .is_some_and(|slot| matches!(slot.body(), fm_engine::content_cmds::Body::Static(_)))
-        {
-            h.state_mut().poll();
-            h.step();
-            std::thread::sleep(Duration::from_millis(5));
-            assert!(Instant::now() < deadline, "folder preview never settled");
-        }
-        h.state_mut()
-            .dispatch("content.thumbs.toggle", &serde_json::json!({"pane": pane}))
-            .expect("thumbnails");
-        let ready = |s: &Session| {
-            let edge = s
-                .content_slot(pane)
-                .map(|slot| {
-                    fm_content::thumbs::EDGES
-                        .get(slot.pane().thumb_size)
-                        .copied()
-                        .unwrap_or(160)
-                })
-                .unwrap_or(160);
-            entries.iter().all(|e| {
-                matches!(
-                    s.thumbs.get(e, edge),
-                    fm_engine::thumbs::ThumbState::Ready(_)
-                )
-            })
-        };
-        while !ready(h.state()) {
-            h.state_mut().poll();
-            h.step();
-            std::thread::sleep(Duration::from_millis(5));
-            assert!(Instant::now() < deadline, "SVG thumbnails never arrived");
-        }
+        pictures_ready(&mut h, &entries);
         h.run_steps(4);
         assert!(h.query_by_label("…").is_none(), "no placeholders left");
         h.snapshot(format!("svg_thumbnails_{theme}"));
@@ -3565,19 +3887,11 @@ fn svg_thumbnails_dark_light() {
         h.snapshot(format!("svg_thumbnails_white_{theme}"));
 
         // Arrow keys reach the grid while nothing else is open...
-        let picked = |s: &Session| s.grid_selection.as_ref().map(|g| g.items.clone());
-        h.state_mut()
-            .layout
-            .focus_pane(pane)
-            .expect("focus the preview");
-        h.run_steps(3);
+        let picked = move |s: &Session| fm_engine::file_cmds::selection_uris(s, pane);
         h.key_press(egui::Key::ArrowRight);
         h.run_steps(3);
         let before = picked(h.state());
-        assert!(
-            before.as_ref().is_some_and(|items| !items.is_empty()),
-            "the grid takes arrow keys on its own"
-        );
+        assert!(!before.is_empty(), "the grid takes arrow keys on its own");
         // ...but not while Preferences is open: there they move the File types selection.
         h.state_mut()
             .dispatch("app.preferences", &serde_json::Value::Null)
@@ -3690,7 +4004,7 @@ fn content_page_keys_scroll_only_the_focused_body() {
         let (mut session, pane) = content_fixture(name, body.as_bytes(), false);
         session.layout.focus_pane(pane).expect("focus preview");
         let mut harness = Harness::builder()
-            .with_size(egui::vec2(1000.0, 360.0))
+            .with_size(egui::vec2(1000.0, 400.0))
             .with_max_steps(16)
             .with_accessibility_check(false)
             .build_ui_state(
@@ -4136,7 +4450,7 @@ fn selected_contents_page_the_outer_document_or_grid() {
         let (mut session, pane) = multi_content_fixture(&entries);
         session.layout.focus_pane(pane).expect("focus preview");
         let mut harness = Harness::builder()
-            .with_size(egui::vec2(1000.0, 360.0))
+            .with_size(egui::vec2(1000.0, 400.0))
             .with_max_steps(16)
             .with_accessibility_check(false)
             .build_ui_state(
@@ -4225,7 +4539,7 @@ fn content_toolbar_keeps_controls_on_one_row_and_logs_search_through_find() {
                     let r = harness.get_by_label(name).rect();
                     assert!(
                         (r.center().y - source.center().y).abs() < 2.0,
-                        "{name} on the row"
+                        "{name} on the row at {width}, log {log}: {r:?} beside {source:?}"
                     );
                     assert!(r.right() <= width, "{name} within the toolbar");
                 }
@@ -5000,7 +5314,7 @@ fn sftp_pane_badge_and_stale_banner_dark_light() {
                     .set_state_for_tests(uri.scheme(), uri.authority(), state);
                 for focused in [true, false] {
                     egui::Frame::NONE
-                        .fill(if focused { tokens.accent } else { tokens.panel })
+                        .fill(tokens.panel)
                         .inner_margin(4.0)
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width());
@@ -5017,6 +5331,92 @@ fn sftp_pane_badge_and_stale_banner_dark_light() {
         harness.set_size(egui::vec2(480.0, 360.0));
         harness.run();
         harness.snapshot(format!("pane_sftp_badge_stale_{theme}"));
+        results.extend_harness(&mut harness);
+    }
+}
+
+/// The icons of a connected SFTP pane are one group before Disconnect and Connect, and `…`, the
+/// pane type and close have the corner, as in every pane. The other pane is at rest.
+#[test]
+fn sftp_header_keeps_its_icons_together_dark_light() {
+    use egui_kittest::kittest::Queryable;
+    let _gpu = lock_gpu();
+    let mut results = SnapshotResults::new();
+    for (tokens, theme) in [(Tokens::dark(), "dark"), (Tokens::light(), "light")] {
+        let Some(renderer) = renderer_or_skip() else {
+            return;
+        };
+        let mut session = test_session();
+        let other = session
+            .layout
+            .split(1, fm_layout::Axis::Horizontal, 0.5)
+            .expect("split");
+        let uri = VfsUri::parse("sftp://alice@nas.local/home/alice").expect("uri");
+        for pane in [1, other] {
+            let state = session.layout.state_mut(pane).expect("pane");
+            state.kind = fm_layout::PaneKind::Sftp;
+            state.location = uri.clone();
+        }
+        session.layout.focus_pane(1).expect("focus");
+        session.remote.set_state_for_tests(
+            uri.scheme(),
+            uri.authority(),
+            fm_engine::remote::ConnState::Ready,
+        );
+        let mut harness = Harness::builder().renderer(renderer).build_ui(move |ui| {
+            theme::apply_to(ui.ctx(), &tokens);
+            ui.ctx().set_theme(if tokens.dark {
+                egui::Theme::Dark
+            } else {
+                egui::Theme::Light
+            });
+            for pane in [1, other] {
+                ui.allocate_ui(egui::vec2(840.0, 150.0), |ui| {
+                    pane::show(ui, &mut session, pane, &tokens);
+                });
+            }
+        });
+        harness.set_size(egui::vec2(860.0, 320.0));
+        harness.run_steps(4);
+        let row = |name: &str| -> Vec<egui::Rect> {
+            let mut all: Vec<_> = harness.get_all_by_label(name).map(|n| n.rect()).collect();
+            all.sort_by(|a, b| a.top().total_cmp(&b.top()));
+            all
+        };
+        let first = |name: &str| *row(name).first().expect("shown");
+        let order = [
+            "Show current folder in the tree",
+            "Maximize pane",
+            "View mode: Regular",
+            "Choose view mode",
+            "Zoom",
+            "Find files in this folder",
+            "Disconnect",
+            "Pane actions",
+            "SFTP   ",
+            "Close pane",
+        ];
+        for pair in order.windows(2) {
+            let [a, b] = pair else { continue };
+            assert!(first(a).right() <= first(b).left() + 0.5, "{a} before {b}");
+        }
+        for pair in order.get(..6).expect("the icons").windows(2) {
+            let [a, b] = pair else { continue };
+            assert!(first(b).left() - first(a).right() <= 12.0, "{a} beside {b}");
+        }
+        // At rest the corner and search are where they are in the active pane, the rest is gone.
+        for name in ["Find files in this folder", "SFTP   ", "Close pane"] {
+            let both = row(name);
+            assert_eq!(both.len(), 2, "{name}");
+            assert_eq!(
+                both.first().map(|r| r.x_range()),
+                both.last().map(|r| r.x_range())
+            );
+        }
+        for name in order.get(..5).expect("the ones that hide") {
+            assert_eq!(row(name).len(), 1, "{name}");
+        }
+        harness.snapshot(format!("pane_sftp_header_{theme}"));
         results.extend_harness(&mut harness);
     }
 }
@@ -5197,22 +5597,15 @@ fn volume_content_dark_light() {
             assert_eq!(h.query_all_by_label(&mount).count(), 1, "{mount}");
             h.get_by_label("96.0 GiB");
             h.get_by_label("Folder summary");
-            h.get_by_label("Subfolders");
-            let first = h.get_by_label("Projects/").rect();
-            let second = h.get_by_label("Photos/").rect();
-            assert!((first.top() - second.top()).abs() <= tokens.font_size + 10.0);
-            let long = h
-                .get_by_label("A long subfolder name that should stay on one line/")
-                .rect();
-            assert!(long.height() <= tokens.font_size * 2.0, "{}", long.height());
-            assert!(long.right() <= width as f32);
-            if width >= 420 {
-                assert!(long.width() > width as f32 * 0.5);
-            }
-            assert!(h.query_all_by_label(filename).count() > 0);
-            for label in h.query_all_by_label(filename) {
-                assert!(label.rect().right() <= width as f32);
-                assert!(label.rect().bottom() <= h.get_by_label("Scope").rect().top());
+            h.get_by_label_contains("Sort by subfolders");
+            for name in [
+                "Projects/",
+                "Photos/",
+                "A long subfolder name that should stay on one line/",
+            ] {
+                let row = h.get_by_label_contains(name).rect();
+                assert!(row.height() <= tokens.font_size * 4.0, "{}", row.height());
+                assert!(row.right() <= width as f32, "{name}: {row}");
             }
             h.snapshot(format!("volume_content_{width}_{theme}"));
             let mut unknown = volume;
@@ -5220,17 +5613,6 @@ fn volume_content_dark_light() {
             h.state_mut().volumes.replace(vec![unknown]);
             h.run();
             h.get_by_label("Unavailable");
-            h.state_mut()
-                .dispatch("content.thumbs.toggle", &serde_json::json!({"pane": pane}))
-                .expect("thumbnails");
-            h.run();
-            h.get_by_label("Volume information").click();
-            h.run();
-            h.get_by_label("USB backup");
-            h.get_by_label("Unavailable");
-            h.state_mut()
-                .dispatch("content.thumbs.toggle", &serde_json::json!({"pane": pane}))
-                .expect("summary");
             h.state_mut().volumes.replace(Vec::new());
             h.run();
             assert!(h.query_by_label("Volume").is_none());
@@ -5244,10 +5626,6 @@ fn volume_content_dark_light() {
             h.run();
             assert!(h.get_by_label("Folder summary").rect().height() > before * 1.1);
             assert_eq!(h.state().prefs.zoom, global);
-            h.state_mut()
-                .dispatch("content.thumbs.toggle", &serde_json::json!({"pane": pane}))
-                .expect("thumbnails");
-            h.run();
             h.state_mut()
                 .dispatch("content.scale.in", &serde_json::json!({"pane": pane}))
                 .expect("zoom");
@@ -5377,42 +5755,73 @@ fn typing_in_the_listing_opens_the_filter_and_keeps_typing_there() {
     assert_eq!(filter(&session.borrow()), None);
 }
 
+/// The dialog on a folder: General, Storage and Permissions, on a roomy and a small screen.
 #[test]
 fn properties_window_counts_a_folder_dark_light() {
+    use egui_kittest::kittest::Queryable;
     let _gpu = lock_gpu();
     let mut results = SnapshotResults::new();
     for (tokens, theme) in [(Tokens::dark(), "dark"), (Tokens::light(), "light")] {
-        let mut session = commanded_fixture();
-        session
-            .dispatch(
-                "file.properties",
-                &serde_json::json!({"sources": ["/home/alice"]}),
-            )
-            .expect("properties");
-        wait_until(&mut session, |s| {
-            s.properties.as_ref().is_some_and(|p| p.info().done)
-        });
-        let info = session.properties.as_ref().expect("open").info();
-        assert_eq!((info.files, info.dirs, info.bytes), (2, 3, 14 + 4096));
-        let Some(renderer) = renderer_or_skip() else {
-            return;
-        };
-        let mut harness = Harness::builder()
-            .with_size(egui::vec2(520.0, 420.0))
-            .renderer(renderer)
-            .build_ui(move |ui| {
-                theme::apply_to(ui.ctx(), &tokens);
-                ui.ctx().set_theme(if tokens.dark {
-                    egui::Theme::Dark
-                } else {
-                    egui::Theme::Light
-                });
-                fm_ui::properties::show(ui.ctx(), &mut session, &tokens);
+        for (size, suffix) in [((760.0, 760.0), ""), ((400.0, 460.0), "_small")] {
+            let mut session = commanded_fixture();
+            session
+                .volumes
+                .set_local_volumes(vec![fm_engine::devices::Volume {
+                    name: "Home".into(),
+                    mount: VfsUri::parse("/").expect("uri"),
+                    filesystem: "ext4".into(),
+                    total: Some(465 << 30),
+                    free: Some(120 << 30),
+                }]);
+            session
+                .dispatch(
+                    "file.properties",
+                    &serde_json::json!({"sources": ["/home/alice"]}),
+                )
+                .expect("properties");
+            wait_until(&mut session, |s| {
+                s.properties.as_ref().is_some_and(|p| p.info().done)
             });
-        harness.run();
-        harness.run_steps(3);
-        harness.snapshot(format!("dialog_properties_{theme}"));
-        results.extend_harness(&mut harness);
+            let info = session.properties.as_ref().expect("open").info();
+            assert_eq!((info.files, info.dirs, info.bytes), (2, 2, 14 + 4096));
+            let Some(renderer) = renderer_or_skip() else {
+                return;
+            };
+            let mut harness = Harness::builder()
+                .with_size(egui::vec2(size.0, size.1))
+                .renderer(renderer)
+                .build_ui(move |ui| {
+                    theme::apply_to(ui.ctx(), &tokens);
+                    ui.ctx().set_theme(if tokens.dark {
+                        egui::Theme::Dark
+                    } else {
+                        egui::Theme::Light
+                    });
+                    fm_ui::properties::show(ui.ctx(), &mut session, &tokens);
+                });
+            harness.run();
+            harness.run_steps(3);
+            let window = |h: &Harness<'_>| {
+                egui::AreaState::load(&h.ctx, egui::Id::NULL.with("fm-properties"))
+                    .map(|s| s.rect())
+                    .expect("window")
+            };
+            let (outer, close) = (window(&harness), harness.get_by_label("Close").rect());
+            assert!(
+                outer.right() <= size.0 && outer.bottom() <= size.1,
+                "{outer}"
+            );
+            harness.snapshot(format!("dialog_properties{suffix}_{theme}"));
+            for (tab, name) in [("Storage", "storage"), ("Permissions", "permissions")] {
+                harness.get_by_label(tab).click();
+                harness.run();
+                harness.run_steps(3);
+                assert_eq!(window(&harness), outer, "{tab} keeps the size");
+                assert_eq!(harness.get_by_label("Close").rect(), close);
+                harness.snapshot(format!("dialog_properties_{name}{suffix}_{theme}"));
+            }
+            results.extend_harness(&mut harness);
+        }
     }
 }
 
@@ -7503,19 +7912,7 @@ fn thumbnail_full_names_dark_light() {
         }
         let mut session = with_fixed_places(Session::new().expect("session"));
         session.backends.register(Arc::new(mem));
-        let dir = VfsUri::parse("/home/alice").expect("uri");
-        {
-            let st = session.layout.state_mut(1).expect("pane");
-            st.location = dir.clone();
-            st.listing.on_parent = false;
-            st.listing.focused_row = 0;
-        }
-        session.submit_read(dir.clone()).expect("submit");
-        wait_ready(&mut session, &dir);
-        session
-            .dispatch("view.content.toggle", &serde_json::json!({}))
-            .expect("toggle");
-        let pane = *session.layout.panes().last().expect("panes");
+        let pane = in_thumbnails(&mut session, "/home/alice/docs");
         let mut h = Harness::builder()
             .renderer(renderer)
             .with_accessibility_check(false)
@@ -7523,24 +7920,15 @@ fn thumbnail_full_names_dark_light() {
             .build_ui_state(
                 move |ui, session: &mut Session| {
                     theme::apply_to(ui.ctx(), &tokens);
-                    fm_ui::content::show(ui, session, pane, &tokens);
+                    ui.ctx().set_theme(if tokens.dark {
+                        egui::Theme::Dark
+                    } else {
+                        egui::Theme::Light
+                    });
+                    let _ = listing::show(ui, session, pane, &tokens, true);
                 },
                 session,
             );
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while !h
-            .state()
-            .content_slot(pane)
-            .is_some_and(|slot| matches!(slot.body(), fm_engine::content_cmds::Body::Static(_)))
-        {
-            h.state_mut().poll();
-            h.step();
-            std::thread::sleep(Duration::from_millis(5));
-            assert!(Instant::now() < deadline, "folder preview never settled");
-        }
-        h.state_mut()
-            .dispatch("content.thumbs.toggle", &serde_json::json!({"pane": pane}))
-            .expect("thumbnails");
         h.run_steps(6);
         h.snapshot(format!("thumbnail_full_names_{theme}"));
         results.extend_harness(&mut h);
@@ -8395,6 +8783,48 @@ fn git_pane_snapshot_sized(
     results.extend_harness(&mut harness);
 }
 
+/// A branch name longer than the pane is cut; its full name stays available to assistive
+/// technology, and the pin, the counts and Refresh stay inside the pane and work.
+#[test]
+fn git_pane_long_branch_name_leaves_the_pin_and_refresh_in_reach() {
+    use egui_kittest::kittest::NodeT;
+    let long = format!("feature/{}", "a-very-long-branch-name-".repeat(5));
+    let (_dir, session, pane) = git_fixture_with(|git| git(&["checkout", "-q", "-b", &long]));
+    let tokens = Tokens::dark();
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(300.0, 420.0))
+        .build_ui_state(
+            move |ui, session: &mut Session| {
+                theme::apply_to(ui.ctx(), &tokens);
+                session.poll();
+                fm_ui::git_panel::show(ui, session, pane, &tokens);
+            },
+            session,
+        );
+    h.run_steps(4);
+    let branch = h.get_by_label(&format!("Branch {long}")).rect();
+    let pin = h.get_by_label("Follows the Files panes").rect();
+    let refresh = h.get_by_label("Refresh the changes").rect();
+    let count = h.get_by_label("4 changed").rect();
+    assert!(pin.right() <= refresh.left() && refresh.right() - pin.right() <= 36.0);
+    assert!(refresh.right() <= branch.left() && branch.right() <= count.left());
+    assert!(count.right() <= 300.0);
+    for rect in [pin, refresh] {
+        assert!(rect.width() >= 24.0 && rect.height() >= 24.0, "{rect:?}");
+    }
+    h.get_by_label("Refresh the changes").click();
+    h.run_steps(4);
+    assert!(h.state().notice.is_none());
+    h.get_by_label("Follows the Files panes").click();
+    h.run_steps(4);
+    let pinned = h.get_by_label("Pinned to this repository");
+    assert_eq!(
+        pinned.accesskit_node().toggled(),
+        Some(egui::accesskit::Toggled::True)
+    );
+    assert_eq!(pinned.rect(), pin, "same place");
+}
+
 /// The branch picker of the Git pane, the question when local changes are in the way, and
 /// the Conflicts group after a stash that did not go back cleanly.
 #[test]
@@ -8852,11 +9282,7 @@ fn pane_header_titles_dark_light() {
 /// Every listing row carries its name for screen readers (and UI tests), in every mode.
 #[test]
 fn listing_rows_have_accessible_names() {
-    for view in [
-        fm_layout::ListingView::List,
-        fm_layout::ListingView::Regular,
-        fm_layout::ListingView::Details,
-    ] {
+    for view in fm_layout::ListingView::ALL {
         let mut session = photo_dump_session();
         session.layout.state_mut(1).expect("pane").view = Some(view);
         let tokens = Tokens::dark();
@@ -8977,6 +9403,7 @@ fn properties_access_sections_dark_light() {
 #[test]
 #[ignore = "manual: needs FM_SHOTS"]
 fn properties_shots() {
+    use egui_kittest::kittest::Queryable;
     let _gpu = lock_gpu();
     let Ok(paths) = std::env::var("FM_SHOTS") else {
         return;
@@ -9008,7 +9435,7 @@ fn properties_shots() {
                 return;
             };
             let mut harness = Harness::builder()
-                .with_size(egui::vec2(2400.0, 1300.0))
+                .with_size(egui::vec2(760.0, 760.0))
                 .renderer(renderer)
                 .build_ui(move |ui| {
                     theme::apply_to(ui.ctx(), &tokens);
@@ -9021,27 +9448,10 @@ fn properties_shots() {
                 });
             harness.run();
             harness.run_steps(3);
-            // FM_SHOTS_PANEL: open the side panel (permissions, owner, group), after
-            // opening and hiding it twice (the window must not grow from that).
-            if std::env::var("FM_SHOTS_PANEL").is_ok() {
-                for _ in 0..2 {
-                    harness
-                        .query_by_label_contains("Permissions ")
-                        .or_else(|| harness.query_by_label_contains("Owner "))
-                        .expect("the Permissions row")
-                        .click();
-                    harness.run_steps(10);
-                    harness
-                        .get_by_label("Hide the permissions, owner and group")
-                        .click();
-                    harness.run_steps(10);
-                }
-                harness
-                    .query_by_label_contains("Permissions ")
-                    .or_else(|| harness.query_by_label_contains("Owner "))
-                    .expect("the Permissions row")
-                    .click();
-                harness.run_steps(10);
+            // FM_SHOTS_TAB: the page to show ("Permissions").
+            if let Ok(tab) = std::env::var("FM_SHOTS_TAB") {
+                harness.get_by_label(&tab).click();
+                harness.run_steps(4);
             }
             harness.snapshot_options(
                 format!("properties_{}_{theme}", n + 1),
@@ -9105,7 +9515,7 @@ fn properties_panel_owner_change_dark_light() {
                     access: None,
                     principals: Some(&principals),
                 };
-                fm_ui::properties_panel::show(ui, &tokens, &now, &mut edit, None);
+                fm_ui::properties_panel::show(ui, &tokens, &now, &mut edit, false);
             });
         harness.run();
         harness.snapshot(format!("properties_panel_{theme}"));
@@ -9216,7 +9626,7 @@ fn properties_panel_windows_owner_dark_light() {
                     access: Some(&access),
                     principals: Some(&principals),
                 };
-                fm_ui::properties_panel::show(ui, &tokens, &now, &mut edit, None);
+                fm_ui::properties_panel::show(ui, &tokens, &now, &mut edit, false);
             });
         harness.run();
         harness.snapshot(format!("properties_panel_windows_{theme}"));
@@ -9224,14 +9634,137 @@ fn properties_panel_windows_owner_dark_light() {
     }
 }
 
+/// Capability `file-op-commands`: with large text the dialog still fits its screen, on every
+/// page, with Close in reach; so it does in a pane-sized app window.
+#[test]
+fn properties_fit_the_screen_with_large_text() {
+    use egui_kittest::kittest::Queryable;
+    for (factor, size) in [
+        (1.0, (360.0, 420.0)),
+        (1.8, (760.0, 700.0)),
+        (1.8, (420.0, 700.0)),
+    ] {
+        let tokens = Tokens::light().scaled(factor);
+        let mut session = commanded_fixture();
+        session
+            .dispatch(
+                "file.properties",
+                &serde_json::json!({"sources": ["/home/alice"]}),
+            )
+            .expect("properties");
+        wait_until(&mut session, |s| {
+            s.properties.as_ref().is_some_and(|p| p.info().done)
+        });
+        let mut h = Harness::builder()
+            .with_size(egui::vec2(size.0, size.1))
+            .build_ui(move |ui| {
+                theme::apply_to(ui.ctx(), &tokens);
+                fm_ui::properties::show(ui.ctx(), &mut session, &tokens);
+            });
+        h.run();
+        let window = |h: &Harness<'_>| {
+            egui::AreaState::load(&h.ctx, egui::Id::NULL.with("fm-properties"))
+                .map(|s| s.rect())
+                .expect("window")
+        };
+        let outer = window(&h);
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(size.0, size.1));
+        for tab in ["General", "Storage", "Permissions"] {
+            h.get_by_label(tab).click();
+            h.run();
+            h.run_steps(3);
+            assert_eq!(window(&h), outer, "{tab} at {factor}");
+            assert!(screen.contains_rect(outer), "{outer} in {screen}, {factor}");
+            assert!(outer.contains_rect(h.get_by_label("Close").rect()));
+            for node in h.get_all_by(|n| n.role() == egui::accesskit::Role::Label) {
+                assert!(
+                    node.rect().right() <= outer.right(),
+                    "{node:?} sticks out of {tab} at {factor}"
+                );
+            }
+        }
+    }
+}
+
+/// Capability `file-op-commands`: what you may do with an item is on General without
+/// scrolling, also when the lines above it do not all fit.
 #[cfg(unix)]
 #[test]
-fn properties_panel_hides_back_to_size_and_follows_a_saved_mode() {
+fn general_always_shows_access_without_scrolling() {
+    use egui_kittest::kittest::Queryable;
+    let tmp = tempfile::tempdir().expect("tmp");
+    let folder = tmp.path().join("holiday");
+    std::fs::create_dir(&folder).expect("folder");
+    let file = folder.join("run.sh");
+    std::fs::write(&file, b"x").expect("file");
+    for (item, size, factor) in [
+        (&file, egui::vec2(1200.0, 900.0), 1.0),
+        (&folder, egui::vec2(1200.0, 900.0), 1.0),
+        (&file, egui::vec2(900.0, 560.0), 1.0),
+        (&file, egui::vec2(1200.0, 900.0), 1.4),
+    ] {
+        let mut session = Session::new().expect("session");
+        let uri = VfsUri::parse(item.to_str().expect("utf8")).expect("uri");
+        session
+            .dispatch(
+                "file.properties",
+                &serde_json::json!({"sources": [uri.as_str()]}),
+            )
+            .expect("properties");
+        wait_until(&mut session, |s| {
+            s.properties
+                .as_ref()
+                .is_some_and(|p| p.info().done && p.info().access.is_some())
+        });
+        let tokens = Tokens::dark().scaled(factor);
+        let mut h = Harness::builder().with_size(size).build_ui(move |ui| {
+            theme::apply_to(ui.ctx(), &tokens);
+            fm_ui::properties::show(ui.ctx(), &mut session, &tokens);
+        });
+        h.run_steps(6);
+        let close = h.get_by_label("Close").rect();
+        let heading = h.get_by_label("Access").rect();
+        assert!(heading.top() > 0.0, "{size} {factor}");
+        let inside = if item.is_dir() {
+            "See what"
+        } else {
+            "Open and"
+        };
+        for right in [inside, "Delete it", "Change its"] {
+            let line = h
+                .get_all_by_label_contains(right)
+                .map(|n| n.rect())
+                .find(|r| r.top() > heading.bottom())
+                .unwrap_or_else(|| panic!("{right} is not under Access: {size} {factor}"));
+            assert!(
+                line.bottom() < close.top(),
+                "{right}: {line}, {size} {factor}"
+            );
+        }
+        if let (Ok(dir), Ok(image)) = (std::env::var("FM_LOOK"), h.render()) {
+            let name = format!("access_{}_{}_{factor}.png", item.is_dir(), size.y);
+            let _ = image.save(format!("{dir}/{name}"));
+        }
+    }
+}
+
+/// Capability `file-op-commands`: an edit under Permissions survives a look at other pages
+/// without being applied, General keeps telling what holds now, Revert restores, and Apply
+/// changes the file the dialog was opened on. On a temporary file of the test.
+#[cfg(unix)]
+#[test]
+fn properties_keep_a_permission_draft_until_it_is_applied_or_reverted() {
+    use egui_kittest::kittest::{NodeT, Queryable};
     use std::os::unix::fs::PermissionsExt;
     let tmp = tempfile::tempdir().expect("tmp");
     let file = tmp.path().join("run.sh");
-    std::fs::write(&file, b"x").expect("w");
-    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).expect("chmod");
+    let other = tmp.path().join("other.sh");
+    for f in [&file, &other] {
+        std::fs::write(f, b"x").expect("w");
+        std::fs::set_permissions(f, std::fs::Permissions::from_mode(0o644)).expect("chmod");
+    }
+    let mode =
+        |f: &std::path::Path| std::fs::metadata(f).expect("meta").permissions().mode() & 0o7777;
     let uri = VfsUri::parse(file.to_str().expect("utf8")).expect("uri");
     let session = std::rc::Rc::new(std::cell::RefCell::new(Session::new().expect("session")));
     session
@@ -9244,72 +9777,216 @@ fn properties_panel_hides_back_to_size_and_follows_a_saved_mode() {
     let tokens = Tokens::dark();
     let shared = session.clone();
     let mut harness = Harness::builder()
-        .with_size(egui::vec2(2400.0, 900.0))
+        .with_size(egui::vec2(900.0, 900.0))
         .build_ui(move |ui| {
             shared.borrow_mut().poll();
             fm_ui::properties::show(ui.ctx(), &mut shared.borrow_mut(), &tokens);
         });
-    let width = |h: &Harness<'_>| {
-        egui::AreaState::load(&h.ctx, egui::Id::NULL.with("fm-properties"))
-            .and_then(|s| s.size)
-            .map(|s| s.x)
-            .expect("window")
-    };
     let deadline = Instant::now() + Duration::from_secs(10);
-    while harness
-        .query_by_label_contains("Permissions rw-r--r--")
-        .is_none()
+    let wait = |h: &mut Harness<'_>, label: &str| {
+        while h.query_by_label_contains(label).is_none() {
+            assert!(Instant::now() < deadline, "{label} never shown");
+            std::thread::sleep(Duration::from_millis(5));
+            h.run_steps(2);
+        }
+        h.run_steps(2);
+    };
+    let tab = |h: &mut Harness<'_>, label: &str| {
+        h.get_by_label(label).click();
+        h.run_steps(3);
+    };
+    let enabled =
+        |h: &Harness<'_>, label: &str| !h.get_by_label(label).accesskit_node().is_disabled();
+    wait(&mut harness, "What you can do with file run.sh");
+    assert!(
+        harness.query_by_label("Storage").is_none(),
+        "a file has none"
+    );
+    tab(&mut harness, "Permissions");
+    wait(&mut harness, "rw-r--r--  0644");
+    assert!(!enabled(&harness, "Apply") && !enabled(&harness, "Revert"));
+    harness.get_by_label("Owner: execute").click();
+    harness.run_steps(3);
+    harness.get_by_label("rwxr--r--  0744");
+    assert!(enabled(&harness, "Apply") && enabled(&harness, "Revert"));
+
+    // Another selection in the Files pane and another page: the draft stays.
+    tab(&mut harness, "General");
     {
-        assert!(Instant::now() < deadline, "mode never shown");
-        harness.run_steps(2);
+        let mut s = session.borrow_mut();
+        let pane = s.layout.focused();
+        let folder = uri.parent().expect("folder");
+        let state = s.layout.state_mut(pane).expect("pane");
+        state.navigate(folder);
+        state.listing.select_only(Some("other.sh"), 0);
     }
-    harness.run_steps(4);
-    let closed = width(&harness);
-    for _ in 0..2 {
-        harness.get_by_label_contains("Permissions ").click();
-        harness.run_steps(10);
-        let open = width(&harness);
-        assert!(open > closed + 50.0, "the panel widens the window");
-        assert!(
-            open < closed * 2.5,
-            "the panel keeps its own width, not the screen's: {open}"
-        );
-        harness
-            .get_by_label("Hide the permissions, owner and group")
-            .click();
-        harness.run_steps(10);
-        assert!(
-            (width(&harness) - closed).abs() < 1.0,
-            "back to {closed}, not {}",
-            width(&harness)
-        );
+    harness.run_steps(3);
+    assert_eq!(mode(&file), 0o644, "not applied by looking around");
+    harness.get_by_label("What you can do with file run.sh");
+    tab(&mut harness, "Permissions");
+    harness.get_by_label("rwxr--r--  0744");
+    harness.get_by_label("Revert").click();
+    harness.run_steps(3);
+    harness.get_by_label("rw-r--r--  0644");
+    assert!(!enabled(&harness, "Apply"));
+
+    harness.get_by_label("Owner: execute").click();
+    harness.run_steps(3);
+    harness.get_by_label("Apply").click();
+    harness.run_steps(3);
+    while mode(&file) != 0o744 {
+        assert!(Instant::now() < deadline, "never applied");
+        std::thread::sleep(Duration::from_millis(5));
+        harness.run_steps(1);
     }
-    // Saved elsewhere (a job): the row and the panel show the new mode.
-    harness.get_by_label_contains("Permissions ").click();
-    harness.run_steps(4);
+    assert_eq!(mode(&other), 0o644, "the selected file is not the target");
+    wait(&mut harness, "rwxr--r--  0744");
+
+    // Gone: nothing can be applied any more, and nothing else takes its place.
+    std::fs::remove_file(&file).expect("remove");
     session
         .borrow_mut()
-        .dispatch(
-            "file.chmod",
-            &serde_json::json!({"mode": "600", "sources": [uri.as_str()]}),
-        )
-        .expect("chmod");
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while harness
-        .query_by_label_contains("Permissions rw-------")
-        .is_none()
-    {
-        assert!(
-            Instant::now() < deadline,
-            "the row never showed the saved mode"
-        );
-        std::thread::sleep(Duration::from_millis(20));
-        harness.run_steps(2);
-    }
-    assert!(
-        harness.query_by_label_contains("rw-------  0600").is_some(),
-        "panel follows"
+        .dispatch("file.properties.refresh", &serde_json::json!({}))
+        .expect("refresh");
+    wait(&mut harness, "does not exist here any more");
+    assert!(harness.query_by_label("Apply").is_none());
+    assert_eq!(
+        session.borrow().properties.as_ref().expect("open").items,
+        [uri]
     );
+}
+
+/// Capability `file-op-commands`: a share's owner and group are shown with the reason they
+/// cannot be changed, and the option for everything inside is off until it is ticked.
+#[test]
+fn permissions_say_why_they_cannot_be_changed() {
+    use egui_kittest::kittest::{NodeT, Queryable};
+    use fm_ui::properties_panel::{Current, Edit, Location};
+    let owner = fm_vfs::Account {
+        name: Some("NAS\\alice".into()),
+        id: None,
+        sid: None,
+    };
+    let tokens = Tokens::dark();
+    let show = |location, known: bool, gone| {
+        let owner = owner.clone();
+        let mut edit = Edit::default();
+        let mut h = Harness::builder()
+            .with_size(egui::vec2(500.0, 500.0))
+            .build_ui(move |ui| {
+                let now = Current {
+                    mode: None,
+                    owner: known.then_some(&owner),
+                    group: known.then_some(&owner),
+                    folder: true,
+                    location,
+                    access: None,
+                    principals: None,
+                };
+                assert_eq!(
+                    fm_ui::properties_panel::show(ui, &tokens, &now, &mut edit, gone),
+                    None
+                );
+            });
+        h.run();
+        h
+    };
+    let h = show(Location::ReadOnly, true, false);
+    assert_eq!(h.query_all_by_label("NAS\\alice").count(), 2);
+    h.get_by_label_contains("managed by the server");
+    assert!(h.query_by_label("Apply").is_none());
+    let h = show(Location::ReadOnly, false, false);
+    h.get_by_label_contains("does not report permissions");
+    let h = show(Location::Sftp, true, true);
+    h.get_by_label_contains("does not exist here any more");
+    let h = show(Location::Sftp, true, false);
+    let inside = h.get_by_label("Also apply to everything inside");
+    assert_eq!(
+        inside.accesskit_node().toggled(),
+        Some(egui::accesskit::Toggled::False)
+    );
+    assert!(h.get_by_label("Apply").accesskit_node().is_disabled());
+}
+
+/// Capability `content-pane`: Preview and Information of one file and of a selection.
+#[test]
+fn content_inspector_dark_light() {
+    use egui_kittest::kittest::Queryable;
+    let _gpu = lock_gpu();
+    let mut results = SnapshotResults::new();
+    for (tokens, theme) in [(Tokens::dark(), "dark"), (Tokens::light(), "light")] {
+        for (names, what) in [
+            (vec!["notes.txt"], "file"),
+            (vec!["docs", "notes.txt", "todo.txt"], "selection"),
+        ] {
+            let Some(renderer) = renderer_or_skip() else {
+                return;
+            };
+            let (mut session, pane) = content_fixture("notes.txt", b"example", false);
+            let fs = MemFs::new();
+            fs.mkdirs_str("/home/alice/docs/old").expect("dirs");
+            for (path, size) in [
+                ("notes.txt", 7),
+                ("todo.txt", 700),
+                ("docs/plan.pdf", 90_000),
+                ("docs/old/plan.pdf", 9_000),
+            ] {
+                let uri = VfsUri::parse(&format!("/home/alice/{path}")).expect("uri");
+                let at = std::time::UNIX_EPOCH + Duration::from_secs(1_750_000_000);
+                fs.put_file_at(&uri, &vec![b'x'; size], at).expect("file");
+            }
+            let alice = VfsUri::parse("/home/alice").expect("uri");
+            let entries = Vfs::read_dir(&fs, &alice).expect("entries");
+            session.backends.register(Arc::new(fs));
+            session.prefs.recursive_content = true;
+            session.dirs.refresh(&alice, entries.into());
+            session.invalidate_view(1);
+            let listing = &mut session.layout.state_mut(1).expect("files").listing;
+            listing.on_current = false;
+            listing.select_only(names.first().copied(), 0);
+            for (i, name) in names.iter().enumerate().skip(1) {
+                listing.toggle(name, i);
+            }
+            wait_until(&mut session, |s| {
+                s.content_slot(pane)
+                    .is_some_and(|slot| slot.subjects().len() == names.len())
+            });
+            session
+                .dispatch(
+                    "content.view",
+                    &serde_json::json!({"view": "information", "pane": pane}),
+                )
+                .expect("information");
+            wait_until(&mut session, |s| {
+                s.content_inspection(pane).is_some_and(|i| i.info().done)
+            });
+            let mut h = Harness::builder()
+                .renderer(renderer)
+                .with_size(egui::vec2(460.0, 760.0))
+                .build_ui_state(
+                    move |ui, session: &mut Session| {
+                        theme::apply_to(ui.ctx(), &tokens);
+                        ui.ctx().set_theme(if tokens.dark {
+                            egui::Theme::Dark
+                        } else {
+                            egui::Theme::Light
+                        });
+                        fm_ui::content::show(ui, session, pane, &tokens);
+                    },
+                    session,
+                );
+            h.run();
+            h.snapshot(format!("content_information_{what}_{theme}"));
+            if what == "selection" {
+                h.get_by_label("3 items selected");
+                h.get_by_label_contains("Sort by selected folders");
+            }
+            h.get_by_label("Preview").click();
+            h.run();
+            assert!(h.state().content_inspection(pane).is_none());
+            results.extend_harness(&mut h);
+        }
+    }
 }
 
 #[test]
@@ -9349,7 +10026,7 @@ fn properties_panel_sftp_picker_takes_a_typed_number() {
                 access: None,
                 principals: Some(&principals),
             };
-            fm_ui::properties_panel::show(ui, &tokens, &now, &mut shared.borrow_mut(), None);
+            fm_ui::properties_panel::show(ui, &tokens, &now, &mut shared.borrow_mut(), false);
         });
     harness.run();
     harness.get_by_label_contains("Owner: tester").click();
@@ -9993,5 +10670,31 @@ mod firewall_notice {
                 drop(hold);
             }
         }
+    }
+}
+
+/// With a tool dock open a Files pane can get very low: its status line stays inside it.
+#[test]
+fn a_low_files_pane_keeps_its_status_line() {
+    use egui_kittest::kittest::Queryable;
+    let tokens = Tokens::dark();
+    for height in [200.0, 230.0, 260.0, 400.0] {
+        let session = with_fixed_places(fixture_in(Session::new().expect("session")));
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(700.0, height))
+            .build_ui_state(
+                move |ui, s: &mut Session| {
+                    theme::apply_to(ui.ctx(), &tokens);
+                    pane::show(ui, s, 1, &tokens);
+                },
+                session,
+            );
+        harness.run_steps(4);
+        let button = harness.get_by_label("Sidebar").rect();
+        assert!(button.bottom() <= height, "{button:?} in {height}");
+        let header = harness.get_by_label("View mode: Regular").rect();
+        assert!(header.bottom() <= button.top(), "{header:?} in {height}");
+        let row = harness.get_by_label("docs/").rect();
+        assert!(row.top() < button.top(), "{row:?} in {height}");
     }
 }

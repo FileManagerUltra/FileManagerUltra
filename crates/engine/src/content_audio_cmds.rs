@@ -102,7 +102,7 @@ impl Session {
                 let audio = AudioState::new(doc.clone());
                 slot.set_audio(Some(audio));
                 let opened = held.is_some() && slot.subject().map(|e| &e.uri) == held;
-                if self.prefs.content_audio_autoplay && !opened {
+                if self.prefs.content_audio_autoplay && !opened && !slot.pane().information {
                     autoplay = Some(*pane);
                 }
                 changed = true;

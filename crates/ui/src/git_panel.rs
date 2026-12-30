@@ -715,7 +715,7 @@ fn branch_button(
         .on_disabled_hover_text(format!("{branch}\n{}", block.as_deref().unwrap_or("")));
     let enabled = block.is_none();
     button.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, format!("Branch {branch}")));
-    let color = ui.style().interact(&button).fg_stroke.color;
+    let color = ui.visuals().text_color();
     let c = pos2(
         button.rect.left() + ui.spacing().button_padding.x + icon * 0.35,
         button.rect.center().y,
@@ -765,6 +765,10 @@ fn toolbar(
         if pin.clicked() {
             cmds.push(("git.pin", json!({"pane": pane})));
         }
+        // The icons stay together, clear of a long branch name.
+        if kit::icon_only(ui, true, Glyph::Refresh, "Refresh the changes").clicked() {
+            cmds.push(("git.refresh", json!({})));
+        }
         let branch = status.branch.as_deref().unwrap_or("(no branch)");
         let state = status.state.label();
         let changed = format!("{} changed", status.changed());
@@ -776,11 +780,8 @@ fn toolbar(
                 .x
         };
         let gap = ui.spacing().item_spacing.x;
-        // Room the icons, the state and the count keep, so a long branch name shrinks instead.
-        let reserved = 2.0 * (ui.spacing().interact_size.y.max(24.0) + gap)
-            + text_w(&changed)
-            + state.map_or(0.0, |t| text_w(t) + gap)
-            + 2.0 * gap;
+        // Room the state and the count keep, so a long branch name shrinks instead.
+        let reserved = text_w(&changed) + state.map_or(0.0, |t| text_w(t) + gap) + 2.0 * gap;
         let room = (ui.available_width() - reserved).max(24.0);
         ui.allocate_ui_with_layout(
             vec2(room, pin.rect.height()),
@@ -805,11 +806,6 @@ fn toolbar(
             );
         }
         ui.label(tokens.muted(changed));
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if kit::icon_only(ui, true, Glyph::Refresh, "Refresh the changes").clicked() {
-                cmds.push(("git.refresh", json!({})));
-            }
-        });
     });
     // Wraps in a narrow pane rather than pushing the pane wider than its room.
     ui.horizontal_wrapped(|ui| {
@@ -999,7 +995,8 @@ fn commit_box(
 ) {
     let busy = panel.and_then(|p| p.busy);
     // Bottom-up: the first widget added sits at the very bottom.
-    ui.horizontal(|ui| {
+    let row = vec2(ui.available_width(), kit::button_height(ui));
+    ui.allocate_ui_with_layout(row, Layout::left_to_right(Align::Center), |ui| {
         let tip = |what: &str| block.map_or(what.to_string(), str::to_string);
         let ready = block.is_none();
         if kit::primary(

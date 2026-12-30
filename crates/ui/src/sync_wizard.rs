@@ -8,7 +8,8 @@ use fm_sync::{CompareMethod, DeletePolicy, Side, SyncMode};
 use serde_json::{Value, json};
 
 use crate::sync::{
-    Command, Draft, caption, check_button, folder_pair, grid_reserving, set_profile, status_bar,
+    Command, Draft, caption, caption_height, check_button, folder_pair, grid_reserving,
+    set_profile, status_bar,
 };
 use crate::sync_icons::{self, Icon};
 use crate::theme::Tokens;
@@ -98,8 +99,10 @@ pub(crate) fn show(
     // A taller window gives every step the same extra room, so Back/Next stay put. Never
     // less than designed: the review page's taller tail is only known once it was shown, and
     // shrinking by it later would move the buttons.
-    let body =
-        crate::sync::part_height(ui, "wizard", "step", BODY_HEIGHT, body_min(ui, BODY_HEIGHT));
+    // Review has one caption more below Back: every step leaves that line free, so the
+    // buttons are in the same place there, however tall the font is.
+    let designed = BODY_HEIGHT - caption_height(ui, tokens);
+    let body = crate::sync::part_height(ui, "wizard", "step", designed, body_min(ui, designed));
     let body_end = fixed_body(ui, body, |ui| {
         ui.add_enabled_ui(!state.busy(), |ui| match step {
             0 => folders(ui, tokens, state, draft, commands),
@@ -488,6 +491,7 @@ fn footer(
         format!("saves this answer and goes to “{next}”. Nothing is changed yet.")
     };
     caption(ui, tokens, &format!("Next: {what}"));
+    ui.add_space(caption_height(ui, tokens));
     anchor
 }
 
@@ -559,8 +563,10 @@ fn review(
     commands: &mut Vec<Command>,
 ) {
     let keep = state.profile.watch.enabled;
-    let designed = BODY_HEIGHT - SAVE_CARD_HEIGHT - FOOTER_HEIGHT - 6.0;
-    // The list takes whatever a taller window adds.
+    // On the low side: the cards below grow with the font, and a first guess that is too high
+    // would make the window taller and move the buttons. The list gets the rest right after.
+    let designed =
+        BODY_HEIGHT - SAVE_CARD_HEIGHT - FOOTER_HEIGHT - 6.0 - 3.0 * caption_height(ui, tokens);
     let body = crate::sync::part_height(ui, "wizard", "review", designed, body_min(ui, designed));
     let body_end = fixed_body(ui, body, |ui| {
         grid_reserving(ui, tokens, state, commands, 0.0, true);
@@ -670,4 +676,7 @@ fn review(
         }
     }
     crate::sync::measure_below(ui, "wizard", "review", body_end, anchor);
+    // The page ends with the gap below its last line, as it is measured and as the other steps
+    // do: a shorter page would make the window smaller, and it would move to stay centred.
+    ui.allocate_space(egui::Vec2::ZERO);
 }

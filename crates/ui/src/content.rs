@@ -5,7 +5,6 @@ use std::sync::Arc;
 
 use egui::text::LayoutJob;
 use egui::{FontId, Id, RichText, ScrollArea, Sense, TextFormat, Ui, vec2};
-use fm_content::arrange::ThumbSort;
 use fm_content::log::{Level, LogDoc, LogRecord};
 use fm_content::{Content, DirDoc, HexDoc, ImageDoc, MetaDoc, Span, StructDoc, SvgDoc, TextDoc};
 use fm_engine::Session;
@@ -74,10 +73,10 @@ fn boost_wheel(ui: &Ui, speed: f32) {
 }
 
 /// Render the Content pane body.
-pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Option<fm_vfs::VfsUri> {
+pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) {
     // Edit mode replaces the rendered body (capability `text-editor`).
     if crate::editor::show(ui, s, pane, tokens) {
-        return None;
+        return;
     }
     take_reveal(ui, s, pane);
     boost_wheel(ui, s.prefs.scroll_speed());
@@ -198,8 +197,6 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
         )
     });
     let mut actions: Vec<Action> = Vec::new();
-    let mut open: Option<fm_vfs::VfsUri> = None;
-    let mut published: Option<fm_engine::file_cmds::GridSelection> = None;
     toolbar(ui, s, pane, tokens, &mut actions);
     pdf_sign::dialog(ui.ctx(), s, pane, tokens, &mut actions);
     // The Find bar draws its own rule below it.
@@ -208,6 +205,7 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
     if !find_shown {
         ui.separator();
     }
+    crate::inspector::row(ui, s, pane, tokens, &mut actions);
     let can_page = s.layout.focused() == pane
         && !crate::dialog_style::dialog_open(ui.ctx())
         && ui.is_enabled()
@@ -263,6 +261,10 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
         } else if let Some((uri, message)) = password_for {
             ui.add_space(4.0);
             crate::archive_password::prompt(ui, s, &uri, &message, tokens);
+        } else if crate::inspector::shows_information(s, pane) {
+            scrolled(ui, pane, "information", |ui| {
+                crate::inspector::information(ui, s, pane, tokens, &mut actions);
+            });
         } else if let Some(slot) = s.content_slot(pane) {
             match slot.body() {
                 Body::Empty => centered(ui, tokens, "Select a file to show it here"),
@@ -290,7 +292,7 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
                     pdf::body(ui, s, pane, tokens, &mut actions);
                 }
                 Body::Static(p) if matches!(&**p, Content::Dir(_)) => {
-                    if let Content::Dir(d) = &**p {
+                    if matches!(&**p, Content::Dir(_)) {
                         // Inside a listed device: that device. Otherwise only a folder that is
                         // itself a volume root (a drive, `/`, a mount point) gets the card.
                         let volume = slot.subject().and_then(|entry| {
@@ -299,40 +301,43 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
                                 None => s.volumes.volume_root(&entry.uri).map(|v| (v, None)),
                             }
                         });
-                        if slot.pane().thumbs {
-                            if let Some(volume) = volume {
-                                ui.push_id(("pv-volume", pane), |ui| {
-                                    ui.collapsing("Volume information", |ui| {
-                                        volume_card(ui, tokens, &volume.0, volume.1.as_deref())
-                                    });
-                                });
+                        scrolled(ui, pane, "dir", |ui| {
+                            if let Some((volume, hint)) = &volume {
+                                volume_card(ui, tokens, volume, hint.as_deref());
                             }
-                            thumb_grid(
+                            if let Some(entry) = slot.subject() {
+                                crate::inspector::folder(
+                                    ui,
+                                    s,
+                                    pane,
+                                    tokens,
+                                    &entry.uri,
+                                    p,
+                                    &mut actions,
+                                );
+                            }
+                        });
+                    }
+                }
+                // A folder that cannot be read says so and offers to try again.
+                Body::Static(p)
+                    if matches!(&**p, Content::Error(_))
+                        && slot
+                            .single_subject()
+                            .is_some_and(fm_vfs::Entry::is_dir_like) =>
+                {
+                    if let Some(entry) = slot.subject() {
+                        scrolled(ui, pane, "dir", |ui| {
+                            crate::inspector::folder(
                                 ui,
                                 s,
                                 pane,
                                 tokens,
-                                d,
-                                slot.pane().thumb_size,
-                                slot.pane().thumb_sort,
-                                slot.pane().thumb_group,
-                                !s.prefs.compact_thumb_names,
-                                slot.thumb_window(),
+                                &entry.uri,
+                                p,
                                 &mut actions,
-                                &mut open,
-                                slot.subject().map(|e| e.uri.clone()),
-                                &mut published,
                             );
-                        } else {
-                            scrolled(ui, pane, "dir", |ui| {
-                                if let Some((volume, hint)) = &volume {
-                                    volume_card(ui, tokens, volume, hint.as_deref());
-                                }
-                                if dir_card(ui, tokens, d, true) {
-                                    actions.push(("content.rescan", json!({ "pane": pane })));
-                                }
-                            });
-                        }
+                        });
                     }
                 }
                 Body::Static(p) if slot.audio().is_some() => {
@@ -512,18 +517,6 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
         s.dispatch_or_notice(id, &params);
         ui.ctx().request_repaint();
     }
-    let picked = published.as_ref().and_then(|g| g.items.first().cloned());
-    if let Some(slot) = s.content_slot_mut(pane) {
-        slot.set_thumb_selected(picked);
-    }
-    match published {
-        Some(g) => s.grid_selection = Some(g),
-        None if s.grid_selection.as_ref().is_some_and(|g| g.pane == pane) => {
-            s.grid_selection = None;
-        }
-        None => {}
-    }
-    open
 }
 
 pub(super) fn top_id(pane: PaneId) -> Id {
@@ -867,16 +860,6 @@ fn toolbar(ui: &mut Ui, s: &Session, pane: PaneId, tokens: &Tokens, actions: &mu
                     svg_background_picker(ui, pane, s.prefs.svg_background, actions);
                 }
                 Some(Content::Pdf(_)) => pdf::toolbar_options(ui, s, pane, tokens, actions),
-                Some(Content::Dir(_)) => thumb_toolbar(
-                    ui,
-                    pane,
-                    slot.pane().thumbs,
-                    slot.pane().thumb_size,
-                    slot.pane().thumb_sort,
-                    slot.pane().thumb_group,
-                    s.prefs.recursive_content,
-                    actions,
-                ),
                 _ => {}
             }
             if let Body::Table(v) = slot.body() {
@@ -1176,7 +1159,7 @@ pub(crate) fn pin_toggle(ui: &mut Ui, s: &Session, pane: PaneId, actions: &mut V
         }
     };
     let response = kit::pin(ui, enabled, on, &name, &tip);
-    if response.hovered()
+    if (response.hovered() || response.has_focus())
         && let Some(id) = shown
     {
         let ctx = ui.ctx();
@@ -1370,7 +1353,7 @@ fn static_body(
         Content::Svg(d) => svg(ui, pane, tokens, p, d, zoom, wrap),
         Content::Hex(h) => hex(ui, tokens, h),
         Content::Dir(d) => scrolled(ui, pane, "dir", |ui| {
-            dir_card(ui, tokens, d, false);
+            dir_card(ui, tokens, d);
         }),
         Content::Pdf(d) => scrolled(ui, pane, "pdf", |ui| card_rows(ui, tokens, "pdf", &d.rows)),
         Content::Meta(m) => scrolled(ui, pane, "meta", |ui| {
@@ -1974,7 +1957,7 @@ fn svg(
 }
 
 /// The chosen background behind an SVG picture or thumbnail.
-fn svg_backdrop(ui: &Ui, tokens: &Tokens, rect: egui::Rect, background: SvgBackground) {
+pub(crate) fn svg_backdrop(ui: &Ui, tokens: &Tokens, rect: egui::Rect, background: SvgBackground) {
     let fill = match background {
         SvgBackground::Checkered => {
             return crate::checkerboard::Checkerboard::new(tokens).paint(ui, rect);
@@ -2512,899 +2495,21 @@ fn video_controls(
     );
 }
 
-#[allow(clippy::too_many_arguments)]
-fn thumb_toolbar(
-    ui: &mut Ui,
-    pane: PaneId,
-    on: bool,
-    size: usize,
-    sort: ThumbSort,
-    group: bool,
-    recursive: bool,
-    actions: &mut Vec<Action>,
-) {
-    let r = ui
-        .add(egui::Button::selectable(recursive, "Recursive"))
-        .on_hover_text("Include subfolders (also in Preferences)");
-    if r.clicked() {
-        actions.push(("prefs.content.recursive", json!({ "value": !recursive })));
-    }
-    ui.separator();
-    if ui.add(egui::Button::selectable(on, "Thumbnails")).clicked() {
-        actions.push(("content.thumbs.toggle", json!({})));
-    }
-    if on {
-        for (ix, (label, name)) in [("S", "small"), ("M", "medium"), ("L", "large")]
-            .into_iter()
-            .enumerate()
-        {
-            let r = ui
-                .add(egui::Button::selectable(size == ix, label))
-                .on_hover_text(format!("{name} thumbnails"));
-            if r.clicked() {
-                actions.push(("content.thumbs.size", json!({ "size": name })));
-            }
-        }
-        ui.separator();
-        let label_of = |choice: ThumbSort| match choice {
-            ThumbSort::Name => "Name",
-            ThumbSort::Modified => "Modified",
-            ThumbSort::Type => "Type",
-        };
-        egui::ComboBox::from_id_salt(("pv-thumb-sort", pane))
-            .selected_text(format!("Sort: {}", label_of(sort)))
-            .show_ui(ui, |ui| {
-                for (choice, name) in ThumbSort::ALL {
-                    if ui
-                        .selectable_label(sort == choice, label_of(choice))
-                        .on_hover_text("Order the thumbnails by this property")
-                        .clicked()
-                    {
-                        actions.push(("content.thumbs.sort", json!({ "by": name })));
-                    }
-                }
-            })
-            .response
-            .on_hover_text("Order of the thumbnails");
-        if recursive {
-            let r = ui
-                .add(egui::Button::selectable(group, "By folder"))
-                .on_hover_text("Group files under their subfolder (off: one list of all files)");
-            if r.clicked() {
-                actions.push(("content.thumbs.group", json!({ "on": !group })));
-            }
-        }
-    }
-}
-
-/// Short type label for the tile of a file without a thumbnail.
-fn tile_label(entry: &fm_vfs::Entry) -> String {
-    if entry.is_dir_like() {
-        return "Folder".into();
-    }
-    match entry.name.rsplit_once('.') {
-        Some((stem, ext)) if !stem.is_empty() && ext.chars().count() <= 5 => ext.to_uppercase(),
-        _ => "File".into(),
-    }
-}
-
-/// Virtualized thumbnail grid for a folder: only the rows on screen are laid out, and the
-/// engine is told which window is visible so it decodes just those (plus a screenful around).
-#[allow(clippy::too_many_arguments)]
-const ARROW_KEYS: egui::EventFilter = egui::EventFilter {
-    horizontal_arrows: true,
-    vertical_arrows: true,
-    tab: false,
-    escape: false,
-};
-
-/// The thumbnail grid's selection, with the same click rules as the file listing:
-/// click selects one, Ctrl toggles, Shift extends from the anchor.
-#[derive(Clone, Default)]
-struct ThumbSel {
-    names: std::collections::BTreeSet<String>,
-    anchor: usize,
-}
-
-impl ThumbSel {
-    fn click(&mut self, items: &[fm_vfs::Entry], index: usize, shift: bool, toggle: bool) {
-        let Some(entry) = items.get(index) else {
-            return;
-        };
-        if shift {
-            let (lo, hi) = (self.anchor.min(index), self.anchor.max(index));
-            self.names = items
-                .iter()
-                .skip(lo)
-                .take(hi - lo + 1)
-                .map(|e| e.name.clone())
-                .collect();
-        } else if toggle {
-            if !self.names.remove(&entry.name) {
-                self.names.insert(entry.name.clone());
-            }
-            self.anchor = index;
-        } else {
-            self.names = std::iter::once(entry.name.clone()).collect();
-            self.anchor = index;
-        }
-    }
-}
-
-#[derive(Clone, Copy)]
-enum RowKind {
-    Header(usize),
-    Cells(usize, usize),
-}
-
-struct PlanRow {
-    top: f32,
-    h: f32,
-    kind: RowKind,
-}
-
-/// Vertical layout of the grid: tile rows, plus a heading row per subfolder when grouped.
-struct GridPlan {
-    rows: Vec<PlanRow>,
-    total: f32,
-    /// Indices into `rows` of the tile rows, in order.
-    cell_rows: Vec<usize>,
-    /// For every item, its position in `cell_rows`.
-    pos_of: Vec<usize>,
-}
-
-impl GridPlan {
-    fn new(
-        a: &fm_content::arrange::Arranged,
-        cols: usize,
-        row_h: &dyn Fn(usize, usize) -> f32,
-        head_h: f32,
-    ) -> Self {
-        let len = a.items.len();
-        let mut plan = Self {
-            rows: Vec::new(),
-            total: 0.0,
-            cell_rows: Vec::new(),
-            pos_of: vec![0; len],
-        };
-        let spans: Vec<(Option<usize>, usize, usize)> = if a.groups.is_empty() {
-            vec![(None, 0, len)]
-        } else {
-            a.groups
-                .iter()
-                .enumerate()
-                .map(|(i, g)| {
-                    (
-                        Some(i),
-                        g.start,
-                        a.groups.get(i + 1).map_or(len, |n| n.start),
-                    )
-                })
-                .collect()
-        };
-        for (group, start, end) in spans {
-            if let Some(group) = group {
-                plan.push(head_h, RowKind::Header(group));
-            }
-            let mut at = start;
-            while at < end {
-                let next = (at + cols).min(end);
-                plan.cell_rows.push(plan.rows.len());
-                for slot in plan.pos_of.iter_mut().take(next).skip(at) {
-                    *slot = plan.cell_rows.len() - 1;
-                }
-                plan.push(row_h(at, next), RowKind::Cells(at, next));
-                at = next;
-            }
-        }
-        plan
-    }
-
-    fn push(&mut self, h: f32, kind: RowKind) {
-        self.rows.push(PlanRow {
-            top: self.total,
-            h,
-            kind,
-        });
-        self.total += h;
-    }
-
-    fn cell_row(&self, index: usize) -> Option<&PlanRow> {
-        self.rows
-            .get(*self.cell_rows.get(*self.pos_of.get(index)?)?)
-    }
-
-    fn top_of(&self, index: usize) -> f32 {
-        self.cell_row(index).map_or(0.0, |r| r.top)
-    }
-
-    /// Move `rows` tile rows up or down, keeping the column where the target row is long enough.
-    fn step_rows(&self, from: usize, rows: isize) -> usize {
-        let Some(RowKind::Cells(start, _)) = self.cell_row(from).map(|r| r.kind) else {
-            return from;
-        };
-        let pos = self.pos_of.get(from).copied().unwrap_or(0) as isize;
-        let last = self.cell_rows.len().saturating_sub(1) as isize;
-        let want = pos + rows;
-        // A page key past either end lands on the first or last tile.
-        if rows.abs() > 1 && !(0..=last).contains(&want) {
-            return if want < 0 {
-                0
-            } else {
-                self.pos_of.len().saturating_sub(1)
-            };
-        }
-        let to = want.clamp(0, last) as usize;
-        let target = self
-            .cell_rows
-            .get(to)
-            .and_then(|r| self.rows.get(*r))
-            .map(|r| r.kind);
-        match target {
-            Some(RowKind::Cells(s, e)) => (s + (from - start)).min(e.saturating_sub(1)),
-            _ => from,
-        }
-    }
-
-    fn visible(&self, y0: f32, y1: f32) -> std::ops::Range<usize> {
-        let first = self.rows.partition_point(|r| r.top + r.h <= y0);
-        let end = self.rows.partition_point(|r| r.top < y1);
-        first..end.max(first)
-    }
-
-    /// `(first, count)` of the tiles on the visible rows.
-    fn window(&self, visible: &std::ops::Range<usize>) -> Option<(usize, usize)> {
-        let mut cells = self
-            .rows
-            .get(visible.clone())?
-            .iter()
-            .filter_map(|r| match r.kind {
-                RowKind::Cells(s, e) => Some((s, e)),
-                RowKind::Header(_) => None,
-            });
-        let (first, mut last) = cells.next()?;
-        for (_, e) in cells {
-            last = e;
-        }
-        Some((first, last - first))
-    }
-}
-
-/// The grid's display order, rebuilt only when the folder document, sort or grouping changes.
-fn arranged_for(
-    ctx: &egui::Context,
-    pane: PaneId,
-    d: &DirDoc,
-    sort: ThumbSort,
-    group: bool,
-) -> Arc<fm_content::arrange::Arranged> {
-    let key = (
-        d.items.as_ptr() as usize,
-        d.items.len(),
-        d.files,
-        d.bytes,
-        d.recursive,
-        sort,
-        group,
-    );
-    let id = Id::NULL.with(("pv-thumb-arranged", pane));
-    type Cached = (
-        (usize, usize, usize, u64, bool, ThumbSort, bool),
-        Arc<fm_content::arrange::Arranged>,
-    );
-    crate::frame_cache::touch::<Cached>(ctx, id);
-    if let Some((k, a)) = ctx.data(|dt| dt.get_temp::<Cached>(id))
-        && k == key
-    {
-        return a;
-    }
-    let a = Arc::new(fm_content::arrange::arrange(d, sort, group));
-    ctx.data_mut(|dt| dt.insert_temp(id, (key, a.clone())));
-    a
-}
-
-#[allow(clippy::too_many_arguments)]
-fn thumb_grid(
-    ui: &mut Ui,
-    s: &Session,
-    pane: PaneId,
-    tokens: &Tokens,
-    d: &DirDoc,
-    size: usize,
-    sort: ThumbSort,
-    group: bool,
-    full_names: bool,
-    asked: Option<(usize, usize)>,
-    actions: &mut Vec<Action>,
-    open: &mut Option<fm_vfs::VfsUri>,
-    dir: Option<fm_vfs::VfsUri>,
-    published: &mut Option<fm_engine::file_cmds::GridSelection>,
-) {
-    use fm_content::thumbs::EDGES;
-    use fm_engine::thumbs::ThumbState;
-
-    let arranged = arranged_for(ui.ctx(), pane, d, sort, group);
-    let items = &arranged.items;
-    if items.is_empty() {
-        centered(ui, tokens, "(empty folder)");
-        return;
-    }
-    let edge = EDGES.get(size).copied().unwrap_or(EDGES[0]);
-    let gap = tokens.padding;
-    let line_h = ui.fonts_mut(|f| f.row_height(&tokens.font()));
-    let width = ui.available_width();
-    let cell = (edge as f32 * content_scale(ui)).min((width - gap).max(32.0));
-    // The interface font is monospace, so the wrapped height of every name follows from its
-    // length; each tile row is as tall as its own longest name.
-    let per_row = if full_names {
-        let char_w = ui
-            .fonts_mut(|f| f.glyph_width(&tokens.font(), 'M'))
-            .max(1.0);
-        (((cell - 2.0 * gap) / char_w).floor() as usize).max(1)
-    } else {
-        usize::MAX
-    };
-    let max_label_rows = if full_names { 8 } else { 1 };
-    let lines_of = |e: &fm_vfs::Entry| {
-        if full_names {
-            fm_content::arrange::base_name(&e.name)
-                .chars()
-                .count()
-                .div_ceil(per_row)
-                .clamp(1, max_label_rows)
-        } else {
-            1
-        }
-    };
-    let cols = (((width + gap) / (cell + gap)).floor() as usize).max(1);
-    let one_row_h = cell + line_h + gap * 2.0;
-    let head_h = line_h + 2.0 + gap * 5.5;
-    let row_height = |first: usize, last: usize| {
-        let rows = items
-            .get(first..last)
-            .map_or(1, |r| r.iter().map(&lines_of).max().unwrap_or(1));
-        cell + line_h * rows as f32 + gap * 2.0
-    };
-    let plan = GridPlan::new(&arranged, cols, &row_height, head_h);
-
-    let ctx = ui.ctx().clone();
-    let cache_id = Id::NULL.with(("pv-thumb-tex", pane));
-    type Cache =
-        std::collections::HashMap<usize, (Arc<fm_content::thumbs::Thumb>, egui::TextureHandle)>;
-    let mut cache: Cache = ctx.data_mut(|dt| dt.get_temp(cache_id)).unwrap_or_default();
-    let mut used: Cache = Cache::new();
-    let mut waiting = false;
-    let mut window = None;
-
-    // Keyboard cursor: only active once a cell was clicked (grid focus).
-    let grid_id = Id::NULL.with(("pv-thumb-grid", pane));
-    let state_id = Id::NULL.with(("pv-thumb-state", pane));
-    let (mut cursor, mut offset, view_h): (usize, f32, f32) = ctx
-        .data_mut(|dt| dt.get_temp(state_id))
-        .unwrap_or((0, 0.0, 0.0));
-    let count = items.len();
-    // A grid that was not drawn last frame (just toggled on, or a new folder) takes the focus
-    // with the cursor on the first item, so the keys work immediately.
-    let pass = ctx.cumulative_pass_nr();
-    let shown_id = Id::NULL.with(("pv-thumb-shown", pane));
-    let want_id = Id::NULL.with(("pv-thumb-want-focus", pane));
-    let last_shown: Option<u64> = ctx.data(|dt| dt.get_temp(shown_id));
-    let sel_id = Id::NULL.with(("pv-thumb-sel", pane));
-    let mut sel: ThumbSel = ctx.data_mut(|dt| dt.get_temp(sel_id)).unwrap_or_default();
-    if last_shown.is_none_or(|n| pass.saturating_sub(n) > 2) {
-        cursor = 0;
-        offset = 0.0;
-        sel = ThumbSel::default();
-        ctx.data_mut(|dt| dt.insert_temp(want_id, true));
-    }
-    // Keep asking until egui reports the focus (the first pass of a window may be discarded).
-    // A Content pane following another pane's cursor (e.g. landing on a folder) must not steal the
-    // keyboard from that pane, so the grid only claims focus when its own pane is focused.
-    // A dialog such as Preferences owns the keyboard: the grid lets go until it closes.
-    let pane_focused = s.layout.focused() == pane && !crate::dialog_style::dialog_open(ui.ctx());
-    let want = ctx.data(|dt| dt.get_temp::<bool>(want_id)).unwrap_or(false);
-    if pane_focused {
-        if ctx.memory(|m| m.has_focus(grid_id)) {
-            ctx.data_mut(|dt| dt.insert_temp(want_id, false));
-        } else if want || ctx.memory(|m| m.focused().is_none()) {
-            ctx.memory_mut(|m| m.request_focus(grid_id));
-        }
-    }
-    ctx.data_mut(|dt| dt.insert_temp(shown_id, pass));
-    cursor = cursor.min(count - 1);
-    let mut scroll_to = None;
-    // Registering the widget keeps egui from dropping focus as "disappeared".
-    ui.interact(ui.max_rect(), grid_id, Sense::focusable_noninteractive());
-    let active = ctx.memory_mut(|m| {
-        let mut on = m.has_focus(grid_id);
-        if on && !pane_focused {
-            m.surrender_focus(grid_id);
-            on = false;
-        }
-        if on {
-            m.set_focus_lock_filter(grid_id, ARROW_KEYS);
-        }
-        on
-    });
-    ctx.data_mut(|dt| dt.insert_temp(Id::NULL.with("pv-grid-active"), active));
-    if active {
-        let page_rows = ((view_h / one_row_h).floor() as usize)
-            .saturating_sub(1)
-            .max(1);
-        let step = |from: usize, rows: isize| plan.step_rows(from, rows);
-        let mut target = cursor;
-        ui.input_mut(|i| {
-            use egui::{Key, Modifiers};
-            if i.consume_key(Modifiers::COMMAND, Key::A) {
-                sel.names = items.iter().map(|e| e.name.clone()).collect();
-            }
-            if i.consume_key(Modifiers::NONE, Key::Enter)
-                && let Some(entry) = items.get(cursor)
-            {
-                *open = Some(entry.uri.clone());
-            }
-            // Shift variants extend the selection; the movement itself is the same.
-            let mut key =
-                |k| i.consume_key(Modifiers::SHIFT, k) | i.consume_key(Modifiers::NONE, k);
-            if key(Key::ArrowLeft) {
-                target = target.saturating_sub(1);
-            }
-            if key(Key::ArrowRight) {
-                target = (target + 1).min(count - 1);
-            }
-            if key(Key::ArrowUp) {
-                target = step(target, -1);
-            }
-            if key(Key::ArrowDown) {
-                target = step(target, 1);
-            }
-            if key(Key::PageUp) {
-                target = step(target, -(page_rows as isize));
-            }
-            if key(Key::PageDown) {
-                target = step(target, page_rows as isize);
-            }
-            if key(Key::Home) {
-                target = 0;
-            }
-            if key(Key::End) {
-                target = count - 1;
-            }
-        });
-        if target != cursor {
-            cursor = target;
-            sel.click(items, cursor, ui.input(|i| i.modifiers.shift), false);
-            // Minimal scroll: only move when the cursor row leaves the viewport.
-            let top = plan.top_of(cursor);
-            let bottom = top + plan.cell_row(cursor).map_or(one_row_h, |r| r.h) - gap;
-            if top < offset {
-                scroll_to = Some(top);
-            } else if bottom > offset + view_h {
-                scroll_to = Some(bottom - view_h);
-            }
-        }
-    }
-
-    let mut area = ScrollArea::vertical()
-        .id_salt(("pv-thumbs", pane))
-        .auto_shrink(false);
-    if let Some(y) = scroll_to {
-        area = area.vertical_scroll_offset(y.max(0.0));
-    }
-    let out = area.show_viewport(ui, |ui, viewport| {
-        let origin = ui.cursor().min;
-        ui.allocate_space(vec2(width, plan.total));
-        let visible = plan.visible(viewport.min.y, viewport.max.y);
-        window = plan.window(&visible);
-        for row_ix in visible {
-            let Some(row) = plan.rows.get(row_ix) else {
-                break;
-            };
-            let (first, last) = match row.kind {
-                RowKind::Header(group) => {
-                    if let Some(g) = arranged.groups.get(group) {
-                        let end = arranged
-                            .groups
-                            .get(group + 1)
-                            .map_or(items.len(), |next| next.start);
-                        let title = if g.folder.is_empty() {
-                            "This folder".to_string()
-                        } else {
-                            g.folder.clone()
-                        };
-                        // A filled band with an accent edge, after some air above, so a
-                        // new folder reads as a section break rather than another caption.
-                        let band = egui::Rect::from_min_size(
-                            origin + vec2(0.0, row.top + gap * 3.5),
-                            vec2(width, head_h - gap * 4.0),
-                        );
-                        let painter = ui.painter();
-                        painter.rect_filled(band, tokens.corner_radius, tokens.hover_bg);
-                        painter.rect_filled(
-                            egui::Rect::from_min_size(band.min, vec2(4.0, band.height())),
-                            tokens.corner_radius,
-                            tokens.accent,
-                        );
-                        let title_pos = band.left_center() + vec2(gap * 2.0, 0.0);
-                        let title_rect = painter.text(
-                            title_pos,
-                            egui::Align2::LEFT_CENTER,
-                            title,
-                            tokens.font(),
-                            tokens.text,
-                        );
-                        painter.text(
-                            title_rect.right_center() + vec2(gap, 0.0),
-                            egui::Align2::LEFT_CENTER,
-                            format!("{} files", end - g.start),
-                            tokens.font(),
-                            tokens.text_muted,
-                        );
-                    }
-                    continue;
-                }
-                RowKind::Cells(first, last) => (first, last),
-            };
-            for index in first..last {
-                let Some(entry) = items.get(index) else {
-                    break;
-                };
-                let col = index - first;
-                let rect = egui::Rect::from_min_size(
-                    origin + vec2(col as f32 * (cell + gap), row.top),
-                    vec2(cell, row.h - gap),
-                );
-                let resp = ui.interact(
-                    rect,
-                    Id::NULL.with(("pv-thumb-cell", pane, index)),
-                    Sense::click_and_drag(),
-                );
-                if resp.drag_started() {
-                    if !sel.names.contains(&entry.name) {
-                        cursor = index;
-                        sel.click(items, index, false, false);
-                    }
-                    let sources: Vec<_> = items
-                        .iter()
-                        .filter(|e| sel.names.contains(&e.name))
-                        .map(|e| e.uri.clone())
-                        .collect();
-                    resp.dnd_set_drag_payload(crate::dnd::DragPayload {
-                        sources,
-                        origin: pane,
-                    });
-                }
-                if resp.clicked() || resp.secondary_clicked() {
-                    cursor = index;
-                    let m = ui.input(|i| i.modifiers);
-                    if resp.clicked() {
-                        sel.click(items, index, m.shift, m.command);
-                    } else if !sel.names.contains(&entry.name) {
-                        sel.click(items, index, false, false);
-                    }
-                    ctx.memory_mut(|m| {
-                        m.request_focus(grid_id);
-                        m.set_focus_lock_filter(grid_id, ARROW_KEYS);
-                    });
-                }
-                if resp.double_clicked() {
-                    *open = Some(entry.uri.clone());
-                }
-                crate::context_menu::attach(&resp, s, &entry.uri, open);
-                let focused = ctx.memory(|m| m.has_focus(grid_id));
-                if sel.names.contains(&entry.name) {
-                    ui.painter()
-                        .rect_filled(rect, tokens.corner_radius, tokens.selection_bg);
-                } else if resp.hovered() {
-                    ui.painter()
-                        .rect_filled(rect, tokens.corner_radius, tokens.hover_bg);
-                }
-                if focused && index == cursor {
-                    ui.painter().rect_stroke(
-                        rect,
-                        tokens.corner_radius,
-                        egui::Stroke::new(tokens.border_width.max(1.5), tokens.accent),
-                        egui::StrokeKind::Inside,
-                    );
-                }
-                let art = egui::Rect::from_min_size(rect.min, vec2(cell, cell));
-                match s.thumbs.get(entry, edge) {
-                    ThumbState::Ready(t) => {
-                        let key = Arc::as_ptr(&t) as usize;
-                        let (_, tex) = cache.remove(&key).unwrap_or_else(|| {
-                            let ci = egui::ColorImage::from_rgba_unmultiplied(
-                                [t.width as usize, t.height as usize],
-                                &t.rgba,
-                            );
-                            let tex = ctx.load_texture(
-                                format!("pv-thumb-{pane}-{key}"),
-                                ci,
-                                egui::TextureOptions::LINEAR,
-                            );
-                            (t.clone(), tex)
-                        });
-                        let natural = vec2(t.width as f32, t.height as f32);
-                        let fit = cell / edge as f32;
-                        let draw = natural * fit;
-                        let at = egui::Rect::from_center_size(art.center(), draw);
-                        if fm_content::thumbs::classify(&entry.name)
-                            == fm_content::thumbs::ThumbKind::Svg
-                        {
-                            svg_backdrop(ui, tokens, at, s.prefs.svg_background);
-                        }
-                        egui::Image::new((tex.id(), draw)).paint_at(ui, at);
-                        used.insert(key, (t, tex));
-                    }
-                    state => {
-                        waiting |= matches!(state, ThumbState::Pending);
-                        let inner = art.shrink(gap);
-                        ui.painter().rect_stroke(
-                            inner,
-                            tokens.corner_radius,
-                            egui::Stroke::new(tokens.border_width, tokens.border),
-                            egui::StrokeKind::Inside,
-                        );
-                        if matches!(state, ThumbState::Pending) {
-                            ui.painter().text(
-                                inner.center(),
-                                egui::Align2::CENTER_CENTER,
-                                "…",
-                                tokens.font(),
-                                tokens.text_muted,
-                            );
-                        } else {
-                            let kind = if entry.is_dir_like() {
-                                crate::filetype::Kind::Folder
-                            } else {
-                                crate::filetype::kind_of_name(&entry.name)
-                            };
-                            let colour = tokens.kind.of(kind);
-                            let size = (inner.width().min(inner.height()) * 0.6).max(12.0);
-                            let label = tile_label(entry);
-                            let up = if label == "Folder" { 0.0 } else { size * 0.14 };
-                            crate::filetype::paint(
-                                ui.painter(),
-                                kind,
-                                inner.center() - vec2(0.0, up),
-                                size,
-                                colour,
-                            );
-                            if label != "Folder" && inner.height() >= 56.0 {
-                                ui.painter().text(
-                                    egui::pos2(inner.center().x, inner.bottom() - 6.0),
-                                    egui::Align2::CENTER_BOTTOM,
-                                    label,
-                                    tokens.font(),
-                                    tokens.text_muted,
-                                );
-                            }
-                        }
-                    }
-                }
-                let mut job = LayoutJob::simple(
-                    fm_content::arrange::base_name(&entry.name).to_string(),
-                    tokens.font(),
-                    tokens.text,
-                    (cell - 2.0 * gap).max(16.0),
-                );
-                job.wrap.max_rows = max_label_rows;
-                job.wrap.break_anywhere = true;
-                job.halign = egui::Align::Center;
-                let galley = ui.fonts_mut(|f| f.layout_job(job));
-                let pos = egui::pos2(
-                    rect.center().x - galley.rect.center().x,
-                    rect.min.y + cell + 1.0,
-                );
-                ui.painter().galley(pos, galley, tokens.text);
-                resp.on_hover_text(&entry.name);
-            }
-        }
-    });
-    offset = out.state.clamped_offset().y;
-    ctx.data_mut(|dt| dt.insert_temp(state_id, (cursor, offset, out.inner_rect.height())));
-    if let Some(dir) = dir {
-        *published = Some(fm_engine::file_cmds::GridSelection {
-            pane,
-            dir,
-            items: items
-                .iter()
-                .filter(|e| sel.names.contains(&e.name))
-                .map(|e| e.uri.clone())
-                .collect(),
-        });
-    }
-    ctx.data_mut(|dt| dt.insert_temp(sel_id, sel));
-    ctx.data_mut(|dt| dt.insert_temp(cache_id, used));
-    crate::frame_cache::touch::<Cache>(&ctx, cache_id);
-    if waiting {
-        ctx.request_repaint_after(std::time::Duration::from_millis(100));
-    }
-    if let Some(w) = window
-        && asked != Some(w)
-    {
-        actions.push((
-            "content.thumbs.visible",
-            json!({ "first": w.0, "count": w.1 }),
-        ));
-    }
-    if d.items_truncated {
-        ui.label(tokens.muted(format!("Showing the first {} entries", items.len())));
-    }
-}
-
-const SUBDIRS_SHOWN: usize = 12;
-
-/// Returns `true` when the Subfolders section's Scan again button (shown when `rescan`) was
-/// clicked.
-fn dir_card(ui: &mut Ui, tokens: &Tokens, d: &DirDoc, rescan: bool) -> bool {
-    let mut clicked = false;
-    information(ui, tokens, "Folder summary", |ui| {
-        clicked = dir_details(ui, tokens, d, rescan && d.recursive && !d.scanning);
-    });
-    clicked
-}
-
-fn dir_details(ui: &mut Ui, tokens: &Tokens, d: &DirDoc, rescan: bool) -> bool {
-    let mut clicked = false;
-    let mut rows = vec![
-        ("Files".to_string(), d.files.to_string()),
-        ("Folders".to_string(), d.dirs.to_string()),
-        ("Other".to_string(), d.other.to_string()),
+/// A folder among several previewed items: its totals in short.
+fn dir_card(ui: &mut Ui, tokens: &Tokens, d: &DirDoc) {
+    let rows = [
         (
             "Total size".to_string(),
-            format!(
-                "{} ({} bytes)",
-                crate::listing::human_size(d.bytes),
-                d.bytes
-            ),
+            crate::listing::human_size(d.bytes),
+        ),
+        (
+            "Contains".to_string(),
+            crate::summary_view::counts(d.files as u64, d.dirs as u64, d.other as u64),
         ),
     ];
-    if d.files > 0 {
-        rows.push((
-            "Average file".to_string(),
-            crate::listing::human_size(d.bytes / d.files as u64),
-        ));
-    }
-    if let Some((name, size)) = &d.largest {
-        rows.push((
-            "Largest".to_string(),
-            format!("{name} ({})", crate::listing::human_size(*size)),
-        ));
-    }
-    if d.hidden > 0 {
-        rows.push(("Hidden".to_string(), d.hidden.to_string()));
-    }
-    if let Some((name, _)) = &d.newest {
-        rows.push(("Newest".to_string(), name.clone()));
-    }
-    if let Some((name, _)) = &d.oldest {
-        rows.push(("Oldest".to_string(), name.clone()));
-    }
-    if d.recursive {
-        rows.push(("Scope".to_string(), "all subfolders".to_string()));
-    }
-    card_rows(ui, tokens, "pv-dir", &rows);
-    let mut subdirs: Vec<(&String, &(usize, u64))> = d.subdirs.iter().collect();
-    subdirs.sort_by(|a, b| b.1.1.cmp(&a.1.1).then(a.0.cmp(b.0)));
-    let more = subdirs.len().saturating_sub(SUBDIRS_SHOWN);
-    if !subdirs.is_empty() || rescan {
-        ui.add_space(tokens.padding);
-        if rescan {
-            clicked = crate::dialog_style::section_heading_button(
-                ui,
-                tokens,
-                "Subfolders",
-                crate::tool_icons::Icon::Reload,
-                "Scan again",
-                "Scan this folder and its subfolders again. Slow scans are kept and shown \
-                 again without scanning until you scan again.",
-            )
-            .clicked();
-        } else {
-            crate::dialog_style::section_heading(ui, tokens, "Subfolders");
-        }
-        let width = ui.available_width();
-        let size_width = tokens.font_size * 5.5;
-        let count_width = tokens.font_size * 3.0;
-        let name_width = (width - size_width - count_width - 24.0).max(20.0);
-        if subdirs.is_empty() {
-            crate::dialog_style::hint(ui, tokens, "No subfolders");
-        }
-        if !subdirs.is_empty() {
-            egui::Grid::new("pv-subdirs")
-                .num_columns(3)
-                .min_row_height(tokens.font_size + 4.0)
-                .spacing([12.0, 5.0])
-                .show(ui, |ui| {
-                    for (title, width) in [
-                        ("Name", name_width),
-                        ("Size", size_width),
-                        ("Files", count_width),
-                    ] {
-                        ui.allocate_ui_with_layout(
-                            vec2(width, tokens.font_size + 4.0),
-                            egui::Layout::top_down(egui::Align::Min),
-                            |ui| {
-                                ui.label(RichText::new(title).color(tokens.text_muted));
-                            },
-                        );
-                    }
-                    ui.end_row();
-                    for (name, (count, bytes)) in subdirs.into_iter().take(SUBDIRS_SHOWN) {
-                        ui.allocate_ui_with_layout(
-                            vec2(name_width, tokens.font_size + 4.0),
-                            egui::Layout::top_down(egui::Align::Min),
-                            |ui| {
-                                // Drives in This PC read `C:`, not `C:/`.
-                                let drive = d
-                                    .items
-                                    .iter()
-                                    .any(|e| &e.name == name && e.uri.is_drive_root());
-                                let shown = if drive {
-                                    name.to_string()
-                                } else {
-                                    format!("{name}/")
-                                };
-                                ui.add(egui::Label::new(shown).truncate())
-                                    .on_hover_text(name);
-                            },
-                        );
-                        ui.label(crate::listing::human_size(*bytes));
-                        ui.label(count.to_string());
-                        ui.end_row();
-                    }
-                });
-        }
-        if more > 0 {
-            crate::dialog_style::hint(ui, tokens, format!("and {more} more folders"));
-        }
-    }
-    if d.unreadable > 0 {
-        ui.label(
-            RichText::new(format!("{} folder(s) could not be read", d.unreadable))
-                .color(tokens.warning),
-        );
-    }
-    if let Some(at) = d.scanned_at {
-        let when = crate::listing::format_mtime(at);
-        let text = if d.outdated {
-            format!("Scanned at {when}; changed since the scan")
-        } else {
-            format!("Scanned at {when}")
-        };
-        if d.outdated {
-            ui.label(RichText::new(text).color(tokens.warning));
-        } else {
-            crate::dialog_style::hint(ui, tokens, text);
-        }
-    }
-    if d.other_filesystems > 0 {
-        crate::dialog_style::hint(
-            ui,
-            tokens,
-            format!(
-                "{} folder(s) on other filesystems not counted",
-                d.other_filesystems
-            ),
-        );
-    }
-    if d.scanning {
-        ui.horizontal(|ui| {
-            ui.add(crate::spinner::Spinner::new());
-            crate::dialog_style::hint(ui, tokens, "Still scanning; totals so far");
-        });
-        ui.ctx()
-            .request_repaint_after(std::time::Duration::from_millis(500));
-    }
-    if d.truncated {
-        let why = if d.recursive {
-            "The scan stopped early; totals only cover the folders listed before that"
-        } else {
-            "Only the first entries were counted"
-        };
-        crate::dialog_style::hint(ui, tokens, why);
-    }
-    clicked
+    information(ui, tokens, "Folder", |ui| {
+        card_rows(ui, tokens, "pv-dir", &rows);
+    });
 }
 
 // ---- log mode ----
@@ -3914,12 +3019,6 @@ fn log_row(
     });
 }
 
-/// True while a thumbnail grid owns the keyboard, so the file listing must not also act on keys.
-pub fn grid_has_keyboard(ctx: &egui::Context) -> bool {
-    ctx.data(|dt| dt.get_temp::<bool>(Id::NULL.with("pv-grid-active")))
-        .unwrap_or(false)
-}
-
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic)]
 mod tests {
@@ -4052,66 +3151,6 @@ mod tests {
             spacing.set(next);
             harness.run_steps(4);
             assert_eq!(first_part(&harness).as_ref(), Some(&before), "{next}");
-        }
-    }
-
-    /// Capability `content-pane`: a kept folder scan says when it was made, that it changed
-    /// since and what it left out, and its Scan again button works with mouse and keyboard.
-    #[test]
-    fn a_kept_folder_scan_says_its_age_and_offers_to_scan_again() {
-        use egui_kittest::kittest::Queryable;
-
-        let fs = fm_testkit::MemFs::new();
-        fs.mkdirs_str("/d/sub").expect("dirs");
-        let root = fm_vfs::Vfs::stat(&fs, &VfsUri::parse("/d").expect("uri"));
-        let mut doc = fm_content::dir::summarize(
-            &fs,
-            &root.expect("stat"),
-            &fm_content::Limits::default(),
-            true,
-        )
-        .expect("summary");
-        doc.scanned_at = Some(std::time::SystemTime::now());
-        doc.other_filesystems = 2;
-        for tokens in [Tokens::dark(), Tokens::light()] {
-            let mut h = egui_kittest::Harness::builder()
-                .with_size(vec2(420.0, 600.0))
-                .build_ui_state(
-                    |ui, (doc, rescan, clicks): &mut (DirDoc, bool, usize)| {
-                        if dir_card(ui, &tokens, doc, *rescan) {
-                            *clicks += 1;
-                        }
-                    },
-                    (doc.clone(), true, 0),
-                );
-            h.run();
-            h.get_by_label_contains("Scanned at ");
-            assert!(
-                h.query_by_label_contains("changed since the scan")
-                    .is_none()
-            );
-            h.get_by_label("2 folder(s) on other filesystems not counted");
-            h.get_by_role_and_label(egui::accesskit::Role::Button, "Scan again")
-                .click();
-            h.run();
-            assert_eq!(h.state().2, 1, "a click scans again");
-            h.get_by_label("Scan again").focus();
-            h.run();
-            h.key_press(egui::Key::Enter);
-            h.run();
-            assert_eq!(h.state().2, 2, "so does Enter");
-
-            h.state_mut().0.outdated = true;
-            h.run();
-            h.get_by_label_contains("changed since the scan");
-
-            h.state_mut().0.scanning = true;
-            h.step();
-            assert!(h.query_by_label("Scan again").is_none(), "still scanning");
-            h.state_mut().0.scanning = false;
-            h.state_mut().1 = false;
-            h.run();
-            assert!(h.query_by_label("Scan again").is_none(), "nothing to renew");
         }
     }
 
@@ -4642,31 +3681,6 @@ mod tests {
         assert!(!name.is_empty());
     }
 
-    #[test]
-    fn thumb_selection_follows_the_listing_click_rules() {
-        use fm_vfs::{Entry, EntryKind, VfsUri};
-        let items: Vec<Entry> = ["a", "b", "c", "d", "e"]
-            .iter()
-            .map(|n| {
-                let uri = VfsUri::parse(&format!("/t/{n}")).expect("uri");
-                let mut e = Entry::new(uri, EntryKind::File);
-                e.name = (*n).to_string();
-                e
-            })
-            .collect();
-        let names = |s: &ThumbSel| s.names.iter().cloned().collect::<Vec<_>>().join("");
-        let mut s = ThumbSel::default();
-        s.click(&items, 1, false, false);
-        assert_eq!(names(&s), "b");
-        s.click(&items, 3, false, true);
-        assert_eq!(names(&s), "bd");
-        s.click(&items, 3, false, true);
-        assert_eq!(names(&s), "b");
-        s.click(&items, 4, true, false);
-        assert_eq!(names(&s), "de");
-        s.click(&items, 9, false, false);
-        assert_eq!(names(&s), "de");
-    }
     use fm_vfs::VfsUri;
     use std::time::{Duration, Instant};
 
@@ -4675,14 +3689,6 @@ mod tests {
         0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 0x1f, 0x15, 0xc4, 0x89, 0, 0, 0, 0x0d, 0x49, 0x44,
         0x41, 0x54, 0x78, 0x9c, 0x63, 0x60, 0, 0, 0, 2, 0, 1, 0xe2, 0x21, 0xbc, 0x33, 0, 0, 0, 0,
         0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
-    ];
-
-    const GOOD_PNG: &[u8] = &[
-        0x89, 0x50, 0x4e, 0x47, 0xd, 0xa, 0x1a, 0xa, 0x0, 0x0, 0x0, 0xd, 0x49, 0x48, 0x44, 0x52,
-        0x0, 0x0, 0x0, 0x1, 0x0, 0x0, 0x0, 0x1, 0x8, 0x6, 0x0, 0x0, 0x0, 0x1f, 0x15, 0xc4, 0x89,
-        0x0, 0x0, 0x0, 0xd, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0x60, 0x64, 0x62, 0xfe, 0xf,
-        0x0, 0x1, 0x14, 0x1, 0x6, 0xd6, 0xb9, 0xa6, 0x45, 0x0, 0x0, 0x0, 0x0, 0x49, 0x45, 0x4e,
-        0x44, 0xae, 0x42, 0x60, 0x82,
     ];
 
     fn frame(s: &mut Session, pane: PaneId, tokens: &Tokens) {
@@ -4820,141 +3826,6 @@ mod tests {
                 frame(&mut s, pane, &tokens);
             }
         }
-    }
-
-    #[test]
-    fn thumbnail_grid_asks_for_its_window_and_renders_in_both_palettes() {
-        use fm_engine::thumbs::ThumbState;
-        let dir = tempfile::tempdir().expect("tmp");
-        let photos = dir.path().join("photos");
-        std::fs::create_dir_all(photos.join("sub")).expect("dirs");
-        std::fs::write(photos.join("a.png"), GOOD_PNG).expect("a");
-        std::fs::write(photos.join("b.png"), GOOD_PNG).expect("b");
-        std::fs::write(photos.join("c.txt"), b"hi").expect("c");
-        let mut s = Session::new().expect("session");
-        let uri = VfsUri::parse(&dir.path().to_string_lossy()).expect("uri");
-        let files_pane = s.layout.focused();
-        s.layout
-            .state_mut(files_pane)
-            .expect("pane")
-            .navigate(uri.clone());
-        s.ensure_read(uri).expect("read");
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while !s.pane_view_ready(files_pane) {
-            assert!(Instant::now() < deadline);
-            s.poll();
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        s.dispatch("view.content.toggle", &json!({})).expect("open");
-        let pane = s
-            .layout
-            .panes()
-            .into_iter()
-            .find(|p| {
-                s.layout
-                    .state(*p)
-                    .is_some_and(|st| st.kind == PaneKind::Content)
-            })
-            .expect("Content pane");
-        let st = s.layout.state_mut(files_pane).expect("pane");
-        st.listing.on_current = false;
-        st.listing.on_parent = false;
-        st.listing.focused_row = 0;
-        let items = loop {
-            s.poll();
-            let slot = s.content_slot(pane).expect("slot");
-            if let Body::Static(p) = slot.body()
-                && let Content::Dir(d) = &**p
-            {
-                break d.items.clone();
-            }
-            assert!(Instant::now() < deadline, "dir never rendered");
-            std::thread::sleep(Duration::from_millis(5));
-        };
-        assert_eq!(items.len(), 4);
-        s.dispatch("content.thumbs.toggle", &json!({})).expect("on");
-        for tokens in [Tokens::dark(), Tokens::light()] {
-            let a = items.iter().find(|e| e.name == "a.png").expect("a.png");
-            while !matches!(s.thumbs.get(a, 160), ThumbState::Ready(_)) {
-                frame(&mut s, pane, &tokens);
-                s.poll();
-                assert!(Instant::now() < deadline, "thumbnail never arrived");
-                std::thread::sleep(Duration::from_millis(5));
-            }
-            frame(&mut s, pane, &tokens);
-        }
-        s.dispatch("content.thumbs.size", &json!({"size": "large"}))
-            .expect("size");
-        frame(&mut s, pane, &Tokens::dark());
-        assert!(
-            s.content_slot(pane)
-                .is_some_and(|sl| sl.thumb_window().is_some())
-        );
-
-        // A focused grid moves its cursor with the keys and tells the listing to stand down.
-        let tokens = Tokens::dark();
-        let ctx = egui::Context::default();
-        crate::theme::apply_to(&ctx, &tokens);
-        let state_id = Id::NULL.with(("pv-thumb-state", pane));
-        let run = |s: &mut Session, ctx: &egui::Context, key: Option<egui::Key>| {
-            let mut input = egui::RawInput::default();
-            if let Some(key) = key {
-                input.events.push(egui::Event::Key {
-                    key,
-                    physical_key: None,
-                    pressed: true,
-                    repeat: false,
-                    modifiers: egui::Modifiers::NONE,
-                });
-            }
-            let mut out = ctx.run_ui(input, |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| show(ui, s, pane, &tokens));
-            });
-            out.textures_delta.clear();
-        };
-        run(&mut s, &ctx, None);
-        run(&mut s, &ctx, None);
-        run(&mut s, &ctx, None);
-        // Following the files pane's cursor onto a folder must not steal its keyboard.
-        assert_ne!(s.layout.focused(), pane);
-        assert!(
-            !grid_has_keyboard(&ctx),
-            "grid stole focus from the files pane"
-        );
-        run(&mut s, &ctx, Some(egui::Key::End));
-        assert!(!grid_has_keyboard(&ctx));
-        let _ = s.layout.focus_pane(pane);
-        run(&mut s, &ctx, None);
-        run(&mut s, &ctx, None);
-        assert!(grid_has_keyboard(&ctx), "grid never got focus");
-        run(&mut s, &ctx, Some(egui::Key::ArrowRight));
-        let cursor = |ctx: &egui::Context| {
-            ctx.data(|d| d.get_temp::<(usize, f32, f32)>(state_id))
-                .map(|t| t.0)
-        };
-        assert_eq!(cursor(&ctx), Some(1));
-        assert!(grid_has_keyboard(&ctx));
-        run(&mut s, &ctx, Some(egui::Key::PageDown));
-        assert_eq!(cursor(&ctx), Some(3));
-        // The target shows the selected thumbnail, not the folder the grid is of.
-        let picked = s
-            .content_slot(pane)
-            .and_then(|sl| sl.thumb_selected().cloned())
-            .expect("a selected thumbnail");
-        s.dispatch("pane.reveal", &json!({"pane": pane}))
-            .expect("reveal");
-        assert_eq!(s.layout.focused(), files_pane);
-        let shown = s.layout.state(files_pane).expect("pane");
-        assert_eq!(Some(shown.location.clone()), picked.parent());
-        assert_eq!(shown.listing.reveal.as_deref(), picked.file_name());
-        let _ = s.layout.focus_pane(pane);
-        run(&mut s, &ctx, None);
-        run(&mut s, &ctx, Some(egui::Key::Home));
-        assert_eq!(cursor(&ctx), Some(0));
-        // Focusing another pane hands the keys back.
-        let _ = s.layout.focus_pane(files_pane);
-        run(&mut s, &ctx, None);
-        assert!(!grid_has_keyboard(&ctx));
     }
 
     #[test]

@@ -212,12 +212,31 @@ impl PropStore {
         self.inner.0.lock().map_or(0, |g| g.queue.len())
     }
 
-    /// Drop queued requests whose folder no pane shows any more.
-    fn retain_folders(&self, shown: &HashSet<VfsUri>) {
+    /// Whether requests are waiting or being read.
+    pub(crate) fn has_pending(&self) -> bool {
+        self.inner.0.lock().is_ok_and(|g| !g.pending.is_empty())
+    }
+
+    /// Queue what column `id` needs of `entry`, unless it is known or does not apply.
+    pub(crate) fn want(&self, entry: &Entry, id: ColumnId) {
+        if let Some((key, kind, path)) = job_for(entry, id) {
+            self.request(key, kind, path);
+        }
+    }
+
+    /// Whether column `id` of `entry` needs no more reading.
+    pub(crate) fn knows(&self, entry: &Entry, id: ColumnId) -> bool {
+        job_for(entry, id).is_none_or(|(key, ..)| self.cached(&key).is_some())
+    }
+
+    /// Drop queued requests whose folder no pane shows any more. `galleries` show the
+    /// folders below them too.
+    fn retain_folders(&self, shown: &HashSet<VfsUri>, galleries: &[VfsUri]) {
         if let Ok(mut g) = self.inner.0.lock() {
             let mut dropped = Vec::new();
             g.queue.retain(|job| {
-                let keep = job.key.uri.parent().is_some_and(|p| shown.contains(&p));
+                let keep = job.key.uri.parent().is_some_and(|p| shown.contains(&p))
+                    || galleries.iter().any(|g| g.is_ancestor_of(&job.key.uri));
                 if !keep {
                     dropped.push((job.key.clone(), kind_code(job.kind)));
                 }
@@ -540,6 +559,19 @@ fn value(props: &FileProps, id: ColumnId) -> Option<Value> {
     }
 }
 
+/// The known value of a content column to sort `entry` by.
+pub(crate) fn sort_value(
+    s: &Session,
+    entry: &Entry,
+    id: ColumnId,
+) -> Option<crate::gallery::Value> {
+    let (key, ..) = job_for(entry, id)?;
+    Some(match value(&*s.props.cached(&key)?, id)? {
+        Value::Num(n) => crate::gallery::Value::Number(n),
+        Value::Text(t) => crate::gallery::Value::text(&t),
+    })
+}
+
 fn format(props: &FileProps, id: ColumnId) -> Option<String> {
     use ColumnId as C;
     let v = value(props, id)?;
@@ -570,6 +602,115 @@ fn format(props: &FileProps, id: ColumnId) -> Option<String> {
         C::SampleRate => format!("{} kHz", trim_number(n / 1000.0, 1)),
         _ => trim_number(n, 0),
     })
+}
+
+/// What the metadata of one file is about; Properties shows each as a tab.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum DetailKind {
+    Image,
+    Exif,
+    Media,
+    Tags,
+    Document,
+}
+
+impl DetailKind {
+    pub const ALL: [Self; 5] = [
+        Self::Image,
+        Self::Exif,
+        Self::Media,
+        Self::Tags,
+        Self::Document,
+    ];
+
+    fn of(id: ColumnId) -> Option<Self> {
+        use ColumnId as C;
+        Some(match (id, id.group()) {
+            // Dimensions says it in one line.
+            (C::Width | C::Height, _) => return None,
+            (C::DateTaken, _) => Self::Exif,
+            (C::Duration | C::Bitrate | C::SampleRate | C::Channels, _) => Self::Media,
+            (_, ColumnGroup::Image) => Self::Image,
+            (_, ColumnGroup::Photo) => Self::Exif,
+            (_, ColumnGroup::Audio) => Self::Tags,
+            (_, ColumnGroup::Document) => Self::Document,
+            _ => return None,
+        })
+    }
+}
+
+/// Label/value rows of one kind of metadata; never empty.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Details {
+    pub kind: DetailKind,
+    pub rows: Vec<(String, String)>,
+}
+
+/// The metadata inside a local file, by the same readers as the Details columns (and
+/// ffprobe for videos). Reads the file: call only on a worker.
+pub(crate) fn read_details(
+    entry: &Entry,
+    cancelled: &std::sync::atomic::AtomicBool,
+) -> Vec<Details> {
+    if entry.uri.scheme() != Scheme::File || entry.is_dir_like() {
+        return Vec::new();
+    }
+    if fm_content::thumbs::classify(&entry.name) == fm_content::thumbs::ThumbKind::Video {
+        let rows = match fm_content::video::info_rows(&entry.uri, cancelled) {
+            Some(rows) => rows
+                .into_iter()
+                .filter_map(|(k, v)| {
+                    Some((
+                        k,
+                        fm_vfs::display_text(&v, fm_content::props::MAX_PROP_CHARS)?,
+                    ))
+                })
+                .collect(),
+            None if fm_content::video::find_tool("ffprobe").is_none() => {
+                let why = fm_content::video::missing_hint();
+                vec![("Details".to_string(), why.to_string())]
+            }
+            None => Vec::new(),
+        };
+        return if rows.is_empty() {
+            Vec::new()
+        } else {
+            vec![Details {
+                kind: DetailKind::Media,
+                rows,
+            }]
+        };
+    }
+    let any = |id| job_for(entry, id);
+    // One column of each reader; a file has at most one of them.
+    let Some((key, kind, path)) = any(ColumnId::Dimensions)
+        .or_else(|| any(ColumnId::Duration))
+        .or_else(|| any(ColumnId::Pages))
+    else {
+        return Vec::new();
+    };
+    let props = read(&Job { key, kind, path });
+    DetailKind::ALL
+        .into_iter()
+        .filter_map(|kind| {
+            let rows: Vec<(String, String)> = ColumnId::ALL
+                .iter()
+                .filter(|id| DetailKind::of(**id) == Some(kind))
+                .filter_map(|id| Some((detail_label(*id).to_string(), format(&props, *id)?)))
+                .collect();
+            (!rows.is_empty()).then_some(Details { kind, rows })
+        })
+        .collect()
+}
+
+/// The column's label without the hint that tells it from another column.
+fn detail_label(id: ColumnId) -> &'static str {
+    match id {
+        ColumnId::Artist => "Artist",
+        ColumnId::ImageDescription => "Description",
+        ColumnId::PdfTitle => "Title",
+        id => id.label(),
+    }
 }
 
 /// `3:42`, `1:02:03`.
@@ -681,7 +822,7 @@ pub(crate) fn pump(s: &mut Session) -> bool {
         .values()
         .map(|p| p.location.clone())
         .collect();
-    s.props.retain_folders(&shown);
+    s.props.retain_folders(&shown, &s.galleries.roots());
     let done = s.props.apply_results();
     if !done.is_empty() {
         s.props.bump();

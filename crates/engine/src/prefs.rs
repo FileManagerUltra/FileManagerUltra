@@ -296,6 +296,9 @@ pub struct Prefs {
     pub workspace_tab_order: WorkspaceTabOrder,
     #[serde(default)]
     pub unsaved_workspaces: UnsavedWorkspaces,
+    /// The tool dock kept open in every workspace; `None` when it is not pinned.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pinned_dock: Option<fm_layout::Dock>,
     /// Seconds the audiobook skip-back and skip-forward buttons jump.
     #[serde(default = "default_skip_back")]
     pub media_skip_back_secs: u64,
@@ -763,6 +766,7 @@ impl Default for Prefs {
             windows_renderer_fallback: None,
             workspace_tab_order: WorkspaceTabOrder::default(),
             unsaved_workspaces: UnsavedWorkspaces::default(),
+            pinned_dock: None,
             media_skip_back_secs: default_skip_back(),
             scroll_speed_pct: default_scroll_speed(),
             phones_fast_path: Vec::new(),

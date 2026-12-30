@@ -40,9 +40,6 @@ pub struct ContentSlot {
     /// A table's raw text (its Source view) as a text document, made once per table so Find
     /// sees the same document every frame.
     table_text: Option<(Arc<fm_content::table::TableDoc>, Arc<Content>)>,
-    thumb_window: Option<(usize, usize)>,
-    /// The first selected thumbnail, published by the grid each frame.
-    thumb_selected: Option<VfsUri>,
     video: Option<crate::video_cmds::VideoState>,
     audio: Option<crate::content_audio_cmds::AudioState>,
     pdf: Option<crate::pdf_view::PdfView>,
@@ -55,10 +52,21 @@ pub struct ContentSlot {
 }
 
 impl ContentSlot {
-    /// The pane shows a finished recursive folder summary (what `content.rescan` renews).
+    /// The pane shows a finished folder summary, or a folder that could not be read
+    /// (what `content.rescan` renews).
     pub fn shows_finished_folder_scan(&self) -> bool {
+        let folder = self.single_subject().is_some_and(Entry::is_dir_like);
+        matches!(&self.body, Body::Static(c) if match c.as_ref() {
+            Content::Dir(d) => !d.scanning,
+            Content::Error(_) => folder,
+            _ => false,
+        })
+    }
+
+    /// The pane shows a folder scan the user stopped.
+    pub(crate) fn shows_stopped_scan(&self) -> bool {
         matches!(&self.body, Body::Static(c)
-            if matches!(c.as_ref(), Content::Dir(d) if d.recursive && !d.scanning))
+            if matches!(c.as_ref(), Content::Dir(d) if d.stopped))
     }
 
     /// The one file this pane shows: the only selected item, else the subject. `None`
@@ -120,8 +128,6 @@ impl ContentSlot {
             diagram_source: None,
             find: Default::default(),
             table_text: None,
-            thumb_window: None,
-            thumb_selected: None,
             video: None,
             audio: None,
             pdf: None,
@@ -183,14 +189,8 @@ pub struct PaneSettings {
     pub zoom: Zoom,
     /// Magnification, separate from image fit mode and UI zoom. Not stored in a workspace.
     pub scale: f32,
-    /// Directory thumbnail grid instead of the summary card.
-    pub thumbs: bool,
-    /// Index into [`fm_content::thumbs::EDGES`].
-    pub thumb_size: usize,
-    /// Order of the thumbnail grid.
-    pub thumb_sort: fm_content::arrange::ThumbSort,
-    /// Recursive grids: headings per subfolder instead of one flat list.
-    pub thumb_group: bool,
+    /// Information about the selection instead of its preview.
+    pub information: bool,
 }
 
 impl Default for PaneSettings {
@@ -198,10 +198,7 @@ impl Default for PaneSettings {
         Self {
             zoom: Zoom::Fit,
             scale: 1.0,
-            thumbs: false,
-            thumb_size: 0,
-            thumb_sort: Default::default(),
-            thumb_group: true,
+            information: false,
         }
     }
 }
