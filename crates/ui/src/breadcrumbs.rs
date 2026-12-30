@@ -355,6 +355,7 @@ mod tests {
         VfsUri::parse(s).expect("uri")
     }
 
+    #[cfg(not(windows))]
     fn names(location: &str) -> Vec<(String, String)> {
         let location = uri(location);
         let path = display_path(&location);
