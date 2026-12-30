@@ -101,7 +101,7 @@ Compare the active tab underline, selected row and checked columns against neutr
 | 3 | `listing.rs`, `listing_details.rs` | Keep measurement, hit tests, virtual rows and pinned Name in one geometry calculation. |
 | 4 | `content.rs` (`thumb_grid`, `thumb_toolbar`), `fm-content` arrangement, `fm-layout` pane state, engine thumbnail commands | Move the grid host, not the decoder. Do not keep a hidden Content pane as a proxy. |
 | 5 | `content.rs`, `properties.rs`, `properties_access.rs`, `properties_panel.rs` | Share read-only data, not a mutable selection or permission draft. |
-| 6 | `listing_details.rs`, layout preferences, application shell and jobs UI | Restore independent choices; dock tools must not duplicate existing sessions. |
+| 6 | `listing_details.rs`, layout preferences, application shell and jobs UI | Restore independent choices; the dock has its own Git and Terminal, also beside ones in panes. |
 
 UI filenames above are relative to `crates/ui/src`. Route every new action through a typed, validated engine command, register it in `commands.rs`, document menu location and enablement and wire shortcuts through `fm-app`. Reuse existing IDs where semantics match. Invalid IDs, malformed payloads and unsupported contexts must leave state intact. Keep egui in UI and filesystem access off the UI thread.
 
