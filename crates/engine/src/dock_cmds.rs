@@ -1,5 +1,5 @@
 //! The workspace tool dock (capability `workspaces`): Git, Terminal and Jobs in a strip below
-//! the panes. A tool a split already shows is focused there; otherwise it opens in the dock.
+//! the panes. They open there whatever the panes themselves show.
 //! Hiding or switching tools stops nothing: the panes and their shells live on.
 
 use fm_layout::{DockTool, MAX_DOCK_HEIGHT, MIN_DOCK_HEIGHT, PaneState};
@@ -16,16 +16,7 @@ impl Session {
             self.layout.collapse_dock();
             return Ok(());
         }
-        if let Some(kind) = tool.kind() {
-            if let Some(split) = self.layout.latest_split_of(kind) {
-                // Choosing it again from there reaches a pane the dock still has.
-                let again = self.layout.focused() == split && self.layout.dock.pane(tool).is_some();
-                if !again {
-                    return self.layout.focus_pane(split);
-                }
-            }
-            self.dock_pane(tool)?;
-        }
+        self.dock_pane(tool)?;
         self.layout.expand_dock(tool);
         Ok(())
     }
@@ -137,7 +128,7 @@ pub fn specs() -> Vec<CommandSpec> {
             label: "Git Panel",
             menu: &["View", "Tool Dock", "Git"],
             shortcut: None,
-            params: "none (focuses a Git pane in a split; else shows or hides Git in the dock)",
+            params: "none (shows or hides Git in the dock)",
             enabled: |_| true,
             run: |s, p| {
                 no_params(p)?;
@@ -149,7 +140,7 @@ pub fn specs() -> Vec<CommandSpec> {
             label: "Terminal Panel",
             menu: &["View", "Tool Dock", "Terminal"],
             shortcut: None,
-            params: "none (focuses the terminal used last in a split; else shows or hides one in the dock)",
+            params: "none (shows or hides a terminal in the dock)",
             enabled: |_| true,
             run: |s, p| {
                 no_params(p)?;
@@ -388,23 +379,28 @@ mod tests {
     }
 
     #[test]
-    fn a_terminal_in_a_split_is_focused_instead() {
-        let mut s = Session::new().expect("session");
-        let files = s.layout.focused();
-        for _ in 0..2 {
-            s.dispatch("pane.open", &json!({"kind": "terminal"}))
-                .expect("terminal");
+    fn the_dock_opens_its_own_tool_beside_one_in_a_pane() {
+        for (kind, id, tool) in [
+            ("terminal", "dock.terminal", DockTool::Terminal),
+            ("git", "dock.git", DockTool::Git),
+        ] {
+            let mut s = Session::new().expect("session");
+            s.dispatch("pane.open", &json!({ "kind": kind }))
+                .expect(kind);
+            let (split, panes) = (s.layout.focused(), s.layout.panes());
+            let shells = s.terminals.len();
+            run(&mut s, id);
+            assert_eq!(s.layout.dock.showing(), Some(tool));
+            let docked = s.layout.focused();
+            assert_ne!(docked, split);
+            assert_eq!(s.layout.panes(), panes, "the panes stay");
+            run(&mut s, id);
+            assert!(!s.layout.dock.open);
+            assert_eq!(s.layout.focused(), split, "back where the focus was");
+            run(&mut s, id);
+            assert_eq!(s.layout.focused(), docked, "the same one again");
+            assert!(s.terminals.len() <= shells + 1);
         }
-        let last = s.layout.focused();
-        s.layout.focus_pane(files).expect("files");
-        let (panes, shells) = (s.layout.panes(), s.terminals.len());
-        run(&mut s, "dock.terminal");
-        assert_eq!(s.layout.focused(), last, "the one used last");
-        assert_eq!((s.layout.panes(), s.terminals.len()), (panes, shells));
-        assert!(!s.layout.dock.open);
-        run(&mut s, "dock.terminal");
-        assert_eq!(s.layout.focused(), last, "nothing in the dock to go to");
-        assert_eq!(s.terminals.len(), shells);
     }
 
     #[test]

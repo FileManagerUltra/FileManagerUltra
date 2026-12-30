@@ -335,7 +335,6 @@ impl Layout {
     /// Remember the focused pane as the latest Files, Git or editor pane. Call once per
     /// frame/poll.
     pub fn touch_files_focus(&mut self) {
-        self.note_tool_focus();
         let f = self.focus.focused;
         match self.states.get(&f).map(|s| s.kind) {
             Some(kind) if kind.is_files() => {

@@ -60,11 +60,6 @@ pub struct Dock {
     /// The pane of the tree that gets the focus back.
     #[serde(skip)]
     back: Option<PaneId>,
-    /// The Git and Terminal panes of the tree focused last.
-    #[serde(skip)]
-    last_git: Option<PaneId>,
-    #[serde(skip)]
-    last_terminal: Option<PaneId>,
     /// Set while this dock is pinned: the workspace's own dock, waiting behind it. Its panes
     /// stay in [`Layout::states`], and it is the one that is saved with the workspace.
     #[serde(skip)]
@@ -112,8 +107,6 @@ impl Default for Dock {
             git: None,
             terminal: None,
             back: None,
-            last_git: None,
-            last_terminal: None,
             own: None,
         }
     }
@@ -247,8 +240,6 @@ impl Layout {
         self.focus.focused = self.tree_focused();
         let mut own = *self.dock.own.take()?;
         own.back = self.dock.back;
-        own.last_git = self.dock.last_git;
-        own.last_terminal = self.dock.last_terminal;
         let dock = std::mem::replace(&mut self.dock, own);
         let states = dock
             .panes()
@@ -265,8 +256,6 @@ impl Layout {
         self.focus.focused = self.tree_focused();
         let mut dock = pinned.dock;
         dock.back = self.dock.back;
-        dock.last_git = self.dock.last_git;
-        dock.last_terminal = self.dock.last_terminal;
         let own = std::mem::take(&mut self.dock);
         dock.own = Some(Box::new(own));
         self.dock = dock;
@@ -308,33 +297,6 @@ impl Layout {
         self.is_docked(pane) || self.panes().len() > 1
     }
 
-    /// The pane of `kind` in the tree that was focused last, else the first one.
-    pub fn latest_split_of(&self, kind: PaneKind) -> Option<PaneId> {
-        let is_kind = |id: &PaneId| {
-            self.root.contains(*id) && self.states.get(id).is_some_and(|s| s.kind == kind)
-        };
-        let last = match kind {
-            PaneKind::Git => self.dock.last_git,
-            PaneKind::Terminal => self.dock.last_terminal,
-            _ => None,
-        };
-        last.filter(is_kind)
-            .or_else(|| self.panes().into_iter().find(is_kind))
-    }
-
-    /// Remember which Git or Terminal pane of the tree has the focus.
-    pub(crate) fn note_tool_focus(&mut self) {
-        let pane = self.focus.focused;
-        if self.is_docked(pane) {
-            return;
-        }
-        match self.states.get(&pane).map(|s| s.kind) {
-            Some(PaneKind::Git) => self.dock.last_git = Some(pane),
-            Some(PaneKind::Terminal) => self.dock.last_terminal = Some(pane),
-            _ => {}
-        }
-    }
-
     /// Give the dock a pane for `tool`; one it already has stays.
     pub fn add_dock_pane(
         &mut self,
@@ -362,7 +324,6 @@ impl Layout {
 
     /// Show `tool` in the dock and focus its pane, if it has one.
     pub fn expand_dock(&mut self, tool: DockTool) {
-        self.note_tool_focus();
         let back = self.tree_focused();
         self.dock.tool = Some(tool);
         self.dock.open = true;
@@ -410,7 +371,6 @@ impl Layout {
     /// before, and focusing a dock pane opens the dock on it.
     pub(crate) fn move_focus(&mut self, id: PaneId) {
         // The pane left may have become a terminal while it was focused.
-        self.note_tool_focus();
         if self.focus.focused == id {
             return;
         }
@@ -423,7 +383,6 @@ impl Layout {
             self.focus.previous = Some(from);
         }
         self.focus.focused = id;
-        self.note_tool_focus();
     }
 
     /// This layout as it is saved: without the dock's panes, and the focus in the tree.
@@ -580,24 +539,6 @@ mod tests {
         l.focus_pane(term).expect("focus");
         l.focus_pane(1).expect("focus");
         assert_eq!(l.maximized, None);
-    }
-
-    #[test]
-    fn the_split_used_last_is_found() {
-        let mut l = layout();
-        let b = l.split(1, Axis::Horizontal, 0.5).expect("split");
-        let c = l.split(b, Axis::Vertical, 0.5).expect("split");
-        for id in [b, c] {
-            l.state_mut(id).expect("pane").kind = PaneKind::Terminal;
-        }
-        assert_eq!(l.latest_split_of(PaneKind::Terminal), Some(b));
-        l.focus_pane(1).expect("focus");
-        l.focus_pane(c).expect("focus");
-        l.focus_pane(1).expect("focus");
-        assert_eq!(l.latest_split_of(PaneKind::Terminal), Some(c));
-        l.close(c).expect("close");
-        assert_eq!(l.latest_split_of(PaneKind::Terminal), Some(b));
-        assert_eq!(l.latest_split_of(PaneKind::Git), None);
     }
 
     #[test]
