@@ -11,12 +11,13 @@ use std::sync::{Arc, Condvar, Mutex};
 
 use std::time::{Duration, Instant};
 
-use fm_layout::SortSpec;
+use fm_layout::{SortDir, SortSpec};
 use fm_vfs::{Entry, EntryKind, FmError, Scheme, Vfs, VfsUri};
 
 use crate::file_cmds::{focused_dir, object, parse_uri};
 use crate::glob::{MAX_PATTERN_LEN, NameTest};
 use crate::registry::CommandSpec;
+use crate::search_preview::Preview;
 use crate::session::{Session, is_hidden};
 
 /// Most results kept; the search stops there.
@@ -25,6 +26,8 @@ pub const MAX_RESULTS: usize = 10_000;
 pub const MAX_DEPTH: usize = 64;
 /// Files larger than this are not searched for content.
 pub const MAX_CONTENT_BYTES: u64 = 64 * 1024 * 1024;
+/// Matches counted in one file; it is not read further.
+pub const MAX_COUNT: u32 = 1000;
 /// Longest content needle.
 pub const MAX_NEEDLE: usize = 1024;
 const CHUNK: usize = 64 * 1024;
@@ -137,9 +140,30 @@ pub struct SearchStatus {
     pub error: Option<String>,
 }
 
+/// How often a file has the text searched for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Hits {
+    pub count: u32,
+    /// Not counted to the end of the file.
+    pub more: bool,
+}
+
+impl std::fmt::Display for Hits {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}{}", self.count, if self.more { "+" } else { "" })
+    }
+}
+
+#[derive(Debug)]
+struct Found {
+    entry: Entry,
+    /// Set in a search for text.
+    hits: Option<Hits>,
+}
+
 #[derive(Debug, Default)]
 struct Shared {
-    results: Vec<Entry>,
+    results: Vec<Found>,
     status: SearchStatus,
 }
 
@@ -163,6 +187,10 @@ pub struct Search {
     pub minimized: bool,
     /// Column the results are sorted by; `None` keeps the order they were found in.
     pub sort: Option<SortSpec>,
+    /// Sorted by the number of matches instead.
+    pub by_matches: Option<SortDir>,
+    /// The file view below the results of a search for text.
+    pub preview: Preview,
     /// Name filter over the results, as in the Files pane (`*.rs; read*`); empty shows all.
     pub filter: String,
     run: Option<Run>,
@@ -180,6 +208,7 @@ struct ViewKey {
     run: u64,
     len: usize,
     sort: Option<SortSpec>,
+    by_matches: Option<SortDir>,
     filter: String,
 }
 
@@ -203,6 +232,8 @@ impl Search {
             query: SearchQuery::default(),
             minimized: false,
             sort: None,
+            by_matches: None,
+            preview: Preview::default(),
             filter: String::new(),
             run: None,
             runs: 0,
@@ -220,10 +251,56 @@ impl Search {
     /// Clone of the `i`th result as listed (sorted and filtered); the window asks only for
     /// the rows it shows.
     pub fn result(&self, i: usize) -> Option<Entry> {
+        self.row(i).map(|(entry, _)| entry)
+    }
+
+    /// [`Self::result`] with how often it has the text searched for.
+    pub fn row(&self, i: usize) -> Option<(Entry, Option<Hits>)> {
         let ix = *self.view.get(i)? as usize;
-        self.run
-            .as_ref()
-            .and_then(|r| lock(&r.shared).results.get(ix).cloned())
+        self.run.as_ref().and_then(|r| {
+            lock(&r.shared)
+                .results
+                .get(ix)
+                .map(|f| (f.entry.clone(), f.hits))
+        })
+    }
+
+    /// Whether the results are of a search for text inside files.
+    pub fn for_text(&self) -> bool {
+        self.run.is_some() && !self.query.content.is_empty()
+    }
+
+    /// Where the item at `uri` is in the list.
+    pub fn position(&self, uri: &VfsUri) -> Option<usize> {
+        let shared = lock(&self.run.as_ref()?.shared);
+        self.view.iter().position(|ix| {
+            shared
+                .results
+                .get(*ix as usize)
+                .is_some_and(|f| f.entry.uri == *uri)
+        })
+    }
+
+    /// The item at `uri` among everything found, listed or filtered out.
+    pub(crate) fn found(&self, uri: &VfsUri) -> Option<Entry> {
+        let shared = lock(&self.run.as_ref()?.shared);
+        let found = shared.results.iter().find(|f| f.entry.uri == *uri)?;
+        Some(found.entry.clone())
+    }
+
+    /// Whether the item at `uri` is a file or a folder, if it is among the listed results.
+    pub fn listed(&self, uri: &VfsUri) -> Option<EntryKind> {
+        let shared = lock(&self.run.as_ref()?.shared);
+        self.view
+            .iter()
+            .filter_map(|ix| shared.results.get(*ix as usize))
+            .find(|f| f.entry.uri == *uri)
+            .map(|f| f.entry.kind.clone())
+    }
+
+    /// Changes with every search that starts.
+    pub fn run_number(&self) -> u64 {
+        self.runs
     }
 
     /// Brings the listed order up to date with the results, the sort and the filter.
@@ -241,16 +318,20 @@ impl Search {
             run: self.runs,
             len: shared.results.len(),
             sort: self.sort.clone(),
+            by_matches: self.by_matches,
             filter: self.filter.clone(),
         };
         if self.view_key.as_ref() == Some(&key) {
             return false;
         }
         let only_grew = self.view_key.as_ref().is_some_and(|old| {
-            old.run == key.run && old.sort == key.sort && old.filter == key.filter
+            old.run == key.run
+                && old.sort == key.sort
+                && old.by_matches == key.by_matches
+                && old.filter == key.filter
         });
         if only_grew
-            && self.sort.is_some()
+            && (self.sort.is_some() || self.by_matches.is_some())
             && shared.status.running
             && self
                 .view_at
@@ -269,17 +350,25 @@ impl Search {
                 None => true,
                 Some(Ok(test)) => results
                     .get(*i as usize)
-                    .is_some_and(|e| test.matches(&e.name)),
+                    .is_some_and(|f| test.matches(&f.entry.name)),
                 Some(Err(_)) => false,
             })
             .collect();
         if let Some(sort) = &self.sort {
             view.sort_by(
                 |a, b| match (results.get(*a as usize), results.get(*b as usize)) {
-                    (Some(a), Some(b)) => sort.compare(a, b),
+                    (Some(a), Some(b)) => sort.compare(&a.entry, &b.entry),
                     _ => std::cmp::Ordering::Equal,
                 },
             );
+        }
+        if let Some(dir) = self.by_matches {
+            let hits = |i: &u32| results.get(*i as usize).and_then(|f| f.hits);
+            // Stable: files with as many matches stay in the order they were found.
+            view.sort_by(|a, b| match dir {
+                SortDir::Asc => hits(a).cmp(&hits(b)),
+                SortDir::Desc => hits(b).cmp(&hits(a)),
+            });
         }
         drop(shared);
         self.view = view;
@@ -307,49 +396,52 @@ impl Needle {
         })
     }
 
-    /// Whether `reader` contains the needle; binary files (a NUL in the first 8 KiB) never
-    /// match, like grep, and at most [`MAX_CONTENT_BYTES`] are read.
-    fn in_reader(&self, mut reader: impl Read, cancel: &AtomicBool) -> bool {
+    /// How often `reader` has the needle, overlapping ones once; `None` without any. Binary
+    /// files (a NUL in the first 8 KiB) never match, like grep, and at most
+    /// [`MAX_CONTENT_BYTES`] are read and [`MAX_COUNT`] matches counted.
+    fn count(&self, mut reader: impl Read, cancel: &AtomicBool) -> Option<Hits> {
         let mut buf = vec![0u8; CHUNK + self.len];
         let mut carry = 0usize;
         let mut total = 0u64;
-        let mut first = true;
+        let mut count = 0u32;
+        let found = |count: u32, more: bool| (count > 0).then_some(Hits { count, more });
         loop {
             if cancel.load(Ordering::Relaxed) || total > MAX_CONTENT_BYTES {
-                return false;
+                return found(count, true);
             }
-            let Some(window) = buf.get_mut(carry..) else {
-                return false;
-            };
-            let n = match reader.read(window) {
-                Ok(0) | Err(_) => return false,
+            let n = match reader.read(buf.get_mut(carry..)?) {
+                Ok(0) => return found(count, false),
+                Err(_) => return found(count, true),
                 Ok(n) => n,
             };
+            let first = total == 0;
             total += n as u64;
             let filled = carry + n;
-            let Some(hay) = buf.get_mut(..filled) else {
-                return false;
-            };
+            let hay = buf.get_mut(..filled)?;
             if first && hay.iter().take(8192).any(|b| *b == 0) {
-                return false;
+                return None;
             }
-            first = false;
             // Only the new bytes need lower-casing; the carried tail already is.
             if let Some(fresh) = hay.get_mut(carry..) {
                 fresh.make_ascii_lowercase();
             }
-            if self.finder.find(hay).is_some() {
-                return true;
+            let mut end = 0;
+            for at in self.finder.find_iter(hay) {
+                if count == MAX_COUNT {
+                    return found(count, true);
+                }
+                count += 1;
+                end = at + self.len;
             }
-            carry = (self.len - 1).min(filled);
+            // What is counted is not looked at again.
+            carry = (self.len - 1).min(filled - end);
             buf.copy_within(filled - carry..filled, 0);
         }
     }
 }
 
-fn contains_ci(vfs: &dyn Vfs, uri: &VfsUri, needle: &Needle, cancel: &AtomicBool) -> bool {
-    vfs.open_read(uri)
-        .is_ok_and(|reader| needle.in_reader(reader, cancel))
+fn count_in(vfs: &dyn Vfs, uri: &VfsUri, needle: &Needle, cancel: &AtomicBool) -> Option<Hits> {
+    needle.count(vfs.open_read(uri).ok()?, cancel)
 }
 
 struct Walker<'a> {
@@ -399,13 +491,16 @@ impl Walker<'_> {
                 if self.name.as_ref().is_some_and(|t| !t.matches(&child.name)) {
                     continue;
                 }
-                if let Some(needle) = &self.needle
-                    && (child.kind != EntryKind::File
-                        || !contains_ci(self.vfs, &child.uri, needle, self.cancel))
-                {
-                    continue;
+                let mut hits = None;
+                if let Some(needle) = &self.needle {
+                    if child.kind == EntryKind::File {
+                        hits = count_in(self.vfs, &child.uri, needle, self.cancel);
+                    }
+                    if hits.is_none() {
+                        continue;
+                    }
                 }
-                found.push(child);
+                found.push(Found { entry: child, hits });
             }
             // Popped from the end: reverse so sub-folders are searched in name order.
             if let Some(new) = stack.get_mut(first_pushed..) {
@@ -561,15 +656,19 @@ impl LocalWalk<'_> {
             if self.name.as_ref().is_some_and(|t| !t.matches(&name)) {
                 continue;
             }
-            if let Some(needle) = &self.needle
-                && (!kind.is_file()
-                    || !std::fs::File::open(child.path())
-                        .is_ok_and(|file| needle.in_reader(file, self.cancel)))
-            {
-                continue;
+            let mut hits = None;
+            if let Some(needle) = &self.needle {
+                if kind.is_file() {
+                    hits = std::fs::File::open(child.path())
+                        .ok()
+                        .and_then(|file| needle.count(file, self.cancel));
+                }
+                if hits.is_none() {
+                    continue;
+                }
             }
             if let Ok(entry) = uri.join(&name).and_then(|u| self.vfs.stat(&u)) {
-                found.push(entry);
+                found.push(Found { entry, hits });
             }
         }
         let mut shared = lock(self.shared);
@@ -686,6 +785,10 @@ fn start(s: &mut Session, query: SearchQuery) -> Result<(), FmError> {
     // A new search keeps the column it is sorted by, but not the filter on the old results.
     search.runs += 1;
     search.filter.clear();
+    search.preview = Preview::default();
+    if query.content.is_empty() {
+        search.by_matches = None;
+    }
     search.refresh_view(Instant::now());
     s.remember_search(&query);
     Ok(())
@@ -1072,10 +1175,73 @@ mod tests {
         let mut paths: Vec<String> = lock(&shared)
             .results
             .iter()
-            .map(|e| e.uri.to_string())
+            .map(|e| e.entry.uri.to_string())
             .collect();
         paths.sort();
         paths
+    }
+
+    /// Reads at most `step` bytes at a time.
+    struct Slow<'a>(&'a [u8], usize);
+
+    impl Read for Slow<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let n = self.1.min(buf.len()).min(self.0.len());
+            let (now, later) = self.0.split_at(n);
+            buf[..n].copy_from_slice(now);
+            self.0 = later;
+            Ok(n)
+        }
+    }
+
+    #[test]
+    fn matches_are_counted_the_same_however_the_file_is_read() {
+        let go = AtomicBool::new(false);
+        let count = |text: &str, body: &[u8], step: usize| {
+            Needle::new(text)
+                .expect("needle")
+                .count(Slow(body, step), &go)
+                .map(|h| h.to_string())
+        };
+        for step in [1, 2, 3, 7, CHUNK] {
+            for (text, body, want) in [
+                ("aa", "aaaaa", Some("2")),
+                ("aba", "ababababa", Some("2")),
+                ("ab", "xAB abX aB", Some("3")),
+                ("abc", "ababcabcab", Some("2")),
+                ("q", "abc", None),
+            ] {
+                let got = count(text, body.as_bytes(), step);
+                assert_eq!(got.as_deref(), want, "{text} in {body} by {step}");
+            }
+        }
+        // Across the end of a chunk, and past the most that is counted.
+        let long = "x".repeat(CHUNK - 1) + "abcabc";
+        assert_eq!(count("abc", long.as_bytes(), CHUNK).as_deref(), Some("2"));
+        let many = "ab".repeat(1000);
+        assert_eq!(count("ab", many.as_bytes(), 5).as_deref(), Some("1000"));
+        let more = many + "ab";
+        assert_eq!(count("ab", more.as_bytes(), 5).as_deref(), Some("1000+"));
+        assert_eq!(count("ab", b"ab\0ab", CHUNK), None, "binary");
+        // Stopped before anything was read.
+        go.store(true, Ordering::Relaxed);
+        assert_eq!(count("ab", b"ab", CHUNK), None);
+    }
+
+    #[test]
+    fn a_very_large_file_is_counted_as_far_as_it_is_read() {
+        let body = std::io::repeat(b'x');
+        let start: &[u8] = b"needle ";
+        let hits = Needle::new("needle")
+            .expect("needle")
+            .count(start.chain(body), &AtomicBool::new(false));
+        assert_eq!(
+            hits,
+            Some(Hits {
+                count: 1,
+                more: true
+            })
+        );
     }
 
     #[test]
@@ -1362,7 +1528,7 @@ mod tests {
             lock(&r.shared)
                 .results
                 .iter()
-                .map(|e| e.name.clone())
+                .map(|e| e.entry.name.clone())
                 .collect()
         })
     }

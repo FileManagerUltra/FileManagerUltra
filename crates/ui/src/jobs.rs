@@ -97,6 +97,7 @@ pub fn indicator_text(s: &Session) -> String {
         let attention: Vec<_> = syncs.iter().filter(|x| x.attention).collect();
         match attention.as_slice() {
             [] => {}
+            [one] if one.held => return format!("Sync {} needs your approval", one.name),
             [one] => return format!("Sync {}: {}", one.name, one.text),
             many => return format!("{} syncs need attention", many.len()),
         }
@@ -413,7 +414,7 @@ fn contents(ctx: &Context, s: &mut Session, tokens: &Tokens, host: Option<&mut U
         };
         (
             format!("Find {}", saved.label()),
-            crate::search::status_line(&status),
+            crate::search::status_line(&status, x.for_text()),
             status.running,
         )
     });
@@ -540,8 +541,12 @@ fn contents(ctx: &Context, s: &mut Session, tokens: &Tokens, host: Option<&mut U
                     actions: true,
                     body: !line.detail.is_empty(),
                     ..Entry::new(
-                        if line.attention {
+                        if line.held {
+                            State::Waiting
+                        } else if line.attention {
                             State::Error
+                        } else if line.watching {
+                            State::Syncing(line.running)
                         } else if line.running {
                             State::Busy
                         } else if line.confirming {
@@ -560,10 +565,12 @@ fn contents(ctx: &Context, s: &mut Session, tokens: &Tokens, host: Option<&mut U
                     &entry,
                     closable.then_some(&mut closed),
                     |ui| {
-                        if card::secondary(ui, "Show")
-                            .on_hover_text("Open the Synchronize Folders window")
-                            .clicked()
-                        {
+                        let (show, tip) = if line.held {
+                            ("Review", "See the changes and approve them")
+                        } else {
+                            ("Show", "Open the Synchronize Folders window")
+                        };
+                        if card::secondary(ui, show).on_hover_text(tip).clicked() {
                             sync_action = Some(("sync.restore", json!({ "id": line.id })));
                         }
                         if line.confirming

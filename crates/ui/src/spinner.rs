@@ -64,6 +64,41 @@ impl Widget for Spinner {
     }
 }
 
+/// Two arrows chasing each other, for folders that are kept in sync: they turn slowly all
+/// the time, and faster while `working`.
+pub fn syncing(ui: &mut Ui, size: f32, working: bool, color: egui::Color32) -> Response {
+    use std::f32::consts::{PI, TAU};
+    let (rect, response) = ui.allocate_exact_size(vec2(size, size), Sense::hover());
+    response.widget_info(|| egui::WidgetInfo::new(egui::Role::ProgressIndicator));
+    if !ui.is_rect_visible(rect) {
+        return response;
+    }
+    ui.ctx().request_repaint_after(TICK);
+    let seconds_a_turn = if working { 1.5 } else { 5.0 };
+    let turn = (step(ui.input(|i| i.time)) / seconds_a_turn).fract() as f32 * TAU;
+    let stroke = Stroke::new((size * 0.11).max(1.5), color);
+    let radius = size * 0.36;
+    let at = |angle: f32, r: f32| rect.center() + r * vec2(angle.cos(), angle.sin());
+    for half in [0.0, PI] {
+        let (from, to) = (turn + half, turn + half + PI * 0.68);
+        let arc = (0..=12)
+            .map(|i| at(lerp(from..=to, i as f32 / 12.0), radius))
+            .collect();
+        ui.painter().add(Shape::line(arc, stroke));
+        let head = size * 0.17;
+        ui.painter().add(Shape::convex_polygon(
+            vec![
+                at(to - 0.05, radius - head),
+                at(to - 0.05, radius + head),
+                at(to + 0.62, radius),
+            ],
+            color,
+            Stroke::NONE,
+        ));
+    }
+    response
+}
+
 /// `time` rounded down to a whole spinner frame.
 fn step(time: f64) -> f64 {
     let tick = TICK.as_secs_f64();

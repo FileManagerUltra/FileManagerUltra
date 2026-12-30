@@ -108,18 +108,28 @@ pub struct Summary {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Guards {
     pub deletes: usize,
-    /// Highest share (percent) of one side that would be deleted.
-    pub delete_percent: u8,
-    pub over_limit: bool,
-    /// One side has no entries while deletes are planned on the other.
-    pub empty_side: bool,
+    /// Everything on one side would be deleted, or the other side has no entries: what an
+    /// unplugged drive or a lost server looks like.
+    pub everything: bool,
+    /// Every item of the folder (or both folders) that loses any: not when some are skipped.
+    pub all: bool,
     /// At least one delete cannot be undone (no trash, no versioning).
     pub permanent: bool,
 }
 
 impl Guards {
+    /// What would be deleted: "ALL 5 items", "3 items", "the only item".
+    pub fn items_text(&self) -> String {
+        match (self.deletes, self.all) {
+            (1, true) => "the only item".to_string(),
+            (1, false) => "1 item".to_string(),
+            (n, true) => format!("ALL {n} items"),
+            (n, false) => format!("{n} items"),
+        }
+    }
+
     pub fn confirmation_required(&self) -> bool {
-        self.deletes > 0 && (self.over_limit || self.empty_side || self.permanent)
+        self.deletes > 0 && (self.everything || self.permanent)
     }
 }
 
@@ -302,25 +312,16 @@ impl Plan {
         }
         s.delete_left = dl;
         s.delete_right = dr;
-        let pct = |n: usize, total: usize| -> u8 {
-            if n == 0 {
-                0
-            } else {
-                u8::try_from((n * 100) / total.max(1))
-                    .unwrap_or(100)
-                    .min(100)
-            }
-        };
-        let (pl, pr) = (pct(dl, self.left_total), pct(dr, self.right_total));
-        let limit = self.profile.max_delete_percent;
         let permanent = [(Side::Left, dl), (Side::Right, dr)]
             .into_iter()
             .any(|(side, n)| n > 0 && self.profile.delete_policy(side) == DeletePolicy::Permanent);
         self.guards = Guards {
             deletes: dl + dr,
-            delete_percent: pl.max(pr),
-            over_limit: pl > limit || pr > limit,
-            empty_side: (dr > 0 && self.left_total == 0) || (dl > 0 && self.right_total == 0),
+            all: dl + dr > 0
+                && (dl == 0 || dl >= self.left_total)
+                && (dr == 0 || dr >= self.right_total),
+            everything: (dl > 0 && (dl >= self.left_total || self.right_total == 0))
+                || (dr > 0 && (dr >= self.right_total || self.left_total == 0)),
             permanent,
         };
         self.summary = s;

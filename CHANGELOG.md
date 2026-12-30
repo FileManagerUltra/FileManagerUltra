@@ -22,6 +22,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Pin workspace tabs to keep them at the front, duplicate a workspace, or close all other tabs: right-click a tab or press Shift+F10 on it. Double-click a tab to rename it. The list of tabs that do not fit can be searched.
 - Git, Terminal and Jobs open below the panes from the status bar. They are closed when the app starts; each workspace remembers how tall they were. The terminal there starts in your home folder.
 - Keep the panel below the panes open in all workspaces, with the same terminal running, with the button at its top right.
+- Find Files shows the selected file below the results when you search for text, with line numbers, colours and all matches marked. Go through them with the arrow buttons or F3 and Shift+F3. Drag the line above it to change its height, or hide it with the eye button.
+- Open in Content, in Find Files, shows the selected file in a Content pane at the match you are looking at, with Find open on the text you searched for.
+- Find Files shows how many matches each file has when you search for text, and can sort by it.
+- In the results of Find Files, Up, Down, Page Up, Page Down, Home and End move the selection and Enter opens the file.
 - The keyboard cursor in a file list has its own outline, separate from the selection.
 
 ### Changed
@@ -43,6 +47,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A Files pane's header has an Up button and, where there is room, a Find Files button.
 - While a file is being copied, its unfinished copy is now called after the file, for example `video.mkv.part`, instead of a hidden name such as `.fmpart-19386-2`. A `.part` file of your own with that name is left alone; the copy then uses `video.mkv.2.part`.
 - Find Files: the button on a result that shows it in the Files pane is now the same target icon instead of a folder, and is called "Show in Files".
+- Find Files is calmer: the form takes two lines, and Open, Show in Files and Copy Path are below the list, for the result you select, instead of on every row. Names get the room. Double-clicking and the right-click menu work as before.
+- Synchronize Folders: Guided setup shows its seven steps in a numbered list at the left, the two folders are below each other with Swap folders between them, and Next says where it goes. Guided setup and Advanced are now tabs, with Open saved at the right.
 - Git pane: the folder button on rows moved to the pane's header as the target. Double-clicking a file and the right-click menu still show it in the Files pane.
 - Git pane: the pin and Refresh are now together at the left of the toolbar, so a long branch name no longer pushes them away. The pin is in the same spot in a Content pane.
 
@@ -52,6 +58,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Keeping folders in sync: when changes wait for your approval, for example because everything in a folder would be deleted, the Synchronize Folders window now opens, says why and has an Apply changes button. Before, there was no way to approve them without stopping the sync.
+- Find Files keeps its buttons on screen in a small window or with large text.
+- The Find Files window can be made smaller and larger; the list follows its height. Its form is lower, so there is more room for the results.
+- Synchronizing asks about deletes only when everything in a folder would be deleted, as when a drive is not connected, or when the deletes are permanent. It no longer asks when more than half would be deleted.
+- Jobs shows two turning arrows for folders that are kept in sync, and an orange mark when they need you.
 - Showing an item in the Files pane now also brings its folder into view in the tree when the pane was already in that folder, and always uses the Files pane you used last. It also clears a quick filter that could hide the item.
 - Files dragged in from another application reach the terminal under the pointer again. After switching workspaces or closing a pane, the drop could go to a pane that was no longer on screen.
 - The buttons of the playlist no longer fall outside a very narrow Media pane.

@@ -5825,6 +5825,182 @@ fn properties_window_counts_a_folder_dark_light() {
     }
 }
 
+/// Keeping in sync, with deletes that wait for approval: the row in Jobs and the Review page.
+#[test]
+fn sync_waits_for_approval_dark_light() {
+    let _gpu = lock_gpu();
+    let mut results = SnapshotResults::new();
+    for (tokens, theme) in [(Tokens::dark(), "dark"), (Tokens::light(), "light")] {
+        let mem = MemFs::new();
+        mem.mkdirs_str("/s/source").expect("mkdirs");
+        mem.mkdirs_str("/s/target").expect("mkdirs");
+        let old = std::time::UNIX_EPOCH;
+        for path in [
+            "/s/target/COMMIT_EDITMSG",
+            "/s/target/config",
+            "/s/target/description",
+        ] {
+            let uri = VfsUri::parse(path).expect("uri");
+            mem.put_file_at(&uri, b"same", old).expect("put");
+        }
+        let mut session = test_session();
+        session.registry =
+            fm_engine::Registry::from_specs(fm_engine::commands::specs()).expect("registry");
+        session.backends.register(Arc::new(mem));
+        let step = |s: &mut Session, id: &str, params: serde_json::Value| {
+            s.dispatch(id, &params).expect(id);
+            wait_until(s, |s| s.sync.current_state().is_some_and(|x| !x.busy()));
+        };
+        step(&mut session, "sync.open", serde_json::json!({}));
+        for held in [false, true] {
+            // The source is empty: first nothing to do, then all of the target to delete.
+            let mode = if held { "Mirror" } else { "Update" };
+            step(
+                &mut session,
+                "sync.profile.set",
+                serde_json::json!({"patch": {
+                    "name": "Backup", "left": "/s/source", "right": "/s/target", "mode": mode,
+                    "watch": {"enabled": true},
+                }}),
+            );
+            step(
+                &mut session,
+                "sync.wizard.go",
+                serde_json::json!({"step": 6}),
+            );
+            step(&mut session, "sync.watch.confirm", serde_json::json!({}));
+            if held {
+                step(&mut session, "sync.confirm.dismiss", serde_json::json!({}));
+            }
+            assert_eq!(
+                session
+                    .sync
+                    .current_state()
+                    .and_then(|x| x.held())
+                    .is_some(),
+                held
+            );
+            if session.layout.dock.showing() != Some(fm_layout::DockTool::Jobs) {
+                step(&mut session, "dock.jobs", serde_json::Value::Null);
+            }
+            for (part, size) in [
+                ("jobs", egui::vec2(900.0, 420.0)),
+                ("review", egui::vec2(1150.0, 860.0)),
+            ] {
+                let Some(renderer) = renderer_or_skip() else {
+                    return;
+                };
+                let mut harness = Harness::builder()
+                    .with_size(size)
+                    .renderer(renderer)
+                    .build_ui_state(
+                        move |ui, session: &mut Session| {
+                            theme::apply_to(ui.ctx(), &tokens);
+                            ui.ctx().set_theme(if tokens.dark {
+                                egui::Theme::Dark
+                            } else {
+                                egui::Theme::Light
+                            });
+                            if part == "jobs" {
+                                egui::Panel::bottom("status_bar").show(ui, |ui| {
+                                    ui.horizontal(|ui| fm_ui::dock::strip(ui, session, &tokens));
+                                });
+                                fm_ui::dock::show(ui, session, &tokens);
+                                egui::CentralPanel::default().show(ui, |_| {});
+                            } else {
+                                fm_ui::sync::show(ui.ctx(), session, &tokens);
+                            }
+                        },
+                        session,
+                    );
+                harness.run_steps(8);
+                let state = if held { "waiting" } else { "in_sync" };
+                harness.snapshot(format!("sync_{state}_{part}_{theme}"));
+                if held && part == "review" {
+                    harness.get_by_label("Apply changes").click();
+                    harness.run_steps(8);
+                    harness.snapshot(format!("sync_waiting_question_{theme}"));
+                }
+                results.extend_harness(&mut harness);
+                session = std::mem::replace(harness.state_mut(), test_session());
+            }
+            step(&mut session, "sync.watch.stop", serde_json::json!({}));
+        }
+    }
+}
+
+#[test]
+fn find_files_shows_the_selected_file_dark_light() {
+    let _gpu = lock_gpu();
+    let mut results = SnapshotResults::new();
+    for (tokens, theme) in [(Tokens::dark(), "dark"), (Tokens::light(), "light")] {
+        let mem = MemFs::new();
+        mem.mkdirs_str("/home/alice/site").expect("mkdirs");
+        let old = SystemTime::UNIX_EPOCH;
+        for (path, body) in [
+            (
+                "/home/alice/site/grumphp.yml",
+                "# Check the code before every commit\ngrumphp:\n  tasks:\n    phpstan:\n      level: 5\n\n# Configure your Jira project codes as pipe-separated value:\n#  git_commit_message.jira_projects: 'ABC|DEF'\n\n# Or to disable the ticket number in the message:\n  git_commit_message.jira_matcher: '/.*/'\n  source_code: true\n",
+            ),
+            ("/home/alice/site/readme.md", "The code is in src.\n"),
+            ("/home/alice/site/build.sh", "echo code; echo code\n"),
+        ] {
+            mem.put_file_at(&VfsUri::parse(path).expect("uri"), body.as_bytes(), old)
+                .expect("put");
+        }
+        let mut session = test_session();
+        session.registry =
+            fm_engine::Registry::from_specs(fm_engine::commands::specs()).expect("registry");
+        session.backends.register(Arc::new(mem));
+        for (id, params) in [
+            (
+                "search.start",
+                serde_json::json!({"root": "/home/alice", "content": "code"}),
+            ),
+            (
+                "search.sort",
+                serde_json::json!({"key": "matches", "dir": "desc"}),
+            ),
+        ] {
+            session.dispatch(id, &params).expect(id);
+        }
+        wait_until(&mut session, |s| {
+            s.search.as_ref().is_some_and(|x| !x.status().running)
+        });
+        let Some(renderer) = renderer_or_skip() else {
+            return;
+        };
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(900.0, 800.0))
+            .renderer(renderer)
+            .build_ui_state(
+                move |ui, session: &mut Session| {
+                    session.poll();
+                    theme::apply_to(ui.ctx(), &tokens);
+                    ui.ctx().set_theme(if tokens.dark {
+                        egui::Theme::Dark
+                    } else {
+                        egui::Theme::Light
+                    });
+                    fm_ui::search::show(ui.ctx(), session, &tokens);
+                },
+                session,
+            );
+        harness.run_steps(6);
+        harness.get_by_label("grumphp.yml").click();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while harness.query_by_label("1 of 3, line 1").is_none() {
+            assert!(Instant::now() < deadline, "file not shown");
+            std::thread::sleep(Duration::from_millis(5));
+            harness.run_steps(1);
+        }
+        harness.get_by_label("Next match (F3)").click();
+        harness.run_steps(6);
+        harness.snapshot(format!("dialog_find_text_{theme}"));
+        results.extend_harness(&mut harness);
+    }
+}
+
 #[test]
 fn find_files_window_lists_results_dark_light() {
     let _gpu = lock_gpu();
@@ -5845,7 +6021,7 @@ fn find_files_window_lists_results_dark_light() {
             return;
         };
         let mut harness = Harness::builder()
-            .with_size(egui::vec2(700.0, 480.0))
+            .with_size(egui::vec2(900.0, 640.0))
             .renderer(renderer)
             .build_ui(move |ui| {
                 theme::apply_to(ui.ctx(), &tokens);
@@ -5857,6 +6033,9 @@ fn find_files_window_lists_results_dark_light() {
                 fm_ui::search::show(ui.ctx(), &mut session, &tokens);
             });
         harness.run();
+        harness.run_steps(3);
+        // One selected, so the buttons below the list are on.
+        harness.get_by_label("notes.txt").click();
         harness.run_steps(3);
         harness.snapshot(format!("dialog_find_files_{theme}"));
         results.extend_harness(&mut harness);
@@ -6061,11 +6240,11 @@ fn sync_permanent_delete_dialog_dark_light() {
 }
 
 #[test]
-fn sync_wizard_goal_and_review_dark_light() {
+fn sync_wizard_folders_goal_and_review_dark_light() {
     let _gpu = lock_gpu();
     let mut results = SnapshotResults::new();
     for (tokens, theme) in [(Tokens::dark(), "dark"), (Tokens::light(), "light")] {
-        for (step, name) in [(1u8, "goal"), (6, "review")] {
+        for (step, name) in [(0u8, "folders"), (1, "goal"), (6, "review")] {
             let mem = MemFs::new();
             mem.mkdirs_str("/s/a").expect("mkdirs");
             mem.mkdirs_str("/s/b").expect("mkdirs");

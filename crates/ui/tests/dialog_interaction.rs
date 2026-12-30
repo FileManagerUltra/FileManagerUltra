@@ -1634,6 +1634,524 @@ fn found_files_sort_by_column_and_filter_by_name() {
     h.get_by_label_contains("No results match the filter");
 }
 
+/// A finished search for `*.pdf` below `root`, in a window of `size`.
+fn finished_search(root: &str, size: egui::Vec2, font: f32) -> Harness<'static, Session> {
+    let mut s = Session::new().expect("session");
+    s.dispatch("search.start", &json!({"root": root, "name": "*.pdf"}))
+        .expect("start");
+    let mut tokens = Tokens::dark();
+    tokens.font_size = font;
+    let mut h = Harness::builder().with_size(size).build_ui_state(
+        move |ui, s: &mut Session| {
+            fm_ui::theme::apply_to(ui.ctx(), &tokens);
+            fm_ui::search::show(ui.ctx(), s, &tokens);
+        },
+        s,
+    );
+    wait_for_search(&mut h);
+    h
+}
+
+fn wait_for_search(h: &mut Harness<'_, Session>) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while h
+        .state()
+        .search
+        .as_ref()
+        .is_some_and(|x| x.status().running)
+    {
+        assert!(std::time::Instant::now() < deadline);
+        h.run_steps(2);
+    }
+    h.run_steps(4);
+}
+
+const FOUND_ACTIONS: [&str; 3] = ["Open", "Show in Files", "Copy Path"];
+
+fn found_actions_on(h: &Harness<'_, Session>) -> [bool; 3] {
+    use egui_kittest::kittest::NodeT;
+    FOUND_ACTIONS.map(|label| !h.get_by_label(label).accesskit_node().is_disabled())
+}
+
+/// The path last put on the clipboard.
+fn copied(h: &mut Harness<'_, Session>) -> Option<String> {
+    h.state_mut().clipboard_out.take()
+}
+
+/// Capability `file-search`: the buttons below the list act on the selected address, whatever
+/// happens to the list.
+#[test]
+fn the_buttons_below_the_results_follow_the_selected_file() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    for (dir, size) in [("one", 10), ("two", 2000), ("three", 300)] {
+        std::fs::create_dir(tmp.path().join(dir)).expect("dir");
+        std::fs::write(tmp.path().join(dir).join("same.pdf"), vec![b'x'; size]).expect("file");
+    }
+    std::fs::write(tmp.path().join("other.pdf"), b"x").expect("file");
+    let root = tmp.path().to_str().expect("utf8").to_string();
+    let mut h = finished_search(&root, egui::vec2(1000.0, 800.0), 14.0);
+    assert_eq!(found_actions_on(&h), [false; 3], "nothing selected");
+    for label in FOUND_ACTIONS {
+        h.get_by_label(label).click();
+        h.run_steps(2);
+    }
+    assert_eq!(copied(&mut h), None);
+    // The largest of three files with the same name.
+    for _ in 0..2 {
+        h.get_by_label("Sort by Size").click();
+        h.run_steps(3);
+    }
+    let rows = |h: &Harness<'_, Session>| -> Vec<egui::Rect> {
+        let mut rows: Vec<_> = h.query_all_by_label("same.pdf").map(|n| n.rect()).collect();
+        rows.sort_by(|a, b| a.top().total_cmp(&b.top()));
+        rows
+    };
+    let click = |h: &mut Harness<'_, Session>, at: egui::Pos2, button| {
+        for pressed in [true, false] {
+            h.input_mut().events.extend([
+                egui::Event::PointerMoved(at),
+                egui::Event::PointerButton {
+                    pos: at,
+                    button,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ]);
+            h.step();
+        }
+        h.run_steps(3);
+    };
+    let at = rows(&h).first().expect("row").center();
+    click(&mut h, at, egui::PointerButton::Primary);
+    assert_eq!(found_actions_on(&h), [true; 3]);
+    let largest = tmp
+        .path()
+        .join("two/same.pdf")
+        .to_string_lossy()
+        .to_string();
+    for sort in ["Sort by Size", "Sort by Name", "Sort by Modified"] {
+        h.get_by_label(sort).click();
+        h.run_steps(3);
+        h.get_by_label("Copy Path").click();
+        h.run_steps(3);
+        assert_eq!(copied(&mut h).as_deref(), Some(largest.as_str()), "{sort}");
+    }
+    // The menu of another row acts on that row.
+    h.get_by_label("Sort by Size").click();
+    h.run_steps(3);
+    let smallest = tmp
+        .path()
+        .join("one/same.pdf")
+        .to_string_lossy()
+        .to_string();
+    let at = rows(&h).first().expect("row").center();
+    click(&mut h, at, egui::PointerButton::Secondary);
+    let menu = h
+        .query_all_by_label("Copy Path")
+        .min_by(|a, b| a.rect().top().total_cmp(&b.rect().top()))
+        .expect("menu item");
+    menu.click();
+    h.run_steps(3);
+    assert_eq!(copied(&mut h), Some(smallest));
+    // Filtered out: off, and nothing happens. Listed again: on.
+    for (filter, on) in [("other", false), ("same", true)] {
+        h.state_mut()
+            .dispatch("search.filter", &json!({ "text": filter }))
+            .expect("filter");
+        h.run_steps(3);
+        assert_eq!(found_actions_on(&h), [on; 3], "{filter}");
+    }
+    // Another search, also one with the same results, starts without a selection.
+    h.state_mut()
+        .dispatch("search.start", &json!({"root": root, "name": "*.pdf"}))
+        .expect("again");
+    wait_for_search(&mut h);
+    assert_eq!(found_actions_on(&h), [false; 3]);
+}
+
+/// A finished search for `code` in files with 1, 4 and 60 matches.
+fn text_search(size: egui::Vec2, font: f32) -> (Harness<'static, Session>, tempfile::TempDir) {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let filler = "nothing here\n".repeat(200);
+    for (name, body) in [
+        ("a_one.txt", format!("{filler}the Code\n{filler}")),
+        (
+            "b_four.rs",
+            format!("code\n{filler}code\n{filler}let code = \"code\";\n"),
+        ),
+        ("c_many.txt", "code\n".repeat(60)),
+    ] {
+        std::fs::write(tmp.path().join(name), body).expect("file");
+    }
+    let mut s = Session::new().expect("session");
+    let root = tmp.path().to_string_lossy().to_string();
+    s.dispatch("search.start", &json!({"root": root, "content": "code"}))
+        .expect("start");
+    s.dispatch("search.sort", &json!({"key": "name"}))
+        .expect("sort");
+    let mut tokens = Tokens::dark();
+    tokens.font_size = font;
+    let mut h = Harness::builder().with_size(size).build_ui_state(
+        move |ui, s: &mut Session| {
+            s.poll();
+            fm_ui::theme::apply_to(ui.ctx(), &tokens);
+            fm_ui::search::show(ui.ctx(), s, &tokens);
+        },
+        s,
+    );
+    wait_for_search(&mut h);
+    (h, tmp)
+}
+
+/// Wait until the file view has read `name`.
+fn wait_for_view(h: &mut Harness<'_, Session>, name: &str) {
+    use fm_engine::search_preview::View;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    loop {
+        h.run_steps(1);
+        let preview = &h.state().search.as_ref().expect("search").preview;
+        let here = preview
+            .selected()
+            .is_some_and(|u| u.file_name() == Some(name));
+        if here && !matches!(preview.view(), View::Loading) {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "{name} not shown");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    h.run_steps(4);
+}
+
+/// Capability `file-search`: the selected file with its matches, by mouse and keyboard.
+#[test]
+fn a_text_search_shows_the_selected_file_and_steps_through_it() {
+    use egui_kittest::kittest::NodeT;
+    let (mut h, _tmp) = text_search(egui::vec2(1100.0, 900.0), 14.0);
+    h.get_by_label("Select a file to see its matches");
+    h.get_by_label_contains("3 files with matches");
+    h.get_by_label("a_one.txt").click();
+    wait_for_view(&mut h, "a_one.txt");
+    h.get_by_label("1 of 1, line 201");
+    h.get_by_label("Preview of a_one.txt, match 1 of 1, line 201");
+    h.get_by_label("the Code");
+    // Down moves on in the list, and the view along.
+    h.key_press(egui::Key::ArrowDown);
+    wait_for_view(&mut h, "b_four.rs");
+    h.get_by_label("1 of 4, line 1");
+    let window = h
+        .ctx
+        .memory(|m| m.area_rect(Id::NULL.with("fm-search")))
+        .expect("window");
+    for want in ["2 of 4, line 202", "3 of 4, line 403", "4 of 4, line 403"] {
+        h.key_press(egui::Key::F3);
+        h.run_steps(6);
+        h.get_by_label(want);
+    }
+    let line = h.get_by_label("let code = \"code\";").rect();
+    assert!(window.contains_rect(line), "in view: {line:?}");
+    h.get_by_label("Next match (F3)").click();
+    h.run_steps(4);
+    h.get_by_label("1 of 4, line 1");
+    h.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::F3);
+    h.run_steps(4);
+    h.get_by_label("4 of 4, line 403");
+    // In a Content pane, with the file on its way there and its match after it.
+    h.get_by_label("Open in Content").click();
+    h.run_steps(4);
+    let s = h.state();
+    assert!(s.layout.panes().into_iter().any(|id| {
+        s.layout
+            .state(id)
+            .is_some_and(|p| p.kind == fm_layout::PaneKind::Content)
+    }));
+    assert_eq!(s.notice, None);
+    h.query_all_by_label("b_four.rs")
+        .min_by(|a, b| a.rect().top().total_cmp(&b.rect().top()))
+        .expect("row")
+        .click();
+    h.run_steps(2);
+    // To the ends of the list.
+    h.key_press(egui::Key::End);
+    wait_for_view(&mut h, "c_many.txt");
+    h.key_press(egui::Key::Home);
+    wait_for_view(&mut h, "a_one.txt");
+    // Hidden: the list gets the room and nothing is read.
+    h.get_by_label("Hide the file view").click();
+    h.run_steps(6);
+    assert!(h.query_by_label("Next match (F3)").is_none());
+    let preview = &h.state().search.as_ref().expect("search").preview;
+    assert!(preview.selected().is_none());
+    h.get_by_label("Show the selected file below the list")
+        .click();
+    wait_for_view(&mut h, "a_one.txt");
+    // Filtered out: the view is empty.
+    h.state_mut()
+        .dispatch("search.filter", &json!({"text": "many"}))
+        .expect("filter");
+    h.run_steps(4);
+    h.get_by_label("Select a file to see its matches");
+    let sorted = h.get_by_label("Sort by Matches");
+    assert!(!sorted.accesskit_node().is_disabled());
+}
+
+/// The window opens at a moderate size, follows its corner both ways and stays as dragged.
+#[test]
+fn the_find_window_can_be_made_smaller_and_larger() {
+    for for_text in [true, false] {
+        let (mut h, tmp) = text_search(egui::vec2(1600.0, 1300.0), 14.0);
+        if for_text {
+            // Long lines and names must not widen it.
+            let name = format!("{}.txt", "long".repeat(50));
+            std::fs::write(tmp.path().join(&name), "code ".repeat(5000)).expect("file");
+            let root = tmp.path().to_string_lossy().to_string();
+            h.state_mut()
+                .dispatch("search.start", &json!({"root": root, "content": "code"}))
+                .expect("again");
+            wait_for_search(&mut h);
+            let uri = VfsUri::parse(&tmp.path().join(&name).to_string_lossy());
+            let row = h
+                .state()
+                .search
+                .as_ref()
+                .and_then(|x| x.position(&uri.expect("uri")));
+            assert!(row.is_some());
+            h.get_by_label("a_one.txt").click();
+            h.run_steps(3);
+            h.key_press(egui::Key::End);
+            wait_for_view(&mut h, &name);
+        } else {
+            let root = tmp.path().to_string_lossy().to_string();
+            h.state_mut()
+                .dispatch("search.start", &json!({"root": root, "name": "*"}))
+                .expect("again");
+            wait_for_search(&mut h);
+        }
+        let window = |h: &Harness<'_, Session>| {
+            h.ctx
+                .memory(|m| m.area_rect(Id::NULL.with("fm-search")))
+                .expect("window")
+        };
+        h.run_steps(30);
+        let start = window(&h);
+        assert!(start.height() < 760.0 && start.width() < 860.0, "{start:?}");
+        let mut last = start;
+        for by in [
+            egui::vec2(-120.0, -160.0),
+            egui::vec2(200.0, 300.0),
+            egui::vec2(-150.0, -350.0),
+        ] {
+            let corner = last.max - egui::vec2(3.0, 3.0);
+            h.hover_at(corner);
+            h.run_steps(2);
+            h.drag_at(corner);
+            h.run_steps(2);
+            h.hover_at(corner + by);
+            h.run_steps(3);
+            h.drop_at(corner + by);
+            h.run_steps(6);
+            let now = window(&h);
+            let off = now.size() - last.size() - by;
+            assert!(
+                off.length() < 6.0,
+                "text {for_text} {by:?}: {last:?} -> {now:?}"
+            );
+            for label in FOUND_ACTIONS {
+                assert!(now.contains_rect(h.get_by_label(label).rect()), "{label}");
+            }
+            h.run_steps(40);
+            let still = window(&h).size() - now.size();
+            assert!(still.length() < 1.0, "moves by itself: {still:?}");
+            last = now;
+        }
+        // Dragged as small as it goes, the list and the buttons are still there.
+        let corner = last.max - egui::vec2(3.0, 3.0);
+        h.hover_at(corner);
+        h.run_steps(2);
+        h.drag_at(corner);
+        h.run_steps(2);
+        h.hover_at(last.min + egui::vec2(20.0, 20.0));
+        h.run_steps(3);
+        h.drop_at(last.min + egui::vec2(20.0, 20.0));
+        h.run_steps(10);
+        let least = window(&h);
+        assert!(least.height() < 520.0, "{least:?}");
+        for label in FOUND_ACTIONS {
+            assert!(least.contains_rect(h.get_by_label(label).rect()), "{label}");
+        }
+    }
+}
+
+/// Enter opens the selected result, but not while typing in a field.
+#[test]
+fn enter_opens_the_selected_result_only_from_the_list() {
+    let (mut h, _tmp) = text_search(egui::vec2(1100.0, 900.0), 14.0);
+    let mut specs = fm_engine::commands::specs();
+    for spec in &mut specs {
+        if spec.id == "file.open" {
+            // Starts no program: says what would open.
+            spec.run = |s, p| {
+                s.notice = Some(format!("opened {p}"));
+                Ok(())
+            };
+        }
+    }
+    h.state_mut().registry = fm_engine::Registry::from_specs(specs).expect("registry");
+    h.get_by_label("a_one.txt").click();
+    wait_for_view(&mut h, "a_one.txt");
+    h.get_by_label("Filter results").focus();
+    h.run_steps(3);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+    assert_eq!(h.state().notice, None, "Enter in a field");
+    // The row; the name is above the file view too.
+    h.query_all_by_label("a_one.txt")
+        .min_by(|a, b| a.rect().top().total_cmp(&b.rect().top()))
+        .expect("row")
+        .click();
+    h.run_steps(3);
+    h.key_press(egui::Key::ArrowDown);
+    h.run_steps(3);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+    let opened = h.state().notice.clone().unwrap_or_default();
+    assert!(opened.contains("b_four.rs"), "{opened:?}");
+}
+
+#[test]
+fn dragging_the_line_resizes_the_file_view_and_the_window_stays() {
+    let (mut h, _tmp) = text_search(egui::vec2(1100.0, 900.0), 14.0);
+    h.get_by_label("b_four.rs").click();
+    wait_for_view(&mut h, "b_four.rs");
+    let window = |h: &Harness<'_, Session>| {
+        h.ctx
+            .memory(|m| m.area_rect(Id::NULL.with("fm-search")))
+            .expect("window")
+    };
+    let before = window(&h);
+    let old = h.state().prefs.search_view_height;
+    let at = h.get_by_label("Resize the file view").rect().center();
+    let to = at + egui::vec2(0.0, 60.0);
+    h.hover_at(at);
+    h.run_steps(2);
+    h.drag_at(at);
+    h.run_steps(2);
+    h.hover_at(to);
+    h.run_steps(3);
+    h.drop_at(to);
+    h.run_steps(4);
+    let new = h.state().prefs.search_view_height;
+    assert!(new + 55 < old, "{old} -> {new}");
+    let line = h.get_by_label("Resize the file view").rect().center();
+    assert!((line.y - to.y).abs() < 3.0, "under the pointer");
+    assert!((window(&h).size() - before.size()).length() < 1.0);
+}
+
+/// The file view gives way first; the list and the buttons stay on screen.
+#[test]
+fn the_file_view_fits_or_stays_away() {
+    for (size, font, shown) in [
+        ([1200.0, 1000.0], 14.0, true),
+        ([900.0, 760.0], 14.0, true),
+        ([640.0, 400.0], 14.0, false),
+        ([1100.0, 700.0], 24.0, false),
+    ] {
+        let size = egui::Vec2::from(size);
+        let (mut h, _tmp) = text_search(size, font);
+        h.run_steps(10);
+        let window = h
+            .ctx
+            .memory(|m| m.area_rect(Id::NULL.with("fm-search")))
+            .expect("window");
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, size).expand(0.5);
+        assert!(screen.contains_rect(window), "{size} {font}: {window:?}");
+        assert_eq!(
+            h.query_by_label("Next match (F3)").is_some(),
+            shown,
+            "{size} {font}"
+        );
+        for label in FOUND_ACTIONS {
+            let rect = h.get_by_label(label).rect();
+            assert!(window.contains_rect(rect), "{size} {font} {label}");
+        }
+        h.run_steps(20);
+        let later = h
+            .ctx
+            .memory(|m| m.area_rect(Id::NULL.with("fm-search")))
+            .expect("window");
+        assert!(
+            (later.size() - window.size()).length() < 1.0,
+            "{size} {font}"
+        );
+    }
+}
+
+/// Everything stays inside the window and the screen, from roomy to small with large text.
+#[test]
+fn the_find_window_keeps_its_buttons_in_view_when_small() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    for n in 0..60 {
+        std::fs::write(tmp.path().join(format!("f{n:02}.pdf")), b"x").expect("file");
+    }
+    let root = tmp.path().to_str().expect("utf8").to_string();
+    for (size, font) in [
+        ([1200.0, 900.0], 14.0),
+        ([900.0, 700.0], 14.0),
+        ([560.0, 700.0], 14.0),
+        ([1000.0, 760.0], 20.0),
+        // The smallest window the app allows: the form scrolls there.
+        ([640.0, 400.0], 14.0),
+    ] {
+        let size = egui::Vec2::from(size);
+        let mut h = finished_search(&root, size, font);
+        h.run_steps(10);
+        let window = h
+            .ctx
+            .memory(|m| m.area_rect(Id::NULL.with("fm-search")))
+            .expect("window");
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, size).expand(0.5);
+        assert!(screen.contains_rect(window), "{size} {font}: {window:?}");
+        for label in [
+            "Name",
+            "Look in",
+            "Containing",
+            "Include hidden",
+            "Recent",
+            "Search",
+        ]
+        .into_iter()
+        .filter(|_| size.y > 400.0)
+        .chain(FOUND_ACTIONS)
+        .chain(["Name", "Close window"])
+        {
+            for node in h.query_all_by_label(label) {
+                let rect = node.rect();
+                assert!(
+                    window.contains_rect(rect),
+                    "{size} {font} {label}: {rect:?}"
+                );
+            }
+        }
+        let top = |label: &str| h.get_by_label(label).rect().top();
+        let first = h
+            .query_all_by_label_contains(".pdf")
+            .map(|n| n.rect().bottom())
+            .fold(f32::MAX, f32::min);
+        assert!(
+            first > top("Name") && first < top("Open"),
+            "{size} {font}: a result is in view, {first}"
+        );
+        h.run_steps(20);
+        let later = h
+            .ctx
+            .memory(|m| m.area_rect(Id::NULL.with("fm-search")))
+            .expect("window");
+        assert!(
+            (later.size() - window.size()).length() < 1.0,
+            "keeps its size"
+        );
+    }
+}
+
 #[test]
 fn right_clicking_a_found_file_opens_its_menu() {
     let tmp = tempfile::tempdir().expect("tmp");
@@ -1747,6 +2265,55 @@ fn sync_session(files: &[(&str, &str, u64)], mode: &str) -> Session {
     s
 }
 
+/// Changes held back while keeping in sync say why, and can be approved on the spot.
+#[test]
+fn held_back_changes_can_be_reviewed_and_applied() {
+    let mut s = sync_session(
+        &[("b", "x.txt", 1), ("b", "y.txt", 1), ("b", "z.txt", 1)],
+        "Mirror",
+    );
+    s.dispatch("sync.watch.confirm", &json!({})).expect("start");
+    // The first run asks; not answering leaves the changes waiting.
+    s.dispatch("sync.confirm.dismiss", &json!({}))
+        .expect("dismiss");
+    s.dispatch("sync.wizard.go", &json!({"step": 6}))
+        .expect("review");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while s.sync.current_state().is_none_or(|st| st.busy()) {
+        assert!(std::time::Instant::now() < deadline, "compare timed out");
+        s.poll();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    s.dispatch("sync.confirm.dismiss", &json!({})).ok();
+    s.dispatch("sync.view", &json!({"mode": "wizard"}))
+        .expect("wizard");
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1200.0, 900.0))
+        .build_ui_state(
+            |ui, s: &mut Session| {
+                let tokens = Tokens::dark();
+                fm_ui::theme::apply_to(ui.ctx(), &tokens);
+                fm_ui::sync::show(ui.ctx(), s, &tokens);
+            },
+            s,
+        );
+    h.run_steps(6);
+    h.get_by_label_contains("Action required. This would delete ALL 3 items in");
+    h.get_by_label("Action required");
+    h.get_by_label("Stop syncing");
+    h.get_by_label("Apply changes").click();
+    h.run_steps(6);
+    // The question about deletes, as for every other run.
+    h.get_by_label("Delete ALL items?");
+    h.get_by_label("Delete and synchronize");
+    assert!(
+        h.state()
+            .sync
+            .current_state()
+            .is_some_and(|st| st.confirm && !st.busy() && st.watching())
+    );
+}
+
 #[test]
 fn sync_wizard_walks_through_the_questions_and_starts_the_sync() {
     for tokens in [Tokens::dark(), Tokens::light()] {
@@ -1759,19 +2326,19 @@ fn sync_wizard_walks_through_the_questions_and_starts_the_sync() {
         let mut h = harness(tokens, s, fm_ui::sync::show);
         h.run();
         h.get_by_label("Step 1 of 7: Folders");
-        h.get_by_label("Next").click();
+        h.get_by_label("Next: Goal").click();
         h.run();
         h.get_by_label("Step 2 of 7: Goal");
         h.get_by_label("Merge both ways").click();
         h.run();
         let mode = h.state().sync.current_state().map(|st| st.profile.mode);
         assert_eq!(mode, Some(fm_sync::SyncMode::TwoWay));
-        for _ in 0..4 {
-            h.get_by_label("Next").click();
+        for next in ["Deleting", "Compare by", "Leave out", "Keep in sync"] {
+            h.get_by_label(&format!("Next: {next}")).click();
             h.run();
         }
         h.get_by_label("Step 6 of 7: Keep in sync");
-        h.get_by_label("Next: compare and review").click();
+        h.get_by_label("Next: Review").click();
         for _ in 0..200 {
             h.state_mut().poll();
             h.run();
@@ -2113,10 +2680,17 @@ fn wizard_back_button_stays_in_place_on_every_step() {
             }
             h.run_steps(4);
         }
-        spots.push(h.get_by_label("Back").rect().min);
+        if step < 6 {
+            spots.push(h.get_by_label("Back").rect().min);
+        }
     }
     let start = h.get_by_label("Start: synchronize now").rect();
     let back = h.get_by_label("Back").rect();
+    // Review has its own order: Start alone in the far corner. The row stays where it was.
+    assert!(
+        spots.iter().all(|s| (s.y - back.top()).abs() <= 1.01),
+        "{spots:?} vs {back:?}"
+    );
     assert!(
         start.right() > 1100.0 - 80.0 && start.left() - back.right() > 300.0,
         "Start belongs in the far corner: {start:?} vs {back:?}"
@@ -2127,6 +2701,198 @@ fn wizard_back_button_stays_in_place_on_every_step() {
         spots.windows(2).all(|w| (w[0] - w[1]).length() <= 1.01),
         "{spots:?}"
     );
+}
+
+/// The guided setup on `/s/a` and `/s/b`, with one file to copy, at `step`.
+fn guided(step: u8, size: egui::Vec2, font: f32) -> Harness<'static, Session> {
+    let mut s = sync_session(&[("a", "x.txt", 1)], "Update");
+    s.dispatch("sync.wizard.go", &json!({ "step": step }))
+        .expect("step");
+    let mut tokens = Tokens::dark();
+    tokens.font_size = font;
+    // Steps short enough for a double click.
+    let mut h = Harness::builder()
+        .with_size(size)
+        .with_step_dt(0.02)
+        .build_ui_state(
+            move |ui, s: &mut Session| {
+                s.poll();
+                fm_ui::theme::apply_to(ui.ctx(), &tokens);
+                fm_ui::sync::show(ui.ctx(), s, &tokens);
+            },
+            s,
+        );
+    h.run_steps(12);
+    h
+}
+
+fn sync_folders(h: &Harness<'_, Session>) -> (String, String) {
+    let st = h.state().sync.current_state().expect("sync");
+    (st.profile.left.clone(), st.profile.right.clone())
+}
+
+fn sync_step(h: &Harness<'_, Session>) -> u8 {
+    h.state().sync.current_state().map_or(99, |st| st.step)
+}
+
+/// Capability `sync-ui`: swapped folders stay swapped, and moving about starts nothing.
+#[test]
+fn the_guided_setup_swaps_folders_and_goes_back_without_starting() {
+    use egui_kittest::kittest::NodeT;
+    let mut h = guided(0, egui::vec2(1200.0, 900.0), 14.0);
+    let (left, right) = sync_folders(&h);
+    h.get_by_label("Swap folders").click();
+    h.run_steps(4);
+    let swapped = (right, left);
+    assert_eq!(sync_folders(&h), swapped);
+    h.get_by_label("Next: Goal").click();
+    h.run_steps(4);
+    assert_eq!(sync_step(&h), 1);
+    h.get_by_label("Back").click();
+    h.run_steps(4);
+    assert_eq!((sync_step(&h), sync_folders(&h)), (0, swapped.clone()));
+    let current =
+        |h: &Harness<'_, Session>, name: &str| h.get_by_label(name).accesskit_node().is_selected();
+    assert_eq!(current(&h, "Step 1 of 7: Folders"), Some(true));
+    // The list goes back to an answered step, never forward.
+    h.get_by_label("Step 4 of 7: Compare by").click();
+    h.run_steps(4);
+    assert_eq!(sync_step(&h), 0);
+    h.state_mut()
+        .dispatch("sync.wizard.go", &json!({"step": 5}))
+        .expect("step");
+    h.run_steps(4);
+    h.get_by_label("Step 2 of 7: Goal").click();
+    h.run_steps(4);
+    assert_eq!(sync_step(&h), 1);
+    // To the other view and back: the same step and folders.
+    h.get_by_label("Advanced").click();
+    h.run_steps(4);
+    h.get_by_label("Guided setup").click();
+    h.run_steps(4);
+    assert_eq!((sync_step(&h), sync_folders(&h)), (1, swapped));
+    let st = h.state().sync.current_state().expect("sync");
+    assert!(st.report.is_none() && !st.busy(), "nothing was started");
+}
+
+#[test]
+fn a_blank_folder_keeps_the_guided_setup_on_the_first_step() {
+    use egui_kittest::kittest::NodeT;
+    let mut h = guided(0, egui::vec2(1200.0, 900.0), 14.0);
+    h.state_mut()
+        .dispatch("sync.profile.set", &json!({"patch": {"right": ""}}))
+        .expect("blank");
+    h.run_steps(4);
+    assert!(h.get_by_label("Next: Goal").accesskit_node().is_disabled());
+    for label in ["Next: Goal", "Step 2 of 7: Goal", "Step 7 of 7: Review"] {
+        h.get_by_label(label).click();
+        h.run_steps(4);
+        assert_eq!(sync_step(&h), 0, "{label}");
+    }
+}
+
+/// Next to Review sits where Start appears: a double click must not run the sync.
+#[test]
+fn a_double_click_on_next_does_not_start_the_sync() {
+    let mut h = guided(6, egui::vec2(1200.0, 900.0), 14.0);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while h.query_by_label("Start: synchronize now").is_none() {
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        h.run_steps(2);
+    }
+    h.run_steps(4);
+    let start = h.get_by_label("Start: synchronize now").rect().center();
+    h.state_mut()
+        .dispatch("sync.wizard.go", &json!({"step": 5}))
+        .expect("back");
+    h.run_steps(20);
+    assert!(
+        h.get_by_label("Next: Review").rect().contains(start),
+        "the premise of this test"
+    );
+    let click = |h: &mut Harness<'_, Session>| {
+        for pressed in [true, false] {
+            h.input_mut().events.extend([
+                egui::Event::PointerMoved(start),
+                egui::Event::PointerButton {
+                    pos: start,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ]);
+            h.step();
+        }
+    };
+    click(&mut h);
+    // The comparison is done before the second click lands.
+    let wait = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while h
+        .state()
+        .sync
+        .current_state()
+        .is_none_or(|st| st.busy() || st.plan.is_none())
+    {
+        assert!(std::time::Instant::now() < wait);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        h.state_mut().poll();
+    }
+    h.step();
+    click(&mut h);
+    h.run_steps(10);
+    let st = h.state().sync.current_state().expect("sync");
+    assert_eq!(st.step, 6);
+    assert!(
+        st.report.is_none() && !st.busy(),
+        "started by a double click"
+    );
+    // Meant: one click a moment later.
+    h.run_steps(60);
+    click(&mut h);
+    let wait = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while h
+        .state()
+        .sync
+        .current_state()
+        .is_none_or(|st| st.report.is_none())
+    {
+        assert!(std::time::Instant::now() < wait, "Start works");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        h.run_steps(2);
+    }
+}
+
+/// The step list gives way to one line where it would crowd the form; the buttons stay on
+/// screen at every step.
+#[test]
+fn the_guided_setup_keeps_its_buttons_on_a_small_screen() {
+    for (size, font, listed) in [
+        ([1200.0, 900.0], 14.0, true),
+        ([600.0, 700.0], 14.0, false),
+        ([1000.0, 760.0], 20.0, true),
+        ([900.0, 700.0], 24.0, false),
+    ] {
+        let size = egui::Vec2::from(size);
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, size).expand(0.5);
+        for step in 0..6 {
+            let mut h = guided(step, size, font);
+            h.run_steps(20);
+            let what = format!("{size} {font} step {step}");
+            if listed {
+                h.get_by_label("Step 7 of 7: Review");
+            } else {
+                assert!(h.query_by_label("Step 7 of 7: Review").is_none(), "{what}");
+                h.get_by_label_contains(&format!("Step {} of 7", step + 1));
+            }
+            for label in ["Back", "Close window"] {
+                let rect = h.get_by_label(label).rect();
+                assert!(screen.contains_rect(rect), "{what}: {label} {rect:?}");
+            }
+            let next = h.get_by_label_contains("Next: ").rect();
+            assert!(screen.contains_rect(next), "{what}: Next {next:?}");
+        }
+    }
 }
 
 #[test]

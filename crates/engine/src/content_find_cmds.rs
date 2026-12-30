@@ -176,6 +176,21 @@ fn text_matches(doc: &TextDoc, pattern: &Pattern, out: &mut Out) {
     }
 }
 
+/// What `options` finds in `doc`, for a text shown outside a Content pane.
+pub(crate) fn text_hits(
+    doc: &TextDoc,
+    options: &Options,
+    stop: Arc<std::sync::atomic::AtomicBool>,
+) -> Result<Matches, String> {
+    let source = Document {
+        content: Arc::new(Content::Text(doc.clone())),
+        pretty: false,
+        diagrams: Vec::new(),
+        far: None,
+    };
+    crate::find::search(&source, options, 0, stop)
+}
+
 pub fn searchable(p: &Content) -> bool {
     matches!(
         p,
@@ -464,6 +479,103 @@ fn far_source(s: &Session, pane: PaneId) -> Option<(Arc<dyn fm_vfs::Vfs>, fm_vfs
     Some((file.vfs, file.entry.uri))
 }
 
+/// Makes match `target` current, loading the part of a large file that holds it.
+fn go_to(s: &mut Session, pane: PaneId, target: usize, backward: bool) -> Result<(), FmError> {
+    let Some(slot) = s.contents.slots.get_mut(&pane) else {
+        return Ok(());
+    };
+    let find = slot.find_mut();
+    let matches = find.matches.clone();
+    let part = matches.as_ref().and_then(|m| m.extra.as_ref());
+    // Outside the part of the file held: load the part around the match.
+    let far = part.and_then(|p| {
+        if target < p.before {
+            Some(target)
+        } else {
+            Some(p.before + target.checked_sub(p.before + p.inside)?)
+        }
+    });
+    let Some(ix) = far else {
+        find.go(target, backward, part.map_or(0, |p| p.before));
+        return Ok(());
+    };
+    let hit = part.and_then(|p| p.far.get(ix)).ok_or(FmError::Unsupported(
+        "too many matches outside the loaded part of the file to go to this one; narrow the search",
+    ))?;
+    find.await_match(target);
+    s.load_text_part(pane, *hit)
+}
+
+/// A match of Find Files on its way to a Content pane: the file loads, Find searches it, then
+/// the match becomes the current one.
+#[derive(Debug)]
+pub(crate) struct Coming {
+    pub pane: PaneId,
+    pub uri: fm_vfs::VfsUri,
+    pub query: String,
+    /// Which match, and where it is in the text.
+    pub index: usize,
+    pub hit: Option<Hit>,
+    pub until: std::time::Instant,
+    pub searching: bool,
+}
+
+impl Session {
+    /// Called once a frame. Returns whether anything changed.
+    pub(crate) fn pump_coming_match(&mut self) -> bool {
+        let Some(mut coming) = self.coming_match.take() else {
+            return false;
+        };
+        if std::time::Instant::now() > coming.until {
+            return false;
+        }
+        let here = self
+            .shown_file(coming.pane)
+            .is_ok_and(|file| file.entry.uri == coming.uri);
+        let slot = self.contents.slots.get_mut(&coming.pane);
+        let Some(slot) = slot.filter(|slot| here && slot_searchable(slot)) else {
+            self.coming_match = Some(coming);
+            return false;
+        };
+        let find = slot.find_mut();
+        if !coming.searching {
+            // Open without taking the keyboard: the user may go on in Find Files.
+            find.open = true;
+            find.options = Options {
+                query: coming.query.clone(),
+                ..Options::default()
+            };
+            find.matches = None;
+            coming.searching = true;
+            self.coming_match = Some(coming);
+            return true;
+        }
+        if !find.open || find.options.query != coming.query || find.error.is_some() {
+            return false;
+        }
+        let Some(matches) = &find.matches else {
+            self.coming_match = Some(coming);
+            return false;
+        };
+        let Some(last) = matches.total.checked_sub(1) else {
+            return false;
+        };
+        // Find knows upper and lower case beyond ASCII, so its count can differ.
+        let place = matches
+            .hits
+            .iter()
+            .position(|hit| Some(hit) == coming.hit.as_ref());
+        let target = match place {
+            Some(ix) if matches.extra.is_none() => matches.first + ix,
+            _ => coming.index.min(last),
+        };
+        if let Err(e) = go_to(self, coming.pane, target, false) {
+            self.notice = Some(e.to_string());
+        }
+        true
+    }
+}
+
 fn change(s: &mut Session, params: &Params, mode: &str) -> Result<(), FmError> {
     let object = crate::find::checked(params, mode == "set")?;
     let pane = s.content_pane(params)?;
@@ -485,7 +597,6 @@ fn change(s: &mut Session, params: &Params, mode: &str) -> Result<(), FmError> {
             "use the log record search and filters",
         ));
     }
-    let mut load_part = None;
     let find = slot.find_mut();
     match mode {
         "open" => find.show(),
@@ -494,30 +605,8 @@ fn change(s: &mut Session, params: &Params, mode: &str) -> Result<(), FmError> {
         _ => {
             let backward = mode != "next";
             let target = find.target(backward)?;
-            let matches = find.matches.clone();
-            let part = matches.as_ref().and_then(|m| m.extra.as_ref());
-            // Outside the part of the file held: load the part around the match.
-            let far = part.and_then(|p| {
-                if target < p.before {
-                    Some(target)
-                } else {
-                    Some(p.before + target.checked_sub(p.before + p.inside)?)
-                }
-            });
-            match far {
-                Some(ix) => {
-                    let hit = part.and_then(|p| p.far.get(ix)).ok_or(FmError::Unsupported(
-                        "too many matches outside the loaded part of the file to go to this one; narrow the search",
-                    ))?;
-                    find.await_match(target);
-                    load_part = Some(*hit);
-                }
-                None => find.go(target, backward, part.map_or(0, |p| p.before)),
-            }
+            return go_to(s, pane, target, backward);
         }
-    }
-    if let Some(hit) = load_part {
-        s.load_text_part(pane, hit)?;
     }
     Ok(())
 }

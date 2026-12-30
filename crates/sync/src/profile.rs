@@ -147,7 +147,6 @@ pub struct Profile {
     pub on_attr_failure: OnAttrFailure,
     /// `None` means the default for the target (Trash locally, Permanent remotely).
     pub delete: Option<DeletePolicy>,
-    pub max_delete_percent: u8,
     pub conflicts: ConflictRule,
     pub watch: WatchSettings,
 }
@@ -168,7 +167,6 @@ impl Default for Profile {
             attrs: AttrSet::ALL,
             on_attr_failure: OnAttrFailure::default(),
             delete: None,
-            max_delete_percent: 50,
             conflicts: ConflictRule::default(),
             watch: WatchSettings::default(),
         }
@@ -230,9 +228,6 @@ impl Profile {
         let (l, r) = (self.left_uri()?, self.right_uri()?);
         if l == r || l.is_same_or_descendant_of(&r) || r.is_same_or_descendant_of(&l) {
             return bad("the two folders are the same or one contains the other");
-        }
-        if self.max_delete_percent > 100 {
-            return bad("max_delete_percent must be between 0 and 100");
         }
         if self.tolerance_secs > 3 * 3600 + 1 {
             return bad("the time tolerance is too large");
@@ -411,13 +406,19 @@ mod tests {
         assert!(p.validate().is_err());
     }
 
+    /// Syncs saved when there was a percentage still load.
+    #[test]
+    fn a_saved_delete_percentage_is_ignored() {
+        let p: Profile =
+            serde_json::from_str(r#"{"id": "p1", "name": "Docs", "max_delete_percent": 50}"#)
+                .expect("loads");
+        assert_eq!(p.name, "Docs");
+    }
+
     #[test]
     fn bad_limits_are_rejected() {
         let mut p = base();
         p.watch.poll_secs = 1;
-        assert!(p.validate().is_err());
-        let mut p = base();
-        p.max_delete_percent = 101;
         assert!(p.validate().is_err());
         let mut p = base();
         p.id = "../x".into();

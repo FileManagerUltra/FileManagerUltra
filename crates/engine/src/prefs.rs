@@ -299,6 +299,12 @@ pub struct Prefs {
     /// The tool dock kept open in every workspace; `None` when it is not pinned.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pinned_dock: Option<fm_layout::Dock>,
+    /// Find Files shows the selected file below the results of a search for text.
+    #[serde(default = "default_true")]
+    pub search_view: bool,
+    /// How tall that view is, in points.
+    #[serde(default = "default_search_view_height")]
+    pub search_view_height: u16,
     /// Seconds the audiobook skip-back and skip-forward buttons jump.
     #[serde(default = "default_skip_back")]
     pub media_skip_back_secs: u64,
@@ -562,6 +568,10 @@ fn default_terminal_scroll_speed() -> u64 {
     100
 }
 
+fn default_search_view_height() -> u16 {
+    220
+}
+
 fn default_skip_back() -> u64 {
     15
 }
@@ -767,6 +777,8 @@ impl Default for Prefs {
             workspace_tab_order: WorkspaceTabOrder::default(),
             unsaved_workspaces: UnsavedWorkspaces::default(),
             pinned_dock: None,
+            search_view: true,
+            search_view_height: default_search_view_height(),
             media_skip_back_secs: default_skip_back(),
             scroll_speed_pct: default_scroll_speed(),
             phones_fast_path: Vec::new(),
@@ -1357,6 +1369,8 @@ mod tests {
                 "remote_timeout_secs",
                 "retarget_links",
                 "scroll_speed_pct",
+                "search_view",
+                "search_view_height",
                 "show_hidden",
                 "single_click_open",
                 "size_units",

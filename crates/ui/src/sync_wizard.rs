@@ -8,8 +8,8 @@ use fm_sync::{CompareMethod, DeletePolicy, Side, SyncMode};
 use serde_json::{Value, json};
 
 use crate::sync::{
-    Command, Draft, caption, caption_height, check_button, folder_pair, grid_reserving,
-    set_profile, status_bar,
+    Command, Draft, browse_button, caption, caption_height, check_button, grid_reserving,
+    set_profile, status_bar, swap_button,
 };
 use crate::sync_icons::{self, Icon};
 use crate::theme::Tokens;
@@ -23,18 +23,6 @@ const TITLES: [&str; 7] = [
     "Keep in sync",
     "Review",
 ];
-
-fn step_icon(step: usize, state: &SyncState) -> Icon {
-    match step {
-        0 => Icon::Folder,
-        1 => Icon::mode(state.profile.mode),
-        2 => Icon::Trash,
-        3 => Icon::compare(state.profile.compare),
-        4 => Icon::Funnel,
-        5 => Icon::Loop,
-        _ => Icon::List,
-    }
-}
 
 /// A choice shown as a card: a title, a sentence on what it means, and whether it is selected.
 fn option(
@@ -82,43 +70,84 @@ pub(crate) fn show(
     commands: &mut Vec<Command>,
 ) {
     let step = state.step.min(WIZARD_REVIEW);
-    steps_bar(ui, tokens, state, step);
-    ui.add_space(4.0);
-    let title = TITLES.get(usize::from(step)).copied().unwrap_or("");
-    header_band(
-        ui,
-        tokens,
-        step_icon(usize::from(step), state),
-        &format!("Step {} of {}: {title}", step + 1, TITLES.len()),
-        intro(state, step),
-    );
-    if step == WIZARD_REVIEW {
-        review(ui, tokens, state, draft, commands);
-        return;
+    let area = ui.available_rect_before_wrap();
+    let rail = rail_width(ui, tokens);
+    let numbered = area.width() - rail >= tokens.font_size * 33.0
+        && area.height() >= rail_row(tokens) * TITLES.len() as f32 + footer_height(ui, tokens);
+    // The steps first: that is the reading order.
+    if numbered {
+        let mut side = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(area.with_max_x(area.left() + rail))
+                .layout(egui::Layout::top_down(egui::Align::Min)),
+        );
+        steps_list(&mut side, tokens, state, step, commands);
     }
-    // A taller window gives every step the same extra room, so Back/Next stay put. Never
-    // less than designed: the review page's taller tail is only known once it was shown, and
-    // shrinking by it later would move the buttons.
-    // Review has one caption more below Back: every step leaves that line free, so the
-    // buttons are in the same place there, however tall the font is.
-    let designed = BODY_HEIGHT - caption_height(ui, tokens);
-    let body = crate::sync::part_height(ui, "wizard", "step", designed, body_min(ui, designed));
-    let body_end = fixed_body(ui, body, |ui| {
-        ui.add_enabled_ui(!state.busy(), |ui| match step {
-            0 => folders(ui, tokens, state, draft, commands),
-            1 => goal(ui, tokens, state, commands),
-            2 => deleting(ui, tokens, state, commands),
-            3 => compare_by(ui, tokens, state, commands),
-            4 => leave_out(ui, tokens, state, commands),
-            _ => keep_in_sync(ui, tokens, state, commands),
-        });
-    });
-    let next = TITLES
-        .get(usize::from(step) + 1)
-        .copied()
-        .unwrap_or("Review");
-    let anchor = footer(ui, tokens, step, state, next, commands);
-    crate::sync::measure_below(ui, "wizard", "step", body_end, anchor);
+    let form = if numbered {
+        area.with_min_x(area.left() + rail + 2.0 * RAIL_GAP)
+    } else {
+        area
+    };
+    let column = ui.scope_builder(
+        egui::UiBuilder::new()
+            .max_rect(form)
+            .layout(egui::Layout::top_down(egui::Align::Min)),
+        |ui| {
+            let top = ui.cursor().top();
+            if !numbered {
+                caption(ui, tokens, &step_name(usize::from(step)));
+            }
+            heading(ui, tokens, state, step);
+            let designed = FORM_HEIGHT - (ui.cursor().top() - top);
+            if step == WIZARD_REVIEW {
+                return review(ui, tokens, state, draft, commands, designed);
+            }
+            // A taller window gives every step the same extra room, so Back/Next stay put.
+            // Never less than designed, unless the page does not fit on the screen.
+            // A little less is fine: the window's size is what every step goes by.
+            let min = body_min(ui, designed) - 4.0;
+            let body = crate::sync::part_height(ui, "wizard", "step", designed, min);
+            fixed_body(ui, body, |ui| {
+                ui.add_enabled_ui(!state.busy(), |ui| match step {
+                    0 => folders(ui, tokens, state, draft, commands),
+                    1 => goal(ui, tokens, state, commands),
+                    2 => deleting(ui, tokens, state, commands),
+                    3 => compare_by(ui, tokens, state, commands),
+                    4 => leave_out(ui, tokens, state, commands),
+                    _ => keep_in_sync(ui, tokens, state, commands),
+                });
+            })
+        },
+    );
+    if numbered {
+        ui.painter().vline(
+            area.left() + rail + RAIL_GAP,
+            area.top()..=column.response.rect.bottom(),
+            egui::Stroke::new(tokens.border_width, tokens.border),
+        );
+    }
+    ui.separator();
+    // Top of the row of buttons: the anchor that stays in place on every step.
+    let anchor = ui.cursor().top();
+    let height = footer_height(ui, tokens);
+    ui.allocate_ui_with_layout(
+        egui::vec2(ui.available_width(), height),
+        egui::Layout::left_to_right(egui::Align::Center),
+        |ui| {
+            ui.set_min_height(height);
+            if step == WIZARD_REVIEW {
+                review_buttons(ui, tokens, state, commands);
+            } else {
+                setup_buttons(ui, tokens, step, state, commands);
+            }
+        },
+    );
+    let page = if step == WIZARD_REVIEW {
+        "review"
+    } else {
+        "step"
+    };
+    crate::sync::measure_below(ui, "wizard", page, column.inner, anchor);
 }
 
 /// A body never shrinks below its designed height, unless the page does not fit in the app
@@ -134,8 +163,10 @@ fn body_min(ui: &egui::Ui, designed: f32) -> f32 {
 /// The least a body takes on a screen too small for the designed page.
 const SMALL_BODY_HEIGHT: f32 = 120.0;
 
-/// Every step has the same body height, so the Back/Next buttons never move.
-const BODY_HEIGHT: f32 = 400.0;
+/// The heading and the body of every step together, so the Back/Next buttons never move.
+const FORM_HEIGHT: f32 = 500.0;
+/// Between the list of steps, the line beside it and the form.
+const RAIL_GAP: f32 = 12.0;
 /// Review shows the save card below the body, so its body is that much shorter.
 const SAVE_CARD_HEIGHT: f32 = 121.0;
 /// The comparison result below the list in the review step.
@@ -157,93 +188,229 @@ fn fixed_body(ui: &mut egui::Ui, height: f32, contents: impl FnOnce(&mut egui::U
     .bottom()
 }
 
-fn steps_bar(ui: &mut egui::Ui, tokens: &Tokens, state: &SyncState, step: u8) {
-    ui.horizontal(|ui| {
-        for (i, t) in TITLES.iter().enumerate() {
-            let here = usize::from(step) == i;
-            let color = if here {
-                tokens.accent
-            } else if usize::from(step) > i {
+fn step_name(step: usize) -> String {
+    let title = TITLES.get(step).copied().unwrap_or("");
+    format!("Step {} of {}: {title}", step + 1, TITLES.len())
+}
+
+fn rail_row(tokens: &Tokens) -> f32 {
+    (tokens.font_size * 2.5).max(crate::theme::MIN_TARGET)
+}
+
+/// The list of steps is as wide as its longest title needs.
+fn rail_width(ui: &egui::Ui, tokens: &Tokens) -> f32 {
+    let font = egui::FontId::proportional(tokens.font_size + 1.0);
+    let widest = TITLES
+        .iter()
+        .map(|t| {
+            ui.painter()
+                .layout_no_wrap((*t).to_string(), font.clone(), tokens.text)
+                .size()
+                .x
+        })
+        .fold(0.0, f32::max);
+    widest + rail_row(tokens) + 3.0 * tokens.padding + 8.0
+}
+
+/// The seven steps, numbered, with the current one marked. One that was answered goes back
+/// to it, as Back does; nothing here goes forward.
+fn steps_list(
+    ui: &mut egui::Ui,
+    tokens: &Tokens,
+    state: &SyncState,
+    step: u8,
+    commands: &mut Vec<Command>,
+) {
+    ui.spacing_mut().item_spacing.y = 0.0;
+    let row = rail_row(tokens);
+    let font = egui::FontId::proportional(tokens.font_size + 1.0);
+    for (i, title) in (0_u8..).zip(TITLES) {
+        let here = i == step;
+        let back = i < step && !state.busy();
+        let sense = if back {
+            egui::Sense::click()
+        } else {
+            egui::Sense::hover()
+        };
+        let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), row), sense);
+        response.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::Role::Button, back, step_name(usize::from(i)))
+        });
+        ui.ctx().accesskit_node_builder(response.id, |node| {
+            node.set_selected(here);
+            if here {
+                node.set_description("Current step");
+            }
+        });
+        let painter = ui.painter();
+        if here {
+            painter.rect_filled(rect, tokens.corner_radius, tokens.selection_bg);
+        } else if back && response.hovered() {
+            painter.rect_filled(rect, tokens.corner_radius, tokens.hover_bg);
+        }
+        let radius = row * 0.36;
+        let center = egui::pos2(rect.left() + tokens.padding + radius + 2.0, rect.center().y);
+        let (fill, number) = if here {
+            (tokens.accent, tokens.bg)
+        } else {
+            (tokens.panel.lerp_to_gamma(tokens.text, 0.16), tokens.text)
+        };
+        painter.circle_filled(center, radius, fill);
+        painter.text(
+            center,
+            egui::Align2::CENTER_CENTER,
+            i + 1,
+            egui::FontId::proportional(tokens.font_size),
+            number,
+        );
+        painter.text(
+            egui::pos2(center.x + radius + 2.0 * tokens.padding, rect.center().y),
+            egui::Align2::LEFT_CENTER,
+            title,
+            font.clone(),
+            if here || i < step {
                 tokens.text
             } else {
                 tokens.text_muted
-            };
-            sync_icons::icon(ui, tokens, step_icon(i, state), 16.0);
-            let mut text = RichText::new(format!("{}  {t}", i + 1)).color(color);
-            if here {
-                text = text.strong();
-            }
-            ui.label(text);
-            if i + 1 < TITLES.len() {
-                ui.label(RichText::new("›").color(tokens.text_muted));
-            }
+            },
+        );
+        if response.has_focus() {
+            crate::kit::cursor_outline(painter, rect, tokens);
         }
-    });
-}
-
-/// The question each step asks, shown in the header band.
-fn intro(state: &SyncState, step: u8) -> &'static str {
-    match step {
-        0 => {
-            "Which two folders do you want to bring together? A folder that does not exist yet \
-             is created when you start."
+        if back
+            && response
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .on_hover_text("Go back to this question; your answers are kept")
+                .clicked()
+        {
+            commands.push(("sync.wizard.go", json!({ "step": i })));
         }
-        1 => "What should the sync do?",
-        2 if state.profile.mode == SyncMode::Update => {
-            "Copying new and changed files never deletes anything, so there is nothing to \
-             decide here. Press Next."
-        }
-        2 => "How should files that have to be removed be deleted?",
-        3 => "How should files be judged to be different?",
-        4 => {
-            "Is there anything the sync should ignore? List names or patterns separated by \
-             commas, for example: *.tmp, .git, node_modules. Leave empty to include everything."
-        }
-        5 => "Should the folders stay in sync after the first run?",
-        _ => "Last step: check the folders and the list of changes below, then press Start.",
     }
 }
 
-/// A clearly separated band with the step title and its question.
-fn header_band(ui: &mut egui::Ui, tokens: &Tokens, icon: Icon, title: &str, text: &str) {
-    let margin = 14.0;
-    let width = (ui.available_width() - 2.0 * margin - 4.0).max(100.0);
-    egui::Frame::new()
-        .fill(tokens.panel.lerp_to_gamma(tokens.text, 0.12))
-        .stroke(egui::Stroke::new(
-            1.0,
-            tokens.panel.lerp_to_gamma(tokens.text, 0.3),
-        ))
+/// What a step asks, and a line of help where the choices do not say it all.
+fn question(state: &SyncState, step: u8) -> (&'static str, &'static str) {
+    match step {
+        0 => ("Choose two folders", ""),
+        1 => ("What should the sync do?", ""),
+        2 if state.profile.mode == SyncMode::Update => (
+            "Nothing to decide here",
+            "Copying new and changed files never deletes anything.",
+        ),
+        2 => ("How should files that have to go be deleted?", ""),
+        3 => ("When does a file count as different?", ""),
+        4 => (
+            "What should be left out?",
+            "Leave the list empty to include everything.",
+        ),
+        5 => ("Should the folders stay in sync after the first run?", ""),
+        _ if state.held().is_some() => ("Review the changes", ""),
+        _ if state.watching() => (
+            "Keeping in sync",
+            "Changes are applied automatically. There is nothing you have to do.",
+        ),
+        _ => (
+            "Review the changes",
+            "Check the list, then press Start. Nothing has been changed yet.",
+        ),
+    }
+}
+
+fn heading(ui: &mut egui::Ui, tokens: &Tokens, state: &SyncState, step: u8) {
+    let (title, help) = question(state, step);
+    let title = ui.label(
+        RichText::new(title)
+            .strong()
+            .size(tokens.font_size + 5.0)
+            .color(tokens.text),
+    );
+    ui.ctx().accesskit_node_builder(title.id, |node| {
+        node.set_role(egui::accesskit::Role::Heading);
+    });
+    if !help.is_empty() {
+        ui.label(RichText::new(help).color(tokens.text_muted));
+    }
+    if step == WIZARD_REVIEW
+        && let Some(why) = state.held()
+    {
+        action_required(ui, tokens, &why);
+    }
+    ui.add_space(6.0);
+}
+
+/// Keeping in sync has stopped for the user: said first and large, with what to do.
+fn action_required(ui: &mut egui::Ui, tokens: &Tokens, why: &str) {
+    let frame = egui::Frame::new()
+        .fill(tokens.bg)
+        .stroke(egui::Stroke::new(2.0, tokens.warning))
         .corner_radius(tokens.corner_radius)
-        .inner_margin(margin)
+        .inner_margin(egui::Margin::symmetric(12, 10))
         .show(ui, |ui| {
-            ui.set_width(width);
-            // Room for a three-line question on every step, so the body never moves.
-            let line =
-                |size: f32| ui.fonts_mut(|f| f.row_height(&egui::FontId::proportional(size)));
-            ui.set_min_height(
-                line(tokens.font_size + 4.0).max(24.0)
-                    + 4.0
-                    + 3.0 * line(tokens.font_size + 2.0)
-                    + 2.0 * ui.spacing().item_spacing.y,
-            );
+            ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
-                sync_icons::icon(ui, tokens, icon, 24.0);
-                ui.label(
-                    RichText::new(title)
-                        .strong()
-                        .size(tokens.font_size + 4.0)
-                        .color(tokens.text),
+                ui.spacing_mut().item_spacing.x = 12.0;
+                let size = tokens.font_size * 2.0;
+                let (rect, _) =
+                    ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
+                crate::kit::paint(
+                    ui.painter(),
+                    crate::kit::Glyph::Warning,
+                    rect.center(),
+                    size,
+                    tokens.warning,
                 );
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 4.0;
+                    ui.label(
+                        RichText::new("Action required")
+                            .strong()
+                            .size(tokens.font_size + 2.0)
+                            .color(tokens.text),
+                    );
+                    ui.label(RichText::new(format!("{why}.")).color(tokens.text));
+                    ui.label(
+                        RichText::new("Nothing is changed until you press Apply changes.")
+                            .color(tokens.text_muted),
+                    );
+                });
             });
-            ui.add_space(4.0);
-            ui.label(
-                RichText::new(text)
-                    .size(tokens.font_size + 2.0)
-                    .color(tokens.text),
-            );
         });
-    ui.add_space(20.0);
+    ui.ctx().accesskit_node_builder(frame.response.id, |node| {
+        node.set_role(egui::accesskit::Role::Alert);
+        node.set_label(format!("Action required. {why}"));
+        node.set_live(egui::accesskit::Live::Assertive);
+    });
+}
+
+/// One folder: its label, then the path with Browse beside it.
+fn folder_line(
+    ui: &mut egui::Ui,
+    tokens: &Tokens,
+    label: &str,
+    text: &mut String,
+    field: &'static str,
+    commands: &mut Vec<Command>,
+) {
+    let label_response = ui.label(RichText::new(label).color(tokens.text));
+    ui.horizontal(|ui| {
+        // As wide as it was last drawn; the path gets the rest.
+        let id = egui::Id::NULL.with("fm-sync-browse-width");
+        let known = ui.data(|d| d.get_temp::<f32>(id));
+        let browse = known.unwrap_or(tokens.font_size * 8.0);
+        // Two points for the outlines, or the window would grow by them.
+        let width = ui.available_width() - browse - ui.spacing().item_spacing.x - 2.0;
+        let path = ui
+            .add(crate::sync::input(text).desired_width(width.max(80.0)))
+            .labelled_by(label_response.id);
+        if path.lost_focus() {
+            set_profile(commands, json!({ field: text.trim() }));
+        }
+        let button = browse_button(ui, label, text, field, commands).rect.width();
+        if known.is_none_or(|w| (w - button).abs() > 0.5) {
+            ui.data_mut(|d| d.insert_temp(id, button));
+            ui.ctx().request_repaint();
+        }
+    });
 }
 
 fn folders(
@@ -253,13 +420,30 @@ fn folders(
     draft: &mut Draft,
     commands: &mut Vec<Command>,
 ) {
-    folder_pair(
+    folder_line(
         ui,
         tokens,
-        state,
-        draft,
-        ("First folder (left)", "Second folder (right)"),
+        "First folder (left)",
+        &mut draft.left,
+        "left",
         commands,
+    );
+    ui.add_space(6.0);
+    swap_button(ui, tokens, state, draft, "Swap folders", commands);
+    ui.add_space(6.0);
+    folder_line(
+        ui,
+        tokens,
+        "Second folder (right)",
+        &mut draft.right,
+        "right",
+        commands,
+    );
+    ui.add_space(6.0);
+    crate::dialog_style::hint(
+        ui,
+        tokens,
+        "A folder that does not exist yet is created when you start.",
     );
     if let Err(e) = state.profile.validate()
         && !state.profile.left.is_empty()
@@ -434,65 +618,71 @@ fn keep_in_sync(
     }
 }
 
-/// Back and Next, each with one line saying what it does.
-fn footer(
+/// The row of buttons is as tall as its tallest button on every step.
+fn footer_height(ui: &egui::Ui, tokens: &Tokens) -> f32 {
+    sync_icons::button_height(ui, tokens, true)
+}
+
+fn next_label(step: u8) -> String {
+    let next = TITLES.get(usize::from(step) + 1).copied();
+    format!("Next: {}", next.unwrap_or("Review"))
+}
+
+/// Back and Next at the right end.
+fn setup_buttons(
     ui: &mut egui::Ui,
     tokens: &Tokens,
     step: u8,
     state: &SyncState,
-    next: &str,
     commands: &mut Vec<Command>,
-) -> f32 {
-    ui.separator();
-    // Top of the Back/Next row: the anchor that stays in place on every step.
-    let anchor = ui.cursor().top();
-    ui.horizontal(|ui| {
-        ui.add_enabled_ui(step > 0 && !state.busy(), |ui| {
-            if sync_icons::button(ui, tokens, Icon::Back, "Back", false)
-                .on_hover_text("Return to the previous question; your answers are kept")
-                .clicked()
-            {
-                commands.push(("sync.wizard.go", json!({ "step": step.saturating_sub(1) })));
-            }
-        });
-        let ready = state.profile.validate().is_ok();
-        let label = if step + 1 == WIZARD_REVIEW {
-            "Next: compare and review"
-        } else {
-            "Next"
-        };
-        ui.add_enabled_ui(ready && !state.busy(), |ui| {
-            let icon = if step + 1 == WIZARD_REVIEW {
-                Icon::Compare
-            } else {
-                Icon::Next
-            };
-            if sync_icons::button(ui, tokens, icon, label, true)
-                .on_hover_text(if step + 1 == WIZARD_REVIEW {
-                    "Scan both folders and review what would change"
-                } else {
-                    "Go on to the next question"
-                })
-                .clicked()
-            {
-                commands.push(("sync.wizard.go", json!({ "step": step + 1 })));
-            }
-        });
+) {
+    let review = step + 1 == WIZARD_REVIEW;
+    // Every Next is as wide as the widest, so Back stays in its place.
+    let widest = (0..WIZARD_REVIEW)
+        .map(|s| sync_icons::button_width(ui, tokens, &next_label(s), true))
+        .fold(0.0, f32::max);
+    let back = sync_icons::button_width(ui, tokens, "Back", false);
+    let buttons = widest + back + ui.spacing().item_spacing.x;
+    let note = (ui.available_width() - buttons - ui.spacing().item_spacing.x).max(0.0);
+    ui.allocate_ui_with_layout(
+        egui::vec2(note, ui.available_height()),
+        egui::Layout::left_to_right(egui::Align::Center),
+        |ui| {
+            ui.set_min_width(note);
+            ui.add(
+                egui::Label::new(
+                    RichText::new("Nothing changes until you click Start.")
+                        .font(egui::FontId::proportional(tokens.font_size - 1.0))
+                        .color(tokens.text_muted),
+                )
+                .truncate(),
+            );
+        },
+    );
+    ui.add_enabled_ui(step > 0 && !state.busy(), |ui| {
+        if sync_icons::button(ui, tokens, Icon::Back, "Back", false)
+            .on_hover_text("Return to the previous question; your answers are kept")
+            .on_disabled_hover_text("This is the first question")
+            .clicked()
+        {
+            commands.push(("sync.wizard.go", json!({ "step": step.saturating_sub(1) })));
+        }
     });
-    let back = if step > 0 {
-        "Back: return to the previous question. Your answers are kept."
-    } else {
-        "Back: this is the first question, so there is nothing to go back to."
-    };
-    caption(ui, tokens, back);
-    let what = if step + 1 == WIZARD_REVIEW {
-        "scans both folders and shows what would change. Nothing is changed yet.".to_string()
-    } else {
-        format!("saves this answer and goes to “{next}”. Nothing is changed yet.")
-    };
-    caption(ui, tokens, &format!("Next: {what}"));
-    ui.add_space(caption_height(ui, tokens));
-    anchor
+    let ready = state.profile.validate().is_ok();
+    ui.add_enabled_ui(ready && !state.busy(), |ui| {
+        let icon = if review { Icon::Compare } else { Icon::Next };
+        if sync_icons::button_at_least(ui, tokens, icon, &next_label(step), true, widest)
+            .on_hover_text(if review {
+                "Compare the folders and show what would change. Nothing is changed yet."
+            } else {
+                "Go on to the next question"
+            })
+            .on_disabled_hover_text("Choose two different folders first")
+            .clicked()
+        {
+            commands.push(("sync.wizard.go", json!({ "step": step + 1 })));
+        }
+    });
 }
 
 /// Name and save the profile: prominent, on the last step.
@@ -561,12 +751,13 @@ fn review(
     state: &SyncState,
     draft: &mut Draft,
     commands: &mut Vec<Command>,
-) {
-    let keep = state.profile.watch.enabled;
+    form: f32,
+) -> f32 {
     // On the low side: the cards below grow with the font, and a first guess that is too high
     // would make the window taller and move the buttons. The list gets the rest right after.
     let designed =
-        BODY_HEIGHT - SAVE_CARD_HEIGHT - FOOTER_HEIGHT - 6.0 - 3.0 * caption_height(ui, tokens);
+        (form - SAVE_CARD_HEIGHT - FOOTER_HEIGHT - 60.0 - 3.0 * caption_height(ui, tokens))
+            .max(100.0);
     let body = crate::sync::part_height(ui, "wizard", "review", designed, body_min(ui, designed));
     let body_end = fixed_body(ui, body, |ui| {
         grid_reserving(ui, tokens, state, commands, 0.0, true);
@@ -592,77 +783,17 @@ fn review(
     ui.add_space(8.0);
     save_card(ui, tokens, state, draft, commands);
     ui.add_space(4.0);
-    ui.separator();
-    let working = state.busy();
-    let has_work = state.plan.as_ref().is_some_and(|p| !p.is_empty_work());
-    let comparing =
-        matches!(state.phase, Phase::Comparing { .. }) || state.arming == Arming::Comparing;
-    let anchor = ui.cursor().top();
-    ui.horizontal(|ui| {
-        if working {
-            if crate::kit::cancel(ui, "Cancel", "Stop the running scan or synchronization")
-                .clicked()
-            {
-                commands.push(("sync.cancel", Value::Null));
-            }
-        } else {
-            if sync_icons::button(ui, tokens, Icon::Back, "Back", false)
-                .on_hover_text("Return to the previous question")
-                .clicked()
-            {
-                commands.push(("sync.wizard.go", json!({ "step": WIZARD_REVIEW - 1 })));
-            }
-            if sync_icons::button(ui, tokens, Icon::Compare, "Compare again", false)
-                .on_hover_text("Scan both folders again and refresh the list")
-                .clicked()
-            {
-                commands.push(("sync.wizard.go", json!({ "step": WIZARD_REVIEW })));
-            }
-            // The action that changes files sits alone in the far corner, away from Next/Back.
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if state.watching() {
-                    if check_button(
-                        ui,
-                        tokens,
-                        "Stop syncing",
-                        "Stop keeping the two folders in sync; files stay as they are",
-                    )
-                    .clicked()
-                    {
-                        commands.push(("sync.watch.stop", Value::Null));
-                    }
-                } else if keep && !comparing && state.plan.is_some() {
-                    // Also after Stop syncing or a switch of view, which end the wait for
-                    // Start but keep the list: Start picks it up again.
-                    if check_button(
-                        ui,
-                        tokens,
-                        "Start and keep in sync",
-                        "Apply the listed changes now, then apply later ones automatically",
-                    )
-                    .clicked()
-                    {
-                        commands.push(("sync.watch.confirm", Value::Null));
-                    }
-                } else if !keep && has_work && !comparing {
-                    if check_button(
-                        ui,
-                        tokens,
-                        "Start: synchronize now",
-                        "Carry out the listed actions once",
-                    )
-                    .clicked()
-                    {
-                        commands.push(("sync.run", Value::Null));
-                    }
-                } else if !comparing && state.plan.is_some() {
-                    ui.label(RichText::new("The folders already match.").color(tokens.text_muted));
-                }
-            });
+    let keep = state.profile.watch.enabled;
+    // Their room stays while they do not apply: the window would grow when they come back.
+    ui.scope(|ui| {
+        if state.busy() {
+            ui.set_invisible();
         }
-    });
-    if !working {
-        let start = if keep {
+        let start = if state.held().is_some() {
+            "Apply changes: carries out the listed changes. Keeping in sync then goes on."
+        } else if state.watching() {
+            "Stop syncing: later changes are no longer applied. Files stay as they are."
+        } else if keep {
             "Start and keep in sync: applies the listed changes now, then applies later ones automatically."
         } else {
             "Start: applies the listed changes once."
@@ -674,9 +805,90 @@ fn review(
         ] {
             caption(ui, tokens, text);
         }
+    });
+    body_end
+}
+
+/// Whether Start was meant: the second click of a double click on Next, which was in the same
+/// corner a moment before, must not start anything.
+fn starts(button: &egui::Response) -> bool {
+    button.clicked() && !button.double_clicked() && !button.triple_clicked()
+}
+
+fn review_buttons(
+    ui: &mut egui::Ui,
+    tokens: &Tokens,
+    state: &SyncState,
+    commands: &mut Vec<Command>,
+) {
+    let keep = state.profile.watch.enabled;
+    let working = state.busy();
+    let has_work = state.plan.as_ref().is_some_and(|p| !p.is_empty_work());
+    let comparing =
+        matches!(state.phase, Phase::Comparing { .. }) || state.arming == Arming::Comparing;
+    if working {
+        if crate::kit::cancel(ui, "Cancel", "Stop the running scan or synchronization").clicked() {
+            commands.push(("sync.cancel", Value::Null));
+        }
+    } else {
+        if sync_icons::button(ui, tokens, Icon::Back, "Back", false)
+            .on_hover_text("Return to the previous question")
+            .clicked()
+        {
+            commands.push(("sync.wizard.go", json!({ "step": WIZARD_REVIEW - 1 })));
+        }
+        let compare = sync_icons::button(ui, tokens, Icon::Compare, "Compare again", false)
+            .on_hover_text("Scan both folders again and refresh the list");
+        if compare.clicked() {
+            commands.push(("sync.wizard.go", json!({ "step": WIZARD_REVIEW })));
+        }
+        // The action that changes files sits alone in the far corner, away from Next/Back.
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if state.watching() {
+                if state.held().is_some()
+                    && starts(&check_button(
+                        ui,
+                        tokens,
+                        "Apply changes",
+                        "Carry out the listed changes and go on keeping the folders in sync",
+                    ))
+                {
+                    commands.push(("sync.run", Value::Null));
+                }
+                // As high as the buttons at the left.
+                ui.spacing_mut().interact_size.y = compare.rect.height();
+                if crate::kit::cancel(
+                    ui,
+                    "Stop syncing",
+                    "Stop keeping the two folders in sync; files stay as they are",
+                )
+                .clicked()
+                {
+                    commands.push(("sync.watch.stop", Value::Null));
+                }
+            } else if keep && !comparing && state.plan.is_some() {
+                // Also after Stop syncing or a switch of view, which end the wait for
+                // Start but keep the list: Start picks it up again.
+                if starts(&check_button(
+                    ui,
+                    tokens,
+                    "Start and keep in sync",
+                    "Apply the listed changes now, then apply later ones automatically",
+                )) {
+                    commands.push(("sync.watch.confirm", Value::Null));
+                }
+            } else if !keep && has_work && !comparing {
+                if starts(&check_button(
+                    ui,
+                    tokens,
+                    "Start: synchronize now",
+                    "Carry out the listed actions once",
+                )) {
+                    commands.push(("sync.run", Value::Null));
+                }
+            } else if !comparing && state.plan.is_some() {
+                ui.label(RichText::new("The folders already match.").color(tokens.text_muted));
+            }
+        });
     }
-    crate::sync::measure_below(ui, "wizard", "review", body_end, anchor);
-    // The page ends with the gap below its last line, as it is measured and as the other steps
-    // do: a shorter page would make the window smaller, and it would move to stay centred.
-    ui.allocate_space(egui::Vec2::ZERO);
 }

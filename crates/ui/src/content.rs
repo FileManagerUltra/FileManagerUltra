@@ -1495,6 +1495,24 @@ fn tight_rows(ui: &mut Ui) {
     ui.spacing_mut().interact_size.y = 0.0;
 }
 
+/// A text with its matches marked, outside a Content pane (the file view of Find Files).
+/// `reveal` is another number whenever the current match must come into view.
+pub(crate) fn marked_text(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    d: &TextDoc,
+    matches: &Arc<fm_engine::content_find_cmds::Matches>,
+    current: usize,
+    reveal: u64,
+) {
+    // No pane has this number: the view's scroll position is its own.
+    const VIEW: PaneId = PaneId::MAX;
+    let key = Id::NULL.with("search-view-reveal");
+    find::begin_marks(ui, key, matches, current, reveal);
+    text_view(ui, VIEW, tokens, d, false);
+    find::end_marks(ui, key, reveal);
+}
+
 fn text_view(ui: &mut Ui, pane: PaneId, tokens: &Tokens, d: &TextDoc, wrap: bool) {
     if d.loading {
         ui.label(tokens.muted(format!(

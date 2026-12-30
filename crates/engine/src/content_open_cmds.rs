@@ -1,12 +1,44 @@
 //! Open a pointed item in a Content pane without toggling an existing one closed.
 
-use fm_layout::{Axis, ContentSource, PaneKind};
+use fm_layout::{Axis, ContentSource, PaneId, PaneKind};
 use fm_vfs::FmError;
 
 use crate::{CommandSpec, Params, Session};
 
-fn source(s: &Session) -> Option<fm_layout::PaneId> {
+fn source(s: &Session) -> Option<PaneId> {
     s.focused_is_files().then(|| s.layout.focused())
+}
+
+/// A Content pane that shows what is selected in the Files pane `origin`: one that is there,
+/// or a new one beside it.
+pub(crate) fn content_pane_for(s: &mut Session, origin: PaneId) -> Result<PaneId, FmError> {
+    let existing = s
+        .layout
+        .panes()
+        .into_iter()
+        .filter(|id| s.pane_kind(*id) == Some(PaneKind::Content))
+        .find(|id| s.layout.content_target(*id) == Some(origin))
+        .or_else(|| {
+            s.layout
+                .panes()
+                .into_iter()
+                .find(|id| s.pane_kind(*id) == Some(PaneKind::Content))
+        });
+    let content = match existing {
+        Some(id) => id,
+        None => s.layout.split(origin, Axis::Horizontal, 0.55)?,
+    };
+    if let Some(state) = s.layout.state_mut(content) {
+        state.kind = PaneKind::Content;
+        // Pinning is the user's: a pinned pane is moved to `origin`, one that
+        // follows focus keeps following, from `origin`.
+        if matches!(state.content_source, ContentSource::Pane(_)) {
+            state.content_source = ContentSource::Pane(origin);
+        } else {
+            state.content_source = ContentSource::Follow;
+        }
+    }
+    Ok(content)
 }
 
 pub fn specs() -> Vec<CommandSpec> {
@@ -50,32 +82,7 @@ pub fn specs() -> Vec<CommandSpec> {
                 .file_name()
                 .ok_or(FmError::Unsupported("cannot preview this location"))?;
             s.backends.require(&uri)?;
-            let existing = s
-                .layout
-                .panes()
-                .into_iter()
-                .filter(|id| s.pane_kind(*id) == Some(PaneKind::Content))
-                .find(|id| s.layout.content_target(*id) == Some(origin))
-                .or_else(|| {
-                    s.layout
-                        .panes()
-                        .into_iter()
-                        .find(|id| s.pane_kind(*id) == Some(PaneKind::Content))
-                });
-            let content = match existing {
-                Some(id) => id,
-                None => s.layout.split(origin, Axis::Horizontal, 0.55)?,
-            };
-            if let Some(state) = s.layout.state_mut(content) {
-                state.kind = PaneKind::Content;
-                // Pinning is the user's: a pinned pane is moved to `origin`, one that
-                // follows focus keeps following, from `origin`.
-                if matches!(state.content_source, ContentSource::Pane(_)) {
-                    state.content_source = ContentSource::Pane(origin);
-                } else {
-                    state.content_source = ContentSource::Follow;
-                }
-            }
+            content_pane_for(s, origin)?;
             s.layout.note_files_focus(origin);
             if deep {
                 // The gallery stays where it is: the file is one of its tiles.
