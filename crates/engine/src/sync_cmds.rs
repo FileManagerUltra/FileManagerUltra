@@ -1233,6 +1233,102 @@ mod tests {
         s.dispatch("sync.watch.stop", &json!({})).expect("stop");
     }
 
+    /// Deletes are carried out, but when everything would go the sync waits, says why once,
+    /// and goes on when approved.
+    #[test]
+    fn losing_everything_while_keeping_in_sync_waits_for_approval() {
+        let tmp = tempfile::tempdir().expect("tmp");
+        let (l, r, c) = (
+            tmp.path().join("l"),
+            tmp.path().join("r"),
+            tmp.path().join("cfg"),
+        );
+        for d in [&l, &r, &c] {
+            std::fs::create_dir_all(d).expect("mkdir");
+        }
+        for n in 0..4 {
+            std::fs::write(l.join(format!("f{n}.txt")), "x").expect("w");
+        }
+        let mut s = session_with(&l, &r, &c);
+        // Kept as versions, so a test never touches the real trash.
+        let versions = tmp.path().join("old");
+        s.dispatch(
+            "sync.profile.set",
+            &json!({"patch": {
+                "mode": "Mirror",
+                "watch": {"enabled": true},
+                "delete": {"Versioning": {"folder": versions.to_string_lossy(), "retention": {}}},
+            }}),
+        )
+        .expect("set");
+        s.dispatch("sync.watch.start", &json!({})).expect("watch");
+        pump_until_idle(&mut s);
+        s.dispatch("sync.watch.confirm", &json!({}))
+            .expect("confirm");
+        pump_until_idle(&mut s);
+        assert!(r.join("f3.txt").exists());
+        let held = |s: &Session| s.sync.current_state().and_then(SyncState::held);
+        assert_eq!(held(&s), None);
+        for n in 1..4 {
+            std::fs::remove_file(l.join(format!("f{n}.txt"))).expect("rm");
+        }
+        let until = |s: &mut Session, done: &dyn Fn(&Session) -> bool| {
+            let end = Instant::now() + Duration::from_secs(20);
+            while !done(s) {
+                assert!(Instant::now() < end, "timed out");
+                s.poll();
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        };
+        until(&mut s, &|s| {
+            !r.join("f3.txt").exists() && s.sync.current_state().is_some_and(|st| !st.busy())
+        });
+        assert!(r.join("f0.txt").exists(), "most of it is simply deleted");
+        assert_eq!(held(&s), None);
+        s.dispatch("sync.minimize", &json!({})).expect("minimize");
+        std::fs::remove_file(l.join("f0.txt")).expect("rm");
+        until(&mut s, &|s| held(s).is_some());
+        let why = held(&s).expect("why");
+        // Its window came up on the list, though it was closed.
+        assert!(!s.sync.minimized);
+        let st = s.sync.current_state().expect("open");
+        assert_eq!(
+            (st.view, st.step),
+            (
+                crate::sync_hub::View::Wizard,
+                crate::sync_hub::WIZARD_REVIEW
+            )
+        );
+        assert!(why.contains("the only item in"), "{why}");
+        assert_eq!(s.notice, None, "waiting is no error");
+        assert!(s.info.as_ref().is_some_and(|i| i.0.contains("approval")));
+        assert!(r.join("f0.txt").exists(), "nothing deleted yet");
+        // Another pass with the same outcome does not tell it again, or open the window.
+        s.info = None;
+        s.dispatch("sync.minimize", &json!({})).expect("minimize");
+        if let Some(st) = s.sync.current_state() {
+            st.nudge_watch();
+        }
+        until(&mut s, &|s| {
+            s.sync.current_state().is_some_and(SyncState::busy)
+        });
+        pump_until_idle(&mut s);
+        assert!(held(&s).is_some() && s.info.is_none() && s.sync.minimized);
+        // Approving goes through the question about deletes.
+        s.dispatch("sync.run", &json!({})).expect("apply");
+        assert!(s.sync.current_state().is_some_and(|st| st.confirm));
+        s.dispatch("sync.run", &json!({"confirmed": true}))
+            .expect("approve");
+        until(&mut s, &|s| {
+            !r.join("f0.txt").exists() && s.sync.current_state().is_some_and(|st| !st.busy())
+        });
+        assert_eq!(held(&s), None);
+        // And it still keeps the folders in sync.
+        std::fs::write(l.join("new.txt"), "x").expect("w");
+        until(&mut s, &|_| r.join("new.txt").exists());
+        s.dispatch("sync.watch.stop", &json!({})).expect("stop");
+    }
+
     /// Two-way sync of `l` and `r` where `a.txt` was synced and then edited on both sides.
     fn two_way_conflict(tmp: &std::path::Path, watch: bool) -> (Session, PathBuf, PathBuf) {
         let (l, r, c) = (tmp.join("l"), tmp.join("r"), tmp.join("cfg"));

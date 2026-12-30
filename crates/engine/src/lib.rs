@@ -144,6 +144,7 @@ pub mod remote;
 pub mod remote_cmds;
 pub mod reveal_cmds;
 pub mod search_cmds;
+pub mod search_preview;
 pub mod search_view_cmds;
 pub mod select_cmds;
 pub mod servers;

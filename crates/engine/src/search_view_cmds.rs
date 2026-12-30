@@ -17,32 +17,55 @@ fn search(s: &mut Session) -> Result<&mut crate::search_cmds::Search, FmError> {
         .ok_or_else(|| FmError::InvalidParams("no search is open".to_string()))
 }
 
+fn direction(value: Option<&Params>) -> Result<Option<SortDir>, FmError> {
+    match value {
+        None => Ok(None),
+        Some(v) => match v.as_str() {
+            Some("asc") => Ok(Some(SortDir::Asc)),
+            Some("desc") => Ok(Some(SortDir::Desc)),
+            _ => Err(FmError::InvalidParams(
+                "dir must be \"asc\" or \"desc\"".to_string(),
+            )),
+        },
+    }
+}
+
+fn sort_by_matches(s: &mut Session, dir: Option<&Params>) -> Result<(), FmError> {
+    let dir = direction(dir)?;
+    let search = search(s)?;
+    if !search.for_text() {
+        return Err(FmError::Unsupported(
+            "only a search for text counts matches",
+        ));
+    }
+    let dir = dir.unwrap_or(match search.by_matches {
+        Some(SortDir::Asc) => SortDir::Desc,
+        _ => SortDir::Asc,
+    });
+    search.sort = None;
+    search.by_matches = Some(dir);
+    search.refresh_view(Instant::now());
+    Ok(())
+}
+
 fn run_sort(s: &mut Session, params: &Params) -> Result<(), FmError> {
     let map = object(params)?;
     let key = match map.and_then(|m| m.get("key")).and_then(|v| v.as_str()) {
         Some("name") => Some(SortKey::Name),
         Some("size") => Some(SortKey::Size),
         Some("modified") => Some(SortKey::Mtime),
+        Some("matches") => return sort_by_matches(s, map.and_then(|m| m.get("dir"))),
         Some("found") => None,
         _ => {
             return Err(FmError::InvalidParams(
-                "key must be \"name\", \"size\", \"modified\" or \"found\"".to_string(),
+                "key must be \"name\", \"size\", \"modified\", \"matches\" or \"found\""
+                    .to_string(),
             ));
         }
     };
-    let dir = match map.and_then(|m| m.get("dir")) {
-        None => None,
-        Some(v) => Some(match v.as_str() {
-            Some("asc") => SortDir::Asc,
-            Some("desc") => SortDir::Desc,
-            _ => {
-                return Err(FmError::InvalidParams(
-                    "dir must be \"asc\" or \"desc\"".to_string(),
-                ));
-            }
-        }),
-    };
+    let dir = direction(map.and_then(|m| m.get("dir")))?;
     let search = search(s)?;
+    search.by_matches = None;
     search.sort = key.map(|key| {
         // Without a direction: the sorted column turns around, another starts ascending.
         let dir = dir.unwrap_or(match &search.sort {
@@ -76,7 +99,7 @@ fn run_filter(s: &mut Session, params: &Params) -> Result<(), FmError> {
     Ok(())
 }
 
-/// `search.sort {key, dir?}` — sort the results by name, size or date, or back to the
+/// `search.sort {key, dir?}` — sort the results by name, size, date or number of matches, or back to the
 /// order they were found in.
 pub fn sort() -> CommandSpec {
     CommandSpec {
@@ -84,7 +107,7 @@ pub fn sort() -> CommandSpec {
         label: "Sort Search Results",
         menu: &["File", "Find Files…", "Sort Results"],
         shortcut: None,
-        params: "{key: \"name\"|\"size\"|\"modified\"|\"found\", dir?: \"asc\"|\"desc\"} (no dir: the sorted column turns around)",
+        params: "{key: \"name\"|\"size\"|\"modified\"|\"matches\"|\"found\", dir?: \"asc\"|\"desc\"} (no dir: the sorted column turns around)",
         enabled: |s| s.search.is_some(),
         run: run_sort,
     }
@@ -176,6 +199,64 @@ mod tests {
         s.dispatch("search.sort", &json!({"key": "found"}))
             .expect("found");
         assert!(s.search.as_ref().is_some_and(|x| x.sort.is_none()));
+    }
+
+    #[test]
+    fn a_search_for_text_counts_and_sorts_by_matches() {
+        let dir = tempfile::tempdir().expect("tmp");
+        for (name, body) in [
+            ("two.txt", "ab AB".to_string()),
+            ("many.txt", "ab ".repeat(1500)),
+            ("one.txt", "xabx".to_string()),
+            ("limit.txt", "ab ".repeat(1000)),
+            ("none.txt", "a b".to_string()),
+        ] {
+            std::fs::write(dir.path().join(name), body).expect("write");
+        }
+        let mut s = Session::new().expect("session");
+        let wait = |s: &mut Session| {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            while s.search.as_ref().is_some_and(|x| x.status().running) {
+                assert!(std::time::Instant::now() < deadline, "search timed out");
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            s.poll();
+        };
+        let root = dir.path().to_string_lossy().to_string();
+        s.dispatch("search.start", &json!({"root": root, "content": "ab"}))
+            .expect("start");
+        wait(&mut s);
+        for want in [
+            ["1 one.txt", "2 two.txt", "1000 limit.txt", "1000+ many.txt"],
+            ["1000+ many.txt", "1000 limit.txt", "2 two.txt", "1 one.txt"],
+        ] {
+            s.dispatch("search.sort", &json!({"key": "matches"}))
+                .expect("sort");
+            let search = s.search.as_ref().expect("search");
+            let rows: Vec<String> = (0..search.shown())
+                .filter_map(|i| search.row(i))
+                .map(|(e, hits)| format!("{} {}", hits.expect("counted"), e.name))
+                .collect();
+            assert_eq!(rows, want);
+        }
+        assert!(
+            s.dispatch("search.sort", &json!({"key": "matches", "dir": 1}))
+                .is_err()
+        );
+        // Another column takes over; a search by name has no numbers.
+        s.dispatch("search.sort", &json!({"key": "name"}))
+            .expect("name");
+        assert_eq!(names(&s).first().map(String::as_str), Some("limit.txt"));
+        s.dispatch("search.sort", &json!({"key": "matches"}))
+            .expect("matches");
+        s.dispatch("search.start", &json!({"root": root, "name": "*.txt"}))
+            .expect("start");
+        wait(&mut s);
+        assert_eq!(names(&s).len(), 5);
+        assert!(
+            s.dispatch("search.sort", &json!({"key": "matches"}))
+                .is_err()
+        );
     }
 
     #[test]

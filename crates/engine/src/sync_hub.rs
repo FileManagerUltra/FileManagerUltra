@@ -20,6 +20,7 @@ use notify::{RecursiveMode, Watcher as _};
 
 use crate::console::Source;
 use crate::fileops::SpeedMeter;
+use crate::item_cmds::display_path;
 use crate::remote::ConnState;
 use crate::session::Session;
 
@@ -256,6 +257,8 @@ pub struct SyncState {
     pub rows: Vec<u32>,
     /// Last watch/auto-apply message for the user.
     pub watch_note: Option<String>,
+    /// The reason last told for holding changes back while keeping in sync: said once.
+    told: Option<String>,
     /// The run needs the user to confirm deletes.
     pub confirm: bool,
     pub arming: Arming,
@@ -290,6 +293,7 @@ impl SyncState {
             descending: false,
             rows: Vec::new(),
             watch_note: None,
+            told: None,
             confirm: false,
             arming: Arming::Off,
             view: View::Wizard,
@@ -348,6 +352,41 @@ impl SyncState {
                 .iter()
                 .filter(|it| it.status == Status::Conflict && !self.decisions.contains_key(&it.rel))
                 .count()
+        })
+    }
+
+    /// Why the listed changes wait for the user while keeping in sync; `None` when they do not.
+    pub fn held(&self) -> Option<String> {
+        if !self.watching() || self.busy() {
+            return None;
+        }
+        let plan = self.plan.as_ref().filter(|p| !p.is_empty_work())?;
+        match self.open_conflicts() {
+            0 => {}
+            1 => return Some("1 conflict needs a decision; the other changes wait for it".into()),
+            n => {
+                return Some(format!(
+                    "{n} conflicts need a decision; the other changes wait for them"
+                ));
+            }
+        }
+        let g = &plan.guards;
+        if !g.confirmation_required() {
+            return None;
+        }
+        let items = g.items_text();
+        let place = match (plan.summary.delete_left, plan.summary.delete_right) {
+            (_, 0) => display_path(&plan.left_root),
+            (0, _) => display_path(&plan.right_root),
+            _ => "both folders".to_string(),
+        };
+        Some(if g.everything {
+            format!(
+                "This would delete {items} in {place}. \
+                 Check that both folders are connected"
+            )
+        } else {
+            format!("This would permanently delete {items} in {place}")
         })
     }
 
@@ -983,6 +1022,12 @@ impl Session {
                     changed = true;
                     match result {
                         TaskResult::Compared(Ok(plan)) => {
+                            // An open question about deletes was about the list it showed.
+                            if state.plan.as_ref().is_none_or(|old| {
+                                old.guards != plan.guards || old.summary != plan.summary
+                            }) {
+                                state.confirm = false;
+                            }
                             state.plan = Some(*plan);
                             state.reapply_choices();
                             state.phase = Phase::Ready;
@@ -1103,7 +1148,7 @@ impl Session {
                         notices.push(e.to_string());
                     }
                 }
-                Follow::AutoApply => self.sync_auto_apply(&id, &mut notices),
+                Follow::AutoApply => self.sync_auto_apply(&id, &mut notices, &mut infos),
             }
         }
         for n in notices {
@@ -1115,24 +1160,44 @@ impl Session {
         changed
     }
 
-    fn sync_auto_apply(&mut self, id: &str, notices: &mut Vec<String>) {
+    fn sync_auto_apply(&mut self, id: &str, notices: &mut Vec<String>, infos: &mut Vec<String>) {
         let Some(state) = self.sync.states.get_mut(id) else {
             return;
         };
         let Some(plan) = &state.plan else { return };
         let work = !plan.is_empty_work();
         if !work {
+            state.told = None;
             return;
         }
         // Conflicts the user decided on (also "skip") are reviewed: only open ones hold it back.
-        if state.open_conflicts() > 0 || plan.guards.confirmation_required() {
-            state.watch_note = Some("Changes need your review before they can be applied".into());
-            notices.push(format!(
-                "Sync \"{}\": changes need your review",
-                state.profile.name
-            ));
+        if let Some(why) = state.held() {
+            // Every pass comes by here: told once, until the reason changes.
+            if state.told.as_ref() != Some(&why) {
+                // Its window opens on the list, once: closed again, it stays closed while the
+                // numbers change. Another sync that is being worked on is left alone.
+                let first = state.told.is_none();
+                let free = self.sync.minimized
+                    || self.sync.current.as_deref().is_none_or(|open| open == id);
+                if first && free {
+                    state.view = View::Wizard;
+                    state.step = WIZARD_REVIEW;
+                    self.sync.current = Some(id.to_string());
+                    self.sync.minimized = false;
+                }
+                infos.push(format!(
+                    "Sync \"{}\" needs your approval",
+                    state.profile.name
+                ));
+                self.console.warn(
+                    Source::Sync,
+                    &format!("Sync \"{}\" waits: {why}", state.profile.name),
+                );
+                state.told = Some(why);
+            }
             return;
         }
+        state.told = None;
         if let Err(e) = self.sync_run(id, false) {
             notices.push(e.to_string());
         }

@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 use crate::listing::{format_mtime, human_size};
 use crate::sync_icons::{self, Icon};
 use crate::sync_table::table;
+use crate::tab_strip::TabItem;
 use crate::theme::Tokens;
 
 /// Text being edited; sent to the engine only when the field is committed.
@@ -213,6 +214,8 @@ pub struct Line {
     /// Compared for "Keep in sync" and waiting for the user's go-ahead.
     pub confirming: bool,
     pub attention: bool,
+    /// Keeping in sync, with changes that wait for the user's approval.
+    pub held: bool,
     pub fraction: Option<f32>,
 }
 
@@ -235,6 +238,7 @@ fn line_for(id: &str, state: &SyncState) -> Line {
     let text: String;
     let mut detail = String::new();
     let (mut running, mut attention, mut fraction) = (false, false, None);
+    let mut held = false;
     match &state.phase {
         Phase::Running(p) => {
             running = true;
@@ -273,6 +277,10 @@ fn line_for(id: &str, state: &SyncState) -> Line {
             } else if failed > 0 {
                 attention = true;
                 text = format!("Last run: {failed} failed");
+            } else if let Some(why) = state.held() {
+                attention = true;
+                held = true;
+                text = why;
             } else if state.plan.is_none() {
                 text = "Not compared yet".to_string();
             } else if pending > 0 {
@@ -291,6 +299,7 @@ fn line_for(id: &str, state: &SyncState) -> Line {
         watching: state.watching(),
         confirming: state.arming == Arming::Confirm,
         attention,
+        held,
         fraction: fraction.map(|f| f.clamp(0.0, 1.0)),
     }
 }
@@ -580,15 +589,32 @@ fn workflow_switch(
 ) {
     ui.horizontal(|ui| {
         ui.add_enabled_ui(!state.busy(), |ui| {
-            let open = ui.add_enabled_ui(!saved.is_empty(), |ui| {
-                sync_icons::tile(ui, tokens, Icon::Open, "Open saved", false)
+            let tabs = [
+                TabItem::new(View::Wizard, "Guided setup"),
+                TabItem::new(View::Advanced, "Advanced"),
+            ];
+            if let Some(view) = crate::tab_strip::show(ui, tokens, state.view, &tabs) {
+                let mode = match view {
+                    View::Wizard => "wizard",
+                    View::Advanced => "advanced",
+                };
+                commands.push(("sync.view", json!({ "mode": mode })));
+            }
+        });
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let ready = !state.busy() && !saved.is_empty();
+            let open = ui.add_enabled_ui(ready, |ui| {
+                sync_icons::button(ui, tokens, Icon::Open, "Open saved", false)
             });
             let open = open.inner.on_hover_text(if saved.is_empty() {
                 "No saved syncs yet. Save one on the last step."
             } else {
                 "Open a sync you saved earlier"
             });
-            egui::Popup::menu(&open).width(560.0).show(|ui| {
+            egui::Popup::menu(&open)
+                .align(egui::RectAlign::BOTTOM_END)
+                .width(560.0)
+                .show(|ui| {
                 ui.set_width(540.0);
                 for (text, size, color) in [
                     ("Your saved syncs", tokens.font_size + 3.0, tokens.text),
@@ -622,39 +648,21 @@ fn workflow_switch(
                         }
                     });
             });
-            ui.add_space(6.0);
-            for (view, icon, label, mode, tip) in [
-                (
-                    View::Wizard,
-                    Icon::List,
-                    "Guided setup",
-                    "wizard",
-                    "Answer a few questions, review the changes, then start",
-                ),
-                (
-                    View::Advanced,
-                    Icon::Sliders,
-                    "Advanced",
-                    "advanced",
-                    "Set every option yourself on one screen",
-                ),
-            ] {
-                if sync_icons::tile(ui, tokens, icon, label, state.view == view)
-                    .on_hover_text(tip)
-                    .clicked()
-                    && state.view != view
-                {
-                    commands.push(("sync.view", json!({ "mode": mode })));
-                }
+            if state.view == View::Advanced {
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(
+                                "All options on one screen. Nothing is changed until you press Synchronize.",
+                            )
+                            .font(egui::FontId::proportional(tokens.font_size - 1.0))
+                            .color(tokens.text_muted),
+                        )
+                        .truncate(),
+                    );
+                });
             }
         });
-        let hint = match state.view {
-            View::Wizard => "Answer a few questions. Nothing is changed until you press Start.",
-            View::Advanced => {
-                "All options on one screen. Nothing is changed until you press Synchronize."
-            }
-        };
-        caption(ui, tokens, hint);
     });
     ui.separator();
 }
@@ -744,22 +752,7 @@ pub(crate) fn folder_pair(
         });
         ui.vertical(|ui| {
             ui.add_space(18.0);
-            let enabled = !state.busy() && !state.watching();
-            if ui
-                .add_enabled_ui(enabled, |ui| {
-                    sync_icons::button(ui, tokens, Icon::Swap, "", false)
-                        .on_hover_text("Swap the two folders: reverses the direction")
-                        .clicked()
-                })
-                .inner
-            {
-                set_profile(
-                    commands,
-                    json!({ "left": draft.left.trim(), "right": draft.right.trim() }),
-                );
-                commands.push(("sync.swap", Value::Null));
-                std::mem::swap(&mut draft.left, &mut draft.right);
-            }
+            swap_button(ui, tokens, state, draft, "", commands);
         });
         ui.allocate_ui(egui::vec2(w, 0.0), |ui| {
             ui.set_max_width(w);
@@ -768,6 +761,64 @@ pub(crate) fn folder_pair(
             });
         });
     });
+}
+
+/// Swap the two folders, with what was typed in them.
+pub(crate) fn swap_button(
+    ui: &mut egui::Ui,
+    tokens: &Tokens,
+    state: &SyncState,
+    draft: &mut Draft,
+    label: &str,
+    commands: &mut Vec<Command>,
+) {
+    let enabled = !state.busy() && !state.watching();
+    if ui
+        .add_enabled_ui(enabled, |ui| {
+            sync_icons::button(ui, tokens, Icon::Swap, label, false)
+                .on_hover_text("Swap the two folders: reverses the direction")
+                .clicked()
+        })
+        .inner
+    {
+        set_profile(
+            commands,
+            json!({ "left": draft.left.trim(), "right": draft.right.trim() }),
+        );
+        commands.push(("sync.swap", Value::Null));
+        std::mem::swap(&mut draft.left, &mut draft.right);
+    }
+}
+
+/// Choose the folder of `field` ("left" or "right") from a list.
+pub(crate) fn browse_button(
+    ui: &mut egui::Ui,
+    label: &str,
+    text: &str,
+    field: &'static str,
+    commands: &mut Vec<Command>,
+) -> egui::Response {
+    let button = crate::kit::button(
+        ui,
+        crate::kit::Glyph::Folder,
+        "Browse…",
+        "Choose the folder from a list instead of typing it",
+    );
+    // Two of them on one page: say which folder it is for.
+    ui.ctx()
+        .accesskit_node_builder(button.id, |node| node.set_description(label));
+    if button.clicked() {
+        commands.push((
+            "picker.open",
+            json!({
+                "purpose": format!("sync.{field}"),
+                "kind": "folder",
+                "title": format!("Choose the {label} folder"),
+                "start": text.trim(),
+            }),
+        ));
+    }
+    button
 }
 
 /// Outlined card so each folder reads as one clear choice.
@@ -800,24 +851,7 @@ pub(crate) fn folder_field(
             .horizontal(|ui| {
                 sync_icons::icon(ui, tokens, Icon::Folder, 16.0);
                 let cap = caption(ui, tokens, label);
-                if crate::kit::button(
-                    ui,
-                    crate::kit::Glyph::Folder,
-                    "Browse…",
-                    "Choose the folder from a list instead of typing it",
-                )
-                .clicked()
-                {
-                    commands.push((
-                        "picker.open",
-                        json!({
-                            "purpose": format!("sync.{field}"),
-                            "kind": "folder",
-                            "title": format!("Choose the {label} folder"),
-                            "start": text.trim(),
-                        }),
-                    ));
-                }
+                browse_button(ui, label, text, field, commands);
                 cap
             })
             .inner;
@@ -912,13 +946,19 @@ fn confirm_dialog(ctx: &Context, tokens: &Tokens, state: &SyncState, commands: &
         (0, r) if r > 0 => display_path(&plan.right_root),
         _ => "both folders".to_string(),
     };
-    let (title, how) = if g.permanent {
-        (
-            "Delete permanently?",
-            "permanently. They cannot be restored.",
-        )
+    let mut items = g.items_text();
+    if let Some(first) = items.get_mut(..1) {
+        first.make_ascii_uppercase();
+    }
+    let title = match (g.permanent, g.all && g.deletes > 1) {
+        (true, _) => "Delete permanently?",
+        (false, true) => "Delete ALL items?",
+        (false, false) => "Delete these items?",
+    };
+    let (how, more) = if g.permanent {
+        (" permanently", "This cannot be undone.")
     } else {
-        ("Delete many items?", "(a large share of the folder).")
+        ("", "Check that both folders are connected.")
     };
     let mut open = true;
     crate::dialog_style::sign_in_window(ctx, tokens, confirm_id(), title, &mut open).show(
@@ -927,15 +967,19 @@ fn confirm_dialog(ctx: &Context, tokens: &Tokens, state: &SyncState, commands: &
             crate::dialog_style::apply(ui, tokens);
             ui.set_width(420.0);
             ui.horizontal(|ui| {
-                sync_icons::icon(ui, tokens, Icon::Permanent, 32.0);
+                let icon = if g.permanent {
+                    Icon::Permanent
+                } else {
+                    Icon::Trash
+                };
+                sync_icons::icon(ui, tokens, icon, 32.0);
                 ui.vertical(|ui| {
                     ui.label(
-                        RichText::new(format!(
-                            "{} item(s) in {target} will be deleted {how}",
-                            g.deletes
-                        ))
-                        .color(tokens.text),
+                        RichText::new(format!("{items} in {target} will be deleted{how}."))
+                            .strong()
+                            .color(tokens.text),
                     );
+                    ui.label(RichText::new(more).color(tokens.text));
                     ui.label(
                         RichText::new("Nothing has been changed yet.").color(tokens.text_muted),
                     );
@@ -1272,6 +1316,12 @@ pub(crate) fn status_bar(
         for (path, why) in report.failed.iter().take(5) {
             ui.label(RichText::new(format!("{path}: {why}")).color(tokens.error));
         }
+    }
+    // Review in Guided setup says it at the top.
+    if state.view != View::Wizard
+        && let Some(why) = state.held()
+    {
+        ui.label(RichText::new(why).color(tokens.warning));
     }
     if let Some(note) = &state.watch_note {
         ui.label(RichText::new(note).color(tokens.warning));

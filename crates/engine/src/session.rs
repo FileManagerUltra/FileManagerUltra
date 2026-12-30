@@ -194,6 +194,8 @@ pub struct Session {
     pub(crate) app_catalog: Option<Arc<Mutex<Option<Arc<crate::openwith_cmds::AppCatalog>>>>>,
     /// The Find Files window and its running search.
     pub search: Option<crate::search_cmds::Search>,
+    /// A match of it that a Content pane is about to show.
+    pub(crate) coming_match: Option<crate::content_find_cmds::Coming>,
     /// The open Properties dialog and its folder-size walk.
     pub properties: Option<crate::props_cmds::Properties>,
     /// Home, Documents, Downloads… resolved at start-up (capability `places`).
@@ -230,6 +232,7 @@ impl Default for Session {
             phone_links: Default::default(),
             properties: None,
             search: None,
+            coming_match: None,
             open_with: None,
             compare: None,
             pane_switcher: None,
@@ -604,6 +607,10 @@ impl Session {
             .search
             .as_mut()
             .is_some_and(|x| x.refresh_view(std::time::Instant::now()));
+        changed |= self.search.as_mut().is_some_and(|x| {
+            x.preview
+                .poll(&self.backends, &x.query.content, std::time::Instant::now())
+        });
         changed |= self.pump_diffs();
         changed |= self.pump_table_copies();
         changed |= self.pump_text_copies();
@@ -613,6 +620,7 @@ impl Session {
         crate::view_mode_cmds::apply_default_view(self);
         changed |= crate::gallery::tick(self);
         changed |= self.refresh_contents();
+        changed |= self.pump_coming_match();
         changed |= self.pump_editors();
         changed |= self.pump_pdf();
         self.note_files_dir();

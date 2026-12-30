@@ -146,6 +146,7 @@ pub fn specs() -> Vec<CommandSpec> {
     specs.extend(crate::place_cmds::specs());
     specs.extend(crate::search_cmds::specs());
     specs.extend(crate::search_view_cmds::specs());
+    specs.extend(crate::search_preview::specs());
     specs.extend(crate::sync_cmds::specs());
     specs.extend(crate::sync_wizard_cmds::specs());
     specs.extend(crate::picker_cmds::specs());

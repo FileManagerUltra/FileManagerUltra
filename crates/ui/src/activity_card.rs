@@ -12,6 +12,8 @@ use crate::theme::Tokens;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum State {
     Busy,
+    /// Keeps two folders in sync; `true` while it compares or copies.
+    Syncing(bool),
     Done,
     /// Tips, updates, and searches that ended.
     Info,
@@ -189,6 +191,10 @@ fn paint_mark(ui: &mut Ui, tokens: &Tokens, state: State, size: f32) {
     let (glyph, color) = match state {
         State::Busy => {
             ui.add(crate::spinner::Spinner::new().size(size));
+            return;
+        }
+        State::Syncing(working) => {
+            crate::spinner::syncing(ui, size, working, tokens.accent_text);
             return;
         }
         State::Done => (Glyph::Check, tokens.success),

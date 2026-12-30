@@ -166,8 +166,37 @@ fn an_empty_source_trips_the_guard() {
         write(&e.right, &format!("f{i}"), b"x", T);
     }
     let plan = plan_for(&e);
-    assert!(plan.guards.empty_side && plan.guards.over_limit);
-    assert!(plan.guards.confirmation_required());
+    assert!(plan.guards.everything && plan.guards.confirmation_required());
+}
+
+/// Only a folder that would lose everything it has needs a question: not most of it, and
+/// not a whole subfolder.
+#[test]
+fn only_losing_everything_trips_the_guard() {
+    let mut e = env(SyncMode::Mirror);
+    e.profile.delete = Some(DeletePolicy::Versioning {
+        folder: e._tmp.path().join("ver").to_string_lossy().into_owned(),
+        retention: Retention::default(),
+    });
+    fs::create_dir(e._tmp.path().join("ver")).expect("ver");
+    for i in 0..9 {
+        write(&e.right, &format!("sub/f{i}"), b"x", T);
+    }
+    write(&e.right, "keep", b"x", T);
+    write(&e.left, "keep", b"x", T);
+    let plan = plan_for(&e);
+    assert_eq!(plan.guards.deletes, 10, "nine files and their folder");
+    assert!(!plan.guards.confirmation_required());
+    assert_eq!(plan.guards.items_text(), "10 items");
+    // Another drive in the place of the source: nothing of the target is there.
+    fs::remove_file(e.left.join("keep")).expect("rm");
+    write(&e.left, "other", b"y", T);
+    let mut plan = plan_for(&e);
+    assert!(plan.guards.everything && plan.guards.confirmation_required());
+    assert_eq!(plan.guards.items_text(), "ALL 11 items");
+    // One of them is left alone: no longer all.
+    plan.set_action("keep", Action::Skip).expect("skip");
+    assert_eq!(plan.guards.items_text(), "10 items");
 }
 
 #[test]

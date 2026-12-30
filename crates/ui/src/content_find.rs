@@ -28,6 +28,8 @@ struct Frame {
     /// Wrapped views give where each row starts, in visual lines (`starts[i]` lines above row
     /// `i`, one more entry than rows), and the line height.
     wrapped: Option<(Arc<[u32]>, f32)>,
+    /// The current match is underlined too, so it stands out by more than its colour.
+    underline: bool,
 }
 
 /// One segment's matches as formatted, handed from [`format`] to [`reveal`] with its galley:
@@ -61,9 +63,43 @@ pub(super) fn begin(ui: &Ui, s: &Session, pane: PaneId) {
                     seen: Vec::new(),
                     rows: None,
                     wrapped: None,
+                    underline: false,
                 },
             );
         }
+    });
+}
+
+/// [`begin`] for a text outside a Content pane: `reveal` is another number whenever the
+/// current match must come into view.
+pub(super) fn begin_marks(ui: &Ui, key: Id, matches: &Arc<Matches>, current: usize, reveal: u64) {
+    ui.data_mut(|d| {
+        let last = d.get_temp::<u64>(key);
+        d.insert_temp(
+            frame_id(),
+            Frame {
+                matches: matches.clone(),
+                current,
+                segment: 0,
+                reveal: last != Some(reveal),
+                revealed: false,
+                seen: Vec::new(),
+                rows: None,
+                wrapped: None,
+                underline: true,
+            },
+        );
+    });
+}
+
+pub(super) fn end_marks(ui: &Ui, key: Id, reveal: u64) {
+    ui.data_mut(|d| {
+        if d.get_temp::<Frame>(frame_id())
+            .is_some_and(|frame| frame.revealed)
+        {
+            d.insert_temp(key, reveal);
+        }
+        d.remove::<Frame>(frame_id());
     });
 }
 
@@ -252,6 +288,9 @@ pub(super) fn format(ui: &Ui, tokens: &Tokens, mut job: LayoutJob) -> (LayoutJob
                 } else {
                     tokens.selection_text
                 };
+                if current && frame.underline {
+                    highlighted.format.underline = egui::Stroke::new(2.0, tokens.on_accent());
+                }
                 sections.push(highlighted);
                 cursor = to;
             }
@@ -447,6 +486,7 @@ mod tests {
                             seen: Vec::new(),
                             rows: None,
                             wrapped: None,
+                            underline: false,
                         },
                     )
                 });

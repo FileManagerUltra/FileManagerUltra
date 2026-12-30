@@ -20,7 +20,6 @@ pub(crate) enum Icon {
     Hash,
     Funnel,
     Loop,
-    List,
     Save,
     Check,
     Next,
@@ -96,13 +95,9 @@ impl Icon {
             Self::Funnel | Self::Hash => tokens.git_modified,
             Self::Open => tokens.git_modified,
             Self::Sliders | Self::Expand | Self::NewFolder | Self::Eye => tokens.accent,
-            Self::Folder
-            | Self::Clock
-            | Self::List
-            | Self::Save
-            | Self::Back
-            | Self::Up
-            | Self::EyeOff => tokens.text_muted,
+            Self::Folder | Self::Clock | Self::Save | Self::Back | Self::Up | Self::EyeOff => {
+                tokens.text_muted
+            }
         }
     }
 }
@@ -280,12 +275,6 @@ pub(crate) fn paint(p: &Painter, icon: Icon, c: Pos2, size: f32, color: Color32)
             p.line_segment([end, end + vec2(-1.0, -4.5) * k], st);
             p.line_segment([end, end + vec2(4.0, -1.5) * k], st);
         }
-        Icon::List => {
-            for y in [-4.5, 0.0, 4.5] {
-                p.line_segment([at(-3.0, y), at(7.0, y)], st);
-                p.circle_filled(at(-6.0, y), 1.0 * k, color);
-            }
-        }
         Icon::Save => {
             p.add(egui::Shape::closed_line(
                 vec![
@@ -437,6 +426,26 @@ pub(crate) fn button(
     label: &str,
     primary: bool,
 ) -> egui::Response {
+    button_at_least(ui, tokens, icon, label, primary, 0.0)
+}
+
+/// How wide a [`button`] with this label is.
+pub(crate) fn button_width(ui: &Ui, tokens: &Tokens, label: &str, primary: bool) -> f32 {
+    let galley =
+        ui.painter()
+            .layout_no_wrap(label.to_string(), button_font(tokens, primary), tokens.text);
+    galley.size().x + 52.0
+}
+
+/// A [`button`] no narrower than `min_width`, its icon and label in the middle.
+pub(crate) fn button_at_least(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    icon: Icon,
+    label: &str,
+    primary: bool,
+    min_width: f32,
+) -> egui::Response {
     let font = button_font(tokens, primary);
     let enabled = ui.is_enabled();
     let fade = if enabled { 1.0 } else { 0.45 };
@@ -445,7 +454,10 @@ pub(crate) fn button(
         .painter()
         .layout_no_wrap(label.to_string(), font, text_color);
     let pad = button_pad(primary);
-    let size = vec2(galley.size().x + 52.0, galley.size().y + 2.0 * pad + 2.0);
+    let natural = galley.size().x + 52.0;
+    let width = natural.max(min_width);
+    let left = (width - natural) / 2.0;
+    let size = vec2(width, galley.size().y + 2.0 * pad + 2.0);
     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
     let (fill, stroke) = if primary {
@@ -474,12 +486,15 @@ pub(crate) fn button(
     paint(
         ui.painter(),
         icon,
-        pos2(rect.left() + 22.0, rect.center().y),
+        pos2(rect.left() + left + 22.0, rect.center().y),
         18.0,
         icon_color.gamma_multiply(fade),
     );
     ui.painter().galley(
-        pos2(rect.left() + 38.0, rect.center().y - galley.size().y / 2.0),
+        pos2(
+            rect.left() + left + 38.0,
+            rect.center().y - galley.size().y / 2.0,
+        ),
         galley,
         text_color,
     );
@@ -559,58 +574,4 @@ pub(crate) fn icon_button_sized(
     response
         .on_hover_text(label)
         .on_hover_cursor(egui::CursorIcon::PointingHand)
-}
-
-/// A big square-ish button: the icon above a short label. `selected` gives it the accent frame.
-pub(crate) fn tile(
-    ui: &mut Ui,
-    tokens: &Tokens,
-    icon: Icon,
-    label: &str,
-    selected: bool,
-) -> egui::Response {
-    let enabled = ui.is_enabled();
-    let fade = if enabled { 1.0 } else { 0.45 };
-    let font = egui::FontId::proportional(tokens.font_size);
-    let galley =
-        ui.painter()
-            .layout_no_wrap(label.to_string(), font, tokens.text.gamma_multiply(fade));
-    let size = vec2(
-        galley.size().x.max(64.0) + 28.0,
-        galley.size().y + 22.0 + 26.0,
-    );
-    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
-    let visuals = ui.style().interact(&response);
-    let (fill, stroke) = if selected {
-        (
-            tokens.accent.gamma_multiply(0.22),
-            Stroke::new(2.0, tokens.accent),
-        )
-    } else {
-        (visuals.weak_bg_fill, visuals.bg_stroke)
-    };
-    ui.painter().rect(
-        rect,
-        tokens.corner_radius,
-        fill.gamma_multiply(fade),
-        stroke,
-        egui::StrokeKind::Inside,
-    );
-    paint(
-        ui.painter(),
-        icon,
-        pos2(rect.center().x, rect.top() + 20.0),
-        22.0,
-        icon.color(tokens).gamma_multiply(fade),
-    );
-    ui.painter().galley(
-        pos2(
-            rect.center().x - galley.size().x / 2.0,
-            rect.bottom() - galley.size().y - 8.0,
-        ),
-        galley,
-        tokens.text,
-    );
-    response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
