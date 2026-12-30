@@ -82,17 +82,17 @@ pub fn close() -> CommandSpec {
         menu: &["Panes", "Close"],
         shortcut: Some("Ctrl+Shift+W"),
         params: "pane?: id",
-        enabled: |s| s.layout.panes().len() > 1,
+        enabled: |s| s.layout.can_close(s.layout.focused()),
         run: |s, params: &Params| {
-            if s.layout.panes().len() <= 1 {
-                return Ok(()); // defensive no-op; the menu is greyed out
-            }
             let target = match crate::file_cmds::object(params)?.and_then(|m| m.get("pane")) {
                 Some(value) => value
                     .as_u64()
                     .ok_or_else(|| FmError::InvalidParams("pane: pane id".to_string()))?,
                 None => s.layout.focused(),
             };
+            if !s.layout.can_close(target) {
+                return Ok(()); // defensive no-op; the menu is greyed out
+            }
             s.close_or_ask(crate::workspace::AfterPrompt::ClosePane(target))
         },
     }
@@ -124,9 +124,9 @@ pub fn focus_next() -> CommandSpec {
         menu: &["Panes", "Next Pane"],
         shortcut: None,
         params: "none",
-        enabled: |s| s.layout.panes().len() > 1,
+        enabled: |s| s.layout.visible_panes().len() > 1,
         run: |s, _p: &Params| {
-            if s.layout.panes().len() > 1 {
+            if s.layout.visible_panes().len() > 1 {
                 s.layout.focus_next();
             }
             Ok(())

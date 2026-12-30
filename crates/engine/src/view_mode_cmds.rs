@@ -1,4 +1,4 @@
-//! View modes of the Files listing (List, Regular, Details), the Details column set and
+//! View modes of the Files listing (List, Regular, Details, Thumbnails), the Details column set and
 //! sorting by any catalogue column (capabilities `listing-view-modes`, `listing-columns`).
 //! Switching never re-reads the folder: selection, cursor and sort stay as they are.
 
@@ -11,7 +11,7 @@ use crate::session::Session;
 
 /// The pane a command acts on: `pane` when given, else the focused pane; it must be a Files
 /// pane.
-fn files_pane(s: &Session, params: &Params) -> Result<PaneId, FmError> {
+pub(crate) fn files_pane(s: &Session, params: &Params) -> Result<PaneId, FmError> {
     let pane = match object(params)?.and_then(|m| m.get("pane")) {
         None => s.layout.focused(),
         Some(v) => v
@@ -37,12 +37,47 @@ fn set_view(
     let pane = files_pane(s, params)?;
     let default = s.prefs.default_view;
     if let Some(state) = s.layout.state_mut(pane) {
-        let next = pick(state.view_or(default));
+        let now = state.view_or(default);
+        let next = pick(now);
         state.view = Some(next);
+        if next == ListingView::Thumbnails && now != next {
+            state.view_before = Some(now);
+        }
         // The other axis' offset means nothing in the new layout; the cursor is scrolled into
         // view by the listing on the next frame.
         state.listing.scroll_x = 0.0;
         state.listing.reveal_cursor = true;
+        if now == ListingView::Thumbnails && now != next {
+            s.thumbs.cancel(pane);
+            s.galleries.set_window(pane, None);
+        }
+    }
+    crate::gallery::settle(s);
+    Ok(())
+}
+
+/// Thumbnails on or off (`None` flips): off goes back to the view the pane had before.
+pub(crate) fn toggle_thumbnails(
+    s: &mut Session,
+    params: &Params,
+    on: Option<bool>,
+) -> Result<(), FmError> {
+    let pane = files_pane(s, params)?;
+    let showing = view_of(s, pane) == ListingView::Thumbnails;
+    if on.unwrap_or(!showing) {
+        return set_view(s, params, |_| ListingView::Thumbnails);
+    }
+    if !showing {
+        return Ok(());
+    }
+    let before = s.layout.state(pane).and_then(|st| st.view_before);
+    set_view(s, params, |_| ListingView::Regular)?;
+    if let Some(state) = s.layout.state_mut(pane) {
+        state.view = Some(
+            before
+                .filter(|v| *v != ListingView::Thumbnails)
+                .unwrap_or_default(),
+        );
     }
     Ok(())
 }
@@ -63,6 +98,16 @@ pub fn apply_default_view(s: &mut Session) {
         if state.view.is_none() && state.kind.is_files() {
             state.view = Some(default);
         }
+    }
+}
+
+/// The command that switches a pane to `view`.
+pub fn command_of(view: ListingView) -> &'static str {
+    match view {
+        ListingView::List => "view.mode.list",
+        ListingView::Regular => "view.mode.regular",
+        ListingView::Details => "view.mode.details",
+        ListingView::Thumbnails => "view.mode.thumbnails",
     }
 }
 
@@ -94,6 +139,15 @@ pub fn specs() -> Vec<CommandSpec> {
             params: "{pane?: number}",
             enabled: |s| s.focused_is_files(),
             run: |s, p| set_view(s, p, |_| ListingView::Details),
+        },
+        CommandSpec {
+            id: "view.mode.thumbnails",
+            label: "Thumbnails View",
+            menu: &["View", "View mode", "Thumbnails"],
+            shortcut: None,
+            params: "{pane?: number}",
+            enabled: |s| s.focused_is_files(),
+            run: |s, p| set_view(s, p, |_| ListingView::Thumbnails),
         },
         CommandSpec {
             id: "view.mode.cycle",
@@ -217,7 +271,7 @@ pub fn default_view_pref() -> CommandSpec {
         label: "Default View",
         menu: &["File", "Preferences", "Default view"],
         shortcut: None,
-        params: "{mode: \"list\" | \"regular\" | \"details\"}",
+        params: "{mode: \"list\" | \"regular\" | \"details\" | \"thumbnails\"}",
         enabled: |_s| true,
         run: |s, params| {
             let mode = object(params)?
@@ -225,7 +279,9 @@ pub fn default_view_pref() -> CommandSpec {
                 .and_then(Params::as_str)
                 .and_then(ListingView::parse)
                 .ok_or_else(|| {
-                    FmError::InvalidParams("mode must be list, regular or details".into())
+                    FmError::InvalidParams(
+                        "mode must be list, regular, details or thumbnails".into(),
+                    )
                 })?;
             s.prefs.default_view = mode;
             Ok(())
@@ -257,7 +313,12 @@ mod tests {
             .expect("cycle");
         assert_eq!(view_of(&s, pane), ListingView::Details);
         s.dispatch("view.mode.cycle", &Params::Null).expect("cycle");
+        assert_eq!(view_of(&s, pane), ListingView::Thumbnails);
+        s.dispatch("view.mode.cycle", &Params::Null).expect("cycle");
         assert_eq!(view_of(&s, pane), ListingView::List);
+        s.dispatch("view.mode.thumbnails", &json!({"pane": pane}))
+            .expect("thumbnails");
+        assert_eq!(view_of(&s, pane), ListingView::Thumbnails);
     }
 
     #[test]

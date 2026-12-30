@@ -466,7 +466,7 @@ pub fn pin() -> CommandSpec {
         shortcut: None,
         params: "{on?: bool, pane?: number}",
         enabled: |s| {
-            s.layout.panes().into_iter().any(|id| {
+            s.layout.visible_panes().into_iter().any(|id| {
                 s.layout
                     .state(id)
                     .is_some_and(|st| st.kind == PaneKind::Git)
@@ -514,7 +514,7 @@ pub fn show() -> CommandSpec {
         params: "none",
         enabled: |_s| true,
         run: |s, _p: &Params| {
-            let existing = s.layout.panes().into_iter().find(|id| {
+            let existing = s.layout.visible_panes().into_iter().find(|id| {
                 s.layout
                     .state(*id)
                     .is_some_and(|st| st.kind == PaneKind::Git)

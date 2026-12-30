@@ -144,7 +144,7 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
     let close_widget = ctx.data(|data| data.get_temp::<Id>(close_widget_key()));
     let available = ctx.content_rect().size() - egui::vec2(32.0, 32.0);
     let width = available.x.clamp(260.0, 820.0);
-    let height = (available.y - 110.0).clamp(120.0, 440.0);
+    let height = (available.y - 110.0).clamp(120.0, 460.0);
     let mut open = true;
     crate::dialog_style::window(ctx, tokens, id, "Preferences", &mut open)
         .default_width(width)
@@ -171,6 +171,7 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
                 );
                 ui.vertical(|ui| {
                     ui.set_width(ui.available_width());
+                    let bottom = ui.cursor().top() + height;
                     ui.add_space(4.0);
                     ui.label(
                         RichText::new(topic.label())
@@ -179,9 +180,11 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
                             .size(tokens.font_size + 4.0),
                     );
                     ui.add_space(14.0);
+                    // What the heading leaves, however tall its font is.
+                    let room = (bottom - ui.cursor().top()).max(40.0);
                     egui::ScrollArea::both()
                         .id_salt(("preferences-settings", topic.label()))
-                        .max_height(height - 48.0)
+                        .max_height(room)
                         .auto_shrink([false, false])
                         .show(ui, |ui| {
                             // Keep text out from under the vertical scrollbar, which floats
@@ -601,6 +604,7 @@ fn settings(ui: &mut egui::Ui, s: &mut Session, tokens: &Tokens, topic: Topic) {
                     ("List", fm_layout::ListingView::List),
                     ("Regular", fm_layout::ListingView::Regular),
                     ("Details", fm_layout::ListingView::Details),
+                    ("Thumbnails", fm_layout::ListingView::Thumbnails),
                 ];
                 if let Some(view) = choose(
                     ui,
@@ -1005,9 +1009,8 @@ fn settings(ui: &mut egui::Ui, s: &mut Session, tokens: &Tokens, topic: Topic) {
             let response = ui
                 .checkbox(&mut recursive, "Recursive folder content")
                 .on_hover_text(
-                    "A folder in the Content pane counts, and in thumbnail mode lists, \
-                     every file below it. Bounded by entry, depth and time limits; \
-                     links are never followed.",
+                    "The summary of a folder in the Content pane counts every file below it. \
+                     Bounded by entry, depth and time limits; links are never followed.",
                 );
             if response.changed() {
                 s.dispatch_or_notice("prefs.content.recursive", &json!({"value": recursive}));
@@ -1372,7 +1375,7 @@ fn cache_location(ui: &mut egui::Ui, s: &mut Session, tokens: &Tokens) {
             .add(
                 egui::TextEdit::singleline(&mut text)
                     .hint_text("Default location")
-                    .desired_width(300.0),
+                    .desired_width(250.0),
             )
             .labelled_by(caption.id);
         let enter = response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
@@ -2698,8 +2701,8 @@ mod tests {
                     })
                     .text_styles[&egui::TextStyle::Body]
                     .family,
-                egui::FontFamily::Monospace,
-                "Preferences must not change the rest of the application's font"
+                Tokens::dark().font().family,
+                "the rest of the application keeps its own font"
             );
             h.get_by_label("Connections").click();
             h.run();

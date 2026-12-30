@@ -256,7 +256,9 @@ impl ThumbService {
 
     /// Whether `entry` gets a thumbnail attempt at all.
     pub fn candidate(entry: &Entry) -> bool {
-        !entry.is_dir_like() && classify(&entry.name) != ThumbKind::Other
+        !entry.is_dir_like()
+            && (classify(&entry.name) != ThumbKind::Other
+                || fm_content::thumbs::needs_backend_preview(entry))
     }
 
     pub fn get(&self, entry: &Entry, edge: u32) -> ThumbState {
@@ -298,6 +300,7 @@ impl ThumbService {
                 // No configured type: like the preview's content check, camera RAW photos
                 // are still pictures (their extensions are not in the default patterns).
                 None if fm_content::raw_prev::is_raw_name(&entry.name) => ThumbKind::Image,
+                _ if fm_content::thumbs::needs_backend_preview(entry) => ThumbKind::Image,
                 _ => ThumbKind::Other,
             }
         });

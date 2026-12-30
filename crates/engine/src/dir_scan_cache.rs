@@ -65,10 +65,7 @@ impl ScanCache {
     ) {
         doc.scanned_at = Some(scanned);
         doc.outdated = false;
-        // Copy everything but the entry list, without copying the list.
-        let items = std::mem::take(&mut doc.items);
-        let summary = doc.clone();
-        doc.items = items;
+        let summary = doc.without_items();
         let key = (folder.uri.clone(), show_hidden);
         self.kept.insert(
             key.clone(),

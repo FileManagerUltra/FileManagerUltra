@@ -46,7 +46,7 @@ pub fn message(p: &NetProfile, coverage: Option<Coverage>) -> String {
 
 /// The Suggestion card, while the firewall check has one.
 pub fn show(ui: &mut Ui, s: &mut Session, tokens: &Tokens) {
-    use crate::activity_card::{self as card, Tone};
+    use crate::activity_card as card;
     let Some(p) = s.firewall.shown().cloned() else {
         return;
     };
@@ -59,7 +59,7 @@ pub fn show(ui: &mut Ui, s: &mut Session, tokens: &Tokens) {
     let mut dispatch: Option<&'static str> = None;
     let response = ui
         .scope(|ui| {
-            card::card(ui, tokens, Tone::Info, "Suggestion", None, |ui| {
+            card::card(ui, tokens, "Suggestion", |ui| {
                 card::text(ui, tokens, &text);
                 if let Some(why) = &failure {
                     card::detail(ui, tokens, why, Some(tokens.error));
@@ -100,14 +100,12 @@ pub fn show(ui: &mut Ui, s: &mut Session, tokens: &Tokens) {
                         }
                         Profile::Domain => {}
                     }
-                    card::end(ui, |ui| {
-                        if card::quiet(ui, tokens, "Not now")
-                            .on_hover_text("Hide this suggestion until the app starts again")
-                            .clicked()
-                        {
-                            dispatch = Some("network.firewall.dismiss");
-                        }
-                    });
+                    if card::quiet(ui, tokens, "Not now")
+                        .on_hover_text("Hide this suggestion until the app starts again")
+                        .clicked()
+                    {
+                        dispatch = Some("network.firewall.dismiss");
+                    }
                 });
             })
         })

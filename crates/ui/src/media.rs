@@ -187,7 +187,8 @@ fn display(
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
-                if !media.is_video() {
+                // In a very narrow pane the clock and the controls need its room.
+                if !media.is_video() && ui.available_width() >= 220.0 * tokens.zoom {
                     cover(ui, pane, media.cover.as_ref(), tokens);
                 }
                 ui.vertical(|ui| {
@@ -458,11 +459,18 @@ fn playlist(
     let fresh_id = Id::NULL.with(("media-new-folder", pane));
     let mut renaming: Option<(u32, String, bool)> = ui.data(|d| d.get_temp(rename_id)).flatten();
     ui.horizontal(|ui| {
-        ui.label(tokens.muted(match count {
+        let title = tokens.muted(match count {
             0 => "Playlist".to_string(),
             1 => "Playlist · 1 item".to_string(),
             n => format!("Playlist · {n} items"),
-        }));
+        });
+        // A narrow pane cuts the title, not the buttons after it.
+        let buttons =
+            2.0 * (crate::media_icons::BUTTON.x * tokens.zoom + ui.spacing().item_spacing.x);
+        ui.scope(|ui| {
+            ui.set_max_width((ui.available_width() - buttons).max(0.0));
+            ui.add(egui::Label::new(title).truncate());
+        });
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if crate::media_icons::button(
                 ui,
@@ -2361,6 +2369,38 @@ mod tests {
             h.state().media.book_view().map(|v| v.bookmarks.len()),
             Some(1)
         );
+    }
+
+    /// In a narrow pane the controls wrap; transport, timeline, volume and playlist all stay
+    /// inside it.
+    #[test]
+    fn a_narrow_pane_keeps_every_control_in_reach() {
+        for width in [200.0, 260.0, 360.0] {
+            let mut h = harness(Tokens::dark());
+            h.set_size(egui::vec2(width, 520.0));
+            h.run();
+            for name in [
+                "Previous",
+                "Play",
+                "Stop",
+                "Next",
+                "Shuffle",
+                "Mute",
+                "Options",
+                "New folder",
+                "Clear playlist",
+            ] {
+                let rect = h.get_by_label(name).rect();
+                assert!(
+                    rect.left() >= 0.0 && rect.right() <= width && rect.bottom() <= 520.0,
+                    "{name} at {width}: {rect:?}"
+                );
+            }
+            for name in ["Seek", "Volume", "Playlist"] {
+                let rect = h.get_by_label_contains(name).rect();
+                assert!(rect.right() <= width, "{name} at {width}: {rect:?}");
+            }
+        }
     }
 
     #[test]

@@ -101,41 +101,48 @@ fn open_in_content_rejects_bad_or_missing_targets_without_layout_changes() {
 }
 
 #[test]
-fn open_in_content_from_thumbnails_selects_the_item_and_reuses_the_panel() {
+fn open_in_content_from_a_gallery_with_subfolders_selects_the_tile_in_place() {
     let mut r = rig(&[("a.txt", b"first")]);
-    std::fs::create_dir(r._dir.path().join("sub")).expect("subfolder");
-    std::fs::write(r._dir.path().join("sub/nested.txt"), b"nested").expect("file");
-    let root = r.s.layout.state(r.files).expect("files").location.clone();
-    r.s.refresh_read(root.clone()).expect("refresh");
-    assert!(pump(&mut r.s, |s| s.pane_view_ready(r.files)));
-    r.cursor("sub");
-    let doc = r.wait_static();
-    let Content::Dir(dir) = &*doc else {
-        panic!("directory")
-    };
-    let entry = dir
-        .items
-        .iter()
-        .find(|e| e.name == "nested.txt")
-        .expect("nested file");
-    let uri = entry.uri.clone();
-    let sub = root.join("sub").expect("uri");
-    r.s.grid_selection = Some(fm_engine::file_cmds::GridSelection {
-        pane: r.content,
-        dir: sub.clone(),
-        items: vec![uri.clone()],
-    });
-    r.s.layout.focus_pane(r.content).expect("focus grid");
+    let root = r._dir.path().to_path_buf();
+    std::fs::create_dir(root.join("sub")).expect("subfolder");
+    std::fs::write(root.join("sub/nested.txt"), b"nested").expect("file");
+    show_thumbnails(&mut r, &root);
+    let files = r.files;
+    r.s.dispatch("content.thumbs.recursive", &json!({"on": true}))
+        .expect("subfolders");
+    let here = r.s.layout.state(files).expect("files").location.clone();
+    let uri = here.join("sub").and_then(|d| d.join("nested.txt"));
+    let uri = uri.expect("uri");
+    assert!(pump(&mut r.s, |s| s
+        .gallery_view(files)
+        .is_some_and(|v| v.position(&uri).is_some())));
     r.s.dispatch("content.open", &json!({"uri": uri.to_string()}))
         .expect("preview thumbnail");
     assert_eq!(r.s.layout.panes().len(), 2);
-    assert_eq!(r.s.layout.state(r.files).expect("files").location, sub);
-    assert_eq!(r.s.layout.focused(), r.files);
+    assert_eq!(r.s.layout.state(files).expect("files").location, here);
+    assert_eq!(r.s.gallery_targets(files), Some(vec![uri.clone()]));
     assert!(pump(&mut r.s, |s| s.content_slot(r.content).is_some_and(
         |slot| slot.subject().is_some_and(|e| e.uri == uri)
             && matches!(slot.body(), Body::Static(_))
     )));
     assert!(matches!(&*r.wait_static(), Content::Text(_)));
+}
+
+/// The Files pane on `dir`, in Thumbnails view; the entries in the order of the tiles.
+fn show_thumbnails(r: &mut Rig, dir: &std::path::Path) -> Vec<fm_vfs::Entry> {
+    let uri = VfsUri::parse(&dir.to_string_lossy()).expect("uri");
+    r.s.layout
+        .state_mut(r.files)
+        .expect("pane")
+        .navigate(uri.clone());
+    r.s.refresh_read(uri).expect("read");
+    let files = r.files;
+    assert!(pump(&mut r.s, |s| s.pane_view_ready(files)));
+    r.s.layout.focus_pane(files).expect("focus");
+    r.s.dispatch("content.thumbs.toggle", &json!({"on": true}))
+        .expect("on");
+    let view = r.s.gallery_view(files).expect("tiles");
+    view.tiles.iter().map(|t| t.entry.clone()).collect()
 }
 
 fn pump(s: &mut Session, mut until: impl FnMut(&mut Session) -> bool) -> bool {
@@ -1306,26 +1313,10 @@ fn thumbnail_mode_requests_only_the_visible_window() {
     }
     std::fs::write(dir.path().join("photos/notes.txt"), b"x").expect("txt");
     let mut r = rig(&[]);
-    let uri = VfsUri::parse(&dir.path().to_string_lossy()).expect("uri");
-    r.s.layout
-        .state_mut(r.files)
-        .expect("pane")
-        .navigate(uri.clone());
-    r.s.refresh_read(uri).expect("read");
-    assert!(pump(&mut r.s, |s| s
-        .pane_view(r.files)
-        .is_some_and(|(e, _)| e.len() == 1)));
-    r.cursor("photos");
-    let Content::Dir(d) = &*r.wait_static() else {
-        panic!("dir")
-    };
-    assert_eq!(d.items.len(), 41);
-
-    r.s.dispatch("content.thumbs.toggle", &json!({}))
-        .expect("on");
+    let items = show_thumbnails(&mut r, &dir.path().join("photos"));
+    assert_eq!(items.len(), 41);
     r.s.dispatch("content.thumbs.visible", &json!({"first": 0, "count": 5}))
         .expect("visible");
-    let items = d.items.clone();
     assert!(pump(&mut r.s, |s| {
         (0..5).all(|i| matches!(s.thumbs.get(&items[i], 160), ThumbState::Ready(_)))
     }));
@@ -1353,7 +1344,7 @@ fn thumbnail_mode_requests_only_the_visible_window() {
         .expect("sort");
     r.s.dispatch("content.thumbs.group", &json!({"on": false}))
         .expect("group");
-    for bad in [json!({"by": "size"}), json!({}), json!({"by": 3})] {
+    for bad in [json!({"by": "colour"}), json!({}), json!({"by": 3})] {
         assert!(r.s.dispatch("content.thumbs.sort", &bad).is_err(), "{bad}");
     }
     assert!(
@@ -1516,28 +1507,20 @@ fn new_images_in_a_shown_grid_get_thumbnails_without_a_window_change() {
     };
     png("a.png");
     let files = r.files;
-    r.s.refresh_read(r.s.layout.state(files).expect("pane").location.clone())
-        .expect("refresh");
-    assert!(pump(&mut r.s, |s| s.pane_view_ready(files)));
-    r.cursor("sub");
-    r.wait_static();
-    r.s.dispatch("content.thumbs.toggle", &json!({}))
-        .expect("on");
+    show_thumbnails(&mut r, &sub);
     r.s.dispatch("content.thumbs.visible", &json!({"first": 0, "count": 5}))
         .expect("visible");
     png("b.png");
     let sub_uri = VfsUri::parse(&sub.to_string_lossy()).expect("uri");
     r.s.refresh_read(sub_uri).expect("refresh");
-    let p = r.content;
     let found = pump(&mut r.s, |s| {
-        let Some(Body::Static(a)) = s.content_slot(p).map(|x| x.body()) else {
+        let Some(view) = s.gallery_view(files) else {
             return false;
         };
-        let Content::Dir(d) = &**a else { return false };
-        d.items
+        view.tiles
             .iter()
-            .find(|e| e.name == "b.png")
-            .is_some_and(|e| !matches!(s.thumbs.get(e, 160), ThumbState::None))
+            .find(|t| t.entry.name == "b.png")
+            .is_some_and(|t| !matches!(s.thumbs.get(&t.entry, 160), ThumbState::None))
     });
     assert!(found, "new image was never requested");
 }
@@ -1576,20 +1559,8 @@ fn raw_photos_show_and_thumbnail_without_a_configured_pattern() {
     std::fs::create_dir(dir.path().join("photos")).expect("dir");
     std::fs::write(dir.path().join("photos/IMG_1.CR2"), tiny_raw(48, 32)).expect("raw");
     let mut r = rig(&[]);
-    let uri = VfsUri::parse(&dir.path().to_string_lossy()).expect("uri");
-    r.s.layout
-        .state_mut(r.files)
-        .expect("pane")
-        .navigate(uri.clone());
-    r.s.refresh_read(uri).expect("read");
-    assert!(pump(&mut r.s, |s| s
-        .pane_view(r.files)
-        .is_some_and(|(e, _)| e.len() == 1)));
-    r.cursor("photos");
-    let Content::Dir(d) = &*r.wait_static() else {
-        panic!("dir")
-    };
-    let items = d.items.clone();
+    let photos = dir.path().join("photos");
+    let items = show_thumbnails(&mut r, &photos);
     assert!(
         r.s.prefs
             .content_filters
@@ -1598,8 +1569,6 @@ fn raw_photos_show_and_thumbnail_without_a_configured_pattern() {
             .kind("IMG_1.CR2")
             .is_none()
     );
-    r.s.dispatch("content.thumbs.toggle", &json!({}))
-        .expect("on");
     r.s.dispatch("content.thumbs.visible", &json!({"first": 0, "count": 5}))
         .expect("visible");
     assert!(pump(&mut r.s, |s| matches!(
@@ -1607,15 +1576,7 @@ fn raw_photos_show_and_thumbnail_without_a_configured_pattern() {
         ThumbState::Ready(t) if (t.width, t.height) == (48, 32)
     )));
     // The file itself previews as its embedded picture.
-    let photos = VfsUri::parse(&dir.path().join("photos").to_string_lossy()).expect("uri");
-    r.s.layout
-        .state_mut(r.files)
-        .expect("pane")
-        .navigate(photos.clone());
-    r.s.refresh_read(photos).expect("read");
-    assert!(pump(&mut r.s, |s| s
-        .pane_view(r.files)
-        .is_some_and(|(e, _)| e.len() == 1)));
+    r.s.dispatch("view.mode.regular", &json!({})).expect("rows");
     r.cursor("IMG_1.CR2");
     let content = r.content;
     let shown = pump(
@@ -1645,22 +1606,7 @@ fn closing_the_last_thumbnail_workspace_gives_back_thumbnail_memory() {
             .expect("png");
     }
     let mut r = rig(&[]);
-    let uri = VfsUri::parse(&dir.path().to_string_lossy()).expect("uri");
-    r.s.layout
-        .state_mut(r.files)
-        .expect("pane")
-        .navigate(uri.clone());
-    r.s.refresh_read(uri).expect("read");
-    assert!(pump(&mut r.s, |s| s
-        .pane_view(r.files)
-        .is_some_and(|(e, _)| e.len() == 1)));
-    r.cursor("photos");
-    let Content::Dir(d) = &*r.wait_static() else {
-        panic!("dir")
-    };
-    let items = d.items.clone();
-    r.s.dispatch("content.thumbs.toggle", &json!({}))
-        .expect("on");
+    let items = show_thumbnails(&mut r, &dir.path().join("photos"));
     r.s.dispatch("content.thumbs.visible", &json!({"first": 0, "count": 4}))
         .expect("visible");
     assert!(pump(&mut r.s, |s| items

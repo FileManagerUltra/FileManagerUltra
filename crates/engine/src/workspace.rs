@@ -39,12 +39,18 @@ pub struct ContentSettings {
     /// (Older versions wrote `pretty` and `wrap` without a file; those are ignored.)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file: Option<FileSettings>,
-    #[serde(default)]
+    /// The pane showed folders as thumbnails (before 0.7; see [`crate::gallery`]). Written
+    /// only while such a pane waits to become a Files pane.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub thumbs: bool,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "is_zero")]
     pub thumb_size: usize,
     #[serde(default = "zoom_fit")]
     pub zoom: Zoom,
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
 }
 
 fn zoom_fit() -> Zoom {
@@ -73,6 +79,9 @@ pub struct Saved {
     /// when it is closed.
     #[serde(default)]
     pub default: bool,
+    /// Its tab stays in the leading group of pinned tabs.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pinned: bool,
     pub(crate) snapshot: Value,
     /// Runtime identity (not persisted); an open tab of this workspace carries the same.
     #[serde(skip)]
@@ -93,13 +102,15 @@ pub struct Tab {
     pub uid: u64,
     pub name: String,
     /// Parked layout of an inactive tab; the active tab's lives in `Session::layout`.
-    layout: Option<Layout>,
+    pub(crate) layout: Option<Layout>,
     /// Fingerprint of the state last saved (or first opened); a difference is "unsaved".
     baseline: String,
     /// The untouched built-in tab never asks to be saved.
     pub ephemeral: bool,
     /// Refreshed by [`Session::workspace_tick`] so the tab bar never serializes.
     pub dirty: bool,
+    /// Kept in the leading group of the tab row.
+    pub pinned: bool,
 }
 
 /// The open tabs and the saved set.
@@ -117,6 +128,11 @@ pub struct Workspaces {
     walk: Option<Walk>,
     /// Recently closed tabs, newest last, for `workspace.reopen` (memory only).
     pub(crate) closed: Vec<ClosedTab>,
+    /// "Close other tabs" in progress: tab uids still to close, next one first. The first
+    /// stays listed until it is gone, so a cancelled one ends the rest.
+    closing: std::collections::VecDeque<u64>,
+    /// The tab the pinned tool dock came from.
+    pub(crate) dock_home: Option<u64>,
 }
 
 /// Closed tabs kept for reopening.
@@ -131,6 +147,7 @@ pub(crate) struct ClosedTab {
     index: usize,
     baseline: String,
     ephemeral: bool,
+    pinned: bool,
 }
 
 #[derive(Debug)]
@@ -201,6 +218,7 @@ impl Workspaces {
                 baseline,
                 ephemeral: true,
                 dirty: false,
+                pinned: false,
             }],
             active: 0,
             saved: Vec::new(),
@@ -210,6 +228,8 @@ impl Workspaces {
             recent: vec![1],
             walk: None,
             closed: Vec::new(),
+            closing: std::collections::VecDeque::new(),
+            dock_home: None,
         }
     }
 
@@ -278,6 +298,21 @@ impl Workspaces {
         self.changed |= moved;
     }
 
+    /// How many tabs lead the row pinned.
+    fn pinned_count(&self) -> usize {
+        self.tabs.iter().take_while(|t| t.pinned).count()
+    }
+
+    /// Put pinned tabs first, keeping the order within both groups; the active tab stays
+    /// active.
+    fn group_pinned(&mut self) {
+        let active = self.tabs.get(self.active).map(|t| t.uid);
+        self.tabs.sort_by_key(|t| !t.pinned);
+        if let Some(ix) = self.tabs.iter().position(|t| Some(t.uid) == active) {
+            self.active = ix;
+        }
+    }
+
     fn saved_ix(&self, uid: u64) -> Option<usize> {
         self.saved.iter().position(|s| s.uid == uid)
     }
@@ -298,6 +333,22 @@ impl Workspaces {
             .map(|n| format!("Workspace {n}"))
             .find(|n| !self.name_taken(n, None))
             .unwrap_or_else(|| "Workspace".to_string())
+    }
+
+    /// "Work copy", "Work copy 2", …: free, and within [`NAME_MAX`].
+    fn copy_name(&self, name: &str) -> String {
+        (1u32..)
+            .map(|n| {
+                let end = match n {
+                    1 => " copy".to_string(),
+                    n => format!(" copy {n}"),
+                };
+                let room = NAME_MAX.saturating_sub(end.chars().count());
+                let start: String = name.chars().take(room).collect();
+                format!("{}{end}", start.trim_end())
+            })
+            .find(|n| !self.name_taken(n, None))
+            .unwrap_or_else(|| self.fresh_name())
     }
 
     fn alloc_uid(&mut self) -> u64 {
@@ -419,7 +470,7 @@ impl Session {
         };
         layout
             .map(|l| {
-                l.panes()
+                l.all_panes()
                     .into_iter()
                     .filter_map(|p| l.state(p).map(|st| (p, st.location.clone())))
                     .collect()
@@ -487,13 +538,14 @@ impl Session {
             .iter()
             .filter(|(_, st)| st.kind == PaneKind::Content)
             .filter_map(|(id, _)| {
+                let grid = self.galleries.legacy.get(id);
                 let slot = self.contents.slots.get(id)?;
                 Some((
                     *id,
                     ContentSettings {
                         file: slot.file().to_save(),
-                        thumbs: slot.pane().thumbs,
-                        thumb_size: slot.pane().thumb_size,
+                        thumbs: grid.is_some(),
+                        thumb_size: grid.map_or(0, |g| g.size),
                         zoom: slot.pane().zoom,
                     },
                 ))
@@ -508,7 +560,10 @@ impl Session {
                     .and_then(|dir| VfsUri::parse(&dir).ok());
             }
         }
-        Snapshot { layout, contents }
+        Snapshot {
+            layout: layout.without_dock_panes(),
+            contents,
+        }
     }
 
     fn tab_value(&self, ix: usize) -> Option<Value> {
@@ -531,6 +586,19 @@ impl Session {
         }
         self.tab_value(ix)
             .is_some_and(|v| fingerprint(&v, self.prefs.default_view) != tab.baseline)
+    }
+
+    /// Run `change` on the workspace on screen without it counting as an unsaved edit.
+    pub(crate) fn without_unsaved_mark(&mut self, change: impl FnOnce(&mut Self)) {
+        let ix = self.workspaces.active;
+        let edited = self.compute_dirty(ix);
+        change(self);
+        if !edited
+            && let Some(value) = self.tab_value(ix)
+            && let Some(tab) = self.workspaces.tabs.get_mut(ix)
+        {
+            tab.baseline = fingerprint(&value, self.prefs.default_view);
+        }
     }
 
     /// Write the live state of auto-save tabs back into the saved set.
@@ -606,11 +674,22 @@ impl Session {
             self.drop_terminal(pane);
             self.contents.slots.remove(&pane);
             self.thumbs.cancel(pane);
+            self.galleries.forget(pane);
             self.invalidate_view(pane);
         }
         // No thumbnail grid left anywhere: give back the in-memory thumbnails (the disk
         // cache still serves them when a grid opens again).
-        if !self.contents.slots.values().any(|slot| slot.pane().thumbs) {
+        let parked = self
+            .workspaces
+            .tabs
+            .iter()
+            .filter_map(|t| t.layout.as_ref());
+        let grid = |l: &Layout| {
+            l.states
+                .values()
+                .any(|st| st.view == Some(fm_layout::ListingView::Thumbnails))
+        };
+        if !grid(&self.layout) && !parked.into_iter().any(grid) {
             self.thumbs.clear_memory();
         }
     }
@@ -618,6 +697,7 @@ impl Session {
     fn kick_reads(&mut self) {
         // Unconnected SFTP panes fall back to Servers instead of asking to sign in.
         self.normalize_sftp_panes();
+        self.restore_dock();
         self.media_visibility_changed();
         let locations: Vec<VfsUri> = self
             .layout
@@ -640,8 +720,28 @@ impl Session {
         }
     }
 
+    /// Give an open dock its pane again. One that cannot open is collapsed, which is no
+    /// change the user made.
+    pub(crate) fn restore_dock(&mut self) {
+        let dock = &self.layout.dock;
+        if dock.showing().is_none() || dock.open_pane().is_some() {
+            return;
+        }
+        let ix = self.workspaces.active;
+        let clean = !self.compute_dirty(ix);
+        if self.dock_restore() || !clean {
+            return;
+        }
+        let now = self
+            .tab_value_of_active()
+            .map(|v| fingerprint(&v, self.prefs.default_view));
+        if let (Some(now), Some(tab)) = (now, self.workspaces.tabs.get_mut(ix)) {
+            tab.baseline = now;
+        }
+    }
+
     /// Rebuild a layout from a saved snapshot, on a fresh id range.
-    fn restore(&mut self, value: &Value) -> Result<Layout, FmError> {
+    pub(crate) fn restore(&mut self, value: &Value) -> Result<Layout, FmError> {
         let snap: Snapshot = serde_json::from_value(value.clone())
             .map_err(|e| FmError::InvalidParams(format!("saved workspace: {e}")))?;
         let Snapshot {
@@ -668,8 +768,21 @@ impl Session {
             }
         }
         layout.normalize_media_panes();
+        let recursive = self.prefs.recursive_content;
+        let (waiting, lost) = crate::gallery::legacy::convert(&mut layout, &contents, recursive);
+        if lost {
+            self.notice = Some(
+                "The folder of a saved thumbnail view is not known; it opens your home folder."
+                    .to_string(),
+            );
+        }
         let base = self.workspaces.alloc_base();
         let map = layout.relabel(base);
+        for (old, grid) in waiting {
+            if let (Some(new), Some(grid)) = (map.get(&old), grid.relabel(&map)) {
+                self.galleries.legacy.insert(*new, grid);
+            }
+        }
         for (old, settings) in contents {
             let Some(new) = map.get(&old) else { continue };
             if layout.state(*new).map(|s| s.kind) != Some(PaneKind::Content) {
@@ -677,10 +790,6 @@ impl Session {
             }
             let mut slot = ContentSlot::new();
             *slot.file_mut() = settings.file.unwrap_or_default();
-            slot.pane_mut().thumbs = settings.thumbs;
-            slot.pane_mut().thumb_size = settings
-                .thumb_size
-                .min(fm_content::thumbs::EDGES.len().saturating_sub(1));
             slot.pane_mut().zoom = settings.zoom;
             self.contents.slots.insert(*new, slot);
         }
@@ -720,6 +829,7 @@ impl Session {
             .ok()
             .map(|v| fingerprint(&v, self.prefs.default_view))
             .unwrap_or_default();
+        let pinned = self.workspaces.saved_for(uid).is_some_and(|s| s.pinned);
         self.workspaces.tabs.push(Tab {
             uid,
             name,
@@ -727,6 +837,7 @@ impl Session {
             baseline,
             ephemeral: false,
             dirty: false,
+            pinned,
         });
         self.workspaces.tabs.len() - 1
     }
@@ -753,7 +864,11 @@ impl Session {
             .get_mut(ix)
             .and_then(|t| t.layout.take())
             .ok_or_else(|| FmError::NotFound(format!("workspace tab {ix}")))?;
+        let pinned = self.layout.lift_dock();
         let outgoing = std::mem::replace(&mut self.layout, incoming);
+        if let Some(dock) = pinned {
+            self.layout.land_dock(dock);
+        }
         if let Some(tab) = self.workspaces.tabs.get_mut(active) {
             tab.layout = Some(outgoing);
         }
@@ -845,7 +960,8 @@ impl Session {
         self.activate(ix)
     }
 
-    /// Reorder tabs; the active tab stays active.
+    /// Reorder tabs; the active tab stays active. A tab stays in its group: a pinned one lands
+    /// at most after the last pinned one, another at least there.
     pub fn workspace_move(&mut self, from: usize, to: usize) -> Result<(), FmError> {
         let n = self.workspaces.tabs.len();
         if from >= n || to >= n {
@@ -856,6 +972,12 @@ impl Session {
             .tabs
             .get(self.workspaces.active)
             .map(|t| t.uid);
+        let pinned = self.workspaces.pinned_count();
+        let to = if from < pinned {
+            to.min(pinned.saturating_sub(1))
+        } else {
+            to.max(pinned)
+        };
         let tab = self.workspaces.tabs.remove(from);
         self.workspaces.tabs.insert(to, tab);
         if let Some(uid) = active_uid
@@ -879,10 +1001,17 @@ impl Session {
         if self.workspaces.tabs.len() == 1 {
             let closing = self.workspaces.tabs.first().map(|t| t.uid);
             let (layout, uid) = self.fresh_layout(closing);
+            let pinned = self.layout.lift_dock();
             let old = std::mem::replace(&mut self.layout, layout);
             self.forget_layout(&old);
+            if let Some(dock) = pinned {
+                self.layout.land_dock(dock);
+            }
             let fresh_name = self.workspaces.fresh_name();
             let saved_name = uid.and_then(|u| self.workspaces.saved_for(u).map(|s| s.name.clone()));
+            let pinned = uid
+                .and_then(|u| self.workspaces.saved_for(u))
+                .is_some_and(|s| s.pinned);
             let new_uid = uid.unwrap_or_else(|| self.workspaces.alloc_uid());
             let baseline = self
                 .tab_value_of_active()
@@ -896,6 +1025,7 @@ impl Session {
                     baseline,
                     ephemeral: uid.is_none(),
                     dirty: false,
+                    pinned,
                 };
             }
             self.kick_reads();
@@ -938,6 +1068,7 @@ impl Session {
             index: ix,
             baseline: tab.baseline.clone(),
             ephemeral: tab.ephemeral,
+            pinned: tab.pinned,
         };
         let list = &mut self.workspaces.closed;
         list.push(closed);
@@ -968,14 +1099,21 @@ impl Session {
             Some(closed.name.clone())
         };
         let ix = self.push_tab(layout, uid, name);
-        if uid.is_some()
-            && let Some(tab) = self.workspaces.tabs.get_mut(ix)
-        {
-            tab.baseline = closed.baseline;
-            tab.ephemeral = closed.ephemeral;
+        if let Some(tab) = self.workspaces.tabs.get_mut(ix) {
+            tab.pinned = closed.pinned;
+            if uid.is_some() {
+                tab.baseline = closed.baseline;
+                tab.ephemeral = closed.ephemeral;
+            }
         }
-        // Back to its old place in the row.
-        let to = closed.index.min(ix);
+        // Back to its old place in the row, or the nearest one in its group.
+        let pinned = self.workspaces.pinned_count();
+        let to = if closed.pinned {
+            closed.index.min(pinned)
+        } else {
+            closed.index.max(pinned)
+        }
+        .min(ix);
         if to != ix {
             let tab = self.workspaces.tabs.remove(ix);
             self.workspaces.tabs.insert(to, tab);
@@ -985,6 +1123,111 @@ impl Session {
         }
         self.activate(to)?;
         self.workspaces.saved_follow_tab_order();
+        Ok(())
+    }
+
+    /// `workspace.duplicate`: a new tab right after tab `ix` with the same set-up. Shells and
+    /// other running work are not copied: its terminals start new ones.
+    pub fn workspace_duplicate(&mut self, ix: usize) -> Result<(), FmError> {
+        let missing = || FmError::NotFound(format!("workspace tab {}", ix + 1));
+        let (name, pinned) = self
+            .workspaces
+            .tabs
+            .get(ix)
+            .map(|t| (t.name.clone(), t.pinned))
+            .ok_or_else(missing)?;
+        let value = self.tab_value(ix).ok_or_else(missing)?;
+        let layout = self.restore(&value)?;
+        let name = self.workspaces.copy_name(&name);
+        let new = self.push_tab(layout, None, Some(name));
+        if let Some(tab) = self.workspaces.tabs.get_mut(new) {
+            tab.pinned = pinned;
+        }
+        self.activate(new)?;
+        // The active tab is found again by its layout, wherever it lands.
+        let tab = self.workspaces.tabs.remove(new);
+        self.workspaces.tabs.insert(ix + 1, tab);
+        self.workspaces.active = ix + 1;
+        Ok(())
+    }
+
+    /// `workspace.pin`: move tab `ix` to the end of the pinned tabs, or out of them to the
+    /// first place after. Kept with the workspace when it is a saved one.
+    pub fn workspace_pin(&mut self, ix: usize, on: Option<bool>) -> Result<(), FmError> {
+        let tab = self
+            .workspaces
+            .tabs
+            .get_mut(ix)
+            .ok_or_else(|| FmError::NotFound(format!("workspace tab {}", ix + 1)))?;
+        let on = on.unwrap_or(!tab.pinned);
+        if tab.pinned == on {
+            return Ok(());
+        }
+        tab.pinned = on;
+        let uid = tab.uid;
+        self.workspaces.group_pinned();
+        if let Some(sx) = self.workspaces.saved_ix(uid)
+            && let Some(saved) = self.workspaces.saved.get_mut(sx)
+        {
+            saved.pinned = on;
+            self.workspaces.changed = true;
+        }
+        self.workspaces.saved_follow_tab_order();
+        Ok(())
+    }
+
+    /// The tabs `workspace.close_others` closes: all but `ix` and the pinned ones.
+    pub fn workspace_others(&self, ix: usize) -> usize {
+        let tabs = self.workspaces.tabs.iter().enumerate();
+        tabs.filter(|(other, t)| *other != ix && !t.pinned).count()
+    }
+
+    /// `workspace.close_others`: close every tab but `ix` and the pinned ones, one by one, each
+    /// asking what a single close asks. A cancelled one stays open and ends the rest.
+    pub fn workspace_close_others(&mut self, ix: usize) -> Result<(), FmError> {
+        self.workspace_switch(ix)?;
+        let tabs = self.workspaces.tabs.iter().enumerate();
+        self.workspaces.closing = tabs
+            .filter(|(other, t)| *other != ix && !t.pinned)
+            .map(|(_, t)| t.uid)
+            .collect();
+        self.close_next_other(false)
+    }
+
+    /// Go on with `workspace.close_others` once the close it waits for has been answered and
+    /// its saves are done.
+    pub(crate) fn close_others_tick(&mut self) {
+        if self.workspaces.closing.is_empty() {
+            return;
+        }
+        if let Err(err) = self.close_next_other(true) {
+            self.notice = Some(err.to_string());
+        }
+    }
+
+    /// `asked`: the first tab in the queue has been tried already.
+    fn close_next_other(&mut self, mut asked: bool) -> Result<(), FmError> {
+        while let Some(uid) = self.workspaces.closing.front().copied() {
+            if self.unsaved_prompt.is_some() || self.pending_close.is_some() {
+                return Ok(());
+            }
+            let ix = self.workspaces.tabs.iter().position(|t| t.uid == uid);
+            match ix {
+                // Still there after its question: cancelled, or saving it failed.
+                Some(_) if asked => self.workspaces.closing.clear(),
+                Some(ix) => {
+                    asked = true;
+                    if let Err(err) = self.workspace_close(ix) {
+                        self.workspaces.closing.clear();
+                        return Err(err);
+                    }
+                }
+                None => {
+                    asked = false;
+                    self.workspaces.closing.pop_front();
+                }
+            }
+        }
         Ok(())
     }
 
@@ -1046,17 +1289,18 @@ impl Session {
         let value = self
             .tab_value(ix)
             .ok_or_else(|| FmError::NotFound(format!("workspace tab {}", ix + 1)))?;
-        let (uid, tab_name) = self
+        let (uid, tab_name, pinned) = self
             .workspaces
             .tabs
             .get(ix)
-            .map(|t| (t.uid, t.name.clone()))
+            .map(|t| (t.uid, t.name.clone(), t.pinned))
             .ok_or_else(|| FmError::NotFound(format!("workspace tab {}", ix + 1)))?;
         match self.workspaces.saved_ix(uid) {
             Some(sx) => {
                 if let Some(s) = self.workspaces.saved.get_mut(sx) {
                     s.snapshot = value.clone();
                     s.name = tab_name;
+                    s.pinned = pinned;
                 }
             }
             None => {
@@ -1070,6 +1314,7 @@ impl Session {
                     auto_save: false,
                     open_at_startup: false,
                     default: false,
+                    pinned,
                     snapshot: value.clone(),
                     uid,
                 });
@@ -1158,7 +1403,9 @@ impl Session {
         }
         let layout = self.restore(&value)?;
         let ix = self.push_tab(layout, Some(uid), None);
-        self.activate(ix)
+        self.activate(ix)?;
+        self.workspaces.group_pinned();
+        Ok(())
     }
 
     /// Remove a workspace from the saved set. An open tab stays open, unsaved.
@@ -1234,6 +1481,7 @@ impl Session {
                 .find(|(uid, _)| self.workspaces.saved_for(*uid).is_some_and(|s| s.default))
                 .map(|(uid, _)| *uid)
                 .or_else(|| layouts.first().map(|(uid, _)| *uid));
+            let pinned = self.layout.lift_dock();
             let builtin = std::mem::replace(&mut self.layout, Layout::single(VfsUri::root_file()));
             self.forget_layout(&builtin);
             self.workspaces.tabs.clear();
@@ -1246,6 +1494,7 @@ impl Session {
                 .iter()
                 .position(|t| Some(t.uid) == active_uid)
                 .unwrap_or(0);
+            self.workspaces.group_pinned();
             let ix = self.workspaces.active;
             if let Some(layout) = self
                 .workspaces
@@ -1254,6 +1503,9 @@ impl Session {
                 .and_then(|t| t.layout.take())
             {
                 self.layout = layout;
+            }
+            if let Some(dock) = pinned {
+                self.layout.land_dock(dock);
             }
             self.kick_reads();
         }

@@ -144,6 +144,4 @@ fn file_settings_and_magnification_are_no_unsaved_change_but_pane_settings_are()
     assert_eq!(s.workspace_unsaved().len(), 1, "the zoom mode");
     run(&mut s, "content.zoom", json!({"mode": "fit", "pane": pane}));
     assert!(s.workspace_unsaved().is_empty(), "back as saved");
-    s.contents.slots.get_mut(&pane).expect("slot").pane.thumbs = true;
-    assert_eq!(s.workspace_unsaved().len(), 1, "thumbnails");
 }

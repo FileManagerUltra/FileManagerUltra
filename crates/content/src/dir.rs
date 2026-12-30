@@ -1,8 +1,9 @@
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 /// How often a running recursive scan reports its totals so far.
-const PROGRESS_EVERY: Duration = Duration::from_secs(1);
+const PROGRESS_EVERY: Duration = Duration::from_millis(500);
+/// The first report comes sooner, so a scan that takes long shows something quickly.
+const PROGRESS_FIRST: Duration = Duration::from_millis(250);
 
 use fm_vfs::{Entry, FmError, Vfs};
 
@@ -19,37 +20,21 @@ pub fn summarize(
     summarize_cancellable(vfs, entry, limits, recursive, false, None, None)
 }
 
-/// [`summarize`] that stops early (returning the partial document) once `cancel` is set;
-/// the caller discards that result.
+/// [`summarize`] that stops early (returning the partial document) once `cancel` says so
+/// (asked for every entry, so it must be cheap); the caller discards that result.
 pub fn summarize_cancellable(
     vfs: &dyn Vfs,
     entry: &Entry,
     limits: &Limits,
     recursive: bool,
     show_hidden: bool,
-    cancel: Option<&AtomicBool>,
+    cancel: Option<&dyn Fn() -> bool>,
     progress: Option<&dyn Fn(DirDoc)>,
 ) -> Result<DirDoc, FmError> {
     let children = vfs.read_dir(&entry.uri)?;
     let mut doc = DirDoc {
-        files: 0,
-        dirs: 0,
-        other: 0,
-        bytes: 0,
-        newest: None,
         truncated: children.len() > limits.dir_entries,
-        items: Vec::new(),
-        items_truncated: false,
-        recursive,
-        unreadable: 0,
-        other_filesystems: 0,
-        oldest: None,
-        largest: None,
-        hidden: 0,
-        subdirs: Default::default(),
-        scanning: false,
-        scanned_at: None,
-        outdated: false,
+        ..DirDoc::empty(recursive)
     };
     if !recursive {
         for c in children.iter().take(limits.dir_entries) {
@@ -85,7 +70,7 @@ struct Scan<'a> {
     /// The scanned folder's filesystem; subfolders on another one are not entered.
     device: Option<u64>,
     show_hidden: bool,
-    cancel: Option<&'a AtomicBool>,
+    cancel: Option<&'a dyn Fn() -> bool>,
     progress: Option<&'a dyn Fn(DirDoc)>,
 }
 
@@ -108,6 +93,7 @@ fn walk(vfs: &dyn Vfs, root: Vec<Entry>, scan: &Scan, mut doc: DirDoc) -> DirDoc
     let deadline = Instant::now() + Duration::from_millis(limits.dir_scan_millis);
     let mut visited = 0usize;
     let mut last_report = Instant::now();
+    let mut report_after = PROGRESS_FIRST;
     let mut opened = 1usize;
     let mut stack: Vec<(Vec<Entry>, String, usize)> = vec![(root, String::new(), 1)];
     'walk: while let Some((list, prefix, depth)) = stack.pop() {
@@ -115,7 +101,7 @@ fn walk(vfs: &dyn Vfs, root: Vec<Entry>, scan: &Scan, mut doc: DirDoc) -> DirDoc
         list.sort_by(entry_order);
         let mut below: Vec<(Vec<Entry>, String, usize)> = Vec::new();
         for child in list {
-            if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+            if cancel.is_some_and(|c| c()) {
                 break 'walk;
             }
             if visited >= limits.dir_scan_entries || Instant::now() >= deadline {
@@ -128,8 +114,9 @@ fn walk(vfs: &dyn Vfs, root: Vec<Entry>, scan: &Scan, mut doc: DirDoc) -> DirDoc
             count(&mut doc, &child, &shown);
             tally_subdir(&mut doc, &prefix, &child);
             if let Some(report) = progress
-                && last_report.elapsed() >= PROGRESS_EVERY
+                && last_report.elapsed() >= report_after
             {
+                report_after = PROGRESS_EVERY;
                 last_report = Instant::now();
                 report(DirDoc {
                     scanning: true,
@@ -216,6 +203,7 @@ fn count(doc: &mut DirDoc, entry: &Entry, shown: &str) {
         doc.files += 1;
         let size = own_size(entry);
         doc.bytes = doc.bytes.saturating_add(size);
+        tally_type(doc, &entry.name, size);
         if entry.is_file() && doc.largest.as_ref().is_none_or(|(_, s)| size > *s) {
             doc.largest = Some((shown.to_string(), size));
         }
@@ -225,16 +213,63 @@ fn count(doc: &mut DirDoc, entry: &Entry, shown: &str) {
     if entry.hidden {
         doc.hidden += 1;
     }
-    if let Some(m) = entry.modified
-        && doc.oldest.as_ref().is_none_or(|(_, t)| m < *t)
-    {
+    // The newest and oldest *file*: a folder's time only says when its list changed.
+    let Some(m) = entry.modified.filter(|_| entry.is_file()) else {
+        return;
+    };
+    if doc.oldest.as_ref().is_none_or(|(_, t)| m < *t) {
         doc.oldest = Some((shown.to_string(), m));
     }
-    if let Some(m) = entry.modified
-        && doc.newest.as_ref().is_none_or(|(_, t)| m > *t)
-    {
+    if doc.newest.as_ref().is_none_or(|(_, t)| m > *t) {
         doc.newest = Some((shown.to_string(), m));
     }
+}
+
+/// The type a file name says it has: its lower-case extension, or nothing.
+pub fn type_of(name: &str) -> std::borrow::Cow<'_, str> {
+    /// Longer "extensions" are part of a name (`report.final version`).
+    const LONGEST: usize = 12;
+    match name.rsplit_once('.') {
+        Some((stem, ext))
+            if !stem.is_empty()
+                && !ext.is_empty()
+                && ext.len() <= LONGEST
+                && !ext.contains(char::is_whitespace) =>
+        {
+            if ext.chars().any(char::is_uppercase) {
+                ext.to_lowercase().into()
+            } else {
+                ext.into()
+            }
+        }
+        _ => "".into(),
+    }
+}
+
+fn tally_type(doc: &mut DirDoc, name: &str, size: u64) {
+    add_type(&mut doc.types, &type_of(name), 1, size);
+}
+
+/// Add `files` files of `bytes` to type `kind`, within [`crate::TYPES_MAX`] types.
+pub fn add_type(
+    types: &mut std::collections::BTreeMap<String, (usize, u64)>,
+    kind: &str,
+    files: usize,
+    bytes: u64,
+) {
+    if let Some(slot) = types.get_mut(kind) {
+        slot.0 += files;
+        slot.1 = slot.1.saturating_add(bytes);
+        return;
+    }
+    let kind = if types.len() >= crate::TYPES_MAX {
+        crate::OTHER_TYPES
+    } else {
+        kind
+    };
+    let slot = types.entry(kind.to_string()).or_default();
+    slot.0 += files;
+    slot.1 = slot.1.saturating_add(bytes);
 }
 
 fn entry_order(a: &Entry, b: &Entry) -> std::cmp::Ordering {
@@ -521,6 +556,33 @@ mod tests {
         };
         let doc = summarize_all(&fs, &entry(&fs, "/r"), &limits, true).expect("summary");
         assert!(doc.truncated && doc.items_truncated);
+    }
+
+    #[test]
+    fn files_are_grouped_by_type_and_links_add_no_bytes_to_theirs() {
+        let fs = tree();
+        fs.put_str("/r/docs/B.TXT", b"1").expect("f");
+        fs.put_str("/r/Makefile", b"12").expect("f");
+        fs.put_str("/r/.bashrc", b"1").expect("f");
+        let doc = summarize_all(&fs, &entry(&fs, "/r"), &Limits::default(), true).expect("summary");
+        assert_eq!(doc.types.get("txt"), Some(&(5, 23)));
+        assert_eq!(doc.types.get("bin"), Some(&(1, 5)));
+        assert_eq!(doc.types.get(""), Some(&(2, 3)), "no extension, dot-file");
+        let (files, bytes) = doc
+            .types
+            .values()
+            .fold((0, 0), |a, t| (a.0 + t.0, a.1 + t.1));
+        assert_eq!((files, bytes), (doc.files, doc.bytes));
+    }
+
+    #[test]
+    fn types_beyond_the_cap_are_counted_together() {
+        let mut types = std::collections::BTreeMap::new();
+        for i in 0..crate::TYPES_MAX + 5 {
+            super::add_type(&mut types, &format!("t{i}"), 1, 2);
+        }
+        assert_eq!(types.get(crate::OTHER_TYPES), Some(&(5, 10)));
+        assert_eq!(types.len(), crate::TYPES_MAX + 1);
     }
 
     #[test]

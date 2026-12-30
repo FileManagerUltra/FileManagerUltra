@@ -654,7 +654,7 @@ fn edit_mode_opens_where_the_preview_was_scrolled() {
         .build_ui(move |ui| {
             let mut s = shared.borrow_mut();
             s.poll();
-            let _ = fm_ui::content::show(ui, &mut s, pane, &tokens);
+            fm_ui::content::show(ui, &mut s, pane, &tokens);
         });
     h.run_steps(3);
     h.hover_at(egui::pos2(350.0, 250.0));

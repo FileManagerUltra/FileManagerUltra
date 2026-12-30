@@ -3,18 +3,10 @@
 use fm_layout::{Axis, ContentSource, PaneKind};
 use fm_vfs::FmError;
 
-use crate::{CommandSpec, Params, Session, content_cmds::Body};
+use crate::{CommandSpec, Params, Session};
 
 fn source(s: &Session) -> Option<fm_layout::PaneId> {
-    let focused = s.layout.focused();
-    if s.focused_is_files() {
-        Some(focused)
-    } else {
-        s.grid_selection
-            .as_ref()
-            .filter(|grid| grid.pane == focused)
-            .and_then(|_| s.layout.content_target(focused))
-    }
+    s.focused_is_files().then(|| s.layout.focused())
 }
 
 pub fn specs() -> Vec<CommandSpec> {
@@ -23,7 +15,7 @@ pub fn specs() -> Vec<CommandSpec> {
         label: "Open in Content Pane",
         menu: &["File", "Open in Content Pane"],
         shortcut: None,
-        params: "{uri: URI of an item in the focused listing or thumbnail grid}",
+        params: "{uri: URI of an item in the focused listing or thumbnails}",
         enabled: |s| source(s).is_some(),
         run: |s, params: &Params| {
             let uri = crate::file_cmds::object(params)?
@@ -31,23 +23,20 @@ pub fn specs() -> Vec<CommandSpec> {
                 .ok_or_else(|| FmError::InvalidParams("uri: required".into()))
                 .and_then(crate::file_cmds::parse_uri)?;
             let origin = source(s).ok_or(FmError::Unsupported("no source Files pane"))?;
-            let focused = s.layout.focused();
-            let visible = if focused == origin {
+            let deep = s
+                .layout
+                .state(origin)
+                .is_some_and(crate::gallery::includes_subfolders);
+            let visible = if deep {
+                s.gallery_view(origin)
+                    .is_some_and(|view| view.position(&uri).is_some())
+            } else {
                 s.pane_view(origin).is_some_and(|(entries, ix)| {
                     ix.order
                         .iter()
                         .filter_map(|i| entries.get(*i as usize))
                         .any(|entry| entry.uri == uri)
                 })
-            } else {
-                s.content_slot(focused)
-                    .is_some_and(|slot| match slot.body() {
-                        Body::Static(doc) => match &**doc {
-                            fm_content::Content::Dir(dir) => dir.items.iter().any(|e| e.uri == uri),
-                            _ => false,
-                        },
-                        _ => false,
-                    })
             };
             if !visible {
                 return Err(FmError::NotFound(
@@ -88,6 +77,14 @@ pub fn specs() -> Vec<CommandSpec> {
                 }
             }
             s.layout.note_files_focus(origin);
+            if deep {
+                // The gallery stays where it is: the file is one of its tiles.
+                s.gallery_select_uri(origin, &uri);
+                s.layout.focus_pane(origin)?;
+                s.layout.maximized = None;
+                s.layout.touch_files_focus();
+                return Ok(());
+            }
             if let Some(state) = s.layout.state_mut(origin) {
                 if state.location != parent {
                     state.navigate(parent.clone());

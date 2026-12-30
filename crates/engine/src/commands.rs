@@ -82,6 +82,7 @@ pub fn specs() -> Vec<CommandSpec> {
     specs.extend(crate::content_order_cmds::specs());
     specs.extend(crate::content_reload_cmds::specs());
     specs.extend(crate::content_rescan_cmds::specs());
+    specs.extend(crate::inspect_cmds::specs());
     specs.extend(term_cmds::specs());
     specs.extend(crate::term_a11y_cmds::specs());
     specs.extend(crate::term_mouse_cmds::specs());
@@ -89,6 +90,9 @@ pub fn specs() -> Vec<CommandSpec> {
     specs.extend(crate::term_find_cmds::specs());
     specs.extend(nav_cmds::specs());
     specs.extend(crate::reveal_cmds::specs());
+    specs.extend(crate::sidebar_cmds::specs());
+    specs.extend(crate::column_chooser_cmds::specs());
+    specs.extend(crate::density_cmds::specs());
     specs.extend(open_cmds::specs());
     specs.extend(thumb_cmds::specs());
     specs.extend(video_cmds::specs());
@@ -126,6 +130,7 @@ pub fn specs() -> Vec<CommandSpec> {
     specs.extend(crate::console_cmds::specs());
     specs.extend(dnd_cmds::specs());
     specs.extend(workspace_cmds::specs());
+    specs.extend(crate::dock_cmds::specs());
     specs.extend(crate::remote_cmds::specs());
     specs.extend(crate::network::specs());
     specs.extend(crate::firewall_cmds::specs());

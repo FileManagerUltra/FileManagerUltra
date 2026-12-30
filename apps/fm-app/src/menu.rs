@@ -82,6 +82,8 @@ pub const LOG_COLUMNS: &str = "content.log.columns";
 pub const LOG_MARK: &str = "content.log.mark";
 pub const THUMBS_TOGGLE: &str = "content.thumbs.toggle";
 pub const THUMBS_SIZE: &str = "content.thumbs.size";
+pub const THUMBS_RECURSIVE: &str = "content.thumbs.recursive";
+pub const THUMBS_GROUP: &str = "content.thumbs.group";
 pub const THUMBS_CLEAR: &str = "content.thumbs.clear_cache";
 pub const DIAGRAMS_CLEAR: &str = "content.md_diagrams.clear_cache";
 pub const VIDEO_PLAY: &str = "content.video.play";
@@ -107,7 +109,10 @@ pub const SORT_DIRS_FIRST: &str = "view.sort.dirs_first";
 pub const VIEW_MODE_LIST: &str = "view.mode.list";
 pub const VIEW_MODE_REGULAR: &str = "view.mode.regular";
 pub const VIEW_MODE_DETAILS: &str = "view.mode.details";
+pub const VIEW_MODE_THUMBNAILS: &str = "view.mode.thumbnails";
 pub const VIEW_MODE_CYCLE: &str = "view.mode.cycle";
+pub const PANE_SIDEBAR: &str = "pane.sidebar";
+pub const VIEW_COLUMNS_CHOOSE: &str = "view.details.choose";
 pub const FILE_COPY: &str = "file.copy";
 pub const FILE_MOVE: &str = "file.move";
 pub const FILE_MKDIR: &str = "file.mkdir";
@@ -132,6 +137,14 @@ pub const WS_CLOSE: &str = "workspace.close";
 pub const WS_REOPEN: &str = "workspace.reopen";
 pub const WS_SAVE: &str = "workspace.save";
 pub const WS_RENAME: &str = "workspace.rename";
+pub const WS_DUPLICATE: &str = "workspace.duplicate";
+pub const WS_PIN: &str = "workspace.pin";
+pub const WS_CLOSE_OTHERS: &str = "workspace.close_others";
+pub const DOCK_GIT: &str = "dock.git";
+pub const DOCK_TERMINAL: &str = "dock.terminal";
+pub const DOCK_JOBS: &str = "dock.jobs";
+pub const DOCK_COLLAPSE: &str = "dock.collapse";
+pub const DOCK_PIN: &str = "dock.pin";
 pub const SELECT_ALL: &str = "edit.select_all";
 pub const SELECT_NONE: &str = "edit.select_none";
 pub const SELECT_INVERT: &str = "edit.invert_selection";
@@ -224,6 +237,8 @@ pub fn all_ids() -> &'static [&'static str] {
         LOG_EARLIER,
         THUMBS_TOGGLE,
         THUMBS_SIZE,
+        THUMBS_RECURSIVE,
+        THUMBS_GROUP,
         THUMBS_CLEAR,
         DIAGRAMS_CLEAR,
         VIDEO_PLAY,
@@ -262,6 +277,7 @@ pub fn all_ids() -> &'static [&'static str] {
         SORT_DIRS_FIRST,
         VIEW_HIDDEN,
         VIEW_LINKS,
+        PANE_SIDEBAR,
         FILE_COPY,
         FILE_MOVE,
         FILE_MKDIR,
@@ -284,6 +300,14 @@ pub fn all_ids() -> &'static [&'static str] {
         WS_REOPEN,
         WS_SAVE,
         WS_RENAME,
+        WS_DUPLICATE,
+        WS_PIN,
+        WS_CLOSE_OTHERS,
+        DOCK_GIT,
+        DOCK_TERMINAL,
+        DOCK_JOBS,
+        DOCK_COLLAPSE,
+        DOCK_PIN,
         SELECT_ALL,
         SELECT_NONE,
         SELECT_INVERT,
@@ -452,6 +476,10 @@ pub fn shortcuts() -> Vec<(&'static str, egui::KeyboardShortcut)> {
         (
             NAV_FORWARD,
             egui::KeyboardShortcut::new(Modifiers::ALT, Key::ArrowRight),
+        ),
+        (
+            PANE_SIDEBAR,
+            egui::KeyboardShortcut::new(Modifiers::NONE, Key::F9),
         ),
         (
             PANE_REVEAL,
@@ -674,6 +702,7 @@ pub(crate) fn dispatch_folder(
         "file.clip_paste" => serde_json::json!({ "dest": folder }),
         "nav.refresh"
         | "bookmark.add"
+        | "file.reveal"
         | "content.open"
         | "image.copy"
         | "media.play_folder"
@@ -917,7 +946,7 @@ fn theme_radio(
     }
 }
 
-/// View → View mode: List, Regular and Details as a radio group for the focused Files pane,
+/// View → View mode: List, Regular, Details and Thumbnails as a radio group for the focused Files pane,
 /// then Next view mode. Disabled when the focused pane is not a Files pane.
 fn view_mode_menu(ui: &mut egui::Ui, session: &mut Session, dialogs: &mut Dialogs) {
     let files = session.focused_is_files();
@@ -926,12 +955,13 @@ fn view_mode_menu(ui: &mut egui::Ui, session: &mut Session, dialogs: &mut Dialog
         submenu(
             ui,
             "View mode",
-            "Lay out the focused Files pane as a list of names, regular rows or detailed columns",
+            "Lay out the focused Files pane as a list of names, regular rows, detailed columns or pictures",
             |ui| {
                 for (id, view) in [
                     (VIEW_MODE_LIST, fm_layout::ListingView::List),
                     (VIEW_MODE_REGULAR, fm_layout::ListingView::Regular),
                     (VIEW_MODE_DETAILS, fm_layout::ListingView::Details),
+                    (VIEW_MODE_THUMBNAILS, fm_layout::ListingView::Thumbnails),
                 ] {
                     let shortcut = session.registry.get(id).and_then(|spec| spec.shortcut);
                     let mut button = egui::Button::selectable(current == view, view.label());
@@ -949,6 +979,21 @@ fn view_mode_menu(ui: &mut egui::Ui, session: &mut Session, dialogs: &mut Dialog
                 }
                 ui.separator();
                 item(ui, session, dialogs, VIEW_MODE_CYCLE);
+                item(ui, session, dialogs, VIEW_COLUMNS_CHOOSE);
+                ui.separator();
+                item(ui, session, dialogs, THUMBS_TOGGLE);
+                item(ui, session, dialogs, THUMBS_SIZE);
+                item(ui, session, dialogs, THUMBS_RECURSIVE);
+                item(ui, session, dialogs, THUMBS_GROUP);
+            },
+        );
+        submenu(
+            ui,
+            "Density",
+            "Row height of the focused Files pane",
+            |ui| {
+                let pane = session.layout.focused();
+                fm_ui::row_density::menu(ui, session, pane);
             },
         );
     });
@@ -1133,8 +1178,11 @@ pub fn menu_bar(ui: &mut egui::Ui, session: &mut Session, dialogs: &mut Dialogs)
             |ui| {
                 item(ui, session, dialogs, WS_NEW);
                 item(ui, session, dialogs, WS_RENAME);
+                item(ui, session, dialogs, WS_DUPLICATE);
+                item(ui, session, dialogs, WS_PIN);
                 item(ui, session, dialogs, WS_SAVE);
                 item(ui, session, dialogs, WS_CLOSE);
+                item(ui, session, dialogs, WS_CLOSE_OTHERS);
                 item(ui, session, dialogs, WS_REOPEN);
                 workspace_lists(ui, session);
             },
@@ -1200,6 +1248,11 @@ pub fn menu_bar(ui: &mut egui::Ui, session: &mut Session, dialogs: &mut Dialogs)
                     ui.close();
                 }
                 check_item(ui, session, dialogs, VIEW_LINKS, session.show_link_targets);
+                let sidebar = session
+                    .layout
+                    .state(session.layout.focused())
+                    .is_some_and(|p| p.kind.is_files() && !p.sidebar_hidden);
+                check_item(ui, session, dialogs, PANE_SIDEBAR, sidebar);
                 ui.separator();
                 item(ui, session, dialogs, VIEW_FILTER);
                 item(ui, session, dialogs, VIEW_FILTER_CLEAR);
@@ -1262,8 +1315,6 @@ pub fn menu_bar(ui: &mut egui::Ui, session: &mut Session, dialogs: &mut Dialogs)
                             },
                         );
                         ui.separator();
-                        item(ui, session, dialogs, THUMBS_TOGGLE);
-                        item(ui, session, dialogs, THUMBS_SIZE);
                         item(ui, session, dialogs, THUMBS_CLEAR);
                         item(ui, session, dialogs, DIAGRAMS_CLEAR);
                         item(ui, session, dialogs, VIDEO_PLAY);
@@ -1303,6 +1354,16 @@ pub fn menu_bar(ui: &mut egui::Ui, session: &mut Session, dialogs: &mut Dialogs)
                 item(ui, session, dialogs, GIT_PANEL);
                 item(ui, session, dialogs, GIT_BRANCHES);
                 item(ui, session, dialogs, CONSOLE_TOGGLE);
+                submenu(
+                    ui,
+                    "Tool Dock",
+                    "Git, Terminal and Jobs below the panes",
+                    |ui| {
+                        for id in [DOCK_GIT, DOCK_TERMINAL, DOCK_JOBS, DOCK_COLLAPSE, DOCK_PIN] {
+                            item(ui, session, dialogs, id);
+                        }
+                    },
+                );
                 item(ui, session, dialogs, CONSOLE_COPY);
                 item(ui, session, dialogs, CONSOLE_CLEAR);
                 item(ui, session, dialogs, NETWORK_PROBE);
@@ -1881,6 +1942,7 @@ mod tests {
             Key::F4 => "F4",
             Key::G => "G",
             Key::F11 => "F11",
+            Key::F9 => "F9",
             Key::F5 => "F5",
             Key::F6 => "F6",
             Key::F7 => "F7",

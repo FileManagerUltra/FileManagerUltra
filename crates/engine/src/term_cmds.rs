@@ -268,7 +268,7 @@ impl Session {
             .collect();
         let mut closed = false;
         for pane in exited {
-            if self.layout.panes().len() > 1 && self.layout.close(pane).is_ok() {
+            if self.layout.can_close(pane) && self.layout.close(pane).is_ok() {
                 self.drop_terminal(pane);
                 closed = true;
             }

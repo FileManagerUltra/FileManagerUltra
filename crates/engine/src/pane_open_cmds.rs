@@ -64,7 +64,7 @@ fn open(s: &mut Session, kind: PaneKind, axis: Axis) -> Result<(), FmError> {
     {
         return s.layout.focus_pane(existing);
     }
-    let focused = s.layout.focused();
+    let focused = s.layout.tree_focused();
     let source = s
         .layout
         .state(focused)

@@ -1,5 +1,5 @@
-//! Pane location bar: a clickable path that turns into an editor with directory
-//! completion and history (`nav.goto`). All navigation goes through engine commands.
+//! Pane location bar: the editor the path in a header (`breadcrumbs`) turns into, with
+//! directory completion and history (`nav.goto`). All navigation goes through engine commands.
 
 use egui::{Id, Key, Modifiers, RichText, Ui};
 use fm_engine::Session;
@@ -19,106 +19,11 @@ pub fn is_editing(s: &Session, pane: PaneId) -> bool {
     s.path_edit.as_ref().is_some_and(|e| e.pane == pane)
 }
 
-/// The path as a header label. Clicking it starts editing.
-pub fn show_label(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens, focused: bool) {
-    let Some(path) = s
-        .layout
-        .state(pane)
-        .map(|p| fm_engine::item_cmds::display_path(&p.location))
-    else {
-        return;
-    };
-    let location = s.layout.state(pane).map(|p| p.location.clone());
-    // Inside an archive, the part from the archive file on carries the archive colour.
-    let split = location
-        .as_ref()
-        .and_then(|l| archive_split(l, &path))
-        .filter(|at| *at < path.len());
-    let base_color = if focused {
-        tokens.accent_text
-    } else {
-        tokens.text_muted
-    };
-    let mut job = egui::text::LayoutJob::default();
-    let mut append = |part: &str, color: egui::Color32| {
-        job.append(
-            part,
-            0.0,
-            egui::TextFormat {
-                font_id: tokens.font(),
-                color,
-                ..Default::default()
-            },
-        );
-    };
-    match split.and_then(|at| path.split_at_checked(at)) {
-        Some((head, tail)) => {
-            append(head, base_color);
-            append(tail, tokens.archive);
-        }
-        None => append(&path, base_color),
-    }
-    // The whole remaining header width is one selectable text area: a drag starting on
-    // the text or in the empty space beside it selects (Ctrl+C copies the text, see
-    // `has_text_selection`), while a plain click anywhere opens the editor.
-    let size = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
-    let sense = egui::Sense::click_and_drag() - egui::Sense::FOCUSABLE;
-    let (rect, response) = ui.allocate_exact_size(size, sense);
-    job.wrap = egui::text::TextWrapping::truncate_at_width(rect.width());
-    let galley = ui.fonts_mut(|f| f.layout_job(job));
-    let galley_pos = egui::pos2(rect.left(), rect.center().y - galley.size().y / 2.0);
-    let response = response.on_hover_text(format!(
-        "{path}\nClick or Ctrl+L to type a path; drag over it to select"
-    ));
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &path));
-    if ui.is_rect_visible(rect) {
-        if crate::select_scope::selectable(ui) {
-            egui::text_selection::LabelSelectionState::label_text_selection(
-                ui,
-                &response,
-                galley_pos,
-                galley,
-                base_color,
-                egui::Stroke::NONE,
-            );
-        } else {
-            ui.painter()
-                .add(egui::epaint::TextShape::new(galley_pos, galley, base_color));
-        }
-    }
-    if response.hovered() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::Text);
-    }
-    if response.clicked() {
-        let _ = s.layout.focus_pane(pane);
-        s.dispatch_or_notice("nav.goto", &serde_json::Value::Null);
-    }
-}
-
 /// Whether text is selected in a label (such as the path bar): Ctrl+C then copies that
 /// text instead of the selected files.
 pub fn has_text_selection(ctx: &egui::Context) -> bool {
     ctx.with_plugin::<egui::text_selection::LabelSelectionState, _>(|state| state.has_selection())
         .unwrap_or(false)
-}
-
-/// Where the outermost archive file's name starts in `shown` (the display path of
-/// `location`), when `location` is inside an archive.
-fn archive_split(location: &fm_vfs::VfsUri, shown: &str) -> Option<usize> {
-    let mut outer = fm_engine::archive_cmds::container_of(location)?.container;
-    let mut guard = 0;
-    while let Some(r) = fm_engine::archive_cmds::container_of(&outer) {
-        outer = r.container;
-        guard += 1;
-        if guard > 16 {
-            return None;
-        }
-    }
-    let name = outer.file_name()?;
-    let archive_shown = fm_engine::item_cmds::display_path(&outer);
-    shown
-        .starts_with(&archive_shown)
-        .then(|| archive_shown.len().saturating_sub(name.len()))
 }
 
 /// The path editor with its suggestion popup. Call only while [`is_editing`].
@@ -485,7 +390,9 @@ mod tests {
                 move |ui, s: &mut Session| {
                     crate::theme::apply_to(ui.ctx(), &tokens);
                     if !is_editing(s, pane) {
-                        ui.horizontal(|ui| show_label(ui, s, pane, &tokens, true));
+                        ui.horizontal(|ui| {
+                            crate::breadcrumbs::show(ui, s, pane, &tokens, true, 0.0)
+                        });
                     }
                 },
                 s,
@@ -521,7 +428,9 @@ mod tests {
                 move |ui, s: &mut Session| {
                     crate::theme::apply_to(ui.ctx(), &tokens);
                     if !is_editing(s, pane) {
-                        ui.horizontal(|ui| show_label(ui, s, pane, &tokens, true));
+                        ui.horizontal(|ui| {
+                            crate::breadcrumbs::show(ui, s, pane, &tokens, true, 0.0)
+                        });
                     }
                 },
                 s,
@@ -568,7 +477,9 @@ mod tests {
                 move |ui, s: &mut Session| {
                     crate::theme::apply_to(ui.ctx(), &tokens);
                     if !is_editing(s, pane) {
-                        ui.horizontal(|ui| show_label(ui, s, pane, &tokens, true));
+                        ui.horizontal(|ui| {
+                            crate::breadcrumbs::show(ui, s, pane, &tokens, true, 0.0)
+                        });
                     }
                 },
                 s,

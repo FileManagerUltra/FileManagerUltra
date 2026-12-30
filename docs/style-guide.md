@@ -32,8 +32,11 @@ never from the raw input: they answer only for the dialog opened last.
 
 ## Typography and hierarchy
 
-- Dialog text is proportional, sized from `Tokens::font_size`; titles are 2 points larger.
-  Leave file listings, terminals and document/code views in their existing fonts.
+- Text is proportional (`Tokens::font`, Noto Sans), sized from `Tokens::font_size`; dialog
+  titles are 2 points larger. Its digits have one width, so numbers in columns line up.
+  Permissions, code and terminals use `Tokens::mono`; documents have their own face.
+- Never assume a line height: measure it (`Fonts::row_height`), so a page keeps its size and
+  its buttons with another font or larger text.
 - Use neutral `text` headings, not accent-colored headings. Reserve accents for
   selection, focus and interactive elements.
 - Use `dialog_style::section_heading` for flat groups with a thin divider. Do not

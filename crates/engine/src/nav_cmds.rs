@@ -219,6 +219,7 @@ pub fn refresh() -> CommandSpec {
                 None => return Ok(()),
             };
             s.backends.require(&loc)?;
+            s.galleries.restart(&loc);
             s.refresh_read(loc)?;
             Ok(())
         },

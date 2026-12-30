@@ -355,6 +355,11 @@ fn switching_videos_in_content_does_not_move_the_player() {
         .expect("content");
     let pane = s.layout.focused();
     s.poll();
+    let first = fm_vfs::VfsUri::parse("/a.mkv").expect("uri");
+    s.slot_fixture(pane).show(
+        fm_vfs::Entry::new(first, fm_vfs::EntryKind::File),
+        fm_engine::content_cmds::Body::Loading,
+    );
     s.slot_fixture(pane).body(video_meta("/a.mkv", true, 1));
     let tokens = Tokens::dark();
     // The engine ticks only when the test says so, like a new preview arriving mid-frame.

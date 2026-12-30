@@ -28,6 +28,13 @@ pub const NOTICES: &[Notice] = &[
         text: include_str!("../assets/fonts/OFL.txt"),
     },
     Notice {
+        name: "Noto Sans",
+        purpose: "Labels, file names and numbers in the interface",
+        licence: "OFL-1.1",
+        source: "https://github.com/notofonts/latin-greek-cyrillic",
+        text: include_str!("../assets/fonts/NotoSans-OFL.txt"),
+    },
+    Notice {
         name: "Dancing Script",
         purpose: "Typed visual signatures in PDFs (drawn as outlines, never embedded)",
         licence: "OFL-1.1",

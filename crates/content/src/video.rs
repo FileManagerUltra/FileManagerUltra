@@ -189,6 +189,16 @@ impl Probe {
     }
 }
 
+/// Container, duration, codecs and tracks of a local video as label/value rows, without
+/// decoding anything; `None` when it cannot be read. Call only on a worker.
+pub fn info_rows(uri: &fm_vfs::VfsUri, cancelled: &AtomicBool) -> Option<Vec<(String, String)>> {
+    let path = uri.local_path_string().filter(|path| safe_path(path))?;
+    let ffprobe = find_tool("ffprobe")?;
+    probe(&ffprobe, &path, None, Some(cancelled))
+        .map(|p| p.rows)
+        .filter(|rows| !rows.is_empty())
+}
+
 /// Probe local video for playback without decoding a poster. Call only on a worker.
 pub fn playback_info(
     uri: &fm_vfs::VfsUri,

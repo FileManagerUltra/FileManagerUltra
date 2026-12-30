@@ -90,27 +90,8 @@ pub fn validate_new_name(
     Ok(())
 }
 
-/// What the thumbnail grid of a focused Content pane has selected, so the Files pane's
-/// file commands work on it too.
-#[derive(Debug, Clone)]
-pub struct GridSelection {
-    pub pane: fm_layout::PaneId,
-    /// The folder the grid shows (where new items are created).
-    pub dir: VfsUri,
-    pub items: Vec<VfsUri>,
-}
-
-fn focused_grid(s: &Session) -> Option<&GridSelection> {
-    s.grid_selection
-        .as_ref()
-        .filter(|g| g.pane == s.layout.focused())
-}
-
-/// The folder file commands act in: the focused Files pane's, or the focused grid's.
+/// The folder file commands act in: the focused Files pane's.
 pub fn focused_dir(s: &Session) -> Option<VfsUri> {
-    if let Some(g) = focused_grid(s) {
-        return Some(g.dir.clone());
-    }
     s.layout
         .state(s.layout.focused())
         .filter(|p| p.kind.is_files())
@@ -118,19 +99,13 @@ pub fn focused_dir(s: &Session) -> Option<VfsUri> {
 }
 
 fn can_create_here(s: &Session) -> bool {
-    s.focused_remote_ready() && (s.focused_is_files() || focused_grid(s).is_some())
+    s.focused_remote_ready() && s.focused_is_files()
 }
 
 /// Uris of the focused pane's selected rows.
 pub fn focused_selection(s: &Session) -> Vec<VfsUri> {
-    if let Some(g) = focused_grid(s) {
-        return g.items.clone();
-    }
-    let Some(pane) = s
-        .layout
-        .state(s.layout.focused())
-        .filter(|p| p.kind.is_files())
-    else {
+    let id = s.layout.focused();
+    let Some(pane) = s.layout.state(id).filter(|p| p.kind.is_files()) else {
         return Vec::new();
     };
     // A directory clicked in the tree is the target until the listing is used again.
@@ -143,7 +118,7 @@ pub fn focused_selection(s: &Session) -> Vec<VfsUri> {
             Vec::new()
         };
     }
-    selection_uris(s, pane)
+    selection_uris(s, id)
 }
 
 /// What Copy, Copy Path and Copy Name act on: the focused selection, or the row selected
@@ -156,9 +131,15 @@ pub fn focused_items(s: &Session) -> Vec<VfsUri> {
     s.git_focused_item().into_iter().collect()
 }
 
-/// Uris of `pane`'s selected rows, leaving out rows whose name cannot be used as a path
-/// (they are listed, but nothing may act on them: see `EntryMeta::unusable`).
-pub fn selection_uris(s: &Session, pane: &fm_layout::PaneState) -> Vec<VfsUri> {
+/// Uris of `pane`'s selected rows or tiles, leaving out rows whose name cannot be used as a
+/// path (they are listed, but nothing may act on them: see `EntryMeta::unusable`).
+pub fn selection_uris(s: &Session, pane: fm_layout::PaneId) -> Vec<VfsUri> {
+    if let Some(files) = s.gallery_targets(pane) {
+        return files;
+    }
+    let Some(pane) = s.layout.state(pane) else {
+        return Vec::new();
+    };
     if pane.listing.selected_count() == 0 {
         return Vec::new();
     }
@@ -187,9 +168,7 @@ fn is_files(s: &Session, pane: fm_layout::PaneId) -> bool {
 /// Directory of the most-recently-focused other pane (the copy/move destination).
 pub fn other_pane_dir(s: &Session) -> Option<VfsUri> {
     let focused = s.layout.focused();
-    // A grid shows another pane's folder; copying into that same pane is not "the other pane".
-    let shown = focused_grid(s).and_then(|_| s.layout.content_target(focused));
-    let usable = |p: &fm_layout::PaneId| *p != focused && Some(*p) != shown && is_files(s, *p);
+    let usable = |p: &fm_layout::PaneId| *p != focused && is_files(s, *p);
     let other = s
         .layout
         .focus

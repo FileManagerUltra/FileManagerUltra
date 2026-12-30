@@ -37,9 +37,36 @@ pub(crate) fn key_outcome(key: Key, modifiers: Modifiers) -> KeyOutcome {
     }
 }
 
-/// Render the listing for one pane. `pane_focused` gates keyboard handling.
-/// Returns the uri to open (`nav.open`), if any.
+/// Render the listing for one pane, with the column chooser while it is open. `pane_focused`
+/// gates keyboard handling. Returns the uri to open (`nav.open`), if any.
 pub fn show(
+    ui: &mut Ui,
+    s: &mut Session,
+    pane: PaneId,
+    tokens: &Tokens,
+    pane_focused: bool,
+) -> Option<VfsUri> {
+    crate::column_chooser::escape(ui, s, pane, pane_focused);
+    let chooser = crate::column_chooser::place(ui, s, pane, tokens);
+    let mut area = ui.available_rect_before_wrap();
+    if let Some(place) = chooser.filter(|p| p.docked) {
+        area.max.x = place.rect.left();
+    }
+    let rows = crate::row_density::apply(tokens, crate::row_density::of(s, pane));
+    // The same scope open or closed, so the rows and headers keep their ids.
+    let open = ui
+        .scope_builder(
+            egui::UiBuilder::new().id_salt("listing").max_rect(area),
+            |ui| show_listing(ui, s, pane, &rows, pane_focused),
+        )
+        .inner;
+    if let Some(place) = chooser {
+        crate::column_chooser::show(ui, s, pane, place, tokens);
+    }
+    open
+}
+
+fn show_listing(
     ui: &mut Ui,
     s: &mut Session,
     pane: PaneId,
@@ -53,24 +80,55 @@ pub fn show(
     let mut open: Option<VfsUri> = None;
     filter_bar(ui, s, pane, tokens);
     let content = content_widths(ui, s, pane, &location, &dir_state, tokens);
+    // The view button stands here only while the pane's header has no room for it.
+    let own_buttons = !view_in_header(ui, pane);
+    let keep = if own_buttons { TOGGLE_W } else { BAR_ROOM };
     let mut sizing = ColumnSizing {
+        keep,
         content,
         requested: s.layout.state(pane)?.col_widths,
     };
     let view = fm_engine::view_mode_cmds::view_of(s, pane);
+    let gallery = view == fm_layout::ListingView::Thumbnails;
+    if gallery {
+        ui.scope(|ui| crate::gallery::header(ui, s, pane, tokens));
+    }
     let (header_rect, _) = ui.allocate_exact_size(
-        egui::vec2(ui.available_width(), tokens.row_height),
+        // Its buttons need more than a very low row.
+        egui::vec2(
+            ui.available_width(),
+            if gallery {
+                0.0
+            } else {
+                tokens.row_height.max(crate::theme::MIN_TARGET)
+            },
+        ),
         egui::Sense::hover(),
     );
     ui.painter().rect_filled(header_rect, 0.0, tokens.panel);
-    let toggle_rect = header_rect.with_min_x(columns_rect(header_rect).max.x);
-    view_toggle(ui, s, pane, view, toggle_rect, tokens);
+    let whole = columns_rect(header_rect, keep);
+    if own_buttons && !gallery {
+        let toggle_rect = header_rect.with_min_x(whole.max.x);
+        // Hidden at rest like the icons of the pane's header; its room stays.
+        if pane_focused || crate::pane::header_in_use(ui, header_rect) {
+            view_toggle(ui, s, pane, view, toggle_rect, tokens);
+        }
+    }
     let mut details_geo = None;
     match view {
         fm_layout::ListingView::List => {
-            crate::listing_flow::sort_button(ui, s, pane, columns_rect(header_rect), tokens);
+            crate::listing_flow::sort_button(ui, s, pane, whole, tokens);
         }
         fm_layout::ListingView::Details => {
+            // The chooser's arrow closes the row of headings.
+            let end = if own_buttons {
+                whole.right()
+            } else {
+                header_rect.right()
+            };
+            let split = (end - CHOOSER_W).max(whole.left());
+            let place = header_rect.with_min_x(split).with_max_x(end);
+            crate::column_chooser::button(ui, s, pane, place, tokens);
             details_geo = crate::listing_details::header(
                 ui,
                 s,
@@ -78,23 +136,16 @@ pub fn show(
                 &location,
                 &dir_state,
                 content,
-                columns_rect(header_rect),
+                whole.with_max_x(split),
                 tokens,
             );
         }
-        fm_layout::ListingView::Regular => {}
+        fm_layout::ListingView::Regular | fm_layout::ListingView::Thumbnails => {}
     }
     if view == fm_layout::ListingView::Regular
         && let Some(state) = s.layout.state(pane)
     {
-        let action = header(
-            ui,
-            pane,
-            &state.listing.sort,
-            sizing,
-            columns_rect(header_rect),
-            tokens,
-        );
+        let action = header(ui, pane, &state.listing.sort, sizing, whole, tokens);
         match action {
             Some(HeaderAction::Sort(key)) => {
                 if let Some(state) = s.layout.state_mut(pane) {
@@ -142,6 +193,9 @@ pub fn show(
                 reading_note(ui, &r, true, tokens);
             }
             open = match (view, details_geo.as_ref()) {
+                (fm_layout::ListingView::Thumbnails, _) => {
+                    crate::gallery::show(ui, s, pane, tokens, pane_focused)
+                }
                 (fm_layout::ListingView::List, _) => {
                     crate::listing_flow::show(ui, s, pane, tokens, pane_focused, parent.as_ref())
                 }
@@ -169,9 +223,20 @@ pub fn show(
     open
 }
 
-/// The header's view-mode button: shows the pane's mode, a click (or Enter/Space when it has
-/// the keyboard) moves to the next one (List → Regular → Details).
-fn view_toggle(
+/// Whether the pane's own header shows the view button, so that the header of the listing
+/// leaves it out: there is one, wherever it fits.
+pub(crate) fn view_in_header(ui: &Ui, pane: PaneId) -> bool {
+    ui.data(|d| d.get_temp(egui::Id::NULL.with(("fm-view-in-header", pane))))
+        .unwrap_or(false)
+}
+
+pub(crate) fn set_view_in_header(ui: &Ui, pane: PaneId, on: bool) {
+    ui.data_mut(|d| d.insert_temp(egui::Id::NULL.with(("fm-view-in-header", pane)), on));
+}
+
+/// The view button. Its left part shows the pane's mode and goes to the next one on
+/// a click, Enter or Space; the triangle at its right opens the list of modes.
+pub(crate) fn view_toggle(
     ui: &mut Ui,
     s: &mut Session,
     pane: PaneId,
@@ -182,42 +247,78 @@ fn view_toggle(
     if rect.width() < 8.0 {
         return;
     }
-    let response = ui.interact(
-        rect,
-        ui.make_persistent_id(("listing-view-toggle", pane)),
-        egui::Sense::click(),
-    );
-    let label = format!("View mode: {}", view.label());
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
-    let color = if response.hovered() || response.has_focus() {
-        ui.painter()
-            .rect_filled(rect.shrink(2.0), tokens.corner_radius, tokens.hover_bg);
-        tokens.text
-    } else {
-        tokens.text_muted
+    let (left, right) = rect.split_left_right_at_fraction(0.5);
+    let part = |ui: &mut Ui, rect: egui::Rect, salt: &str, name: &str| {
+        let id = ui.make_persistent_id((salt, pane));
+        let response = ui.interact(rect, id, egui::Sense::click());
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
+        crate::find_bar::note_button(ui, &response);
+        let lit = response.hovered() || response.has_focus();
+        if lit {
+            ui.painter()
+                .rect_filled(rect.shrink(1.0), tokens.corner_radius, tokens.hover_bg);
+        }
+        if response.has_focus() {
+            ui.painter().rect_stroke(
+                rect.shrink(1.0),
+                tokens.corner_radius,
+                egui::Stroke::new(tokens.border_width.max(1.5), tokens.accent),
+                egui::StrokeKind::Inside,
+            );
+        }
+        let color = if lit { tokens.text } else { tokens.text_muted };
+        (response, color)
     };
-    if response.has_focus() {
-        ui.painter().rect_stroke(
-            rect.shrink(1.0),
-            tokens.corner_radius,
-            egui::Stroke::new(tokens.border_width.max(1.5), tokens.accent),
-            egui::StrokeKind::Inside,
-        );
-    }
-    paint_view_icon(ui.painter(), rect.center(), view, color);
-    let shortcuts = "Ctrl+F1 List · Ctrl+F2 Regular · Ctrl+F3 Details";
-    let response = response.on_hover_text(format!(
-        "View: {} — click for {}\n{shortcuts}",
-        view.label(),
-        view.next().label()
+    let name = format!("View mode: {}", view.label());
+    let (cycle, color) = part(ui, left, "listing-view-toggle", &name);
+    paint_view_icon(ui.painter(), left.center(), view, color);
+    let (menu, color) = part(ui, right, "listing-view-menu", "Choose view mode");
+    let c = right.center();
+    ui.painter().add(egui::Shape::convex_polygon(
+        vec![
+            c + egui::vec2(-4.0, -2.0),
+            c + egui::vec2(4.0, -2.0),
+            c + egui::vec2(0.0, 3.0),
+        ],
+        color,
+        egui::Stroke::NONE,
     ));
-    if response.clicked() {
-        s.dispatch_or_notice("view.mode.cycle", &serde_json::json!({"pane": pane}));
+    let shortcut = |s: &Session, view| {
+        let id = fm_engine::view_mode_cmds::command_of(view);
+        s.registry.get(id).and_then(|c| c.shortcut).unwrap_or("")
+    };
+    let shortcuts: Vec<String> = fm_layout::ListingView::ALL
+        .into_iter()
+        .filter(|v| !shortcut(s, *v).is_empty())
+        .map(|v| format!("{} {}", shortcut(s, v), v.label()))
+        .collect();
+    let cycle = cycle.on_hover_text(format!(
+        "View: {}. Click for {}\n{}",
+        view.label(),
+        view.next().label(),
+        shortcuts.join(" · ")
+    ));
+    let mut picked = cycle.clicked().then_some("view.mode.cycle");
+    let menu = menu.on_hover_text("Choose how this pane lists files");
+    egui::Popup::menu(&menu).show(|ui| {
+        for other in fm_layout::ListingView::ALL {
+            let entry = egui::Button::selectable(other == view, other.label())
+                .shortcut_text(shortcut(s, other));
+            if ui.add(entry).clicked() {
+                picked = Some(fm_engine::view_mode_cmds::command_of(other));
+                ui.close();
+            }
+        }
+        ui.separator();
+        ui.menu_button("Density", |ui| crate::row_density::menu(ui, s, pane));
+    });
+    if let Some(id) = picked {
+        s.dispatch_or_notice(id, &serde_json::json!({ "pane": pane }));
     }
 }
 
 /// A small line drawing of a view mode: List (two columns of names), Regular (rows),
-/// Details (rows split into cells).
+/// Details (rows split into cells), Thumbnails (four tiles).
 pub(crate) fn paint_view_icon(
     painter: &egui::Painter,
     c: egui::Pos2,
@@ -245,6 +346,16 @@ pub(crate) fn paint_view_icon(
                 line(-7.0, -2.0, y);
                 line(-0.5, 2.5, y);
                 line(4.0, 7.0, y);
+            }
+        }
+        fm_layout::ListingView::Thumbnails => {
+            for (x, y) in [(-3.5, -3.5), (3.5, -3.5), (-3.5, 3.5), (3.5, 3.5)] {
+                painter.rect_stroke(
+                    egui::Rect::from_center_size(c + egui::vec2(x, y), egui::Vec2::splat(5.0)),
+                    0.0,
+                    stroke,
+                    egui::StrokeKind::Middle,
+                );
             }
         }
     }
@@ -277,6 +388,8 @@ pub(crate) const GRIP_W: f32 = 6.0;
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ColumnSizing {
+    /// Width kept free at the right end of the header and the rows.
+    keep: f32,
     content: [f32; 3],
     requested: [f32; 3],
 }
@@ -830,6 +943,10 @@ fn ready_rows(
 ) -> Option<VfsUri> {
     let (entries, ix) = s.pane_view(pane)?;
     let mut open: Option<VfsUri> = None;
+    // A height the pane chose is the whole distance between rows.
+    if crate::row_density::of(s, pane) != fm_layout::PaneDensity::Inherit {
+        ui.spacing_mut().item_spacing.y = 0.0;
+    }
     // Row 0 is always `.` (the pane's own folder); `..` follows below a root.
     let has_parent = parent.is_some();
     let specials = 1 + usize::from(has_parent);
@@ -887,7 +1004,8 @@ fn ready_rows(
         && !tree_active
         && !crate::dialog_style::dialog_open(ui.ctx())
         && !ui.ctx().text_edit_focused()
-        && !crate::content::grid_has_keyboard(ui.ctx())
+        && !egui::Popup::is_any_open(ui.ctx())
+        && !crate::find_bar::owns_keyboard(ui.ctx())
     {
         esc_clears_filter(ui, s, pane);
         type_to_filter(ui, s, pane);
@@ -956,20 +1074,27 @@ fn ready_rows(
             }
         }
     }
-    // Keys that do not move focus (bare Shift/Ctrl, letters) must not re-scroll.
-    if moved && let Some(state) = s.layout.state(pane) {
+    let cursor = s.layout.state(pane).map_or(0, |state| {
         let listing = &state.listing;
-        let row = if listing.on_current {
+        if listing.on_current {
             0
         } else if listing.on_parent {
             1 // `..` sits directly below the always-present `.`
         } else {
             listing.focused_row.min(names.len().saturating_sub(1)) + specials
-        };
+        }
+    });
+    // Rows of another height: a cursor that was in view stays there.
+    let view = ui.available_height();
+    let followed = (!moved)
+        .then(|| crate::row_density::follow(ui, pane, pitch, cursor, saved_scroll, view))
+        .flatten();
+    // Keys that do not move focus (bare Shift/Ctrl, letters) must not re-scroll.
+    if moved {
+        let row = cursor;
         // Scroll just enough to keep the focused row visible.
         let top = row as f32 * pitch;
         let bottom = top + tokens.row_height;
-        let view = ui.available_height();
         if revealed {
             // A revealed item sits mid-list, where it stands out, not on an edge.
             scroll_to = Some((top + tokens.row_height / 2.0 - view / 2.0).max(0.0));
@@ -979,6 +1104,7 @@ fn ready_rows(
             scroll_to = Some(bottom - view);
         }
     }
+    let scroll_to = scroll_to.or(followed);
     let on_parent = s.layout.state(pane).is_some_and(|p| p.listing.on_parent);
     let on_current = s.layout.state(pane).is_some_and(|p| p.listing.on_current);
     if open_key && on_parent {
@@ -996,6 +1122,7 @@ fn ready_rows(
     let row_height = tokens.row_height;
     let builder = egui::ScrollArea::both()
         .id_salt(format!("fm-list-{pane}"))
+        .min_scrolled_height(0.0)
         .auto_shrink([false, false]);
     // The pane state's offset is the source of truth: no ScrollArea is
     // rendered while a refresh shows "Loading…", so the stored position must
@@ -1071,6 +1198,10 @@ fn ready_rows(
         }
     });
     crate::scrollkit::remember_top_row(ui, place, pitch, &output);
+    let middle = (cursor as f32 + 0.5) * pitch - output.state.clamped_offset().y;
+    let cursor_seen = (0.0..=output.inner_rect.height()).contains(&middle);
+    let bottom = (output.content_size.y - output.inner_rect.height()).max(0.0);
+    crate::row_density::remember(ui, pane, pitch, cursor_seen, bottom);
     let rows_bottom = output.inner_rect.top() + total as f32 * pitch
         - ui.spacing().item_spacing.y
         - output.state.clamped_offset().y;
@@ -1132,7 +1263,12 @@ fn filter_bar(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) {
         return;
     };
     let focus = state.listing.filter_focus;
-    let shown = s.pane_view(pane).map(|(_, ix)| ix.order.len());
+    let shown = if fm_engine::view_mode_cmds::view_of(s, pane) == fm_layout::ListingView::Thumbnails
+    {
+        s.gallery_view(pane).map(|v| v.files)
+    } else {
+        s.pane_view(pane).map(|(_, ix)| ix.order.len())
+    };
     let crate::quick_filter::Outcome {
         changed,
         clear,
@@ -1189,19 +1325,25 @@ pub(crate) enum RowLayout<'a> {
     List,
 }
 
-/// Width kept free at the right of the header (the view-mode toggle) and of Regular and
-/// Details rows (so their last column lines up with the header and clears the scroll bar).
-pub(crate) const TOGGLE_W: f32 = 28.0;
+/// Width kept free at the right of the header for the view button and its menu, and of Regular
+/// rows, so that their last column lines up with the header.
+pub(crate) const TOGGLE_W: f32 = 2.0 * crate::theme::MIN_TARGET;
+
+/// The same without those buttons: clear of the scroll bar.
+const BAR_ROOM: f32 = 12.0;
+
+/// Width of the column chooser's button in the Details header.
+const CHOOSER_W: f32 = crate::theme::MIN_TARGET;
 
 /// The part of a full-width row that holds columns.
-pub(crate) fn columns_rect(rect: egui::Rect) -> egui::Rect {
-    rect.with_max_x((rect.max.x - TOGGLE_W).max(rect.min.x))
+fn columns_rect(rect: egui::Rect, keep: f32) -> egui::Rect {
+    rect.with_max_x((rect.max.x - keep).max(rect.min.x))
 }
 
 impl RowLayout<'_> {
     fn name_rect(&self, rect: egui::Rect) -> egui::Rect {
         match self {
-            Self::Regular(widths) => columns(columns_rect(rect), *widths).name,
+            Self::Regular(widths) => columns(columns_rect(rect, widths.keep), *widths).name,
             Self::Details(geo) => geo.name_rect(rect),
             Self::List => rect,
         }
@@ -1241,6 +1383,7 @@ pub(crate) fn current_row(
             Some(tokens.accent),
             tokens,
         );
+        crate::kit::cursor_outline(ui.painter(), rect, tokens);
     } else if response.hovered() {
         paint_row_bg(ui.painter(), rect, tokens.hover_bg, None, tokens);
     }
@@ -1293,6 +1436,7 @@ pub(crate) fn parent_row(
             Some(tokens.accent),
             tokens,
         );
+        crate::kit::cursor_outline(ui.painter(), rect, tokens);
     } else if response.hovered() {
         paint_row_bg(ui.painter(), rect, tokens.hover_bg, None, tokens);
     }
@@ -1422,13 +1566,8 @@ pub(crate) fn entry_row_ui(
         let spine = highlighted.then_some(tokens.accent);
         paint_row_bg(ui.painter(), rect, bg, spine, tokens);
     }
-    if cursor_only {
-        ui.painter().rect_stroke(
-            rect.shrink(0.5),
-            0.0,
-            egui::Stroke::new(1.0, tokens.selection_bg),
-            egui::StrokeKind::Inside,
-        );
+    if focused && pane_focused {
+        crate::kit::cursor_outline(ui.painter(), rect, tokens);
     }
     // Norton-style cues: directories get the accent colour and a trailing slash, links the
     // muted colour and an `@`; plain files keep the primary text colour.
@@ -1582,7 +1721,7 @@ fn paint_regular_details(
     archive_file: bool,
     tokens: &Tokens,
 ) {
-    let rect = columns_rect(rect);
+    let rect = columns_rect(rect, widths.keep);
     let cols = columns(rect, widths);
     if cols.size.width() >= 1.0 {
         let size = if entry.is_dir_like() {
@@ -1924,6 +2063,7 @@ pub(crate) mod tests {
         let rect = |w: f32| egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(w, 20.0));
         let sizing = ColumnSizing {
             content: [60.0, 150.0, 50.0],
+            keep: 0.0,
             requested: [100.0, 200.0, 50.0],
         };
         let c = columns(rect(600.0), sizing);
@@ -1986,6 +2126,7 @@ pub(crate) mod tests {
     fn content_fitted_dividers_are_not_locked_when_neighbors_have_no_whitespace() {
         let sizing = ColumnSizing {
             content: [80.0, 160.0, 60.0],
+            keep: 0.0,
             requested: [0.0; 3],
         };
         let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(600.0, 20.0));
@@ -2119,6 +2260,7 @@ pub(crate) mod tests {
         crate::theme::apply_to(&ctx, &tokens);
         let mut sizing = ColumnSizing {
             content: [60.0, 150.0, 60.0],
+            keep: 0.0,
             requested: [100.0, 200.0, 60.0],
         };
         let mut time = 0.0;

@@ -376,6 +376,48 @@ fn principals_come_from_account_files_and_listings() {
     assert_eq!(p.user_name(me), Some("tester"));
 }
 
+/// Capability `file-op-commands`: Properties and Information tell what you may do on a server.
+#[test]
+fn access_follows_the_permissions_without_touching_the_item() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let (dir, _server, fs) = setup();
+    if std::fs::metadata(dir.path()).unwrap().uid() == 0 {
+        return; // Root may do everything.
+    }
+    let chmod = |path: &str, mode: u32| {
+        let path = dir.path().join(path);
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    std::fs::create_dir(dir.path().join("sub")).unwrap();
+    std::fs::write(dir.path().join("sub/dump.sql.gz"), b"x").unwrap();
+    let file = uri(&fs, "/sub/dump.sql.gz");
+    let you = |of: &VfsUri| fs.access(of).unwrap().expect("known").you;
+    chmod("sub/dump.sql.gz", 0o660);
+    let before = std::fs::metadata(dir.path().join("sub/dump.sql.gz")).unwrap();
+    let all = you(&file);
+    assert_eq!(
+        [all.read, all.change, all.delete, all.permissions],
+        [Some(true); 4]
+    );
+    let after = std::fs::metadata(dir.path().join("sub/dump.sql.gz")).unwrap();
+    assert_eq!(
+        (after.mtime_nsec(), after.atime_nsec(), after.ctime_nsec()),
+        (
+            before.mtime_nsec(),
+            before.atime_nsec(),
+            before.ctime_nsec()
+        )
+    );
+    chmod("sub/dump.sql.gz", 0o440);
+    chmod("sub", 0o555);
+    let less = you(&file);
+    assert_eq!((less.read, less.change), (Some(true), Some(false)));
+    assert_eq!((less.delete, less.permissions), (Some(false), Some(true)));
+    assert_eq!(you(&uri(&fs, "/sub")).change, Some(false));
+    chmod("sub", 0o755);
+    assert!(fs.access(&uri(&fs, "/gone")).is_err());
+}
+
 #[test]
 fn set_owner_changes_the_group_and_keeps_the_owner() {
     use std::os::unix::fs::MetadataExt;

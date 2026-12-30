@@ -37,6 +37,7 @@ fn show_pane(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opt
     let state = s.layout.state(pane)?;
     let location = state.location.clone();
     let tree_width = state.tree_width;
+    let sidebar = !state.sidebar_hidden;
     let kind = state.kind;
     if kind.is_files() {
         mouse_history(ui, s, pane, area);
@@ -60,16 +61,22 @@ fn show_pane(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opt
             if kind.is_files() && crate::locationbar::is_editing(s, pane) {
                 crate::locationbar::show_editor(ui, s, pane, tokens);
             } else {
-                let header = egui::Frame::NONE
+                egui::Frame::NONE
                     .fill(tokens.panel)
                     .corner_radius(tokens.corner_radius)
                     .inner_margin(egui::Margin::symmetric(tokens.padding as i8, 2))
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
-                        // Tall enough for the zoom button's 24 px minimum target.
+                        // Tall enough for a 24 px target and for the pane type, also while that
+                        // is hidden: the header keeps its height.
+                        let text = ui.text_style_height(&egui::TextStyle::Button);
                         let row = egui::vec2(
                             ui.available_width(),
-                            ui.spacing().interact_size.y.max(crate::theme::MIN_TARGET),
+                            ui.spacing()
+                                .interact_size
+                                .y
+                                .max(crate::theme::MIN_TARGET)
+                                .max(text + ui.spacing().button_padding.y * 2.0),
                         );
                         // A selection started in the body stays out of the header, and back.
                         crate::select_scope::limit(
@@ -82,54 +89,132 @@ fn show_pane(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opt
                             |ui| {
                                 // Minimal headers leave out what a shortcut or menu also does.
                                 let full = !s.prefs.minimal_pane_headers;
+                                // The same corner in every pane: `…`, the pane type, close.
+                                // Before it the header's other icons, in one group. Calm at
+                                // rest: zoom, view, maximize and target show in the active
+                                // pane, under the pointer and for the keyboard. They come
+                                // last, over the free end of the path, so that they leave no
+                                // gap when hidden and move nothing when they show.
+                                let lit = focused || header_in_use(ui, ui.max_rect());
+                                // A Files header keeps room for its path and target: in a
+                                // narrow pane the other controls give way.
+                                let files = kind.is_files();
+                                let gap = ui.spacing().item_spacing.x;
+                                let fits = |ui: &Ui, width: f32| {
+                                    !files || ui.available_width() - width - gap >= PATH_ROOM
+                                };
+                                let icon = crate::theme::MIN_TARGET;
                                 if full {
                                     close_button(ui, s, pane, tokens);
-                                    maximize_button(ui, s, pane, tokens);
                                 }
+                                // As high as the row, never higher: rounding of the text's
+                                // height would move everything below by a point.
+                                let spacing = ui.spacing().clone();
+                                ui.spacing_mut().interact_size.y = row.y;
+                                ui.spacing_mut().button_padding.y = 0.0;
                                 kind_menu(ui, s, pane, kind);
-                                if full {
-                                    target_button(ui, s, pane, kind, tokens);
-                                    zoom_control(ui, s, pane, kind, tokens);
+                                *ui.spacing_mut() = spacing;
+                                if full && fits(ui, icon) {
+                                    more_menu(ui, s, pane, kind, tokens);
                                 }
-                                if kind == PaneKind::Sftp
-                                    && crate::kit::button(
-                                        ui,
-                                        crate::kit::Glyph::Plug,
-                                        "Connect…",
-                                        "Open the SFTP connection dialog to connect to a server",
-                                    )
-                                    .clicked()
-                                {
-                                    s.dispatch_or_notice(
+                                // The connection matters more than the zoom, which keys do too.
+                                let badge = if files && crate::remote::connected(s, pane) {
+                                    button_width(ui, "Disconnect") + gap
+                                } else {
+                                    0.0
+                                };
+                                let arrows = (icon + 2.0) * 3.0 + gap;
+                                // Extras a wide header has room for: the listing's own view
+                                // button and Ctrl+F do the same.
+                                let extra = |width: f32| {
+                                    files && full && fits(ui, width + arrows + SPARE_ROOM)
+                                };
+                                let has_view = extra(listing::TOGGLE_W);
+                                let view = if has_view {
+                                    listing::TOGGLE_W + gap
+                                } else {
+                                    0.0
+                                };
+                                let has_search = extra(view + icon);
+                                let extras = view + if has_search { icon + gap } else { 0.0 };
+                                listing::set_view_in_header(ui, pane, has_view);
+                                let connect = match kind {
+                                    PaneKind::Sftp => Some((
                                         "remote.connect.dialog",
-                                        &serde_json::Value::Null,
-                                    );
-                                }
-                                if kind == PaneKind::Network
-                                    && crate::kit::button(
-                                        ui,
-                                        crate::kit::Glyph::Plug,
-                                        "Connect…",
-                                        "Open the network share dialog to connect to an SMB server",
-                                    )
-                                    .clicked()
-                                {
-                                    s.dispatch_or_notice(
+                                        "Open the SFTP connection dialog to connect to a server",
+                                    )),
+                                    PaneKind::Network => Some((
                                         "network.connect.dialog",
-                                        &serde_json::Value::Null,
-                                    );
+                                        "Open the network share dialog to connect to an SMB server",
+                                    )),
+                                    _ => None,
+                                };
+                                if let Some((id, tip)) = connect {
+                                    let plug = crate::kit::Glyph::Plug;
+                                    let wide = button_width(ui, "Connect…") + 24.0 + badge + extras;
+                                    let clicked = if fits(ui, wide) {
+                                        crate::kit::button(ui, plug, "Connect…", tip).clicked()
+                                    } else {
+                                        fits(ui, icon * 1.5 + extras)
+                                            && crate::kit::icon_only(ui, true, plug, tip).clicked()
+                                    };
+                                    if clicked {
+                                        s.dispatch_or_notice(id, &serde_json::Value::Null);
+                                    }
                                 }
-                                if kind.is_files() {
+                                if badge > 0.0 && fits(ui, badge + extras) {
                                     crate::remote::badge(ui, s, pane, tokens, focused);
                                 }
-                                pinned_mark(ui, s, pane, tokens);
+                                if fits(ui, tokens.font_size + 4.0 + extras) {
+                                    pinned_mark(ui, s, pane, tokens);
+                                }
+                                if has_search {
+                                    search_button(ui, s, pane, tokens);
+                                }
+                                // They never squeeze a Files path to a stub: `…` has them too.
+                                let keep = if files {
+                                    arrows + SPARE_ROOM / 2.0
+                                } else {
+                                    0.0
+                                };
+                                let room = |ui: &Ui, width: f32| full && fits(ui, width + keep);
+                                // What the hidden ones would take: the path keeps its folders
+                                // in place whether they show or not.
+                                let mut spare = 0.0;
+                                let zoomed = fm_engine::pane_scale_cmds::pane_scale(s, pane)
+                                    .is_some_and(|z| (z - 1.0).abs() > 0.001);
+                                // A changed zoom stays, so it comes before the ones that hide.
+                                if (lit && room(ui, icon + view))
+                                    || (zoomed && room(ui, zoom_width(ui) + view))
+                                {
+                                    zoom_control(ui, s, pane, kind, tokens);
+                                } else if !lit && room(ui, icon + view) {
+                                    spare += icon + gap;
+                                }
+                                if has_view && lit {
+                                    view_button(ui, s, pane, tokens);
+                                } else {
+                                    spare += view;
+                                }
+                                if (lit || s.layout.maximized == Some(pane)) && room(ui, icon) {
+                                    maximize_button(ui, s, pane, tokens);
+                                } else if s.layout.panes().len() > 1 && room(ui, spare + icon) {
+                                    spare += icon + gap;
+                                }
+                                if lit && (files || full && ui.available_width() >= TARGET_ROOM) {
+                                    target_button(ui, s, pane, kind, tokens);
+                                } else if files {
+                                    spare += icon + gap;
+                                }
+                                let left = ui.available_width() - spare - gap;
+                                let has_arrows = files && full && left - arrows >= PATH_LEAST;
                                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                                    if kind.is_files() {
-                                        if full {
+                                    if files {
+                                        if has_arrows {
                                             history_buttons(ui, s, pane, tokens);
                                         }
-                                        crate::locationbar::show_label(
-                                            ui, s, pane, tokens, focused,
+                                        crate::breadcrumbs::show(
+                                            ui, s, pane, tokens, focused, spare,
                                         );
                                     } else if kind == PaneKind::Content {
                                         crate::content::header_title(ui, s, pane, tokens, focused);
@@ -150,14 +235,6 @@ fn show_pane(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opt
                             },
                         );
                     });
-                if focused {
-                    ui.painter().rect_stroke(
-                        header.response.rect,
-                        tokens.corner_radius,
-                        egui::Stroke::new(1.5, tokens.accent),
-                        egui::StrokeKind::Inside,
-                    );
-                }
             }
             if s.layout.state(pane).is_none_or(|state| state.kind != kind) {
                 return;
@@ -196,7 +273,7 @@ fn show_pane(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opt
                 return;
             }
             if kind == PaneKind::Content {
-                open = crate::content::show(ui, s, pane, tokens);
+                crate::content::show(ui, s, pane, tokens);
                 return;
             }
             if kind == PaneKind::Media {
@@ -204,50 +281,60 @@ fn show_pane(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opt
                 return;
             }
 
-            let height = ui.available_height();
+            let status = crate::pane_status::height(ui, ui.available_height());
+            let below = if status > 0.0 {
+                status + ui.spacing().item_spacing.y
+            } else {
+                0.0
+            };
+            let height = ui.available_height() - below;
             let max_tree = (ui.available_width() - 160.0).clamp(MIN_TREE, MAX_TREE);
             let width = tree_width.clamp(MIN_TREE, max_tree);
             let handle_w = (tokens.border_width * 2.0).max(6.0);
 
             ui.horizontal(|ui| {
-                ui.allocate_ui_with_layout(
-                    egui::vec2(width, height),
-                    Layout::top_down(Align::Min),
-                    |ui| {
-                        ui.set_min_size(ui.available_size());
-                        // Places open through `place.open`: a remote one gets a pane of its
-                        // own kind, so this pane keeps its tree.
-                        if let Some(target) = crate::places::show(ui, s, pane, tokens) {
-                            s.dispatch_or_notice(
-                                "place.open",
-                                &serde_json::json!({"uri": target.to_string(), "pane": pane}),
-                            );
-                        }
-                        if let Some(target) = tree::show(ui, s, pane, tokens) {
-                            open = Some(target);
-                        }
-                    },
-                );
-                let (handle_rect, handle) =
-                    ui.allocate_exact_size(egui::vec2(handle_w, height), Sense::click_and_drag());
-                let active = handle.hovered() || handle.dragged();
-                if active {
-                    ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
-                }
-                ui.painter().rect_filled(
-                    handle_rect,
-                    0.0,
-                    if active { tokens.accent } else { tokens.border },
-                );
-                if handle.double_clicked()
-                    && let Some(state) = s.layout.state_mut(pane)
-                {
-                    state.tree_width = fm_layout::DEFAULT_TREE_WIDTH;
-                } else if handle.dragged()
-                    && let Some(state) = s.layout.state_mut(pane)
-                {
-                    state.tree_width =
-                        (state.tree_width + handle.drag_delta().x).clamp(MIN_TREE, MAX_TREE);
+                if sidebar {
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(width, height),
+                        Layout::top_down(Align::Min),
+                        |ui| {
+                            // Navigation is quiet grey beside the plain listing.
+                            ui.painter().rect_filled(ui.max_rect(), 0.0, tokens.panel);
+                            ui.set_min_size(ui.available_size());
+                            // Places open through `place.open`: a remote one gets a pane of its
+                            // own kind, so this pane keeps its tree.
+                            if let Some(target) = crate::places::show(ui, s, pane, tokens) {
+                                s.dispatch_or_notice(
+                                    "place.open",
+                                    &serde_json::json!({"uri": target.to_string(), "pane": pane}),
+                                );
+                            }
+                            if let Some(target) = tree::show(ui, s, pane, tokens) {
+                                open = Some(target);
+                            }
+                        },
+                    );
+                    let (handle_rect, handle) = ui
+                        .allocate_exact_size(egui::vec2(handle_w, height), Sense::click_and_drag());
+                    let active = handle.hovered() || handle.dragged();
+                    if active {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+                    }
+                    ui.painter().rect_filled(
+                        handle_rect,
+                        0.0,
+                        if active { tokens.accent } else { tokens.border },
+                    );
+                    if handle.double_clicked()
+                        && let Some(state) = s.layout.state_mut(pane)
+                    {
+                        state.tree_width = fm_layout::DEFAULT_TREE_WIDTH;
+                    } else if handle.dragged()
+                        && let Some(state) = s.layout.state_mut(pane)
+                    {
+                        state.tree_width =
+                            (state.tree_width + handle.drag_delta().x).clamp(MIN_TREE, MAX_TREE);
+                    }
                 }
                 ui.allocate_ui_with_layout(
                     egui::vec2(ui.available_width(), height),
@@ -260,6 +347,9 @@ fn show_pane(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opt
                     },
                 );
             });
+            if status > 0.0 {
+                crate::pane_status::show(ui, s, pane, tokens, status);
+            }
         });
     s.layout.state(pane)?;
     paint_focus(ui, tokens, frame.response.rect, focused);
@@ -327,6 +417,8 @@ fn zoom_control(ui: &mut Ui, s: &mut Session, pane: PaneId, kind: PaneKind, toke
     let escape = open && ui.input(|i| i.key_pressed(egui::Key::Escape));
     let mut action = None;
     egui::Popup::from_toggle_button_response(&button)
+        // The button grows to the left when it gets a percentage: the popup stays put.
+        .align(egui::RectAlign::BOTTOM_END)
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
         .show(|ui| {
             ui.set_min_width(MIN_TARGET * 2.5);
@@ -381,30 +473,37 @@ fn zoom_control(ui: &mut Ui, s: &mut Session, pane: PaneId, kind: PaneKind, toke
     }
 }
 
+const ZOOM_ICON: f32 = 18.0;
+/// Space between the percentage and the lens.
+const ZOOM_GAP: f32 = 6.0;
+const ZOOM_PAD: f32 = 3.0;
+
+/// The zoom button's width, fit for the widest percentage.
+fn zoom_width(ui: &Ui) -> f32 {
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let widest = ui
+        .painter()
+        .layout_no_wrap("400%".to_string(), font, ui.visuals().text_color());
+    (widest.size().x + ZOOM_GAP + ZOOM_ICON + ZOOM_PAD * 2.0).max(crate::theme::MIN_TARGET)
+}
+
 /// The header's zoom button: the magnifier, plus the percentage while the pane is zoomed.
 fn zoom_button(ui: &mut Ui, tokens: &Tokens, percent: &str, zoomed: bool) -> egui::Response {
     use crate::theme::MIN_TARGET;
-    const ICON: f32 = 18.0;
-    /// Space between the percentage and the lens.
-    const GAP: f32 = 6.0;
-    let pad = 3.0;
+    const ICON: f32 = ZOOM_ICON;
+    const GAP: f32 = ZOOM_GAP;
+    let pad = ZOOM_PAD;
     let font = egui::TextStyle::Button.resolve(ui.style());
     let galley = zoomed.then(|| {
         ui.painter()
             .layout_no_wrap(percent.to_string(), font.clone(), tokens.text)
     });
-    // Always as wide as the widest percentage ("400%"), shown or not: the button, the header
-    // beside it and the popup below it never move when the zoom changes (no layout shift).
-    let widest = ui
-        .painter()
-        .layout_no_wrap("400%".to_string(), font, tokens.text)
-        .size()
-        .x;
-    let size = egui::vec2(
-        (pad + widest + GAP + ICON + pad).max(MIN_TARGET),
-        ui.spacing().interact_size.y.max(MIN_TARGET),
-    );
+    // Just the magnifier at 100%, else as wide as the widest percentage ("400%"). It grows to
+    // the left: the magnifier and the popup below it never move when the zoom changes.
+    let width = if zoomed { zoom_width(ui) } else { MIN_TARGET };
+    let size = egui::vec2(width, ui.spacing().interact_size.y.max(MIN_TARGET));
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    crate::find_bar::note_button(ui, &response);
     let name = if zoomed {
         format!("Zoom, {percent}")
     } else {
@@ -495,7 +594,7 @@ const WHEEL_ZOOM_STEP: f32 = 0.15;
 /// Ctrl+mouse wheel (and a trackpad pinch) zooms the pane under the pointer, focused or not,
 /// through `pane.scale.*` like the header's zoom control. egui reports Ctrl+wheel as a zoom
 /// factor instead of scrolling, so the pane's own scrolling never sees it.
-fn wheel_zoom(ui: &Ui, s: &mut Session, pane: PaneId, area: egui::Rect) {
+pub(crate) fn wheel_zoom(ui: &Ui, s: &mut Session, pane: PaneId, area: egui::Rect) {
     let id = ui.make_persistent_id(egui::IdSalt::new(("pane-wheel-zoom", pane)));
     let (factor, pointer) = ui.input(|i| (i.zoom_delta(), i.pointer.latest_pos()));
     let over = pointer.is_some_and(|p| area.contains(p))
@@ -532,7 +631,7 @@ fn history_buttons(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) 
     let back = history_button(
         ui,
         tokens,
-        crate::sync_icons::Icon::Back,
+        |p, at, color| crate::sync_icons::paint(p, crate::sync_icons::Icon::Back, at, 16.0, color),
         "Back",
         "Back (Alt+Left or the mouse's back button)",
         can_back,
@@ -540,10 +639,21 @@ fn history_buttons(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) 
     let forward = history_button(
         ui,
         tokens,
-        crate::sync_icons::Icon::Next,
+        |p, at, color| crate::sync_icons::paint(p, crate::sync_icons::Icon::Next, at, 16.0, color),
         "Forward",
         "Forward (Alt+Right or the mouse's forward button)",
         can_forward,
+    );
+    let can_up = s.layout.state(pane).is_some_and(|p| {
+        p.up_target().is_some() || fm_engine::archive_cmds::up_from_root(&p.location).is_some()
+    });
+    let up = history_button(
+        ui,
+        tokens,
+        |p, at, color| crate::kit::paint(p, crate::kit::Glyph::Up, at, 14.0, color),
+        "Up",
+        "Up to the folder above (Backspace)",
+        can_up,
     );
     ui.spacing_mut().item_spacing.x = spacing;
     ui.add_space(spacing);
@@ -551,11 +661,18 @@ fn history_buttons(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) 
         "nav.back"
     } else if forward.clicked() {
         "nav.forward"
+    } else if up.clicked() {
+        "nav.up"
     } else {
         return;
     };
     let _ = s.layout.focus_pane(pane);
-    s.dispatch_or_notice(id, &serde_json::json!({ "pane": pane }));
+    let params = if id == "nav.up" {
+        serde_json::Value::Null
+    } else {
+        serde_json::json!({ "pane": pane })
+    };
+    s.dispatch_or_notice(id, &params);
 }
 
 /// One header arrow: a 24×24 target (WCAG 2.5.8), a hover background, a focus ring, and
@@ -563,7 +680,7 @@ fn history_buttons(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) 
 fn history_button(
     ui: &mut Ui,
     tokens: &Tokens,
-    icon: crate::sync_icons::Icon,
+    paint: impl FnOnce(&egui::Painter, egui::Pos2, egui::Color32),
     name: &str,
     hint: &str,
     enabled: bool,
@@ -576,6 +693,7 @@ fn history_button(
         Sense::hover()
     };
     let (rect, response) = ui.allocate_exact_size(size, sense);
+    crate::find_bar::note_button(ui, &response);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, name));
     if ui.is_rect_visible(rect) {
         let painter = ui.painter();
@@ -595,7 +713,7 @@ fn history_button(
         } else {
             tokens.text_muted
         };
-        crate::sync_icons::paint(painter, icon, rect.center(), 16.0, color);
+        paint(painter, rect.center(), color);
     }
     crate::kit::always_tip(response, hint)
 }
@@ -627,17 +745,130 @@ fn maximize_button(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) 
     }
 }
 
-/// Room the header needs left of the pane type for the target: with less, the zoom button and
-/// the title already fill it. Ctrl+Shift+L works at any width.
-const TARGET_ROOM: f32 = 240.0;
+/// Path room beyond the least, before a Files header also shows search and the view picker.
+const SPARE_ROOM: f32 = 100.0;
 
-/// The target between the zoom button and the pane type (left of the zoom button is the space
-/// kept free for its percentage): a Content pane's file or a Git pane's selected row in the Files pane, or a Files
-/// pane's own folder in its tree. Find Files has it on its rows instead.
-fn target_button(ui: &mut Ui, s: &mut Session, pane: PaneId, kind: PaneKind, tokens: &Tokens) {
-    if ui.available_width() < TARGET_ROOM {
-        return;
+/// Whether the pointer or the keyboard is in the header `rect`.
+pub(crate) fn header_in_use(ui: &Ui, rect: egui::Rect) -> bool {
+    let focused = ui
+        .memory(|m| m.focused())
+        .and_then(|id| ui.ctx().read_response(id))
+        .is_some_and(|r| r.layer_id == ui.layer_id() && rect.contains(r.rect.center()));
+    focused || ui.rect_contains_pointer(rect)
+}
+
+/// `…`: every action of the pane in words, whether or not its button fits or shows.
+fn more_menu(ui: &mut Ui, s: &mut Session, pane: PaneId, kind: PaneKind, tokens: &Tokens) {
+    let button = header_icon_with(ui, tokens, "Pane actions", false, |painter, at, color| {
+        for dx in [-5.0, 0.0, 5.0] {
+            painter.circle_filled(at + egui::vec2(dx, 0.0), 1.5, color);
+        }
+    });
+    button.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Pane actions"));
+    let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&button));
+    ui.ctx()
+        .accesskit_node_builder(button.id, |node| node.set_expanded(open));
+    let many = s.layout.panes().len() > 1;
+    let maximized = s.layout.maximized == Some(pane);
+    let mut run = None;
+    egui::Popup::menu(&button).show(|ui| {
+        let mut item = |ui: &mut Ui, on: bool, text: &str, id: &'static str| {
+            let shortcut = s.registry.get(id).and_then(|c| c.shortcut).unwrap_or("");
+            let entry = egui::Button::new(text).shortcut_text(shortcut);
+            if ui.add_enabled(on, entry).clicked() {
+                run = Some(id);
+                ui.close();
+            }
+        };
+        let can_reveal = s.can_reveal(pane);
+        if kind.is_files() {
+            item(ui, can_reveal, "Show folder in the tree", "pane.reveal");
+            item(ui, true, "Find files…", "search.open");
+            let sidebar = s.layout.state(pane).is_some_and(|p| !p.sidebar_hidden);
+            let text = if sidebar {
+                "Hide sidebar"
+            } else {
+                "Show sidebar"
+            };
+            item(ui, true, text, "pane.sidebar");
+            ui.separator();
+        } else if matches!(kind, PaneKind::Content | PaneKind::Git) {
+            item(ui, can_reveal, "Show in Files", "pane.reveal");
+            ui.separator();
+        }
+        item(ui, true, "Zoom in", "pane.scale.in");
+        item(ui, true, "Zoom out", "pane.scale.out");
+        item(ui, true, "Reset zoom", "pane.scale.reset");
+        ui.separator();
+        item(ui, true, "Split left and right", "pane.split.horizontal");
+        item(ui, true, "Split top and bottom", "pane.split.vertical");
+        let size = if maximized {
+            "Restore panes"
+        } else {
+            "Maximize"
+        };
+        item(ui, many, size, "pane.maximize");
+        item(ui, many, "Close", "pane.close");
+    });
+    if let Some(id) = run {
+        let _ = s.layout.focus_pane(pane);
+        let params = if id.starts_with("pane.split") || id == "search.open" {
+            serde_json::Value::Null
+        } else {
+            serde_json::json!({ "pane": pane })
+        };
+        s.dispatch_or_notice(id, &params);
     }
+}
+
+/// The view button with its list: the same one the header of the listing has where it does not
+/// fit here.
+fn view_button(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) {
+    let view = fm_engine::view_mode_cmds::view_of(s, pane);
+    let size = egui::vec2(listing::TOGGLE_W, crate::theme::MIN_TARGET);
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    listing::view_toggle(ui, s, pane, view, rect, tokens);
+}
+
+/// Find Files in the pane's folder.
+fn search_button(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) {
+    let response = header_icon_with(
+        ui,
+        tokens,
+        "Find files in this folder (Ctrl+F)",
+        false,
+        |painter, at, color| crate::kit::paint(painter, crate::kit::Glyph::Search, at, 15.0, color),
+    );
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::Role::Button, true, "Find files in this folder")
+    });
+    if response.clicked() {
+        let _ = s.layout.focus_pane(pane);
+        s.dispatch_or_notice("search.open", &serde_json::Value::Null);
+    }
+}
+
+/// Room the header of a Content or Git pane needs left of the pane type for the target: with
+/// less, the zoom button and the title already fill it. Ctrl+Shift+L works at any width.
+const TARGET_ROOM: f32 = 240.0;
+/// The least of a Files pane's path that stays readable.
+const PATH_LEAST: f32 = 40.0;
+/// What a Files header always keeps free: some of the path, and the target after it.
+const PATH_ROOM: f32 = PATH_LEAST + 4.0 + crate::theme::MIN_TARGET;
+
+/// Width of a text button showing `text`.
+fn button_width(ui: &Ui, text: &str) -> f32 {
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let galley = ui
+        .painter()
+        .layout_no_wrap(text.to_string(), font, ui.visuals().text_color());
+    galley.size().x + ui.spacing().button_padding.x * 2.0
+}
+
+/// The target, first of the header's icons. In a Files pane it shows the pane's own folder in
+/// its tree; in a Content or Git pane it shows the file or the selected row in the Files pane.
+/// Find Files has it on its rows instead.
+fn target_button(ui: &mut Ui, s: &mut Session, pane: PaneId, kind: PaneKind, tokens: &Tokens) {
     let (name, hint) = if kind.is_files() {
         (
             "Show current folder in the tree",
@@ -695,7 +926,7 @@ fn header_icon(
     })
 }
 
-fn header_icon_with(
+pub(crate) fn header_icon_with(
     ui: &mut Ui,
     tokens: &Tokens,
     hint: &str,
@@ -705,6 +936,7 @@ fn header_icon_with(
     use crate::theme::MIN_TARGET;
     let size = egui::vec2(MIN_TARGET, ui.spacing().interact_size.y.max(MIN_TARGET));
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    crate::find_bar::note_button(ui, &response);
     if ui.is_rect_visible(rect) {
         let painter = ui.painter();
         let lit = response.hovered() || response.has_focus();
@@ -768,6 +1000,7 @@ fn kind_menu(ui: &mut Ui, s: &mut Session, pane: PaneId, current: PaneKind) {
         }
     });
     paint_dropdown_triangle(ui, &button.response);
+    crate::find_bar::note_button(ui, &button.response);
     button.response.on_hover_text("Change what this pane shows");
 }
 
@@ -775,10 +1008,11 @@ fn kind_menu(ui: &mut Ui, s: &mut Session, pane: PaneId, current: PaneKind) {
 /// Reserve room for it with trailing spaces in the label.
 pub(crate) fn paint_dropdown_triangle(ui: &Ui, response: &egui::Response) {
     let r = response.rect;
-    let color = ui.style().interact(response).fg_stroke.color;
+    let color = ui.visuals().text_color();
     let size = r.height() * 0.14;
     let c = egui::pos2(
-        r.right() - ui.spacing().button_padding.x - size,
+        // Partly in the padding: three spaces of the proportional face are narrow.
+        r.right() - ui.spacing().button_padding.x * 0.5 - size,
         r.center().y,
     );
     ui.painter().add(egui::Shape::convex_polygon(
@@ -877,7 +1111,7 @@ fn pinned_mark(ui: &mut Ui, s: &Session, pane: PaneId, tokens: &Tokens) {
 
 /// The active pane carries a bold ink stripe along its top edge and a fine accent outline;
 /// the others are left untouched so their content stays fully readable.
-fn paint_focus(ui: &Ui, tokens: &Tokens, rect: egui::Rect, focused: bool) {
+pub(crate) fn paint_focus(ui: &Ui, tokens: &Tokens, rect: egui::Rect, focused: bool) {
     let painter = ui.painter();
     if focused {
         painter.rect_stroke(
@@ -983,11 +1217,655 @@ mod tests {
         assert!(harness.query_by_label("Show in Files").is_none());
         harness.state_mut().prefs.minimal_pane_headers = true;
         set_kind(&mut harness, PaneKind::Files);
+        harness.get_by_label("Show current folder in the tree");
+        set_kind(&mut harness, PaneKind::Git);
+        assert!(harness.query_by_label("Show in Files").is_none());
+    }
+
+    /// Under the pointer (or focused) any Files header has its target after the path,
+    /// clear of every other control: wide or narrow, full or minimal.
+    #[test]
+    fn a_files_header_in_use_has_its_target_after_the_path() {
+        use egui_kittest::kittest::Queryable;
+        const TARGET: &str = "Show current folder in the tree";
+        for (path, minimal, kind, width) in [
+            ("/d", false, PaneKind::Files, 640.0),
+            ("/d", true, PaneKind::Files, 640.0),
+            (
+                "/a/very/long/path/that/never/fits/here",
+                false,
+                PaneKind::Files,
+                360.0,
+            ),
+            (
+                "/a/very/long/path/that/never/fits/here",
+                true,
+                PaneKind::Files,
+                360.0,
+            ),
+            (
+                "/a/very/long/path/that/never/fits/here",
+                false,
+                PaneKind::Sftp,
+                360.0,
+            ),
+            (
+                "/a/very/long/path/that/never/fits/here",
+                false,
+                PaneKind::Files,
+                200.0,
+            ),
+            (
+                "/a/very/long/path/that/never/fits/here",
+                false,
+                PaneKind::Network,
+                230.0,
+            ),
+        ] {
+            let mut s = ready_session();
+            // Not focused, and with a second pane so close and maximize are there.
+            let other = s
+                .layout
+                .split(1, fm_layout::Axis::Horizontal, 0.5)
+                .expect("split");
+            s.layout.focus_pane(other).expect("focus");
+            let state = s.layout.state_mut(1).expect("pane");
+            state.kind = kind;
+            state.location = VfsUri::parse(path).expect("uri");
+            s.prefs.minimal_pane_headers = minimal;
+            let tokens = Tokens::dark();
+            let mut harness = egui_kittest::Harness::builder()
+                .with_size(egui::vec2(width, 480.0))
+                .build_ui_state(
+                    move |ui, s: &mut Session| {
+                        crate::theme::apply_to(ui.ctx(), &tokens);
+                        let _ = show(ui, s, 1, &tokens);
+                    },
+                    s,
+                );
+            harness.run_steps(3);
+            let case = format!("{path} {kind:?} {width} minimal {minimal}");
+            assert!(harness.query_by_label(TARGET).is_none(), "at rest: {case}");
+            harness.hover_at(egui::pos2(60.0, 28.0));
+            harness.run_steps(3);
+            let target = harness.get_by_label(TARGET).rect();
+            let label = harness.get_by_label(path).rect();
+            assert!(target.width() >= 24.0 && target.height() >= 24.0, "{case}");
+            let picker = harness.get_by_label(&format!("{}   ", kind.label())).rect();
+            assert!(
+                target.left() > label.left() + 30.0 || path == "/d",
+                "{case}"
+            );
+            let gap = target.left() - label.right();
+            assert!(
+                (-0.5..=16.0).contains(&gap),
+                "right after the path's room: {case}"
+            );
+            for name in ["Close pane", "Maximize pane", "Zoom", "Back", "Forward"] {
+                if let Some(node) = harness.query_by_label(name) {
+                    assert!(!node.rect().intersects(target), "{case}: {name}");
+                }
+            }
+            assert!(target.right() <= picker.left() + 0.5, "{case}");
+            // Another folder name does not move it.
+            let folder = VfsUri::parse("/another/folder").expect("uri");
+            let state = harness.state_mut().layout.state_mut(1).expect("pane");
+            state.location = folder;
+            harness.run_steps(3);
+            assert_eq!(harness.get_by_label(TARGET).rect(), target, "{case}");
+        }
+    }
+
+    /// Where the pane's header has no room for the view and column buttons, or is minimal, the
+    /// listing's header has them: always exactly one of each.
+    #[test]
+    fn there_is_always_exactly_one_view_button() {
+        use egui_kittest::kittest::Queryable;
+        for view in fm_layout::ListingView::ALL {
+            for (width, minimal) in [
+                (260.0, false),
+                (420.0, false),
+                (900.0, false),
+                (900.0, true),
+            ] {
+                let mut s = ready_session();
+                s.prefs.minimal_pane_headers = minimal;
+                s.layout.state_mut(1).expect("pane").view = Some(view);
+                let tokens = Tokens::dark();
+                let mut h = egui_kittest::Harness::builder()
+                    .with_size(egui::vec2(width, 480.0))
+                    .build_ui_state(
+                        move |ui, s: &mut Session| {
+                            crate::theme::apply_to(ui.ctx(), &tokens);
+                            s.poll();
+                            let _ = show(ui, s, 1, &tokens);
+                        },
+                        s,
+                    );
+                h.run_steps(3);
+                let name = format!("View mode: {}", view.label());
+                let toggle = h.get_by_label(&name).rect();
+                assert!(toggle.right() <= width, "{view:?} {width}");
+                let top = toggle.top() < 30.0;
+                assert_eq!(
+                    top,
+                    width == 900.0 && !minimal,
+                    "{view:?} {width} {minimal}"
+                );
+                h.get_by_label("Choose view mode");
+                let columns = h.query_all_by_label("Columns").count();
+                assert_eq!(
+                    columns,
+                    usize::from(view == fm_layout::ListingView::Details)
+                );
+            }
+        }
+    }
+
+    /// Up, the view picker, search and the `…` menu act on their own pane.
+    #[test]
+    fn the_header_controls_act_on_their_own_pane() {
+        use egui_kittest::kittest::Queryable;
+        let mut s = ready_session();
+        s.registry =
+            fm_engine::Registry::from_specs(fm_engine::commands::specs()).expect("registry");
+        s.layout.state_mut(1).expect("pane").location = VfsUri::parse("/d/sub").expect("uri");
+        let other = s
+            .layout
+            .split(1, fm_layout::Axis::Horizontal, 0.5)
+            .expect("split");
+        s.layout.focus_pane(other).expect("focus");
+        let tokens = Tokens::dark();
+        let mut h = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(900.0, 480.0))
+            .build_ui_state(
+                move |ui, s: &mut Session| {
+                    crate::theme::apply_to(ui.ctx(), &tokens);
+                    s.poll();
+                    let _ = show(ui, s, 1, &tokens);
+                },
+                s,
+            );
+        h.run_steps(3);
+        h.get_by_label("Up").click();
+        h.run_steps(3);
+        let at = |h: &egui_kittest::Harness<'_, Session>| {
+            h.state().layout.state(1).expect("pane").location.clone()
+        };
+        assert_eq!(at(&h), VfsUri::parse("/d").expect("uri"));
+        assert!(h.query_by_label("Columns").is_none());
+        // One view button, in the pane's header: the listing has none of its own.
+        let toggle = h.get_by_label("View mode: Regular").rect();
+        assert!(toggle.bottom() < 50.0, "{toggle}");
+        h.get_by_label("Choose view mode").click();
+        h.run_steps(3);
+        h.get_by_label("Density");
+        h.get_by_label_contains("Details").click();
+        h.run_steps(3);
+        let moved = h.get_by_label("View mode: Details").rect();
+        assert_eq!(moved, toggle, "stays under the pointer");
+        let columns = h.get_by_label("Columns").rect();
+        assert!(columns.top() >= toggle.bottom(), "after the headings");
         assert!(
-            harness
-                .query_by_label("Show current folder in the tree")
-                .is_none()
+            columns.right() > 860.0 && columns.width() >= 24.0,
+            "{columns}"
         );
+        assert_ne!(
+            h.state().layout.state(other).expect("pane").view,
+            Some(fm_layout::ListingView::Details)
+        );
+        h.get_by_label("Find files in this folder").click();
+        h.run_steps(3);
+        let search = h.state().search.as_ref().expect("Find Files opened");
+        assert_eq!(search.query.root, Some(at(&h)));
+        h.get_by_label("Pane actions").click();
+        h.run_steps(3);
+        // The menu is drawn after the header, whose own button has the same word.
+        h.get_all_by_label_contains("Maximize")
+            .last()
+            .expect("menu item")
+            .click();
+        h.run_steps(3);
+        assert_eq!(h.state().layout.maximized, Some(1));
+    }
+
+    /// At rest a header has no zoom or maximize and no gap for them; when they show, nothing
+    /// else moves. Close is always there, last in the row. A changed zoom stays.
+    #[test]
+    fn a_header_at_rest_is_calm_and_nothing_moves_when_it_wakes() {
+        use egui_kittest::kittest::Queryable;
+        for kind in [PaneKind::Files, PaneKind::Content] {
+            let mut s = ready_session();
+            let other = s
+                .layout
+                .split(1, fm_layout::Axis::Horizontal, 0.5)
+                .expect("split");
+            s.layout.state_mut(1).expect("pane").kind = kind;
+            s.layout.focus_pane(other).expect("focus");
+            let tokens = Tokens::dark();
+            let mut h = egui_kittest::Harness::builder()
+                .with_size(egui::vec2(900.0, 480.0))
+                .build_ui_state(
+                    move |ui, s: &mut Session| {
+                        crate::theme::apply_to(ui.ctx(), &tokens);
+                        let _ = show(ui, s, 1, &tokens);
+                    },
+                    s,
+                );
+            h.run_steps(3);
+            let picker = format!("{}   ", kind.label());
+            let target = match kind {
+                PaneKind::Files => "Show current folder in the tree",
+                _ => "Show in Files",
+            };
+            let mut quiet = vec![target, "Maximize pane", "Zoom"];
+            let mut stay = vec!["Pane actions", picker.as_str(), "Close pane"];
+            if kind == PaneKind::Files {
+                stay.extend(["Find files in this folder", "Up"]);
+                quiet.splice(2..2, ["View mode: Regular", "Choose view mode"]);
+            }
+            let places = |h: &egui_kittest::Harness<'_, Session>| -> Vec<egui::Rect> {
+                stay.iter().map(|n| h.get_by_label(n).rect()).collect()
+            };
+            let shown = |h: &egui_kittest::Harness<'_, Session>| {
+                quiet
+                    .iter()
+                    .map(|n| h.query_by_label(n).is_some())
+                    .collect::<Vec<_>>()
+            };
+            let rest = places(&h);
+            assert_eq!(
+                shown(&h),
+                vec![false; quiet.len()],
+                "{kind:?}: hidden at rest"
+            );
+            let close = h.get_by_label("Close pane").rect();
+            assert!(rest.iter().all(|r| r.right() <= close.right()), "{kind:?}");
+            assert!(close.right() > 870.0, "{kind:?}: in the corner, {close}");
+            // The controls that stay are neighbours: nothing is kept free between them.
+            let mut right: Vec<egui::Rect> = rest.clone();
+            right.retain(|r| r.left() > 200.0);
+            let neighbours = |mut row: Vec<egui::Rect>| {
+                row.sort_by(|a, b| a.left().total_cmp(&b.left()));
+                for pair in row.windows(2) {
+                    let gap = pair[1].left() - pair[0].right();
+                    assert!((0.0..=12.0).contains(&gap), "{kind:?}: a gap of {gap}");
+                }
+            };
+            neighbours(right.clone());
+            h.get_by_label("Pane actions").hover();
+            h.run_steps(3);
+            assert_eq!(
+                shown(&h),
+                vec![true; quiet.len()],
+                "{kind:?}: shown under the pointer"
+            );
+            // All icons are one group, then the pane type and close in the corner.
+            let woken: Vec<_> = quiet.iter().map(|n| h.get_by_label(n).rect()).collect();
+            let corner = [rest[0], rest[1], close];
+            assert!(
+                corner.windows(2).all(|p| p[0].right() <= p[1].left()),
+                "{kind:?}"
+            );
+            assert!(
+                woken.windows(2).all(|p| p[0].right() <= p[1].left()),
+                "{kind:?}"
+            );
+            neighbours(right.into_iter().chain(woken).collect());
+            assert_eq!(places(&h), rest, "{kind:?}: nothing moved");
+            h.hover_at(egui::pos2(450.0, 400.0));
+            h.run_steps(3);
+            assert_eq!(shown(&h), vec![false; quiet.len()]);
+            h.get_by_label("Pane actions").focus();
+            h.run_steps(3);
+            assert_eq!(
+                shown(&h),
+                vec![true; quiet.len()],
+                "{kind:?}: shown for the keyboard"
+            );
+            h.get_by_label("Close pane").focus();
+            h.run_steps(3);
+            assert!(h.get_by_label("Close pane").is_focused(), "{kind:?}");
+        }
+    }
+
+    /// Two Files panes side by side, in full size, at `/d` with their trees at `/`.
+    fn dual(size: egui::Vec2) -> (egui_kittest::Harness<'static, Session>, PaneId) {
+        let mut s = ready_session();
+        s.registry =
+            fm_engine::Registry::from_specs(fm_engine::commands::specs()).expect("registry");
+        let other = s
+            .layout
+            .split(1, fm_layout::Axis::Horizontal, 0.5)
+            .expect("split");
+        for pane in [1, other] {
+            *s.layout.state_mut(pane).expect("pane") = fm_layout::PaneState::new_rooted(
+                VfsUri::parse("/d").expect("uri"),
+                VfsUri::parse("/").expect("uri"),
+            );
+        }
+        let tokens = Tokens::dark();
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(size)
+            .build_ui_state(
+                move |ui, s: &mut Session| {
+                    crate::theme::apply_to(ui.ctx(), &tokens);
+                    s.poll();
+                    let half = ui.available_width() / 2.0 - 4.0;
+                    let height = ui.available_height();
+                    ui.horizontal_top(|ui| {
+                        for pane in [1, other] {
+                            let down = Layout::top_down(Align::Min);
+                            ui.allocate_ui_with_layout(egui::vec2(half, height), down, |ui| {
+                                show(ui, s, pane, &tokens);
+                            });
+                        }
+                    });
+                },
+                s,
+            );
+        harness.run_steps(4);
+        (harness, other)
+    }
+
+    /// Collapsing one sidebar gives its room to that list and touches nothing else; it comes
+    /// back as wide, expanded and scrolled as it was. The target opens it too.
+    #[test]
+    fn each_sidebar_collapses_on_its_own_and_comes_back_as_it_was() {
+        use egui_kittest::kittest::{NodeT, Queryable};
+        let (mut h, other) = dual(egui::vec2(1200.0, 480.0));
+        let state = h.state_mut().layout.state_mut(1).expect("pane");
+        state.tree_width = 280.0;
+        state.tree.expand(VfsUri::parse("/d").expect("uri"));
+        h.run_steps(4);
+        let before = h.state().layout.state(1).expect("pane").clone();
+        let untouched = h.state().layout.state(other).expect("pane").clone();
+        let toggle = |h: &egui_kittest::Harness<'_, Session>| {
+            let node = h.get_all_by_label("Sidebar").next().expect("the first");
+            let on = node.accesskit_node().toggled() == Some(egui::accesskit::Toggled::True);
+            assert!(node.rect().width() >= 24.0 && node.rect().height() >= 24.0);
+            (node.rect(), on)
+        };
+        let targets = |h: &egui_kittest::Harness<'_, Session>| {
+            h.get_all_by_label("Pane actions")
+                .map(|n| n.rect())
+                .collect::<Vec<_>>()
+        };
+        let (spot, on) = toggle(&h);
+        assert!(on, "shown");
+        let header = targets(&h);
+        assert_eq!(h.query_all_by_label("Places").count(), 2);
+        h.get_all_by_label("Sidebar").next().expect("first").click();
+        h.run_steps(4);
+        assert_eq!(h.query_all_by_label("Places").count(), 1);
+        assert_eq!(toggle(&h), (spot, false), "the button stays put");
+        assert_eq!(targets(&h), header, "the header too");
+        h.get_all_by_label("Sidebar").next().expect("first").click();
+        h.run_steps(4);
+        let after = h.state().layout.state(1).expect("pane").clone();
+        assert_eq!(after.tree_width, before.tree_width);
+        assert_eq!(after.tree, before.tree);
+        assert_eq!(h.state().layout.state(other).expect("pane"), &untouched);
+
+        h.get_all_by_label("Sidebar").next().expect("first").click();
+        h.run_steps(4);
+        h.get_all_by_label("Show current folder in the tree")
+            .next()
+            .expect("the first pane's target")
+            .click();
+        h.run_steps(4);
+        assert_eq!(h.query_all_by_label("Places").count(), 2, "opened again");
+    }
+
+    /// Counts and selection are the pane's own, and never start a job that walks folders.
+    #[test]
+    fn each_files_pane_has_its_own_status_line() {
+        use egui_kittest::kittest::Queryable;
+        let (mut h, _) = dual(egui::vec2(1200.0, 480.0));
+        assert_eq!(h.query_all_by_label("2 items").count(), 2);
+        let listing = &mut h.state_mut().layout.state_mut(1).expect("pane").listing;
+        listing.select_only(Some("f.txt"), 1);
+        h.run_steps(3);
+        h.get_by_label("1 selected · 1 B");
+        let listing = &mut h.state_mut().layout.state_mut(1).expect("pane").listing;
+        listing.select_only(Some("sub"), 0);
+        h.run_steps(3);
+        h.get_by_label("1 selected");
+        assert!(h.query_by_label("1 selected · 1 B").is_none());
+        // No room: what is selected stays, inside the pane.
+        let (mut h, _) = dual(egui::vec2(420.0, 480.0));
+        let listing = &mut h.state_mut().layout.state_mut(1).expect("pane").listing;
+        listing.select_only(Some("f.txt"), 1);
+        h.run_steps(3);
+        let line = h.get_by_label("1 selected · 1 B").rect();
+        assert!(line.right() <= 206.0, "{line:?}");
+    }
+
+    /// The folders of a long path stay where they are when zoom, maximize and close show.
+    #[test]
+    fn a_long_path_does_not_move_when_the_header_wakes() {
+        use egui_kittest::kittest::Queryable;
+        for width in [620.0, 700.0, 780.0, 860.0] {
+            let mut s = ready_session();
+            let other = s
+                .layout
+                .split(1, fm_layout::Axis::Horizontal, 0.5)
+                .expect("split");
+            s.layout.focus_pane(other).expect("focus");
+            let deep = VfsUri::parse("/first/second/third/fourth/fifth/sixth").expect("uri");
+            s.layout.state_mut(1).expect("pane").location = deep;
+            let tokens = Tokens::dark();
+            let mut h = egui_kittest::Harness::builder()
+                .with_size(egui::vec2(width, 480.0))
+                .build_ui_state(
+                    move |ui, s: &mut Session| {
+                        crate::theme::apply_to(ui.ctx(), &tokens);
+                        let _ = show(ui, s, 1, &tokens);
+                    },
+                    s,
+                );
+            h.run_steps(3);
+            let folders = |h: &egui_kittest::Harness<'_, Session>| {
+                h.query_all_by_label_contains("Go to /")
+                    .map(|n| n.rect())
+                    .collect::<Vec<_>>()
+            };
+            let rest = folders(&h);
+            assert!(!rest.is_empty(), "{width}");
+            h.get_by_label("Pane actions").hover();
+            h.run_steps(3);
+            h.get_by_label("Close pane");
+            assert_eq!(folders(&h), rest, "{width}");
+            let target = h.get_by_label("Show current folder in the tree").rect();
+            assert!(rest.iter().all(|r| !r.intersects(target)), "{width}");
+        }
+    }
+
+    /// Ctrl+wheel over a popup or menu does not reach the pane below it.
+    #[test]
+    fn ctrl_wheel_over_a_popup_leaves_the_pane_behind_it_alone() {
+        let mut s = ready_session();
+        s.registry =
+            fm_engine::Registry::from_specs(fm_engine::commands::specs()).expect("registry");
+        let tokens = Tokens::dark();
+        let mut h = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(640.0, 480.0))
+            .build_ui_state(
+                move |ui, s: &mut Session| {
+                    let _ = show(ui, s, 1, &tokens);
+                    egui::Area::new(egui::Id::NULL.with("popup"))
+                        .order(egui::Order::Foreground)
+                        .fixed_pos(egui::pos2(100.0, 100.0))
+                        .show(ui.ctx(), |ui| {
+                            ui.set_min_size(egui::vec2(200.0, 200.0));
+                            let _ = ui.button("Paste");
+                        });
+                },
+                s,
+            );
+        h.run_steps(3);
+        let mut zoom_at = |at: egui::Pos2| {
+            h.hover_at(at);
+            h.run_steps(1);
+            h.event(egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Line,
+                delta: egui::vec2(0.0, 1.0),
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Wheel,
+                modifiers: egui::Modifiers::COMMAND,
+            });
+            h.event(egui::Event::Zoom(1.3));
+            h.run_steps(2);
+            h.state().layout.state(1).expect("pane").view_scale
+        };
+        assert_eq!(zoom_at(egui::pos2(200.0, 200.0)), 1.0);
+        assert!(zoom_at(egui::pos2(500.0, 300.0)) > 1.1);
+    }
+
+    /// Files, a pinned preview, Git, two terminals and Media: focusing each in turn changes
+    /// neither the selection nor the pin, whose state stays visible, and the splits, pins and
+    /// sidebars come back from a saved layout.
+    #[test]
+    fn focus_selection_and_pins_are_distinct_in_six_panes() {
+        use egui_kittest::kittest::{NodeT, Queryable};
+        use fm_layout::Axis;
+        let mut s = ready_session();
+        s.registry =
+            fm_engine::Registry::from_specs(fm_engine::commands::specs()).expect("registry");
+        let content = s.layout.split(1, Axis::Horizontal, 0.3).expect("split");
+        let term = s
+            .layout
+            .split(content, Axis::Horizontal, 0.4)
+            .expect("split");
+        let media = s.layout.split(term, Axis::Horizontal, 0.6).expect("split");
+        let git = s.layout.split(content, Axis::Vertical, 0.5).expect("split");
+        let term2 = s.layout.split(term, Axis::Vertical, 0.5).expect("split");
+        for (pane, kind) in [
+            (content, PaneKind::Content),
+            (git, PaneKind::Git),
+            (term, PaneKind::Terminal),
+            (term2, PaneKind::Terminal),
+            (media, PaneKind::Media),
+        ] {
+            s.layout.state_mut(pane).expect("pane").kind = kind;
+        }
+        s.dispatch(
+            "pane.content.source",
+            &serde_json::json!({"source": 1, "pane": content}),
+        )
+        .expect("pin");
+        let files = s.layout.state_mut(1).expect("pane");
+        files.listing.select_only(Some("f.txt"), 1);
+        files.tree_width = 250.0;
+        files.show_sidebar(false);
+        let tokens = Tokens::dark();
+        // The preview is drawn; the shells of the terminals are not started.
+        let mut h = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(480.0, 400.0))
+            .build_ui_state(
+                move |ui, s: &mut Session| {
+                    crate::theme::apply_to(ui.ctx(), &tokens);
+                    s.poll();
+                    let _ = show(ui, s, content, &tokens);
+                },
+                s,
+            );
+        for pane in [1, content, git, term, term2, media] {
+            h.state_mut().layout.focus_pane(pane).expect("focus");
+            h.run_steps(3);
+            let layout = &h.state().layout;
+            assert_eq!(layout.focused(), pane);
+            assert!(layout.state(1).expect("pane").listing.is_selected("f.txt"));
+            assert_eq!(
+                layout.state(content).expect("pane").content_source,
+                fm_layout::ContentSource::Pane(1)
+            );
+            let pin = h.get_by_label_contains("Pinned to Files");
+            assert_eq!(
+                pin.accesskit_node().toggled(),
+                Some(egui::accesskit::Toggled::True)
+            );
+            assert_eq!(crate::content::pinned_by(h.state(), 1), [content]);
+        }
+        // Keyboard focus on the pin marks the pane it shows, like the pointer does.
+        assert_eq!(crate::content::hovered_source(&h.ctx), None);
+        h.get_by_label_contains("Pinned to Files").focus();
+        h.run_steps(2);
+        assert_eq!(crate::content::hovered_source(&h.ctx), Some(1));
+
+        let json = serde_json::to_string(&h.state().layout).expect("json");
+        let mut again: fm_layout::Layout = serde_json::from_str(&json).expect("restore");
+        again.validate().expect("valid");
+        assert_eq!(again.root, h.state().layout.root, "splits");
+        let files = again.state(1).expect("pane");
+        assert!(files.sidebar_hidden && files.tree_width == 250.0);
+        assert_eq!(
+            again.state(content).expect("pane").content_source,
+            fm_layout::ContentSource::Pane(1)
+        );
+    }
+
+    /// Two Files panes: each target scrolls its own tree only.
+    #[test]
+    fn a_target_leaves_the_other_panes_tree_alone() {
+        use egui_kittest::kittest::Queryable;
+        let mut s = ready_session();
+        s.registry =
+            fm_engine::Registry::from_specs(fm_engine::commands::specs()).expect("registry");
+        let other = s
+            .layout
+            .split(1, fm_layout::Axis::Horizontal, 0.5)
+            .expect("split");
+        for pane in [1, other] {
+            *s.layout.state_mut(pane).expect("pane") = fm_layout::PaneState::new_rooted(
+                VfsUri::parse("/d").expect("uri"),
+                VfsUri::parse("/").expect("uri"),
+            );
+        }
+        s.layout.focus_pane(other).expect("focus");
+        let tokens = Tokens::dark();
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(1200.0, 480.0))
+            .build_ui_state(
+                move |ui, s: &mut Session| {
+                    crate::theme::apply_to(ui.ctx(), &tokens);
+                    s.poll();
+                    ui.horizontal_top(|ui| {
+                        for pane in [1, other] {
+                            ui.allocate_ui(egui::vec2(590.0, 480.0), |ui| {
+                                show(ui, s, pane, &tokens);
+                            });
+                        }
+                    });
+                },
+                s,
+            );
+        harness.run_steps(4);
+        for pane in [1, other] {
+            let state = harness.state_mut().layout.state_mut(pane).expect("pane");
+            state.tree.focused = None;
+            state.listing.select_only(Some("f.txt"), 1);
+        }
+        harness
+            .get_all_by_label("Pane actions")
+            .next()
+            .expect("the first pane's header")
+            .hover();
+        harness.run_steps(3);
+        harness
+            .get_all_by_label("Show current folder in the tree")
+            .min_by(|a, b| a.rect().left().total_cmp(&b.rect().left()))
+            .expect("the first pane's target")
+            .click();
+        harness.run_steps(4);
+        let layout = &harness.state().layout;
+        let (first, second) = (
+            layout.state(1).expect("pane"),
+            layout.state(other).expect("pane"),
+        );
+        assert_eq!(first.tree.focused, VfsUri::parse("/d").ok());
+        assert_eq!(second.tree.focused, None);
+        assert!(first.listing.is_selected("f.txt"));
     }
 
     #[test]
@@ -1012,6 +1890,8 @@ mod tests {
                 );
             harness.run_steps(2);
             harness.state_mut().notice = None;
+            harness.get_by_label("Pane actions").hover();
+            harness.run_steps(2);
             harness.get_by_label("Close pane").click();
             harness.run_steps(2);
             let s = harness.state();
@@ -1039,7 +1919,7 @@ mod tests {
                     .expect("split");
                 s.layout.state_mut(1).expect("pane").kind = kind;
                 let mut harness = egui_kittest::Harness::builder()
-                    .with_size(egui::vec2(640.0, 480.0))
+                    .with_size(egui::vec2(700.0, 480.0))
                     .build_ui_state(
                         move |ui, s: &mut Session| {
                             crate::theme::apply_to(ui.ctx(), &tokens);
@@ -1062,12 +1942,14 @@ mod tests {
                     harness.query_by_label(&zoom_in).is_none(),
                     "{kind:?}: the controls stay hidden until the magnifier is clicked"
                 );
+                harness.get_by_label("Pane actions").hover();
+                harness.run_steps(2);
                 let magnifier = harness.get_by_label("Zoom").rect();
                 let picker = harness.get_by_label(&format!("{}   ", kind.label())).rect();
                 assert!(
                     magnifier.right() <= picker.left()
                         && (magnifier.center().y - picker.center().y).abs() < 2.0,
-                    "{kind:?}: the magnifier sits left of the pane type"
+                    "{kind:?}: the magnifier is among the icons, before the pane type"
                 );
                 let min = crate::theme::MIN_TARGET;
                 assert!(
@@ -1091,12 +1973,10 @@ mod tests {
                 harness.get_by_label(&zoom_in).click();
                 harness.run_steps(2);
                 assert!((scale(&harness, 1) - 1.2).abs() < 1e-4, "{kind:?}");
-                // No layout shift: showing the percentage moves neither the button nor the popup.
-                assert_eq!(
-                    harness.get_by_label("Zoom, 120%").rect(),
-                    magnifier,
-                    "{kind:?}"
-                );
+                // The percentage grows to the left: magnifier and popup stay where they are.
+                let zoomed = harness.get_by_label("Zoom, 120%").rect();
+                assert_eq!(zoomed.right_bottom(), magnifier.right_bottom(), "{kind:?}");
+                assert!(zoomed.left() < magnifier.left(), "{kind:?}");
                 assert_eq!(harness.get_by_label(&zoom_in).rect(), plus, "{kind:?}");
                 assert_eq!(scale(&harness, other), 1.0, "{kind:?}: other pane");
                 // Zoomed: the percentage is on the button itself, not only a colour.
@@ -1110,7 +1990,7 @@ mod tests {
                 let label = format!("Zoom, {shown}");
                 assert_eq!(
                     harness.get_by_label(&label).rect(),
-                    magnifier,
+                    zoomed,
                     "{kind:?}: {shown}"
                 );
                 assert_eq!(
@@ -1142,7 +2022,7 @@ mod tests {
                 s.layout.state_mut(1).expect("pane").kind = kind;
                 s.layout.focus_pane(other).expect("focus");
                 let mut harness = egui_kittest::Harness::builder()
-                    .with_size(egui::vec2(640.0, 480.0))
+                    .with_size(egui::vec2(900.0, 480.0))
                     .build_ui_state(
                         move |ui, s: &mut Session| {
                             crate::theme::apply_to(ui.ctx(), &tokens);
@@ -1151,14 +2031,16 @@ mod tests {
                         s,
                     );
                 harness.run_steps(2);
+                harness.get_by_label("Pane actions").hover();
+                harness.run_steps(2);
                 let button = harness.get_by_label("Maximize pane");
                 assert_eq!(button.accesskit_node().toggled(), Some(Toggled::False));
                 let rect = button.rect();
                 let picker = harness.get_by_label(&format!("{}   ", kind.label())).rect();
                 let close = harness.get_by_label("Close pane").rect();
                 assert!(
-                    picker.right() <= rect.left() && rect.right() <= close.left(),
-                    "{kind:?}: between the pane type and the close button"
+                    rect.right() <= picker.left() && picker.right() <= close.left(),
+                    "{kind:?}: before the pane type, with close in the corner"
                 );
                 let min = crate::theme::MIN_TARGET;
                 assert!(
@@ -1222,6 +2104,8 @@ mod tests {
                         },
                         s,
                     );
+                harness.run_steps(2);
+                harness.hover_at(egui::pos2(300.0, 20.0));
                 harness.run_steps(2);
                 for name in ["Close pane", "Maximize pane", "Zoom", "Back", "Forward"] {
                     assert_eq!(

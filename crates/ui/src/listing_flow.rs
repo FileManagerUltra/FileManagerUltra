@@ -387,7 +387,8 @@ pub(crate) fn show(
         && !tree_active
         && !crate::dialog_style::dialog_open(ui.ctx())
         && !ui.ctx().text_edit_focused()
-        && !crate::content::grid_has_keyboard(ui.ctx())
+        && !egui::Popup::is_any_open(ui.ctx())
+        && !crate::find_bar::owns_keyboard(ui.ctx())
     {
         crate::listing::esc_clears_filter(ui, s, pane);
         crate::listing::type_to_filter(ui, s, pane);
@@ -432,7 +433,10 @@ pub(crate) fn show(
 
     let saved = s.layout.state(pane).map_or(0.0, |p| p.listing.scroll_x);
     let mut scroll_x = saved.clamp(0.0, flow.max_scroll(view_w));
-    if moved && let Some(state) = s.layout.state(pane) {
+    let taller = crate::row_density::changed_with_cursor(ui, pane, pitch);
+    if (moved || taller)
+        && let Some(state) = s.layout.state(pane)
+    {
         let cell = cursor_cell(&state.listing, names.len(), specials);
         scroll_x = if revealed {
             let (col, _) = flow.cell(cell);
@@ -537,6 +541,12 @@ pub(crate) fn show(
             }
         }
     }
+    let cursor = s.layout.state(pane).map_or(0, |state| {
+        cursor_cell(&state.listing, names.len(), specials)
+    });
+    let (column, _) = flow.cell(cursor);
+    let cursor_seen = flow.visible_columns(scroll_x, view_w).contains(&column);
+    crate::row_density::remember(ui, pane, pitch, cursor_seen, 0.0);
     drag_column_edges(
         ui, pane, &location, &flow, cells_rect, scroll_x, dragged_id, tokens,
     );
@@ -1020,6 +1030,9 @@ mod tests {
         assert_eq!(h.state().notice, None);
         assert_eq!(view(&h), Some(fm_layout::ListingView::Details));
         h.get_by_label("View mode: Details").click();
+        h.run();
+        assert_eq!(view(&h), Some(fm_layout::ListingView::Thumbnails));
+        h.get_by_label("View mode: Thumbnails").click();
         h.run();
         assert_eq!(view(&h), Some(fm_layout::ListingView::List));
         h.get_by_label("View mode: List").click();

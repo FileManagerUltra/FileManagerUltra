@@ -86,6 +86,29 @@ pub fn attach(response: &Response, s: &Session, uri: &VfsUri, open: &mut Option<
             });
             ui.close();
         }
+        // A gallery with subfolders: go to the folder this file is in.
+        let deeper = s.layout.state(s.layout.focused()).is_some_and(|st| {
+            fm_engine::gallery::includes_subfolders(st)
+                && uri.parent().is_some_and(|folder| folder != st.location)
+        });
+        if deeper
+            && let Some(spec) = s.registry.get("file.reveal")
+            && ui
+                .button(spec.label)
+                .on_hover_text("Open the folder of this file here and select the file")
+                .clicked()
+        {
+            ui.ctx().data_mut(|d| {
+                d.insert_temp(
+                    Id::NULL.with("folder-context-command"),
+                    Some(FolderAction {
+                        id: spec.id,
+                        folder: uri.clone(),
+                    }),
+                )
+            });
+            ui.close();
+        }
         if uri.file_name().is_some_and(|n| {
             fm_content::thumbs::classify(n) == fm_content::thumbs::ThumbKind::Image
         }) {
@@ -349,8 +372,11 @@ pub fn attach_folder(response: &Response, s: &mut Session, pane: PaneId, folder:
                 state.tree.focused = Some(folder.clone());
             } else {
                 state.tree.active = false;
-                state.listing.focus_current();
             }
+        }
+        if folder.is_none() {
+            // Also lets go of what a gallery with subfolders has selected.
+            s.gallery_clear(pane);
         }
     }
     let Some(folder) = folder

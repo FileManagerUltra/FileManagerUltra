@@ -43,6 +43,8 @@ pub(crate) enum Icon {
     Files,
     /// A pulse line: a log followed as it grows.
     Pulse,
+    /// A row of workspace tabs with one panel under all of them.
+    AllWorkspaces,
 }
 
 /// Hit area of an icon button at zoom 1.
@@ -364,6 +366,18 @@ pub(crate) fn paint(p: &Painter, icon: Icon, c: Pos2, size: f32, color: Color32)
                 (6.0, 3.5),
                 (3.0, 3.5),
             ]);
+        }
+        Icon::AllWorkspaces => {
+            for x in [-7.5, -2.0, 3.5] {
+                let tab = Rect::from_min_max(at(x, -6.5), at(x + 4.0, -3.5));
+                p.rect_filled(tab, 0.5 * k, color);
+            }
+            p.rect_stroke(
+                Rect::from_min_max(at(-6.75, -0.5), at(6.75, 6.0)),
+                1.0 * k,
+                st,
+                egui::StrokeKind::Middle,
+            );
         }
         Icon::Pulse => {
             line(&[

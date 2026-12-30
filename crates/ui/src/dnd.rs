@@ -50,18 +50,27 @@ pub fn register_zone(ctx: &Context, rect: Rect, dest: VfsUri, priority: u8) {
     });
 }
 
+/// The panes of the frame being drawn and of the one before. Only what was on screen counts:
+/// a pane of another workspace, or one that was closed, must not catch a drop.
 #[derive(Clone, Default)]
-struct PaneRects(Vec<(PaneId, Rect)>);
+struct PaneRects {
+    pass: u64,
+    current: Vec<(PaneId, Rect)>,
+    last: Vec<(PaneId, Rect)>,
+}
 
 /// Remember where a pane was drawn this frame, so OS file drops can find the pane under the
 /// pointer.
 pub fn note_pane(ctx: &Context, pane: PaneId, rect: Rect) {
+    let pass = ctx.cumulative_pass_nr();
     ctx.data_mut(|d| {
-        let rects = &mut d
-            .get_temp_mut_or_default::<PaneRects>(Id::NULL.with("fm-pane-rects"))
-            .0;
-        rects.retain(|(p, _)| *p != pane);
-        rects.push((pane, rect));
+        let rects = d.get_temp_mut_or_default::<PaneRects>(Id::NULL.with("fm-pane-rects"));
+        if rects.pass != pass {
+            rects.last = std::mem::take(&mut rects.current);
+            rects.pass = pass;
+        }
+        rects.current.retain(|(p, _)| *p != pane);
+        rects.current.push((pane, rect));
     });
 }
 
@@ -117,15 +126,18 @@ pub fn os_drop_dest(ctx: &Context, pos: Pos2) -> Option<VfsUri> {
     })
 }
 
-/// The pane drawn under `pos` last frame.
+/// The pane drawn under `pos` in the last complete frame.
 pub fn pane_at(ctx: &Context, pos: Pos2) -> Option<PaneId> {
+    let pass = ctx.cumulative_pass_nr();
     ctx.data(|d| {
-        d.get_temp::<PaneRects>(Id::NULL.with("fm-pane-rects"))
-            .and_then(|r| {
-                r.0.iter()
-                    .find(|(_, rect)| rect.contains(pos))
-                    .map(|(p, _)| *p)
-            })
+        let rects = d.get_temp::<PaneRects>(Id::NULL.with("fm-pane-rects"))?;
+        let complete = if rects.pass == pass {
+            &rects.last
+        } else {
+            &rects.current
+        };
+        let mut found = complete.iter().filter(|(_, rect)| rect.contains(pos));
+        found.next().map(|(pane, _)| *pane)
     })
 }
 
@@ -149,7 +161,7 @@ pub fn payload_for(s: &Session, pane: PaneId, name: &str, uri: &VfsUri) -> DragP
         .layout
         .state(pane)
         .filter(|st| st.listing.is_selected(name))
-        .map(|st| fm_engine::file_cmds::selection_uris(s, st))
+        .map(|_| fm_engine::file_cmds::selection_uris(s, pane))
         .filter(|v| !v.is_empty())
         .unwrap_or_else(|| vec![uri.clone()]);
     DragPayload {

@@ -1,5 +1,6 @@
 //! Directory thumbnails: which files get one, how it is made, and the on-disk PNG cache.
-//! Only local files are thumbnailed (a remote folder would pull every file over the wire).
+//! Only local files are decoded (a remote folder would pull every file over the wire); of
+//! remote media only the small previews the backend itself has are used.
 
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
@@ -126,6 +127,11 @@ pub fn make_as(vfs: &dyn Vfs, entry: &Entry, edge: u32, kind: ThumbKind) -> Opti
         rgba,
     };
     thumb.valid().then_some(thumb)
+}
+
+/// A photo we cannot decode, somewhere that may have a preview of it (a phone).
+pub fn needs_backend_preview(entry: &Entry) -> bool {
+    !is_local(entry) && is_heif(&entry.name)
 }
 
 /// HEIC/HEIF photos (phones save these); only a backend's own thumbnail shows them.

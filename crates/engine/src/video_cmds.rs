@@ -216,7 +216,10 @@ impl Session {
                     .video()
                     .is_some_and(|v| !v.playing && v.info.path == info.path);
                 let opened = held.as_deref() == Some(info.path.as_str());
-                let autoplay = self.prefs.content_video_autoplay && !was_paused && !opened;
+                let autoplay = self.prefs.content_video_autoplay
+                    && !was_paused
+                    && !opened
+                    && !slot.pane().information;
                 slot.set_video(Some(VideoState::new(info, autoplay)));
                 if autoplay {
                     started = Some(*pane);

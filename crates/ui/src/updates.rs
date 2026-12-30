@@ -15,9 +15,9 @@ pub fn show(ui: &mut egui::Ui, session: &mut Session, tokens: &Tokens) {
     let UpdateStatus::Available { version, .. } = &session.updates.status else {
         return;
     };
-    use crate::activity_card::{self as card, Tone};
+    use crate::activity_card as card;
     let title = format!("Version {version} is available.");
-    card::card(ui, tokens, Tone::Info, "Update", None, |ui| {
+    card::card(ui, tokens, "Update", |ui| {
         card::text(ui, tokens, &title);
         card::detail(
             ui,
@@ -33,14 +33,12 @@ pub fn show(ui: &mut egui::Ui, session: &mut Session, tokens: &Tokens) {
             {
                 session.dispatch_or_notice("app.updates.download", &Params::Null);
             }
-            card::end(ui, |ui| {
-                if card::quiet(ui, tokens, "Dismiss update")
-                    .on_hover_text("Hide this notice until the next version")
-                    .clicked()
-                {
-                    session.dispatch_or_notice("app.updates.dismiss", &Params::Null);
-                }
-            });
+            if card::quiet(ui, tokens, "Dismiss update")
+                .on_hover_text("Hide this notice until the next version")
+                .clicked()
+            {
+                session.dispatch_or_notice("app.updates.dismiss", &Params::Null);
+            }
         });
     });
 }

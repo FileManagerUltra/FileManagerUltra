@@ -316,7 +316,7 @@ Yes, works as expected
 3. View → Theme → System follows the OS setting (toggle the OS theme and watch the window).
 No, system does behave different to dark or light, but my system is set to dark and I would expect dark. I only see the menubar and the status bar go dark.
 
-4. One pane shows a tree (left) and a virtualized listing (right); the status bar shows the focused pane's location, item count and theme.
+4. One pane shows a tree (left) and a virtualized listing (right); the line below it shows the item count, the selection and the free space, and has the button (also `F9`) that hides the tree. Click a folder in the path to go there; `Ctrl+L` types a path.
 Yes works
 
 5. Panes → Split Horizontally/Vertically creates a second pane; click focuses a pane (accent ring), `Tab` swaps with the previous pane, `Panes → Close` removes it.
@@ -360,16 +360,16 @@ Use a scratch directory with a few files, a subfolder and one name that exists i
 
 ### View modes and Details columns (change `add-listing-view-modes`)
 
-1. In a Files pane press `Ctrl+F1` (List), `Ctrl+F2` (Regular), `Ctrl+F3` (Details); View → View mode shows the same three with a check, and the button at the right end of the column header cycles them. Each pane keeps its own view; save and reopen a workspace and the views come back. Preferences → Files → Default view sets the view of new panes (split one to check).
+1. In a Files pane press `Ctrl+F1` (List), `Ctrl+F2` (Regular), `Ctrl+F3` (Details); View → View mode shows these and Thumbnails with a check, and the button at the right end of the column header cycles them or opens a menu. Each pane keeps its own view; save and reopen a workspace and the views come back. Preferences → Files → Default view sets the view of new panes (split one to check).
 2. List: names flow top to bottom, then into the next column; the wheel and the thin bar scroll sideways. Arrows move within and across columns, Page Up/Down a screenful of columns, Home/End the ends; long names show in full in a tooltip. The "Sort:" dropdown sets key, direction and Folders first.
-3. Details: the default columns are Size, Modified, Type, Permissions, Owner, Group. Right-click the header for the chooser (groups, "Local files only" on content groups, Reset). Drag a column's left edge to resize, double-click to fit; with many columns the table scrolls sideways while Name stays put.
+3. Details: the default columns are Size, Modified, Type, Permissions, Owner, Group. Right-click the header for the chooser (groups, "Local files only" on content groups, Reset). Presets fill the chooser with a ready set. Drag a header (or use Move left/right in the chooser) to reorder; Escape cancels. View → Density sets the row height of this pane only. Drag a column's left edge to resize, double-click to fit; with many columns the table scrolls sideways while Name stays put.
 4. A folder of photos with Date taken / Camera model / Exposure: values fill in shortly after the rows appear (faint dots while reading). Sort by Date taken: the header shows a progress bar, then the list re-sorts once. Music files show artist, album, track and duration; PDFs pages and title. On an SFTP or SMB location these columns stay empty and their header tooltip says they are not available there.
 
 ### Thumbnails, opening files, paging (change `thumbnails-and-open`)
 
-1. Open a Content pane (`Ctrl+Shift+P`), navigate its source Files pane into a folder of images: the header offers a thumbnails toggle (also View → Content Thumbnails). Tiles appear; scroll a large folder and confirm the UI never stalls and off-screen tiles are not all decoded.
-2. View → Thumbnail Size cycles small → medium → large and the visible tiles re-render. Arrow keys / PageUp / PageDown / Home / End move the tile focus without the Files pane stealing the keys. View → Clear Thumbnail Cache empties it (tiles reload).
-3. A folder on a remote location keeps the summary card (no downloads). A file edited on disk shows a regenerated thumbnail.
+1. In a Files pane go to a folder of images and choose View → View mode → Thumbnails. Tiles appear; tick Include subfolders and the pictures of the folders below come in while Stop ends the search; scroll a large folder and confirm the UI never stalls and off-screen tiles are not all decoded.
+2. View → Thumbnail Size cycles small → medium → large and the visible tiles re-render. Arrow keys / PageUp / PageDown / Home / End move over the tiles. View → Clear Thumbnail Cache empties it (tiles reload).
+3. A folder on a server shows name tiles and says why (no downloads); a phone folder shows the small previews of the phone, HEIC photos included. A file edited on disk shows a regenerated thumbnail.
 4. Double-click a document (e.g. a PDF or an image) in a Files pane: it opens in the system default application; the pane does not navigate.
 5. Double-click an executable script: a "Run program?" dialog offers *Run* / *Open as document* / *Cancel*; nothing starts until chosen. Cancel leaves the app untouched.
 6. A folder still navigates on Enter/double-click. Layout keys in the listing: PageUp/PageDown move a screenful, Shift extends the selection, the view scrolls to the focused row.
@@ -378,7 +378,7 @@ Use a scratch directory with a few files, a subfolder and one name that exists i
 
 Needs a real OpenSSH server (e.g. `sudo systemctl start sshd`, or `docker run -p 2222:2222 lscr.io/linuxserver/openssh-server`).
 
-1. Pane type selector ▸ SFTP (or File ▸ Connect to Server…): the pane shows the connect form; enter host/port/user/password, Connect. A "Trust this host?" dialog shows the fingerprint (compare with `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`); Trust, and the same pane lists the remote folder, with a badge in its header and free space in the status bar.
+1. Pane type selector ▸ SFTP (or File ▸ Connect to Server…): the pane shows the connect form; enter host/port/user/password, Connect. A "Trust this host?" dialog shows the fingerprint (compare with `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`); Trust, and the same pane lists the remote folder, with a badge in its header and free space in the line below the list.
 2. Reconnect: the second connect does not prompt. Wrong password shows an error and keeps the form; the password is never written to disk (`grep -r` the config dir).
 3. Copy/move between a local and the remote pane (F5/F6, drag & drop); cancel a large transfer and confirm no `.part` file remains. Delete/rename/mkdir on the remote.
 4. Stop sshd: within ~5 s the pane shows the offline banner, keeps its listing, mutating commands are disabled; restart sshd and click Reconnect.
@@ -389,7 +389,7 @@ Needs a real OpenSSH server (e.g. `sudo systemctl start sshd`, or `docker run -p
 
 ### Current folder row (change `current-folder-row`)
 
-1. Select folders in the tree: each time the listing opens, its cursor is on the `.` row (nothing selected) and a Content pane following that Files pane shows the folder itself (summary card, or the thumbnail grid with thumbnails on).
+1. Select folders in the tree: each time the listing opens, its cursor is on the `.` row (nothing selected) and a Content pane following that Files pane shows the folder itself (summary card).
 2. Arrow Up from the first entry walks `..` then `.`; Home lands on `.`; Enter/double-click on `.` does nothing. Dragging from `.` starts no drag and `.` is not a drop target.
 3. In an empty folder the cursor starts on `.`; Up reaches `..` and stays there across frames. `nav.refresh` leaves the cursor wherever it was.
 
@@ -428,7 +428,7 @@ Works as expected
 4. Resize the window and drag split handles (also in a 2-over-1 layout): panes fill their slots and each divider moves only its own split. The preview scrolls when short.
 Works as expected
 
-5. Thumbnail grid: click / Ctrl+click / Shift+click / double-click / Enter / Ctrl+A / drag behave like the Files pane. `F5`, `F6`, `F2`, `F7`, `F8`, `Delete` act on the selection, and the grid updates after the action.
+5. Thumbnails view: click / Ctrl+click / Shift+click / double-click / Enter / Ctrl+A / drag behave like in the other views, also for files of subfolders with the same name. `F5`, `F6`, `F2`, `F7`, `F8`, `Delete` act on the selection, and the grid updates after the action.
 Seems to work, but Ctrl-c ctlv-v, ctrl-x to copy, paste, move a file does not, that should be added.
 Double click a folder in the thumbnail view should open that folder (also affects the connected Files panel)
 Files panel: Single click on a selected file selects the file, another single click on that file should deselect that file and select the current directory (.)
@@ -437,7 +437,7 @@ Files panel: Single click on a selected file selects the file, another single cl
 Works as expected
 
 7. Every pane header has a `×` (hidden on the last pane).
-8. `Ctrl+C` / `Ctrl+X` / `Ctrl+V` copy, cut and paste files (Files pane or thumbnail grid) into the focused folder; Edit menu and context menu show the same entries. Double-clicking a folder thumbnail navigates the connected Files pane. Clicking the only selected file again selects `.`.
+8. `Ctrl+C` / `Ctrl+X` / `Ctrl+V` copy, cut and paste files (any view of a Files pane) into the focused folder; Edit menu and context menu show the same entries. Double-clicking a folder tile opens it. Clicking the only selected file again selects `.`.
 Works as expected
 
 ### SVG preview checks
@@ -485,6 +485,10 @@ app). Verify text/Markdown, raw/pretty, logs, image Fit/Actual, hex, metadata,
 folder summaries/thumbnails, mixed selections and video. Content scales between
 50% and 400%; the toolbar, other panes and application zoom stay unchanged.
 Open Preferences or focus a text field and verify its keyboard ownership.
+
+Interface labels use an unmodified Noto Sans Regular 2.004 (SHA-256
+`89c3c497f618fdaa0b2d1e98fef93582f28c71debd2c4a8cdf41f190ced2909d`), distributed with its
+OFL copyright/license.
 
 Markdown fonts are unmodified Atkinson Hyperlegible regular/bold from
 <https://github.com/google/fonts/tree/main/ofl/atkinsonhyperlegible>, distributed

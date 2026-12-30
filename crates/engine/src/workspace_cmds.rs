@@ -153,6 +153,49 @@ pub fn specs() -> Vec<CommandSpec> {
             },
         },
         CommandSpec {
+            id: "workspace.close_others",
+            label: "Close Other Workspaces",
+            menu: &["Workspace", "Close others"],
+            shortcut: None,
+            params: "{tab?: number (the one that stays; 0-based; default active)} — pinned tabs stay too; stops at the first one the user keeps",
+            enabled: |s| s.workspace_others(s.workspaces.active) > 0,
+            run: |s, p| {
+                let ix = tab_param(s, p, "tab")?;
+                s.workspace_close_others(ix)
+            },
+        },
+        CommandSpec {
+            id: "workspace.duplicate",
+            label: "Duplicate Workspace",
+            menu: &["Workspace", "Duplicate"],
+            shortcut: None,
+            params: "{tab?: number (0-based; default active)} — copies the set-up without running programs or jobs",
+            enabled: |_| true,
+            run: |s, p| {
+                let ix = tab_param(s, p, "tab")?;
+                s.workspace_duplicate(ix)
+            },
+        },
+        CommandSpec {
+            id: "workspace.pin",
+            label: "Pin Workspace Tab",
+            menu: &["Workspace", "Pin tab"],
+            shortcut: None,
+            params: "{tab?: number (0-based; default active), on?: bool (toggles without it)}",
+            enabled: |_| true,
+            run: |s, p| {
+                let ix = tab_param(s, p, "tab")?;
+                let on = match object(p)?.and_then(|m| m.get("on")) {
+                    None | Some(Params::Null) => None,
+                    Some(v) => Some(
+                        v.as_bool()
+                            .ok_or_else(|| FmError::InvalidParams("on: bool".to_string()))?,
+                    ),
+                };
+                s.workspace_pin(ix, on)
+            },
+        },
+        CommandSpec {
             id: "workspace.reopen",
             label: "Reopen Closed Workspace",
             menu: &["Workspace", "Reopen closed"],
@@ -583,6 +626,117 @@ mod tests {
         );
     }
 
+    fn names(s: &Session) -> Vec<String> {
+        s.workspaces.tabs.iter().map(|t| t.name.clone()).collect()
+    }
+
+    /// Tabs with these names; the last one is active.
+    fn named(tabs: &[&str]) -> Session {
+        let mut s = session();
+        for (i, name) in tabs.iter().enumerate() {
+            let id = if i == 0 {
+                "workspace.rename"
+            } else {
+                "workspace.new"
+            };
+            run(&mut s, id, json!({ "name": name })).expect(id);
+        }
+        s
+    }
+
+    #[test]
+    fn pinned_tabs_lead_the_row_and_survive_a_restart() {
+        let mut s = named(&["A", "B", "C", "D"]);
+        for name in ["B", "C"] {
+            let ix = names(&s).iter().position(|n| n == name).expect("tab");
+            run(&mut s, "workspace.save", json!({ "tab": ix })).expect("save");
+            run(&mut s, "workspace.startup", json!({"tab": ix, "on": true})).expect("startup");
+        }
+        run(&mut s, "workspace.pin", json!({"tab": 2})).expect("pin");
+        assert_eq!(names(&s), ["C", "A", "B", "D"]);
+        assert_eq!(s.workspaces.active, 3, "the active tab stays active");
+        run(&mut s, "workspace.pin", json!({"tab": 3, "on": true})).expect("pin");
+        assert_eq!(names(&s), ["C", "D", "A", "B"]);
+        assert_eq!(s.workspaces.active, 1);
+        // Digits follow the row: 1 is the first pinned tab.
+        run(&mut s, "workspace.switch", json!({"n": 1})).expect("switch");
+        assert_eq!(s.workspaces.active, 0);
+        // Dragging stays within a group.
+        run(&mut s, "workspace.move", json!({"from": 3, "to": 0})).expect("move");
+        assert_eq!(names(&s), ["C", "D", "B", "A"]);
+        run(&mut s, "workspace.move", json!({"from": 0, "to": 3})).expect("move");
+        assert_eq!(names(&s), ["D", "C", "B", "A"]);
+        // A closed pinned tab comes back among the pinned ones.
+        run(&mut s, "workspace.close", json!({"tab": 1})).expect("close");
+        run(&mut s, "workspace.reopen", Params::Null).expect("reopen");
+        assert_eq!(names(&s), ["D", "C", "B", "A"]);
+        assert!(s.workspaces.tabs.get(1).is_some_and(|t| t.pinned));
+        assert!(s.workspace_unsaved().is_empty(), "pinning is no edit");
+
+        let text = s.workspace_tick().expect("file");
+        let mut t = session();
+        assert!(t.workspace_startup(&text).is_none());
+        assert_eq!(names(&t), ["C", "B"]);
+        assert!(t.workspaces.tabs.first().is_some_and(|t| t.pinned));
+        // Unpinning puts it first among the others.
+        run(&mut s, "workspace.pin", json!({"tab": 0, "on": false})).expect("unpin");
+        assert_eq!(names(&s), ["C", "D", "B", "A"]);
+    }
+
+    #[test]
+    fn a_duplicate_has_the_set_up_but_its_own_shell() {
+        let mut s = named(&["Work", "Other"]);
+        run(&mut s, "workspace.switch", json!({"n": 1})).expect("switch");
+        run(&mut s, "pane.open", json!({"kind": "terminal"})).expect("terminal");
+        run(&mut s, "view.sort.size", Params::Null).expect("sort");
+        run(&mut s, "workspace.save", Params::Null).expect("save");
+        let (first, shells) = (s.layout.panes(), s.terminals.len());
+        run(&mut s, "workspace.duplicate", Params::Null).expect("duplicate");
+        assert_eq!(names(&s), ["Work", "Work copy", "Other"]);
+        assert_eq!(s.workspaces.active, 1);
+        assert_eq!(s.layout.panes().len(), 2);
+        assert!(s.layout.panes().iter().all(|p| !first.contains(p)));
+        assert_eq!(s.terminals.len(), shells, "no process was copied");
+        assert_eq!(s.workspaces.saved.len(), 1, "a copy is a tab of its own");
+        assert!(s.workspace_unsaved().is_empty());
+        run(&mut s, "workspace.duplicate", json!({"tab": 0})).expect("again");
+        assert_eq!(names(&s), ["Work", "Work copy 2", "Work copy", "Other"]);
+        let long = "x".repeat(crate::workspace::NAME_MAX);
+        run(&mut s, "workspace.rename", json!({ "name": long })).expect("rename");
+        run(&mut s, "workspace.duplicate", Params::Null).expect("long");
+        assert!(names(&s).iter().all(|n| n.chars().count() <= 40));
+    }
+
+    #[test]
+    fn close_others_asks_for_each_and_stops_at_the_first_cancel() {
+        let mut s = named(&["Pinned", "Keep", "Clean", "Dirty", "Last"]);
+        run(&mut s, "workspace.pin", json!({"tab": 0})).expect("pin");
+        run(&mut s, "workspace.switch", json!({"n": 4})).expect("switch");
+        run(&mut s, "workspace.save", Params::Null).expect("save");
+        run(&mut s, "pane.split.horizontal", Params::Null).expect("edit");
+
+        run(&mut s, "workspace.close_others", json!({"tab": 1})).expect("others");
+        assert_eq!(names(&s), ["Pinned", "Keep", "Dirty", "Last"]);
+        assert_eq!(s.workspaces.active, 1);
+        let asked = s.unsaved_prompt.clone().expect("asks");
+        assert_eq!(asked.names, ["Dirty"]);
+        s.poll();
+        assert!(s.unsaved_prompt.is_some(), "waits for the answer");
+        run(&mut s, "workspace.prompt", json!({"choice": "cancel"})).expect("cancel");
+        for _ in 0..3 {
+            s.poll();
+        }
+        assert_eq!(names(&s), ["Pinned", "Keep", "Dirty", "Last"]);
+        assert_eq!(s.workspace_unsaved().len(), 1, "its changes are kept");
+        assert!(s.unsaved_prompt.is_none());
+
+        run(&mut s, "workspace.close_others", Params::Null).expect("others");
+        run(&mut s, "workspace.prompt", json!({"choice": "discard"})).expect("discard");
+        s.poll();
+        assert_eq!(names(&s), ["Pinned", "Keep"]);
+        assert!(!s.command_enabled("workspace.close_others"));
+    }
+
     #[test]
     fn the_saved_set_survives_a_restart() {
         let mut s = session();
@@ -771,8 +925,6 @@ mod tests {
         let mut slot = crate::content_cmds::ContentSlot::new();
         slot.pane_mut().scale = 1.4;
         slot.pane_mut().zoom = crate::content_cmds::Zoom::Actual;
-        slot.pane_mut().thumbs = true;
-        slot.pane_mut().thumb_size = 2;
         s.contents.slots.insert(pane, slot);
         run(&mut s, "workspace.save", json!({"name": "P"})).expect("save");
         run(&mut s, "workspace.startup", Params::Null).expect("startup");
@@ -788,7 +940,6 @@ mod tests {
             .map(|(id, _)| *id)
             .expect("Content pane");
         let slot = t.contents.slots.get(&restored).expect("slot");
-        assert!(slot.pane().thumbs && slot.pane().thumb_size == 2);
         assert_eq!(slot.pane().zoom, crate::content_cmds::Zoom::Actual);
         assert_eq!(slot.pane().scale, 1.0, "magnification is not stored");
     }
@@ -804,6 +955,12 @@ mod tests {
             ("workspace.open", json!({"name": "nope"})),
             ("workspace.delete", json!({"name": "nope"})),
             ("workspace.autosave", json!({"on": 3})),
+            ("workspace.duplicate", json!({"tab": 99})),
+            ("workspace.duplicate", json!("x")),
+            ("workspace.pin", json!({"tab": 99})),
+            ("workspace.pin", json!({"on": "yes"})),
+            ("workspace.close_others", json!({"tab": 99})),
+            ("workspace.close_others", json!({"tab": -1})),
         ] {
             assert!(run(&mut s, id, p).is_err(), "{id}");
         }

@@ -559,23 +559,8 @@ impl eframe::App for App {
         let tokens = self.look;
         let mut status_bar = media_fullscreen.is_none();
         egui::Panel::bottom("status_bar").show_collapsible(ui, &mut status_bar, |ui| {
-            let focused = self.session.layout.focused();
-            let (count, selected) = {
-                let state = self.session.layout.state(focused);
-                let selected = state.map(|p| p.listing.selected_count()).unwrap_or(0);
-                let count = self
-                    .session
-                    .pane_view(focused)
-                    .map(|(_, ix)| ix.order.len())
-                    .unwrap_or(0);
-                (count, selected)
-            };
-            let space = self
-                .session
-                .layout
-                .state(focused)
-                .map(|p| p.location.clone())
-                .and_then(|uri| fm_ui::remote::free_space_label(&mut self.session, &uri));
+            // While the dock has the keyboard, this is about the pane used before it.
+            let focused = self.session.layout.tree_focused();
             let branch = self
                 .session
                 .layout
@@ -583,6 +568,8 @@ impl eframe::App for App {
                 .map(|p| p.location.clone())
                 .and_then(|uri| fm_ui::git_marks::branch_label(&mut self.session, &uri));
             ui.horizontal(|ui| {
+                fm_ui::dock::strip(ui, &mut self.session, &tokens);
+                ui.separator();
                 if let Some((msg, at)) = self.session.info.clone() {
                     const SHOWN: std::time::Duration = std::time::Duration::from_secs(3);
                     let left = SHOWN.saturating_sub(at.elapsed());
@@ -597,23 +584,12 @@ impl eframe::App for App {
                         self.session.info = None;
                     }
                 }
-                ui.label(tokens.muted(if count == 1 {
-                    "1 item".to_string()
-                } else {
-                    format!("{count} items")
-                }));
-                if let Some(space) = space {
-                    ui.label(tokens.muted(space));
-                }
-                if selected > 0 {
-                    ui.label(tokens.muted(format!("{selected} selected")));
-                }
+                // Counts and free space are below each Files pane.
                 if let Some(branch) = branch {
                     ui.label(tokens.muted(branch));
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    // Right to left: the jobs button, its progress text, then media controls.
-                    fm_ui::jobs::icon_button(ui, &self.session, &tokens);
+                    // Right to left: the console, the jobs' progress text, then media controls.
                     fm_ui::console::status_button(ui, &mut self.session, &tokens);
                     fm_ui::jobs::indicator(ui, &mut self.session, &tokens);
                     fm_ui::media::indicator(ui, &mut self.session, &tokens);
@@ -642,6 +618,9 @@ impl eframe::App for App {
             .show_collapsible(ui, &mut console_open, |ui| {
                 fm_ui::console::panel(ui, &mut self.session, &tokens);
             });
+        if media_fullscreen.is_none() {
+            fm_ui::dock::show(ui, &mut self.session, &tokens);
+        }
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
             .show(ui, |ui| {
@@ -845,6 +824,7 @@ fn main() -> eframe::Result {
     if let Some(dir) = &config_dir {
         fm_engine::archive_cmds::load_refs_file(dir);
     }
+    session.dock_startup();
     if let Some(dir) = &config_dir
         && let Some(text) = fm_engine::workspace::load_file(dir)
         && let Some(notice) = session.workspace_startup(&text)
@@ -1106,6 +1086,55 @@ mod tests {
         assert!(session.fileops.jobs().is_empty(), "never submit a copy job");
     }
 
+    /// A drop from another application finds the pane on screen, not one that was there before
+    /// (another workspace, a closed pane): a terminal gets its paths.
+    #[test]
+    fn os_drops_reach_a_terminal_where_another_pane_used_to_be() {
+        let tokens = theme::Tokens::resolve(ThemePreference::Dark, true);
+        let ctx = egui::Context::default();
+        let draw = |session: &mut Session| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(900.0, 600.0),
+                )),
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                egui::CentralPanel::default()
+                    .frame(egui::Frame::NONE)
+                    .show(ui, |ui| {
+                        let root = session.layout.root.clone();
+                        let _ = render_pane_node(ui, session, &root, &tokens);
+                    });
+            });
+            output.textures_delta.clear();
+        };
+        let mut session = Session::new().expect("session");
+        let files = session.layout.focused();
+        draw(&mut session);
+        draw(&mut session);
+        // The terminal opens beside the Files pane, which is then closed.
+        session
+            .dispatch("pane.split.horizontal", &Params::Null)
+            .expect("split");
+        let terminal = session.layout.focused();
+        assert_ne!(terminal, files);
+        // Without a shell: the drop is told apart by what it answers.
+        session.layout.state_mut(terminal).expect("pane").kind = fm_layout::PaneKind::Git;
+        session
+            .dispatch("pane.close", &serde_json::json!({ "pane": files }))
+            .expect("close");
+        draw(&mut session);
+        draw(&mut session);
+        let at = egui::pos2(200.0, 300.0);
+        assert_eq!(fm_ui::dnd::pane_at(&ctx, at), Some(terminal));
+        session.layout.state_mut(terminal).expect("pane").kind = fm_layout::PaneKind::Terminal;
+        import_paths(&ctx, &mut session, vec!["/tmp/photo.jpg".into()], Some(at));
+        assert!(session.fileops.jobs().is_empty(), "never a copy");
+        assert!(session.notice.is_some(), "the terminal was asked");
+    }
+
     /// Files dropped from another application onto a folder in a Files pane land in that
     /// folder, in every view mode; elsewhere in the pane they land in the shown folder.
     #[test]
@@ -1190,8 +1219,8 @@ mod tests {
         }
     }
 
-    /// Render the pane tree headlessly and return the solid fill rects that
-    /// cover the central area (pane bodies + drag handles).
+    /// Render the pane tree headlessly and return the rects filled with the pane background
+    /// (not the sidebar's or the headers' navigation grey).
     fn render_split_fills(cmd: &str) -> (egui::Rect, Vec<egui::Rect>) {
         let mut session = Session::new().expect("session");
         session.dispatch(cmd, &Params::Null).expect("split");
@@ -1220,7 +1249,7 @@ mod tests {
         output.textures_delta.clear();
         for shape in &output.shapes {
             if let egui::epaint::Shape::Rect(r) = &shape.shape
-                && r.fill.a() > 0
+                && r.fill == tokens.bg
             {
                 fills.push(r.rect);
             }
@@ -1237,9 +1266,7 @@ mod tests {
     fn split_panes_fill_the_central_area() {
         for cmd in ["pane.split.horizontal", "pane.split.vertical"] {
             let (central, fills) = render_split_fills(cmd);
-            // A pane body is one of the few large fills: tree/listing rows, the
-            // sort header and the 6px drag handles are all far smaller, so size
-            // is what distinguishes them from an actual pane.
+            // Smaller fills of that colour are details inside a pane.
             let pane_bodies: Vec<egui::Rect> = fills
                 .iter()
                 .copied()

@@ -276,6 +276,7 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
     let max_chars = ((ui.available_width() / (tokens.font_size * 0.55)).max(8.0)) as usize;
     let area = egui::ScrollArea::both()
         .id_salt(format!("fm-tree-{pane}"))
+        .min_scrolled_height(0.0)
         .auto_shrink([false, true])
         .vertical_scroll_offset(saved_scroll);
     let place = egui::Id::NULL.with(("fm-tree-top", pane));
@@ -597,7 +598,8 @@ fn add_server_button(ui: &mut Ui, tokens: &Tokens) -> bool {
 
 fn paint_chevron(ui: &Ui, rect: egui::Rect, expanded: bool, selected: bool, tokens: &Tokens) {
     let size = tokens.font_size * 0.35;
-    let c = egui::pos2(rect.left() + tokens.padding + size, rect.center().y);
+    // Clear of the name, which starts after three (narrow) spaces.
+    let c = egui::pos2(rect.left() + tokens.padding * 0.35 + size, rect.center().y);
     let pts = if expanded {
         vec![
             c + egui::vec2(-size, -size * 0.5),

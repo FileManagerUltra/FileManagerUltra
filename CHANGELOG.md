@@ -10,17 +10,57 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - A target button finds your place again. In a Files pane's header it brings the current folder into view in the tree and scrolls to the selected item. In a Content pane's header it shows the file, or the thumbnail you selected, in the Files pane, with its folder open in the tree, and in a Git pane's header it does so for the selected file. Ctrl+Shift+L does the same.
+- Thumbnails is a fourth view of a Files pane, so selecting, copying, dragging and deleting work there as in the other views. Include subfolders shows the pictures of every folder below, optionally grouped by folder. Choose a tile size and sort by name, size, modified date, type or date taken.
+- Photos on a phone show the phone's own small previews in Thumbnails view, now also HEIC photos. The photos themselves are not downloaded for it.
+- Content can switch between Preview and Information, also for several selected items together.
+- Properties and Information show what you may do with a file or folder on an SFTP server: open, change, delete and change its permissions. What the server does not reveal is shown as "could not check".
+- Click a folder in a Files pane's path to go there; "…" lists the folders that do not fit. Click the last name or press Ctrl+L to type a path.
+- Hide or show the sidebar of a Files pane with the button at its bottom left, or with F9.
+- Column presets for Details: Standard, Developer, Photography, Music and Documents.
+- Move a Details column by dragging its header, or with Move left and Move right in the column chooser.
+- Each Files pane can have its own row height (View > Density), or follow Preferences.
+- Pin workspace tabs to keep them at the front, duplicate a workspace, or close all other tabs: right-click a tab or press Shift+F10 on it. Double-click a tab to rename it. The list of tabs that do not fit can be searched.
+- Git, Terminal and Jobs open below the panes from the status bar. Each workspace remembers which one was open and how tall it was.
+- Keep the panel below the panes open in all workspaces, with the same terminal running, with the button at its top right. It opens again after a restart.
+- The keyboard cursor in a file list has its own outline, separate from the selection.
 
 ### Changed
 
+- Calmer look: neutral charcoal in dark, white lists with pale grey navigation in light, and quiet separators.
+- Labels and file names use the Noto Sans font, which is easier to read; sizes and dates still line up. Code, terminals and permissions keep a fixed-width font.
+- Your accent colour now marks the active pane, focus, links, ticks and selections, and is made darker or lighter on screen where needed to stay readable.
+- Properties is one window with tabs: General, Storage, Permissions, and details for pictures, media and documents. It keeps its size, and Close and what you may do with the item stay in view. Storage shows which subfolders take the most room, with statistics and file types.
+- Properties and Content share one folder count instead of scanning twice.
+- Item count, selection and free space are shown below each Files pane instead of in the window's bottom bar.
+- The Activity button is now the Jobs button at the left of the status bar.
+- Jobs and messages are rows over the full width instead of coloured cards: what runs comes first, with its progress and buttons at the right, and results only mention skipped or failed items when there are any.
+- In a low Files pane, Places and Bookmarks get more room above the folder tree, and opening Bookmarks scrolls them into view.
+- The view button of a Files pane has moved from the column headings to the pane's header, with a menu beside it to pick a view or density directly. In a narrow pane, or with minimal headers, it stays above the list. Saved Content panes with thumbnails open as Files panes in Thumbnails view.
+- Files without a date come last, whichever way you sort by date.
+- Workspace tabs are flat, with a line under the active one. The close button shows when you point at a tab or reach it with the keyboard, and tabs that do not fit are listed under "N more", so the active tab is always in view.
+- Details view: choose columns in a searchable panel that stays open while you tick several. Open it with the small arrow after the last heading, by right-clicking the header, or with View > View mode > Choose Columns. The rows no longer have vertical lines.
+- Pane headers are calmer. Close is always in the top right corner, with the pane type and the "…" menu beside it, in every pane. The target, maximize, view and zoom buttons show in the active pane, and in another pane when you point at its header or reach it with the keyboard. A changed zoom always stays visible. The new "…" menu lists every pane action in words.
+- A Files pane's header has an Up button and, where there is room, a Find Files button.
 - While a file is being copied, its unfinished copy is now called after the file, for example `video.mkv.part`, instead of a hidden name such as `.fmpart-19386-2`. A `.part` file of your own with that name is left alone; the copy then uses `video.mkv.2.part`.
 - Find Files: the button on a result that shows it in the Files pane is now the same target icon instead of a folder, and is called "Show in Files".
 - Git pane: the folder button on rows moved to the pane's header as the target. Double-clicking a file and the right-click menu still show it in the Files pane.
-- Git pane: the pin is now at the left of the toolbar, the same spot as in a Content pane.
+- Git pane: the pin and Refresh are now together at the left of the toolbar, so a long branch name no longer pushes them away. The pin is in the same spot in a Content pane.
+
+### Removed
+
+- The thumbnail grid in the Content pane: use Thumbnails view in a Files pane.
 
 ### Fixed
 
 - Showing an item in the Files pane now also brings its folder into view in the tree when the pane was already in that folder, and always uses the Files pane you used last. It also clears a quick filter that could hide the item.
+- Files dragged in from another application reach the terminal under the pointer again. After switching workspaces or closing a pane, the drop could go to a pane that was no longer on screen.
+- The buttons of the playlist no longer fall outside a very narrow Media pane.
+- The selected file stays in view when the row height changes.
+- Preferences and the folder sync windows keep their buttons in place with larger or taller text.
+
+### Security
+
+- Linux: updated the library behind media keys and screen reader support, so that other programs cannot make the app run out of memory through it.
 
 ## [0.6.1] - 2026-12-28
 

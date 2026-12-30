@@ -17,21 +17,25 @@ use fm_engine::ThemePreference;
 pub struct Tokens {
     /// `true` for the dark palette (egui base visuals + widget styling).
     pub dark: bool,
-    /// Window / central background.
+    /// Listings and previews: charcoal, or white in light.
     pub bg: Color32,
-    /// Panels (menu bar, status bar, dialogs).
+    /// Navigation and chrome (sidebars, headers, menu and status bar, dialogs).
     pub panel: Color32,
     /// Primary text.
     pub text: Color32,
     /// Secondary / hint text.
     pub text_muted: Color32,
-    /// Accent (focus rings, active toggles, links).
+    /// Accent as drawn (focus rings, active stripes, checked controls, progress): the chosen
+    /// colour, moved in lightness only as far as 3:1 on every surface and on a selection asks.
     pub accent: Color32,
-    /// Accent text adjusted for at least 4.5:1 contrast on normal UI surfaces.
+    /// Accent text and icons: at least 4.5:1 on every surface and on a selection.
     pub accent_text: Color32,
-    /// Hairlines and separators.
+    /// Hairlines and separators: quiet, for surfaces that already differ. Never the only sign
+    /// of a control (see `control`).
     pub border: Color32,
-    /// Selected row background.
+    /// Outline of buttons, fields and boxes at rest: 3:1 on every surface.
+    pub control: Color32,
+    /// Selected row background: the accent as a tint, the same whichever pane has the focus.
     pub selection_bg: Color32,
     /// Selected row text.
     pub selection_text: Color32,
@@ -174,10 +178,10 @@ impl CodePalette {
     /// The app's palette, dark.
     pub const fn app_dark() -> Self {
         Self {
-            bg: rgb(0x070a14),
-            line_bg: rgb(0x242932),
+            bg: rgb(0x18191b),
+            line_bg: rgb(0x26282c),
             text: rgb(0xe6e8eb),
-            gutter: rgb(0x7d8594),
+            gutter: rgb(0x868d9b),
             keyword: rgb(0xc49bf0),
             string: rgb(0xa6d189),
             escape: rgb(0x7fd8e8),
@@ -196,8 +200,8 @@ impl CodePalette {
     /// The app's palette, light.
     pub const fn app_light() -> Self {
         Self {
-            bg: rgb(0xfaf8f3),
-            line_bg: rgb(0xe9ecf0),
+            bg: rgb(0xffffff),
+            line_bg: rgb(0xf0f2f5),
             text: rgb(0x1b1e23),
             gutter: rgb(0x6e7681),
             keyword: rgb(0x6d28d9),
@@ -402,37 +406,38 @@ impl Tokens {
     pub fn dark() -> Self {
         Self {
             dark: true,
-            bg: Color32::from_rgb(0x07, 0x0a, 0x14),
-            panel: Color32::from_rgb(0x0d, 0x12, 0x20),
-            text: Color32::from_rgb(0xec, 0xe6, 0xd6),
-            text_muted: Color32::from_rgb(0x9c, 0xa5, 0xba),
-            accent: Color32::from_rgb(0xe3, 0xb6, 0x5a),
-            accent_text: Color32::from_rgb(0xe3, 0xb6, 0x5a),
-            border: Color32::from_rgb(0x1e, 0x27, 0x3c),
-            selection_bg: Color32::from_rgb(0x2f, 0x3f, 0x66),
+            bg: Color32::from_rgb(0x18, 0x19, 0x1b),
+            panel: Color32::from_rgb(0x21, 0x22, 0x25),
+            text: Color32::from_rgb(0xe8, 0xe9, 0xec),
+            text_muted: Color32::from_rgb(0xb2, 0xb6, 0xbf),
+            accent: Color32::from_rgb(0x5c, 0xb2, 0xff),
+            accent_text: Color32::from_rgb(0x5c, 0xb2, 0xff),
+            border: Color32::from_rgb(0x34, 0x36, 0x3b),
+            control: Color32::from_rgb(0x74, 0x79, 0x83),
+            selection_bg: Color32::from_rgb(0x2a, 0x42, 0x59),
             selection_text: Color32::from_rgb(0xff, 0xff, 0xff),
-            hover_bg: Color32::from_rgb(0x14, 0x1c, 0x33),
-            error: Color32::from_rgb(0xff, 0x6b, 0x6b),
+            hover_bg: Color32::from_rgb(0x2c, 0x2e, 0x32),
+            error: Color32::from_rgb(0xff, 0x7b, 0x7b),
             warning: Color32::from_rgb(0xff, 0xc8, 0x57),
             editing: Color32::from_rgb(0xf5, 0xa0, 0x4a),
             editing_text: Color32::from_rgb(0x1b, 0x1d, 0x23),
-            success: Color32::from_rgb(0x63, 0xc1, 0x74),
+            success: Color32::from_rgb(0x6c, 0xc9, 0x7d),
             git_modified: Color32::from_rgb(0xe5, 0xc0, 0x7b),
-            git_added: Color32::from_rgb(0x63, 0xc1, 0x74),
-            git_removed: Color32::from_rgb(0xff, 0x6b, 0x6b),
+            git_added: Color32::from_rgb(0x6c, 0xc9, 0x7d),
+            git_removed: Color32::from_rgb(0xff, 0x8f, 0x8f),
             git_untracked: Color32::from_rgb(0x6f, 0xe3, 0xd0),
-            git_ignored: Color32::from_rgb(0x7a, 0x80, 0x88),
+            git_ignored: Color32::from_rgb(0x9d, 0xa2, 0xab),
             git_conflict: Color32::from_rgb(0xff, 0x8f, 0xd0),
             kind: KindColors {
                 folder: Color32::from_rgb(0xe3, 0xb6, 0x5a),
                 image: Color32::from_rgb(0xf2, 0x9b, 0xb4),
                 audio: Color32::from_rgb(0xa5, 0xd4, 0x87),
-                video: Color32::from_rgb(0xff, 0x94, 0x70),
+                video: Color32::from_rgb(0xff, 0x9f, 0x80),
                 code: Color32::from_rgb(0x62, 0xd2, 0xc9),
                 document: Color32::from_rgb(0xd9, 0xd1, 0xbb),
-                data: Color32::from_rgb(0x9b, 0xb0, 0xff),
+                data: Color32::from_rgb(0xa3, 0xb7, 0xff),
                 archive: Color32::from_rgb(0xc9, 0xa4, 0xf2),
-                other: Color32::from_rgb(0x8d, 0x96, 0xaa),
+                other: Color32::from_rgb(0xb0, 0xb8, 0xc8),
             },
             archive: Color32::from_rgb(0xb9, 0xa3, 0xff),
             diff_add_bg: Color32::from_rgb(0x1d, 0x3a, 0x26),
@@ -446,10 +451,10 @@ impl Tokens {
                 Color32::from_rgb(0xd4, 0xd6, 0xda),
                 Color32::from_rgb(0xb4, 0xb8, 0xbe),
             ],
-            pdf_gap: Color32::from_rgb(0x09, 0x0d, 0x18),
-            pdf_page_border: Color32::from_rgb(0x44, 0x4a, 0x55),
-            field_fill: Color32::from_rgba_unmultiplied(0xe3, 0xb6, 0x5a, 0x38),
-            field_focus: Color32::from_rgb(0xe3, 0xb6, 0x5a),
+            pdf_gap: Color32::from_rgb(0x10, 0x11, 0x13),
+            pdf_page_border: Color32::from_rgb(0x4a, 0x4d, 0x54),
+            field_fill: Color32::from_rgba_unmultiplied(0x5c, 0xb2, 0xff, FIELD_FILL_ALPHA),
+            field_focus: Color32::from_rgb(0x5c, 0xb2, 0xff),
             sig_valid: Color32::from_rgb(0x63, 0xc1, 0x74),
             sig_changed: Color32::from_rgb(0xff, 0xc8, 0x57),
             sig_broken: Color32::from_rgb(0xff, 0x6b, 0x6b),
@@ -478,10 +483,10 @@ impl Tokens {
             line_spacing: 1.3,
             term_line_spacing: 1.3,
             zoom: 1.0,
-            term_bg: Color32::from_rgb(0x05, 0x08, 0x10),
-            term_fg: Color32::from_rgb(0xd7, 0xda, 0xde),
-            term_cursor: Color32::from_rgb(0xe3, 0xb6, 0x5a),
-            term_selection: Color32::from_rgb(0x2f, 0x3f, 0x66),
+            term_bg: Color32::from_rgb(0x14, 0x15, 0x17),
+            term_fg: Color32::from_rgb(0xdc, 0xde, 0xe2),
+            term_cursor: Color32::from_rgb(0x5c, 0xb2, 0xff),
+            term_selection: Color32::from_rgb(0x2a, 0x42, 0x59),
             ansi: [
                 // Normal colours follow the Tango palette (GNOME Terminal's default) so
                 // curses/dialog backgrounds look as they do elsewhere.
@@ -520,37 +525,38 @@ impl Tokens {
     pub fn light() -> Self {
         Self {
             dark: false,
-            bg: Color32::from_rgb(0xfa, 0xf8, 0xf3),
-            panel: Color32::from_rgb(0xff, 0xfe, 0xfb),
-            text: Color32::from_rgb(0x23, 0x20, 0x1c),
-            text_muted: Color32::from_rgb(0x6a, 0x63, 0x58),
-            accent: Color32::from_rgb(0xb3, 0x31, 0x1f),
-            accent_text: Color32::from_rgb(0xb3, 0x31, 0x1f),
-            border: Color32::from_rgb(0xe2, 0xdc, 0xcd),
-            selection_bg: Color32::from_rgb(0xec, 0xd3, 0xc4),
-            selection_text: Color32::from_rgb(0x1c, 0x14, 0x10),
-            hover_bg: Color32::from_rgb(0xf0, 0xeb, 0xdf),
-            error: Color32::from_rgb(0xc2, 0x2b, 0x2b),
-            warning: Color32::from_rgb(0x9a, 0x67, 0x00),
-            editing: Color32::from_rgb(0xa0, 0x4e, 0x00),
+            bg: Color32::from_rgb(0xff, 0xff, 0xff),
+            panel: Color32::from_rgb(0xf3, 0xf4, 0xf6),
+            text: Color32::from_rgb(0x1f, 0x23, 0x28),
+            text_muted: Color32::from_rgb(0x56, 0x5d, 0x68),
+            accent: Color32::from_rgb(0x5c, 0xb2, 0xff),
+            accent_text: Color32::from_rgb(0x00, 0x60, 0xb6),
+            border: Color32::from_rgb(0xd9, 0xdc, 0xe1),
+            control: Color32::from_rgb(0x7b, 0x82, 0x8e),
+            selection_bg: Color32::from_rgb(0xbe, 0xe0, 0xff),
+            selection_text: Color32::from_rgb(0x14, 0x17, 0x1b),
+            hover_bg: Color32::from_rgb(0xe8, 0xea, 0xee),
+            error: Color32::from_rgb(0xb3, 0x24, 0x24),
+            warning: Color32::from_rgb(0x7d, 0x53, 0x00),
+            editing: Color32::from_rgb(0x96, 0x49, 0x00),
             editing_text: Color32::from_rgb(0xff, 0xff, 0xff),
-            success: Color32::from_rgb(0x1f, 0x7a, 0x33),
-            git_modified: Color32::from_rgb(0x8a, 0x5c, 0x00),
-            git_added: Color32::from_rgb(0x1f, 0x7a, 0x33),
-            git_removed: Color32::from_rgb(0xc2, 0x2b, 0x2b),
-            git_untracked: Color32::from_rgb(0x0a, 0x7d, 0x7d),
-            git_ignored: Color32::from_rgb(0x80, 0x86, 0x90),
-            git_conflict: Color32::from_rgb(0xa8, 0x2a, 0x8a),
+            success: Color32::from_rgb(0x1a, 0x6b, 0x2c),
+            git_modified: Color32::from_rgb(0x7a, 0x52, 0x00),
+            git_added: Color32::from_rgb(0x1a, 0x6b, 0x2c),
+            git_removed: Color32::from_rgb(0xb3, 0x24, 0x24),
+            git_untracked: Color32::from_rgb(0x07, 0x6a, 0x6a),
+            git_ignored: Color32::from_rgb(0x63, 0x6a, 0x75),
+            git_conflict: Color32::from_rgb(0x9a, 0x24, 0x80),
             kind: KindColors {
-                folder: Color32::from_rgb(0x9a, 0x6a, 0x08),
-                image: Color32::from_rgb(0xb8, 0x3a, 0x64),
-                audio: Color32::from_rgb(0x3f, 0x7a, 0x22),
-                video: Color32::from_rgb(0xb8, 0x48, 0x1c),
-                code: Color32::from_rgb(0x0a, 0x6f, 0x69),
-                document: Color32::from_rgb(0x6a, 0x60, 0x49),
-                data: Color32::from_rgb(0x3f, 0x55, 0xb8),
-                archive: Color32::from_rgb(0x7a, 0x42, 0xb0),
-                other: Color32::from_rgb(0x6a, 0x63, 0x58),
+                folder: Color32::from_rgb(0x7d, 0x55, 0x00),
+                image: Color32::from_rgb(0xa8, 0x30, 0x58),
+                audio: Color32::from_rgb(0x33, 0x6a, 0x1a),
+                video: Color32::from_rgb(0xa3, 0x3e, 0x14),
+                code: Color32::from_rgb(0x08, 0x66, 0x60),
+                document: Color32::from_rgb(0x5f, 0x56, 0x42),
+                data: Color32::from_rgb(0x3a, 0x4f, 0xae),
+                archive: Color32::from_rgb(0x72, 0x3c, 0xa8),
+                other: Color32::from_rgb(0x5f, 0x59, 0x4f),
             },
             archive: Color32::from_rgb(0x5b, 0x3c, 0xc4),
             diff_add_bg: Color32::from_rgb(0xdf, 0xf5, 0xe3),
@@ -565,10 +571,10 @@ impl Tokens {
                 Color32::from_rgb(0xff, 0xff, 0xff),
                 Color32::from_rgb(0xe2, 0xe4, 0xe8),
             ],
-            pdf_gap: Color32::from_rgb(0xdc, 0xd5, 0xc4),
+            pdf_gap: Color32::from_rgb(0xdf, 0xe2, 0xe7),
             pdf_page_border: Color32::from_rgb(0xb4, 0xb9, 0xc1),
-            field_fill: Color32::from_rgba_unmultiplied(0xb3, 0x31, 0x1f, 0x26),
-            field_focus: Color32::from_rgb(0xb3, 0x31, 0x1f),
+            field_fill: Color32::from_rgba_unmultiplied(0x5c, 0xb2, 0xff, FIELD_FILL_ALPHA),
+            field_focus: Color32::from_rgb(0x5c, 0xb2, 0xff),
             sig_valid: Color32::from_rgb(0x1f, 0x7a, 0x33),
             sig_changed: Color32::from_rgb(0x9a, 0x67, 0x00),
             sig_broken: Color32::from_rgb(0xc2, 0x2b, 0x2b),
@@ -597,10 +603,10 @@ impl Tokens {
             line_spacing: 1.3,
             term_line_spacing: 1.3,
             zoom: 1.0,
-            term_bg: Color32::from_rgb(0xfb, 0xf8, 0xf0),
-            term_fg: Color32::from_rgb(0x23, 0x20, 0x1c),
-            term_cursor: Color32::from_rgb(0xb3, 0x31, 0x1f),
-            term_selection: Color32::from_rgb(0xec, 0xd3, 0xc4),
+            term_bg: Color32::from_rgb(0xff, 0xff, 0xff),
+            term_fg: Color32::from_rgb(0x1f, 0x23, 0x28),
+            term_cursor: Color32::from_rgb(0x5c, 0xb2, 0xff),
+            term_selection: Color32::from_rgb(0xbe, 0xe0, 0xff),
             ansi: [
                 Color32::from_rgb(0x24, 0x29, 0x2f),
                 Color32::from_rgb(0xc2, 0x2b, 0x2b),
@@ -783,21 +789,47 @@ impl Tokens {
             .unwrap_or(self.action_text)
     }
 
-    /// Use `rgb` as the accent: its readable variant for text and outlines, the terminal
-    /// cursor, and a selection tinted with it over the panel.
+    /// Use `rgb` as the accent: the drawn accent, its variant for text, the tinted selection,
+    /// the terminal cursor and the PDF field marks. File kinds, syntax, status colours and the
+    /// editing frame never follow it.
     fn with_accent(mut self, [r, g, b]: [u8; 3]) -> Self {
-        let accent = Color32::from_rgb(r, g, b);
-        self.accent = accent;
-        self.accent_text =
-            readable_accent(accent, self.text, [self.bg, self.panel, self.hover_bg], 4.5);
-        self.term_cursor = accent;
-        let mix = |a: u8, b: u8| ((u16::from(a) * 35 + u16::from(b) * 65) / 100) as u8;
-        self.selection_bg = Color32::from_rgb(
-            mix(r, self.panel.r()),
-            mix(g, self.panel.g()),
-            mix(b, self.panel.b()),
-        );
+        let chosen = Color32::from_rgb(r, g, b);
+        let surfaces = [self.bg, self.panel, self.hover_bg];
+        let shape = legible(chosen, !self.dark, &surfaces, 3.0);
+        self.selection_bg = self.selection_tint(chosen, shape);
+        let surfaces = [self.bg, self.panel, self.hover_bg, self.selection_bg];
+        self.accent = legible(chosen, !self.dark, &surfaces, 3.0);
+        self.accent_text = legible(chosen, !self.dark, &surfaces, 4.5);
+        self.term_cursor = self.accent;
+        self.term_selection = self.selection_bg;
+        // Fields lie on the page, which is white in both themes: 3:1 there.
+        self.field_focus = legible(chosen, true, &[PICTURE_WHITE], 3.0);
+        self.field_fill = Color32::from_rgba_unmultiplied(r, g, b, FIELD_FILL_ALPHA);
         self
+    }
+
+    /// The accent over the listing background, as strong as icons and marks on it allow
+    /// (4.5:1, tested). A colour that would not show there (near-white on white) gives way to
+    /// `shape`, its visible variant.
+    fn selection_tint(&self, chosen: Color32, shape: Color32) -> Color32 {
+        let (strongest, visible, most) = if self.dark {
+            (35, 1.5, 1.72)
+        } else {
+            (50, 1.25, 1.38)
+        };
+        let tint = |from: Color32| {
+            (2..=strongest)
+                .rev()
+                .map(|pct| mix_toward(self.bg, from, f64::from(pct) / 100.0))
+                .find(|c| contrast(*c, self.bg) <= most)
+                .unwrap_or(self.bg)
+        };
+        let own = tint(chosen);
+        if contrast(own, self.bg) >= visible {
+            own
+        } else {
+            tint(shape)
+        }
     }
 
     /// Resolve the preference and apply the user's look: accent, density and text sizes.
@@ -849,7 +881,7 @@ impl Tokens {
     }
 
     /// The line spacing at which rows have the height their density says (the default).
-    const ROW_SPACING: f32 = 1.3;
+    pub(crate) const ROW_SPACING: f32 = 1.3;
 
     /// Size for what stands in a row (indents, buttons, marks): the row's height, but not
     /// growing with rows that are only spaced wider.
@@ -864,8 +896,14 @@ impl Tokens {
         spaced_row(glyph, self.line_spacing, ui.pixels_per_point())
     }
 
-    /// Base font, sized from tokens.
+    /// Font of labels and file names, sized from tokens. Its digits all have one width, so
+    /// right-aligned sizes and dates line up (tested).
     pub fn font(&self) -> FontId {
+        FontId::proportional(self.font_size)
+    }
+
+    /// Font of text whose characters must line up: permission strings, code.
+    pub fn mono(&self) -> FontId {
         FontId::monospace(self.font_size)
     }
 
@@ -915,14 +953,9 @@ fn luminance(color: Color32) -> f64 {
 }
 
 impl Tokens {
-    /// Text on an `accent` background (the current Find match): whichever of the text and
-    /// background colours reads best there.
+    /// Text on an `accent` background (the current Find match).
     pub(crate) fn on_accent(&self) -> Color32 {
-        if contrast(self.text, self.accent) > contrast(self.bg, self.accent) {
-            self.text
-        } else {
-            self.bg
-        }
+        self.ink_on(self.accent)
     }
 }
 
@@ -1067,27 +1100,79 @@ fn archive_tint(
         .unwrap_or(accent_text)
 }
 
-fn readable_accent(
-    accent: Color32,
-    text: Color32,
-    surfaces: [Color32; 3],
-    minimum: f64,
-) -> Color32 {
-    for step in 0..=255u16 {
-        let mix = |a: u8, b: u8| ((u16::from(a) * (255 - step) + u16::from(b) * step) / 255) as u8;
-        let candidate = Color32::from_rgb(
-            mix(accent.r(), text.r()),
-            mix(accent.g(), text.g()),
-            mix(accent.b(), text.b()),
-        );
-        if surfaces
-            .iter()
-            .all(|bg| contrast(candidate, *bg) >= minimum)
-        {
-            return candidate;
-        }
+/// `color` itself when it has `minimum` contrast on every surface, else the nearest darker
+/// (or lighter) shade of the same hue that has.
+fn legible(color: Color32, darker: bool, surfaces: &[Color32], minimum: f64) -> Color32 {
+    const STEPS: u8 = 200;
+    let reads = |c: Color32| surfaces.iter().all(|bg| contrast(c, *bg) >= minimum);
+    if reads(color) {
+        return color;
     }
-    text
+    let (hue, saturation) = hue_saturation(color);
+    let (max, min) = (
+        color.r().max(color.g()).max(color.b()),
+        color.r().min(color.g()).min(color.b()),
+    );
+    let lightness = (f64::from(max) + f64::from(min)) / 510.0;
+    let end = if darker { 0.0 } else { 1.0 };
+    (1..=STEPS)
+        .map(|step| {
+            let part = f64::from(step) / f64::from(STEPS);
+            from_hsl(hue, saturation, lightness + (end - lightness) * part)
+        })
+        .find(|c| reads(*c))
+        .unwrap_or(if darker {
+            Color32::BLACK
+        } else {
+            Color32::WHITE
+        })
+}
+
+/// egui's visuals for these tokens.
+pub fn visuals(tokens: &Tokens) -> Visuals {
+    let mut visuals: Visuals = if tokens.dark {
+        Visuals::dark()
+    } else {
+        Visuals::light()
+    };
+    let line = tokens.border_width;
+    visuals.override_text_color = Some(tokens.text);
+    visuals.weak_text_color = Some(tokens.text_muted);
+    visuals.panel_fill = tokens.panel;
+    visuals.window_fill = tokens.panel;
+    visuals.window_stroke = Stroke::new(line, tokens.border);
+    visuals.extreme_bg_color = tokens.bg;
+    visuals.faint_bg_color = tokens.hover_bg;
+    visuals.selection.bg_fill = tokens.selection_bg;
+    // Also the ring of the text field being typed in.
+    visuals.selection.stroke = Stroke::new(line.max(2.0), tokens.accent_text);
+    let widgets = &mut visuals.widgets;
+    widgets.noninteractive.bg_stroke = Stroke::new(line, tokens.border);
+    widgets.inactive.bg_stroke = Stroke::new(line, tokens.control);
+    widgets.hovered.bg_stroke = Stroke::new(line, tokens.text_muted);
+    // egui draws the widget with the keyboard focus as active.
+    widgets.active.bg_stroke = Stroke::new(line.max(2.0), tokens.accent);
+    widgets.open.bg_stroke = Stroke::new(line, tokens.text_muted);
+    for (state, fill) in [
+        (&mut widgets.inactive, tokens.panel),
+        (&mut widgets.hovered, tokens.hover_bg),
+        (&mut widgets.active, tokens.hover_bg),
+        (&mut widgets.open, tokens.hover_bg),
+    ] {
+        state.weak_bg_fill = fill;
+        state.bg_fill = fill;
+        // Ticks, radio dots and slider handles; labels take `override_text_color`.
+        state.fg_stroke = Stroke::new(line.max(2.0), tokens.accent_text);
+    }
+    // egui draws `strong()` text in this one, so it stays the text colour.
+    widgets.active.fg_stroke.color = tokens.text;
+    let rounding = egui::CornerRadius::same(tokens.corner_radius.round() as u8);
+    visuals.window_corner_radius = rounding;
+    visuals.menu_corner_radius = rounding;
+    visuals.hyperlink_color = tokens.accent_text;
+    visuals.warn_fg_color = tokens.warning;
+    visuals.error_fg_color = tokens.error;
+    visuals
 }
 
 /// Seed egui's per-theme visuals and spacing from tokens, overriding only
@@ -1099,31 +1184,7 @@ pub fn apply_to(ctx: &Context, tokens: &Tokens) {
     } else {
         egui::Theme::Light
     };
-    let mut visuals: Visuals = if tokens.dark {
-        Visuals::dark()
-    } else {
-        Visuals::light()
-    };
-    visuals.override_text_color = Some(tokens.text);
-    visuals.panel_fill = tokens.panel;
-    visuals.window_fill = tokens.panel;
-    visuals.extreme_bg_color = tokens.bg;
-    visuals.faint_bg_color = tokens.hover_bg;
-    visuals.selection.bg_fill = tokens.selection_bg;
-    visuals.selection.stroke = Stroke::new(tokens.border_width.max(1.0), tokens.selection_text);
-    visuals.widgets.noninteractive.bg_stroke = Stroke::new(tokens.border_width, tokens.border);
-    visuals.widgets.inactive.bg_stroke = Stroke::new(tokens.border_width, tokens.border);
-    visuals.widgets.hovered.bg_stroke = Stroke::new(tokens.border_width, tokens.accent);
-    visuals.widgets.active.bg_stroke = Stroke::new(tokens.border_width, tokens.accent);
-    visuals.widgets.inactive.weak_bg_fill = tokens.panel;
-    visuals.widgets.inactive.bg_fill = tokens.panel;
-    let rounding = egui::CornerRadius::same(tokens.corner_radius.round() as u8);
-    visuals.window_corner_radius = rounding;
-    visuals.menu_corner_radius = rounding;
-    visuals.hyperlink_color = tokens.accent_text;
-    visuals.warn_fg_color = tokens.warning;
-    visuals.error_fg_color = tokens.error;
-    ctx.set_visuals_of(theme, visuals);
+    ctx.set_visuals_of(theme, visuals(tokens));
 
     let padding = tokens.padding;
     ctx.style_mut_of(theme, |style| {
@@ -1141,7 +1202,12 @@ pub fn apply_to(ctx: &Context, tokens: &Tokens) {
         let scale = tokens.font_size / 14.0;
         let base = egui::Style::default().text_styles;
         for (text_style, font) in style.text_styles.iter_mut() {
-            font.family = egui::FontFamily::Monospace;
+            // Labels are proportional; `RichText::monospace` and code keep their own face.
+            font.family = if *text_style == egui::TextStyle::Monospace {
+                egui::FontFamily::Monospace
+            } else {
+                egui::FontFamily::Proportional
+            };
             if let Some(default) = base.get(text_style) {
                 font.size = default.size * scale;
             }
@@ -1170,6 +1236,9 @@ pub fn scale_style(style: &mut egui::Style, factor: f32) {
     spacing.combo_width *= factor;
     spacing.text_edit_width *= factor;
 }
+
+/// Opacity of the fill over PDF form fields.
+const FIELD_FILL_ALPHA: u8 = 0x30;
 
 /// The accent colour of both themes (the Blue preset) while no other is chosen.
 pub const DEFAULT_ACCENT: [u8; 3] = [0x5c, 0xb2, 0xff];
@@ -1415,8 +1484,9 @@ mod tests {
                             ..Default::default()
                         };
                         let t = Tokens::resolve_with(&prefs, false);
-                        assert_eq!(t.accent, Color32::from_rgb(r, g, b));
-                        for surface in [t.bg, t.panel, t.hover_bg] {
+                        assert_eq!(prefs.accent_rgb(), Some([r, g, b]), "the choice stays");
+                        for surface in [t.bg, t.panel, t.hover_bg, t.selection_bg] {
+                            assert!(contrast(t.accent, surface) >= 3.0, "{theme:?} {r} {g} {b}");
                             assert!(
                                 contrast(t.accent_text, surface) >= 4.5,
                                 "{theme:?} {r} {g} {b}"
@@ -1430,16 +1500,238 @@ mod tests {
             for surface in [t.bg, t.panel, t.hover_bg] {
                 assert!(contrast(t.accent_text, surface) >= 4.5);
             }
-            // The built-in accent is the default blue; its readable variant serves text.
-            assert_eq!(t.accent, Color32::from_rgb(0x5c, 0xb2, 0xff));
-            assert_eq!(
-                readable_accent(t.accent, t.text, [t.bg, t.panel, t.hover_bg], 4.5),
-                t.accent_text
-            );
+            // An unset accent is the default blue.
+            assert_eq!(t, t.with_accent(DEFAULT_ACCENT).with_archive_tint());
         }
+        assert_eq!(Tokens::dark().accent, Color32::from_rgb(0x5c, 0xb2, 0xff));
     }
 
     use super::*;
+
+    /// The six accents of the design mockups and a custom near-white one.
+    const ACCENTS: [&str; 7] = [
+        "#5cb2ff", "#2dd4bf", "#a78bfa", "#f0913a", "#fb7185", "#e3b65a", "#fafafa",
+    ];
+
+    /// Every illustrated accent in both themes, with the ordinary and the high-contrast code
+    /// scheme.
+    fn looks() -> Vec<(String, Tokens)> {
+        use fm_engine::editor_prefs::EditorScheme;
+        let mut all = Vec::new();
+        for theme in [ThemePreference::Dark, ThemePreference::Light] {
+            for accent in ACCENTS {
+                for scheme in [EditorScheme::App, EditorScheme::HighContrast] {
+                    let mut prefs = fm_engine::Prefs {
+                        theme,
+                        accent: Some(accent.into()),
+                        ..Default::default()
+                    };
+                    prefs.editor.scheme = scheme;
+                    let name = format!("{theme:?} {accent} {scheme:?}");
+                    all.push((name, Tokens::resolve_with(&prefs, false)));
+                }
+            }
+        }
+        all
+    }
+
+    /// Capability `theming`: 4.5:1 for text and icons, 3:1 for focus and control outlines.
+    #[test]
+    fn every_token_has_its_contrast_for_every_illustrated_accent() {
+        let least = |name: &str, what: &str, c: Color32, surfaces: &[Color32], min: f64| {
+            for bg in surfaces {
+                let ratio = contrast(c, *bg);
+                assert!(ratio >= min, "{name}: {what} {c:?} on {bg:?}: {ratio:.2}:1");
+            }
+        };
+        for (name, t) in looks() {
+            let plain = [t.bg, t.panel, t.hover_bg];
+            let rows = [t.bg, t.panel, t.hover_bg, t.selection_bg];
+            for (what, c) in [
+                ("text", t.text),
+                ("accent text", t.accent_text),
+                ("editing", t.editing),
+                ("modified", t.git_modified),
+                ("added", t.git_added),
+                ("removed", t.git_removed),
+                ("untracked", t.git_untracked),
+                ("conflict", t.git_conflict),
+                ("folder", t.kind.folder),
+                ("image", t.kind.image),
+                ("audio", t.kind.audio),
+                ("video", t.kind.video),
+                ("code", t.kind.code),
+                ("document", t.kind.document),
+                ("data", t.kind.data),
+                ("archive kind", t.kind.archive),
+                ("other", t.kind.other),
+                ("muted", t.text_muted),
+            ] {
+                least(&name, what, c, &rows, 4.5);
+            }
+            for (what, c) in [
+                ("error", t.error),
+                ("warning", t.warning),
+                ("success", t.success),
+                ("ignored", t.git_ignored),
+                ("archive", t.archive),
+                ("read", t.access_read),
+                ("change", t.access_change),
+                ("delete", t.access_delete),
+                ("admin", t.access_admin),
+            ] {
+                least(&name, what, c, &plain, 4.5);
+            }
+            least(&name, "accent", t.accent, &rows, 3.0);
+            least(&name, "control", t.control, &plain, 3.0);
+            least(
+                &name,
+                "selected text",
+                t.selection_text,
+                &[t.selection_bg],
+                7.0,
+            );
+            least(&name, "ink", t.on_accent(), &[t.accent], 4.5);
+            least(&name, "editing ink", t.editing_text, &[t.editing], 4.5);
+            least(
+                &name,
+                "terminal",
+                t.term_fg,
+                &[t.term_bg, t.term_selection],
+                4.5,
+            );
+            least(&name, "cursor", t.term_cursor, &[t.term_bg], 3.0);
+            least(
+                &name,
+                "field",
+                t.field_focus,
+                &[PICTURE_WHITE, t.pdf_gap],
+                2.0,
+            );
+            least(&name, "field", t.field_focus, &[PICTURE_WHITE], 3.0);
+            for (what, c) in t.code.foregrounds() {
+                least(&name, what, c, &[t.code.bg, t.code.line_bg], 4.5);
+            }
+        }
+    }
+
+    /// A selection shows by itself (its fill does not depend on the focus) and is not taken
+    /// for a hovered row or the plain background.
+    #[test]
+    fn a_selection_stands_apart_from_the_surfaces_for_every_accent() {
+        for (name, t) in looks() {
+            for bg in [t.bg, t.panel, t.hover_bg] {
+                let apart = delta_e(t.selection_bg, bg);
+                // About 2 is just noticeable; a grey tint (near-white accent) has the least.
+                assert!(apart >= 5.0, "{name}: {apart:.1} from {bg:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn surfaces_are_neutral_and_separators_are_quiet() {
+        for t in [Tokens::dark(), Tokens::light()] {
+            for c in [t.bg, t.panel, t.hover_bg, t.border, t.term_bg, t.code.bg] {
+                let (max, min) = (c.r().max(c.g()).max(c.b()), c.r().min(c.g()).min(c.b()));
+                assert!(max - min <= 8, "{c:?} is tinted");
+            }
+            assert!(
+                contrast(t.border, t.bg) < 2.0,
+                "a separator, not an outline"
+            );
+        }
+        assert_eq!(Tokens::light().bg, PICTURE_WHITE, "white listings");
+    }
+
+    /// The accent colours what marks state, and nothing that has a meaning of its own.
+    #[test]
+    fn a_change_of_accent_leaves_meaning_and_measures_alone() {
+        for theme in [ThemePreference::Dark, ThemePreference::Light] {
+            let of = |accent: &str| {
+                let prefs = fm_engine::Prefs {
+                    theme,
+                    accent: Some(accent.into()),
+                    ..Default::default()
+                };
+                Tokens::resolve_with(&prefs, false)
+            };
+            let blue = of("#5cb2ff");
+            for accent in ACCENTS.iter().skip(1) {
+                let mut other = of(accent);
+                assert_ne!(other.accent, blue.accent);
+                assert_ne!(other.accent_text, blue.accent_text);
+                assert_ne!(other.selection_bg, blue.selection_bg);
+                for (theirs, ours) in [
+                    (&mut other.accent, blue.accent),
+                    (&mut other.accent_text, blue.accent_text),
+                    (&mut other.selection_bg, blue.selection_bg),
+                    (&mut other.archive, blue.archive),
+                    (&mut other.term_cursor, blue.term_cursor),
+                    (&mut other.term_selection, blue.term_selection),
+                    (&mut other.field_focus, blue.field_focus),
+                    (&mut other.field_fill, blue.field_fill),
+                ] {
+                    *theirs = ours;
+                }
+                assert_eq!(other, blue, "{accent}: only these follow the accent");
+            }
+        }
+    }
+
+    /// egui's own widgets: a focus ring in the accent, a resting outline that can be seen, and
+    /// ticks in the accent.
+    #[test]
+    fn widgets_show_focus_and_state_with_the_accent() {
+        for (_, t) in looks() {
+            let v = visuals(&t);
+            assert_eq!(v.widgets.active.bg_stroke, Stroke::new(2.0, t.accent));
+            assert_eq!(v.selection.stroke.color, t.accent_text);
+            assert_eq!(v.widgets.inactive.fg_stroke.color, t.accent_text);
+            assert_eq!(v.widgets.inactive.bg_stroke.color, t.control);
+            assert_ne!(
+                v.widgets.hovered.bg_stroke.color, t.accent,
+                "hover is not focus"
+            );
+            assert_eq!(v.hyperlink_color, t.accent_text);
+            assert_eq!(v.text_color(), t.text);
+            assert_eq!(v.strong_text_color(), t.text);
+        }
+    }
+
+    /// Names are proportional, numbers in columns line up, and code, terminals and permission
+    /// strings keep one width per character at the user's own sizes.
+    #[test]
+    fn labels_are_proportional_with_digits_of_one_width() {
+        let mut t = Tokens::dark();
+        t.font_size = 17.0;
+        t.term_font_size = 11.0;
+        let ctx = Context::default();
+        apply_to(&ctx, &t);
+        ctx.set_theme(egui::Theme::Dark);
+        let mut output = ctx.run_ui(Default::default(), |ui| {
+            let width = |font: &FontId, c| ui.fonts_mut(|f| f.glyph_width(font, c));
+            let zero = width(&t.font(), '0');
+            for digit in '1'..='9' {
+                assert_eq!(width(&t.font(), digit), zero, "{digit}");
+            }
+            assert!(width(&t.font(), 'i') < width(&t.font(), 'm'));
+            for font in [t.mono(), t.term_font()] {
+                assert_eq!(width(&font, 'i'), width(&font, 'm'));
+            }
+        });
+        output.textures_delta.clear();
+        assert_eq!((t.font().size, t.mono().size), (17.0, 17.0));
+        assert_eq!(t.term_font().size, 11.0);
+        let styles = &ctx.global_style().text_styles;
+        assert_eq!(
+            styles[&egui::TextStyle::Body].family,
+            egui::FontFamily::Proportional
+        );
+        assert_eq!(
+            styles[&egui::TextStyle::Monospace].family,
+            egui::FontFamily::Monospace
+        );
+    }
 
     #[test]
     fn shift_wheel_scrolls_only_the_hovered_area_horizontally() {
@@ -1547,6 +1839,7 @@ mod tests {
                 accent,
                 accent_text,
                 border,
+                control,
                 selection_bg,
                 selection_text,
                 hover_bg,
@@ -1623,6 +1916,7 @@ mod tests {
                 ("accent", accent),
                 ("accent_text", accent_text),
                 ("border", border),
+                ("control", control),
                 ("selection_bg", selection_bg),
                 ("selection_text", selection_text),
                 ("hover_bg", hover_bg),

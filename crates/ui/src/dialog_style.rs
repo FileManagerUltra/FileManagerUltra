@@ -200,6 +200,9 @@ pub fn raise_on_open(ctx: &Context, window_id: Id, shown: bool) {
     }
 }
 
+/// Width of the ring around the control with the keyboard in a dialog.
+const FOCUS_RING: f32 = 2.5;
+
 /// Apply only to the dialog's UI, never the application's global style.
 /// Roomy, large targets and clearly outlined buttons and inputs so every kind of user can
 /// see what is clickable.
@@ -207,7 +210,10 @@ pub fn apply(ui: &mut Ui, tokens: &Tokens) {
     let lift = |amount: f32| tokens.panel.lerp_to_gamma(tokens.text, amount);
     let style = ui.style_mut();
     for font in style.text_styles.values_mut() {
-        font.family = FontFamily::Proportional;
+        // Fingerprints, licences and permission strings keep their fixed-width face.
+        if font.family != FontFamily::Monospace {
+            font.family = FontFamily::Proportional;
+        }
         font.size = tokens.font_size + 1.0;
     }
     style.spacing.interact_size.y = 34.0;
@@ -216,12 +222,18 @@ pub fn apply(ui: &mut Ui, tokens: &Tokens) {
     let outline = |color| egui::Stroke::new(1.5, color);
     let w = &mut style.visuals.widgets;
     w.inactive.weak_bg_fill = lift(0.16);
-    w.inactive.bg_fill = lift(0.16);
+    // Boxes and radio buttons: the tick needs a plain ground.
+    w.inactive.bg_fill = tokens.bg;
     w.inactive.bg_stroke = outline(lift(0.5));
     w.hovered.weak_bg_fill = lift(0.26);
-    w.hovered.bg_fill = lift(0.26);
-    w.hovered.bg_stroke = outline(tokens.accent);
-    w.active.bg_stroke = outline(tokens.accent);
+    w.hovered.bg_fill = tokens.bg;
+    w.hovered.bg_stroke = outline(tokens.text_muted);
+    w.active.weak_bg_fill = lift(0.26);
+    w.active.bg_fill = tokens.bg;
+    // egui rounds margins to whole points: this width takes the room of the resting outline,
+    // so nothing moves when the focus does (tested).
+    w.active.bg_stroke = egui::Stroke::new(FOCUS_RING, tokens.accent);
+    style.visuals.selection.stroke.width = FOCUS_RING;
     if tokens.dark {
         // Inputs: clearly set apart from the panel instead of near-black holes.
         style.visuals.extreme_bg_color = lift(0.07);
@@ -244,55 +256,6 @@ pub fn hint(ui: &mut Ui, tokens: &Tokens, text: impl Into<String>) {
     );
 }
 
-/// [`section_heading`] with a small icon button at the end of its rule, like the plus of
-/// the Bookmarks section. Returns the button's response.
-pub(crate) fn section_heading_button(
-    ui: &mut Ui,
-    tokens: &Tokens,
-    title: &str,
-    icon: crate::tool_icons::Icon,
-    name: &str,
-    tip: &str,
-) -> egui::Response {
-    let side = tokens.font_size + 6.0;
-    let response = ui
-        .horizontal(|ui| {
-            ui.label(RichText::new(title).strong().color(tokens.text));
-            let rule = (ui.available_width() - side - ui.spacing().item_spacing.x).max(0.0);
-            let (rect, _) = ui.allocate_exact_size(egui::vec2(rule, 1.0), egui::Sense::hover());
-            ui.painter().line_segment(
-                [rect.left_center(), rect.right_center()],
-                egui::Stroke::new(tokens.border_width, tokens.border),
-            );
-            let (rect, response) =
-                ui.allocate_exact_size(egui::vec2(side, side), egui::Sense::click());
-            let lit = response.hovered() || response.has_focus();
-            if lit {
-                ui.painter()
-                    .rect_filled(rect, tokens.corner_radius, tokens.hover_bg);
-            }
-            let color = if lit {
-                tokens.accent_text
-            } else {
-                tokens.text_muted
-            };
-            crate::tool_icons::paint(ui.painter(), icon, rect.center(), side * 0.8, color);
-            if response.has_focus() {
-                ui.painter().rect_stroke(
-                    rect,
-                    tokens.corner_radius,
-                    egui::Stroke::new(2.0, tokens.accent_text),
-                    egui::StrokeKind::Inside,
-                );
-            }
-            response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
-            response.on_hover_text(tip)
-        })
-        .inner;
-    ui.add_space(2.0);
-    response
-}
-
 pub fn section_heading(ui: &mut Ui, tokens: &Tokens, title: &str) {
     ui.horizontal(|ui| {
         ui.label(RichText::new(title).strong().color(tokens.text));
@@ -309,6 +272,93 @@ pub fn section_heading(ui: &mut Ui, tokens: &Tokens, title: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The focus ring never moves a button or a field, in dialogs and elsewhere.
+    #[test]
+    fn taking_the_focus_does_not_move_controls() {
+        for dialog in [true, false] {
+            let t = Tokens::dark();
+            let ctx = Context::default();
+            crate::theme::apply_to(&ctx, &t);
+            ctx.set_theme(egui::Theme::Dark);
+            let mut text = String::from("name");
+            let mut seen = Vec::new();
+            for focus in [
+                None,
+                None,
+                Some(0),
+                Some(0),
+                Some(0),
+                Some(1),
+                Some(1),
+                Some(1),
+            ] {
+                let mut output = ctx.run_ui(Default::default(), |ui| {
+                    if dialog {
+                        apply(ui, &t);
+                    }
+                    let controls = [ui.button("Open"), ui.text_edit_singleline(&mut text)];
+                    if let Some(control) = focus.and_then(|i: usize| controls.get(i)) {
+                        control.request_focus();
+                    }
+                    let after = ui.label("after").rect;
+                    seen.push((controls.map(|c| c.rect), after));
+                });
+                output.textures_delta.clear();
+            }
+            assert!(
+                seen.iter().skip(1).all(|s| *s == seen[1]),
+                "dialog {dialog}: {seen:?}"
+            );
+        }
+    }
+
+    /// Capability `theming`: outlines 3:1, labels and ticks 4.5:1, fixed-width text stays so.
+    #[test]
+    fn dialog_controls_are_visible_with_any_accent_in_both_themes() {
+        use crate::theme::contrast;
+        for theme in [
+            fm_engine::ThemePreference::Dark,
+            fm_engine::ThemePreference::Light,
+        ] {
+            for accent in ["#5cb2ff", "#e3b65a", "#fafafa", "#101010"] {
+                let prefs = fm_engine::Prefs {
+                    theme,
+                    accent: Some(accent.into()),
+                    ..Default::default()
+                };
+                let t = Tokens::resolve_with(&prefs, false);
+                let ctx = Context::default();
+                crate::theme::apply_to(&ctx, &t);
+                ctx.set_theme(if t.dark {
+                    egui::Theme::Dark
+                } else {
+                    egui::Theme::Light
+                });
+                let mut output = ctx.run_ui(Default::default(), |ui| {
+                    apply(ui, &t);
+                    let v = ui.visuals();
+                    for w in [&v.widgets.inactive, &v.widgets.hovered, &v.widgets.active] {
+                        assert!(contrast(w.bg_stroke.color, t.panel) >= 3.0, "{accent}");
+                        assert!(contrast(t.text, w.weak_bg_fill) >= 4.5, "{accent}");
+                        assert!(contrast(w.fg_stroke.color, w.bg_fill) >= 4.5, "{accent}");
+                    }
+                    assert_eq!(v.selection.stroke.color, t.accent_text);
+                    assert_eq!(v.widgets.active.bg_stroke.color, t.accent);
+                    let styles = &ui.style().text_styles;
+                    assert_eq!(
+                        styles[&egui::TextStyle::Monospace].family,
+                        FontFamily::Monospace
+                    );
+                    assert_eq!(
+                        styles[&egui::TextStyle::Body].family,
+                        FontFamily::Proportional
+                    );
+                });
+                output.textures_delta.clear();
+            }
+        }
+    }
 
     #[test]
     fn a_resized_app_window_recenters_dialogs_once() {

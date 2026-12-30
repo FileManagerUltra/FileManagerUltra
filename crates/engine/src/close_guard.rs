@@ -262,7 +262,7 @@ impl Session {
                 None => Ok(()),
             },
             AfterPrompt::ClosePane(p) => {
-                if self.layout.panes().len() > 1 {
+                if self.layout.can_close(*p) {
                     self.layout.close(*p)?;
                     self.drop_terminal(*p);
                     self.media_visibility_changed();

@@ -232,7 +232,6 @@ impl ContentSlot {
         self.subject = None;
         self.subjects.clear();
         self.body = Body::Empty;
-        self.thumb_window = None;
         Step {
             changed: true,
             request: None,
@@ -400,9 +399,6 @@ impl ContentSlot {
         }
         let first = entries.first();
         let other_file = self.subject.as_ref().map(|e| &e.uri) != first.map(|e| &e.uri);
-        if other_file {
-            self.thumb_window = None;
-        }
         if let Some(entry) = first {
             self.file.keep_for(&entry.uri);
         }
@@ -463,6 +459,29 @@ impl ContentSlot {
             self.render.token = 0;
             self.render.forgotten = true;
         }
+    }
+
+    /// Stops the running folder scan and keeps its totals so far, marked as stopped; `false`
+    /// when no scan is on screen. Who shares the scan still gets the rest.
+    pub(crate) fn stop_scan(&mut self) -> bool {
+        let Body::Static(content) = &self.body else {
+            return false;
+        };
+        let Content::Dir(doc) = &**content else {
+            return false;
+        };
+        if !doc.scanning {
+            return false;
+        }
+        let stopped = Content::Dir(fm_content::DirDoc {
+            scanning: false,
+            stopped: true,
+            ..doc.clone()
+        });
+        self.body = Body::Static(Arc::new(stopped));
+        self.render.scan = None;
+        self.render.token = 0;
+        true
     }
 
     /// The pane stays on what it shows (unsaved edits or PDF changes).

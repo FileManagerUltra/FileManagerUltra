@@ -14,10 +14,11 @@ pub fn specs() -> Vec<CommandSpec> {
         shortcut: None,
         params: "{pane?: number}",
         enabled: |s| {
-            s.contents
-                .slots
-                .values()
-                .any(crate::content_cmds::ContentSlot::shows_finished_folder_scan)
+            !s.contents.inspections.is_empty()
+                || s.contents
+                    .slots
+                    .values()
+                    .any(crate::content_cmds::ContentSlot::shows_finished_folder_scan)
         },
         run: |s, params| {
             if let Some(pane) = object(params)?.and_then(|o| o.get("pane"))
@@ -66,12 +67,12 @@ mod tests {
     }
 
     #[test]
-    fn only_a_finished_recursive_summary_can_be_scanned_again() {
+    fn only_a_finished_summary_can_be_scanned_again() {
         let mut slot = ContentSlot::new();
         assert!(!slot.shows_finished_folder_scan());
         slot.fixture()
             .body(Body::Static(Arc::new(folder_doc(false, false))));
-        assert!(!slot.shows_finished_folder_scan(), "not recursive");
+        assert!(slot.shows_finished_folder_scan(), "also without subfolders");
         slot.fixture()
             .body(Body::Static(Arc::new(folder_doc(true, true))));
         assert!(!slot.shows_finished_folder_scan(), "still scanning");

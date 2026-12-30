@@ -1,7 +1,7 @@
-//! The Properties side panel: permission bits, owner and group, shown next to the main
-//! column when the Permissions line is clicked. It edits an [`Edit`] (kept by the window
-//! between frames) and returns what to apply; the window dispatches `file.chmod` /
-//! `file.chown`. What the panel offers depends on the location ([`Location`]):
+//! The Permissions page of Properties: permission bits, owner and group, and on Windows who
+//! has access. It edits an [`Edit`] (kept by the window between frames and while other pages
+//! are shown) and returns what to apply; the window dispatches `file.chmod` /
+//! `file.chown`. What the page offers depends on the location ([`Location`]):
 //!
 //! - this computer (Linux, macOS): every user and group to choose from; a change the
 //!   user may not make alone is applied "as administrator" (the system asks for a password);
@@ -33,7 +33,7 @@ const SPECIAL: [(&str, u32, &str); 3] = [
 /// Most names a picker lists at once (the filter narrows the rest).
 const MAX_SHOWN: usize = 2_000;
 
-/// Where the item lives, for what the panel can change.
+/// Where the item lives, for what can be changed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Location {
     /// This computer, Linux or macOS.
@@ -46,7 +46,7 @@ pub enum Location {
     ReadOnly,
 }
 
-/// What the user has changed in the panel and not applied yet (kept between frames).
+/// What the user has changed on the page and not applied yet (kept between frames).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Edit {
     /// The items this edit belongs to (a new selection starts a new edit).
@@ -121,7 +121,7 @@ impl Request {
         self.mode.is_none() && self.owner.is_empty()
     }
 
-    /// Why Apply cannot run as asked, in words for the panel.
+    /// Why Apply cannot run as asked, in words for the page.
     pub fn blocked(&self, now: &Current<'_>) -> Option<&'static str> {
         if self.elevate && self.recursive && self.mode.is_some() {
             return Some(
@@ -201,134 +201,73 @@ pub fn gives_away(request: &Request, now: &Current<'_>) -> bool {
     mine_now && !to_me
 }
 
-/// What the panel asks of the window this frame.
-#[derive(Debug, Default)]
-pub struct Shown {
-    /// Apply was pressed: dispatch this.
-    pub apply: Option<Request>,
-    /// The hide chevron was pressed.
-    pub hide: bool,
-}
-
-/// Show the panel as a card: a header with the edited mode and a hide button, then the
-/// permission bits, owner and group, and Apply/Revert.
-/// `align_bottom`: a screen y the card stretches down to when it is shorter (the main
-/// column's Permissions row), so both columns end on one line.
+/// Show the page; returns what to apply when Apply was pressed. `gone`: the item does not
+/// exist any more, so nothing can be applied to it.
 pub fn show(
     ui: &mut Ui,
     tokens: &Tokens,
     now: &Current<'_>,
     edit: &mut Edit,
-    align_bottom: Option<f32>,
-) -> Shown {
-    let mut shown = Shown::default();
-    egui::Frame::new()
-        .fill(tokens.bg)
-        .stroke(egui::Stroke::new(tokens.border_width, tokens.border))
-        .corner_radius(tokens.corner_radius)
-        .inner_margin(egui::Margin::same((tokens.padding * 2.0) as i8))
-        .show(ui, |ui| {
-            // A fixed width: in a window sized to its content, the right-aligned hide button
-            // and the section lines would otherwise take the whole screen.
-            let rules = now
-                .access
-                .filter(|a| crate::properties_access::has_rules(a));
-            ui.set_width(tokens.font_size * if rules.is_some() { 32.0 } else { 24.0 });
-            if header(ui, tokens, edit, rules.is_some()) {
-                shown.hide = true;
-            }
-            ui.add_space(tokens.padding);
-            shown.apply = body(ui, tokens, now, edit);
-            if let Some(access) = rules {
-                ui.add_space(tokens.padding);
-                crate::properties_access::who_has_access(ui, tokens, access, now.folder);
-            }
-            if let Some(bottom) = align_bottom {
-                // The gap down to the row's bottom (inside the card's margin). Not
-                // `set_min_height`: that measures from the content's end, not its top.
-                let margin = tokens.padding * 2.0 + tokens.border_width;
-                // `add_space` also adds the usual spacing between items.
-                let gap = bottom - margin - ui.min_rect().bottom() - ui.spacing().item_spacing.y;
-                if gap > 0.0 {
-                    ui.add_space(gap);
+    gone: bool,
+) -> Option<Request> {
+    if gone {
+        ui.add(
+            egui::Label::new(
+                RichText::new(
+                    "This item does not exist here any more, so its permissions cannot be changed.",
+                )
+                .color(tokens.error),
+            )
+            .wrap(),
+        );
+        return None;
+    }
+    let rules = now
+        .access
+        .filter(|a| crate::properties_access::has_rules(a));
+    let anything =
+        now.mode.is_some() || now.owner.is_some() || now.group.is_some() || rules.is_some();
+    if !anything {
+        crate::dialog_style::hint(
+            ui,
+            tokens,
+            match now.location {
+                Location::ReadOnly => {
+                    "This kind of location does not report permissions or an owner, so there is \
+                     nothing to change here."
                 }
-            }
-        });
-    shown
-}
-
-/// Title, the mode as edited and the hide button.
-/// Returns whether hide was pressed.
-fn header(ui: &mut Ui, tokens: &Tokens, edit: &Edit, rules: bool) -> bool {
-    let mut hide = false;
-    ui.horizontal(|ui| {
+                _ => "The permissions of this item are not known.",
+            },
+        );
+        return None;
+    }
+    if let Some(mode) = edit.mode {
         ui.label(
-            RichText::new(match (edit.mode.is_some(), rules) {
-                (true, _) => "Permissions",
-                (false, true) => "Ownership and access",
-                (false, false) => "Ownership",
-            })
-            .size(tokens.font_size + 2.0)
+            RichText::new(format!(
+                "{}  {mode:04o}",
+                crate::properties::mode_string(mode)
+            ))
+            .monospace()
+            .size(tokens.font_size + 4.0)
             .strong()
             .color(tokens.text),
         );
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            hide = chevron_button(ui, tokens, "Hide the permissions, owner and group").clicked();
-        });
-    });
-    if let Some(mode) = edit.mode {
-        ui.horizontal(|ui| {
-            ui.label(
-                RichText::new(format!(
-                    "{}  {mode:04o}",
-                    crate::properties::mode_string(mode)
-                ))
-                .monospace()
-                .size(tokens.font_size + 4.0)
-                .strong()
-                .color(tokens.text),
-            );
-        });
     }
-    hide
+    let request = body(ui, tokens, now, edit);
+    if let Some(access) = rules {
+        ui.add_space(tokens.padding);
+        crate::properties_access::who_has_access(ui, tokens, access, now.folder);
+    }
+    request
 }
 
-/// A small borderless ‹ button (the panel's hide control), highlighted on hover.
-fn chevron_button(ui: &mut Ui, tokens: &Tokens, tip: &str) -> egui::Response {
-    let side = ui.spacing().interact_size.y;
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(side, side), egui::Sense::click());
-    let hovered = response.hovered();
-    if hovered {
-        ui.painter()
-            .rect_filled(rect, tokens.corner_radius, tokens.hover_bg);
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    let c = rect.center();
-    let h = 4.0 * tokens.zoom;
-    let color = if hovered {
-        tokens.text
-    } else {
-        tokens.text_muted
-    };
-    let stroke = egui::Stroke::new(1.6 * tokens.zoom, color);
-    ui.painter().line_segment(
-        [c + egui::vec2(h / 2.0, -h), c + egui::vec2(-h / 2.0, 0.0)],
-        stroke,
-    );
-    ui.painter().line_segment(
-        [c + egui::vec2(-h / 2.0, 0.0), c + egui::vec2(h / 2.0, h)],
-        stroke,
-    );
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::Button, true, tip));
-    response.on_hover_text(tip)
-}
-
-/// Everything below the header; returns the request when Apply was pressed.
+/// The parts that can be changed; returns the request when Apply was pressed.
 fn body(ui: &mut Ui, tokens: &Tokens, now: &Current<'_>, edit: &mut Edit) -> Option<Request> {
     // Windows items have no permission bits: no empty section for them.
     if let Some(mode) = edit.mode.as_mut() {
-        ui.add_space(tokens.padding);
-        permissions(ui, tokens, mode);
+        ui.add_enabled_ui(now.location != Location::ReadOnly, |ui| {
+            permissions(ui, tokens, mode);
+        });
         ui.add_space(tokens.padding);
     }
     if now.location != Location::Windows {
@@ -509,7 +448,12 @@ fn owners(ui: &mut Ui, tokens: &Tokens, now: &Current<'_>, edit: &mut Edit) {
         windows_owner(ui, tokens, now, edit);
     }
     if now.location == Location::ReadOnly {
-        crate::dialog_style::hint(ui, tokens, "The owner is managed by the server here.");
+        crate::dialog_style::hint(
+            ui,
+            tokens,
+            "Owner and group are shown for information: they are managed by the server and \
+             cannot be changed from here.",
+        );
     }
     if now.location == Location::Sftp {
         crate::dialog_style::hint(ui, tokens, "The server decides which changes you may make.");

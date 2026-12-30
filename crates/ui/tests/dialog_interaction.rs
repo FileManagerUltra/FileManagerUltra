@@ -975,8 +975,11 @@ fn closing_jobs_hides_without_dismissing_update_and_indicator_reopens() {
         assert!(h.state().updates.visible);
         h.get_by_label("Update available").click();
         h.run();
-        assert!(fm_ui::jobs::panel_visible(&h.ctx, h.state()));
-        h.get_by_label("Close window");
+        assert_eq!(
+            h.state().layout.dock.showing(),
+            Some(fm_layout::DockTool::Jobs)
+        );
+        assert!(h.query_by_label("Close window").is_none(), "no window too");
     }
 }
 
@@ -1460,7 +1463,8 @@ fn a_minimised_search_shows_in_the_jobs_panel_and_comes_back() {
             .build_ui_state(
                 move |ui, s| {
                     fm_ui::theme::apply_to(ui.ctx(), &tokens);
-                    fm_ui::jobs::icon_button(ui, s, &tokens);
+                    fm_ui::dock::strip(ui, s, &tokens);
+                    fm_ui::dock::show(ui, s, &tokens);
                     fm_ui::jobs::show(ui.ctx(), s, &tokens);
                     fm_ui::search::show(ui.ctx(), s, &tokens);
                 },
@@ -1478,10 +1482,8 @@ fn a_minimised_search_shows_in_the_jobs_panel_and_comes_back() {
             h.run_steps(2);
         }
         h.run();
-        if !fm_ui::jobs::panel_visible(&h.ctx, h.state()) {
-            h.get_by_label("Activity").click();
-            h.run();
-        }
+        h.get_by_label("Jobs").click();
+        h.run();
         h.get_by_label_contains("Find \"*.pdf\"");
         h.get_by_label_contains("1 match");
         assert!(

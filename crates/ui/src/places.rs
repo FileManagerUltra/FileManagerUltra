@@ -5,7 +5,7 @@
 //! the pane; dropping files on a row copies/moves them there; bookmarks reorder by dragging
 //! and have a menu to rename, move or remove them. Everything is dispatched as commands.
 
-use egui::{Color32, Painter, Pos2, Rect, Sense, Stroke, Ui, vec2};
+use egui::{Color32, Id, Painter, Pos2, Rect, Sense, Stroke, Ui, pos2, vec2};
 use fm_engine::Session;
 use fm_engine::item_cmds::display_path;
 use fm_engine::places_cmds::{Place, PlaceKind};
@@ -20,6 +20,34 @@ use crate::theme::Tokens;
 #[derive(Clone, Copy, Debug)]
 struct BookmarkDrag(usize);
 
+/// Where the rows of the list were last drawn, from its top.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Rows {
+    height: f32,
+    middles: Vec<f32>,
+}
+
+impl Rows {
+    fn add(&mut self, origin: f32, top: f32, bottom: f32) {
+        self.middles.push((top + bottom) / 2.0 - origin);
+    }
+}
+
+/// The most the list may take of a sidebar `available` high: the tree below keeps a third. A
+/// list that does not fit ends halfway a row, so that it never looks complete.
+fn height_limit(available: f32, row_height: f32, rows: &Rows) -> f32 {
+    let tree = (available * 0.35)
+        .max(row_height * 3.0)
+        .min(available * 0.5);
+    // The separator and the space around it.
+    let limit = (available - tree - row_height * 0.5).max(0.0);
+    if rows.height <= limit {
+        return limit;
+    }
+    let cut = rows.middles.iter().rev().find(|middle| **middle <= limit);
+    cut.copied().unwrap_or(limit)
+}
+
 /// Render Places for `pane`; returns the place to open, if one was clicked.
 pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Option<VfsUri> {
     let location = s.layout.state(pane).map(|p| p.location.clone());
@@ -31,13 +59,20 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
         !s.is_bookmarked(l) && matches!(l.scheme(), Scheme::File | Scheme::Smb | Scheme::Sftp)
     });
     let mut open = None;
-    let max_height = (ui.available_height() * 0.45).max(tokens.row_height * 4.0);
+    let measured = Id::NULL.with(("fm-places-rows", pane));
+    let before = ui
+        .data(|d| d.get_temp::<Rows>(measured))
+        .unwrap_or_default();
+    let max_height = height_limit(ui.available_height(), tokens.row_height, &before);
+    let mut rows = Rows::default();
     egui::ScrollArea::vertical()
+        .min_scrolled_height(0.0)
         .id_salt(("fm-places", pane))
         .max_height(max_height)
         .auto_shrink([false, true])
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
+            let origin = ui.cursor().top();
             let devices = s.volumes.entries().to_vec();
             if !devices.is_empty() {
                 let (expanded, _, toggled) =
@@ -47,9 +82,11 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
                 }
                 if expanded {
                     for device in &devices {
+                        let top = ui.cursor().top();
                         if device_row(ui, s, pane, tokens, device, location.as_ref()) {
                             open = Some(device.mount.clone());
                         }
+                        rows.add(origin, top, ui.cursor().top());
                     }
                 }
                 ui.add_space(tokens.padding * 0.5);
@@ -61,12 +98,15 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
             }
             if !standard.is_empty() && expanded {
                 for place in &standard {
+                    let top = ui.cursor().top();
                     if row(ui, s, pane, tokens, place, location.as_ref(), None) {
                         open = Some(place.uri.clone());
                     }
+                    rows.add(origin, top, ui.cursor().top());
                 }
             }
             ui.add_space(tokens.padding * 0.5);
+            let heading = ui.cursor().top();
             let (expanded, add, toggled) = section(
                 ui,
                 tokens,
@@ -77,18 +117,34 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
             if toggled && let Some(st) = s.layout.state_mut(pane) {
                 st.places.bookmarks_collapsed = !expanded;
             }
+            let opened = toggled && expanded;
             if add {
                 let _ = s.layout.focus_pane(pane);
                 s.dispatch_or_notice("bookmark.add", &serde_json::Value::Null);
             }
             if expanded {
                 for (i, place) in bookmarks.iter().enumerate() {
+                    let top = ui.cursor().top();
                     if row(ui, s, pane, tokens, place, location.as_ref(), Some(i)) {
                         open = Some(place.uri.clone());
                     }
+                    rows.add(origin, top, ui.cursor().top());
                 }
             }
+            rows.height = ui.cursor().top() - origin;
+            if opened {
+                // What was just opened comes into view, as far as it fits.
+                let shown = Rect::from_min_max(
+                    pos2(ui.max_rect().left(), heading),
+                    pos2(ui.max_rect().left(), ui.cursor().top()),
+                );
+                ui.scroll_to_rect(shown, Some(egui::Align::Min));
+            }
         });
+    if rows != before {
+        ui.data_mut(|d| d.insert_temp(measured, rows));
+        ui.ctx().request_repaint();
+    }
     ui.add_space(tokens.padding * 0.5);
     ui.separator();
     if open.is_some() {
@@ -327,13 +383,13 @@ fn section(
     );
     // Quiet editorial small caps with a hairline running on to the edge.
     // egui has no letter-spacing, so each letter is placed with extra room.
-    let font = egui::FontId::monospace(tokens.font_size * 0.92);
+    let font = egui::FontId::proportional(tokens.font_size * 0.92);
     let tracking = tokens.font_size * 0.12;
     let mut x = rect.left() + tokens.padding * 2.0 + tokens.font_size * 0.7;
     for ch in title.to_uppercase().chars() {
         let galley = painter.layout_no_wrap(ch.to_string(), font.clone(), tokens.text);
         let width = galley.size().x;
-        let pos = egui::pos2(x, rect.center().y - galley.size().y * 0.5);
+        let pos = pos2(x, rect.center().y - galley.size().y * 0.5);
         painter.galley(pos, galley, tokens.text);
         x += width + tracking;
     }
@@ -773,6 +829,81 @@ mod tests {
                 .is_some_and(|text| text.contains("Home is unavailable"))
         );
         assert!(!h.state().volumes.removing(), "never execute OS removal");
+    }
+
+    /// A list that does not fit stops halfway a row, and the tree keeps its part.
+    #[test]
+    fn a_list_that_does_not_fit_ends_halfway_a_row() {
+        let rows = Rows {
+            height: 400.0,
+            middles: (0..16).map(|n| 25.0 * n as f32 + 12.5).collect(),
+        };
+        for available in [150.0, 300.0, 420.0, 550.0] {
+            let limit = height_limit(available, 25.0, &rows);
+            assert!(rows.middles.contains(&limit), "{available}: {limit}");
+            assert!(available - limit >= available * 0.35, "{available}");
+        }
+        assert!(height_limit(800.0, 25.0, &rows) >= 400.0, "all of it fits");
+        assert!(height_limit(0.0, 25.0, &rows) >= 0.0);
+        assert!(height_limit(300.0, 25.0, &Rows::default()) > 0.0);
+    }
+
+    /// Bookmarks opened in a low pane come into view, however long the list above them is.
+    #[test]
+    fn opened_bookmarks_come_into_view_in_a_low_pane() {
+        let mut s = Session::new().expect("session");
+        s.standard_places.0.clear();
+        let mem = fm_testkit::MemFs::new();
+        let uri = |n: usize| VfsUri::parse(&format!("/d/place{n}")).expect("uri");
+        for n in 0..12 {
+            mem.mkdirs_str(uri(n).path_str()).expect("dir");
+        }
+        s.backends.register(std::sync::Arc::new(mem));
+        for n in 0..9 {
+            s.standard_places.0.push(Place {
+                name: format!("Standard {n}"),
+                uri: uri(n),
+                kind: PlaceKind::Home,
+                bookmark: false,
+            });
+        }
+        for n in 9..12 {
+            s.dispatch("bookmark.add", &json!({ "uri": uri(n).to_string() }))
+                .expect("bookmark");
+        }
+        s.layout
+            .state_mut(1)
+            .expect("pane")
+            .places
+            .bookmarks_collapsed = true;
+        let tokens = Tokens::dark();
+        let mut h = Harness::builder()
+            .with_size(vec2(260.0, 380.0))
+            .build_ui_state(
+                move |ui, s| {
+                    crate::theme::apply_to(ui.ctx(), &tokens);
+                    ui.painter()
+                        .rect_filled(ui.ctx().content_rect(), 0.0, tokens.bg);
+                    let _ = show(ui, s, 1, &tokens);
+                    ui.label("the tree");
+                },
+                s,
+            );
+        h.run_steps(4);
+        // By keyboard focus: the heading may be scrolled out of sight.
+        h.get_by_label("Bookmarks").scroll_to_me();
+        h.run_steps(20);
+        h.get_by_label("Bookmarks").click();
+        h.run_steps(30);
+        if let (Ok(dir), Ok(image)) = (std::env::var("FM_LOOK"), h.render()) {
+            let _ = image.save(format!("{dir}/places_low.png"));
+        }
+        let tree = h.get_by_label("the tree").rect();
+        for n in 9..12 {
+            let row = h.get_by_label(&format!("/d/place{n}")).rect();
+            assert!(row.top() > 0.0 && row.bottom() <= tree.top(), "{n}: {row}");
+        }
+        assert!(tree.bottom() < 280.0, "the tree keeps its part: {tree}");
     }
 
     #[test]

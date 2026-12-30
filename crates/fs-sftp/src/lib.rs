@@ -2,6 +2,7 @@
 //! crate, bridged to the blocking [`Vfs`](fm_vfs::Vfs) contract with `Handle::block_on`.
 //! No other crate depends on tokio.
 
+mod access;
 mod connect;
 mod fs;
 mod rt;

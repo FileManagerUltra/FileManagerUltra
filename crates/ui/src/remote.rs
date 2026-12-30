@@ -8,7 +8,6 @@ use serde_json::{Value, json};
 use fm_engine::Session;
 use fm_engine::remote::ConnState;
 use fm_layout::PaneId;
-use fm_vfs::VfsUri;
 
 use crate::notice_banner::NoticeBanner;
 use crate::theme::Tokens;
@@ -340,6 +339,11 @@ pub fn host_key_alert(ctx: &Context, s: &mut Session, tokens: &Tokens) {
     }
 }
 
+/// Whether `pane` has a connection to show ([`badge`]).
+pub(crate) fn connected(s: &Session, pane: PaneId) -> bool {
+    pane_state(s, pane).is_some()
+}
+
 /// The pane's remote authority and its state, if the pane shows a remote location.
 fn pane_state(s: &Session, pane: PaneId) -> Option<(String, ConnState)> {
     let loc = &s.layout.state(pane)?.location;
@@ -444,20 +448,11 @@ pub fn stale_banner(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens)
     }
 }
 
-/// `"12.3 GB free of 500 GB"` for the volume at `uri`, once known. Never blocks.
-pub fn free_space_label(s: &mut Session, uri: &VfsUri) -> Option<String> {
-    let info = s.free_space(uri)?;
-    Some(format!(
-        "{} free of {}",
-        crate::listing::human_size(info.available),
-        crate::listing::human_size(info.total)
-    ))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use fm_layout::PaneKind;
+    use fm_vfs::VfsUri;
 
     #[test]
     fn a_restored_sftp_pane_without_a_connection_shows_saved_servers() {

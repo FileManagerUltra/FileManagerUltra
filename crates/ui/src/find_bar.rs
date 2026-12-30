@@ -71,7 +71,8 @@ pub(crate) fn none(tokens: &Tokens) -> RichText {
     RichText::new("No matches").color(tokens.warning)
 }
 
-/// Whether a button or option of a Find bar has the keyboard. Its keys are then the bar's, as
+/// Whether a button or option of a Find bar, the column chooser or the workspace tabs has the
+/// keyboard. Its keys are then the bar's, as
 /// they are in the field: Tab moves on, Enter and Space press it, and nothing reaches the pane
 /// below or the shell.
 pub fn owns_keyboard(ctx: &egui::Context) -> bool {
@@ -88,7 +89,7 @@ fn button_key(id: Id) -> Id {
     id.with("find-bar-button")
 }
 
-fn note_button(ui: &Ui, button: &egui::Response) {
+pub(crate) fn note_button(ui: &Ui, button: &egui::Response) {
     let now = ui.ctx().cumulative_pass_nr();
     ui.data_mut(|d| d.insert_temp(button_key(button.id), now));
 }

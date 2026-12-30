@@ -22,7 +22,7 @@ pub fn branches() -> CommandSpec {
             let map = object(p)?;
             let open = flag(map, "open")?;
             text(map, "repo")?;
-            let has_pane = s.layout.panes().into_iter().any(|id| {
+            let has_pane = s.layout.visible_panes().into_iter().any(|id| {
                 s.layout
                     .state(id)
                     .is_some_and(|st| st.kind == fm_layout::PaneKind::Git)

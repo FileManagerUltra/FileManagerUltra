@@ -69,7 +69,11 @@ pub fn set_kind() -> CommandSpec {
         enabled: |_s| true,
         run: |s, p: &Params| {
             let (kind, pane, confirm) = parse(p)?;
-            let pane = pane.unwrap_or_else(|| s.layout.focused());
+            // The dock shows its own tools: from there, the pane used before it changes.
+            let pane = pane.unwrap_or_else(|| s.layout.tree_focused());
+            if s.layout.is_docked(pane) {
+                return Err(FmError::Unsupported("a dock pane keeps its type"));
+            }
             if s.layout.state(pane).is_none() {
                 return Err(FmError::NotFound(format!("pane {pane}")));
             }
