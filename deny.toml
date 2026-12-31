@@ -9,9 +9,9 @@ all-features = true
 [advisories]
 yanked = "deny"
 ignore = [
-    # Unmaintained, pulled in by winit and usvg; nothing to replace it with
-    # until those crates move on.
-    { id = "RUSTSEC-2026-0192", reason = "transitive via winit/usvg; no maintained drop-in" },
+    # Unmaintained, used by fm-pdf and pulled in by winit; nothing to replace it with
+    # until winit moves on.
+    { id = "RUSTSEC-2026-0192", reason = "fm-pdf, and transitive via winit; no maintained drop-in" },
     # zbus 5 drops its D-Bus connection on a message with an unknown header field: another
     # program in the session could cut off screen readers or media keys on Linux (no data
     # access). Fixed only in zbus 6. Remove once accesskit_unix, atspi and souvlaki accept
