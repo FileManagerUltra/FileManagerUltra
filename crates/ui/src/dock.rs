@@ -289,7 +289,7 @@ fn header(ui: &mut Ui, s: &mut Session, tokens: &Tokens, tool: DockTool, pane: O
             let r = crate::tool_icons::tool_button(
                 ui,
                 tokens,
-                Icon::AllWorkspaces,
+                Icon::Paperclip,
                 "Keep open in all workspaces",
                 tip,
                 true,
