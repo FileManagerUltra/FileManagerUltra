@@ -26,6 +26,25 @@ The app SHALL provide a picker window, driven only by `picker.*` commands, that 
 - **WHEN** the picker is opened for the purpose `sync.left` or `sync.right` and accepted
 - **THEN** the engine sets that folder on the open sync profile
 
+### Requirement: New folder in the picker
+`picker.mkdir` SHALL create a folder in the folder being listed. When the picker chooses a folder, it SHALL open the new folder as soon as it exists, so that "Choose folder" returns it. Until then the picker SHALL say that the folder is being created and SHALL NOT return the parent in its place. The line that says what will be chosen SHALL be announced politely to screen readers when it changes.
+
+#### Scenario: A new folder as sync source or target
+- **WHEN** the user creates a folder in the picker opened for `sync.left` or `sync.right` and presses "Choose folder"
+- **THEN** the new folder is set on that side
+
+#### Scenario: The user went on
+- **WHEN** the user opens or selects another folder before the new folder exists
+- **THEN** the picker stays with what the user chose
+
+#### Scenario: The folder cannot be created
+- **WHEN** creating the folder fails or is cancelled
+- **THEN** the picker stays in the folder it was listing and the error is reported
+
+#### Scenario: Choosing a file
+- **WHEN** the picker chooses a file and a folder is created in it
+- **THEN** the picker stays in the folder it was listing
+
 ### Requirement: Places sidebar
 The picker SHALL show a sidebar with Places, Bookmarks, Devices, Computer (File system / This PC; on Windows followed by each drive, named with its label as in the file list, such as "Backup (D:)") and Network (Network, Servers, each saved SFTP server). Empty sections are hidden. The folder list SHALL show an entry's label where it has one, so drives read "Backup (D:)" rather than "D:".
 

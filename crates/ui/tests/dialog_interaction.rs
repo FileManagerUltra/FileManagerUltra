@@ -1291,6 +1291,62 @@ fn picker_opens_a_folder_enters_it_and_sets_the_sync_side() {
 }
 
 #[test]
+fn a_folder_made_in_the_picker_is_opened_and_can_be_chosen_at_once() {
+    let dir = tempfile::tempdir().expect("tmp");
+    let tokens = Tokens::dark();
+    let mut s = Session::new().expect("session");
+    s.dispatch("sync.open", &json!({})).expect("open");
+    s.dispatch(
+        "picker.open",
+        &json!({"purpose": "sync.right", "start": dir.path().to_string_lossy()}),
+    )
+    .expect("picker");
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(900.0, 700.0))
+        .build_ui_state(
+            move |ui, s: &mut Session| {
+                s.poll();
+                fm_ui::theme::apply_to(ui.ctx(), &tokens);
+                fm_ui::picker::show(ui.ctx(), s, &tokens);
+            },
+            s,
+        );
+    h.run_steps(3);
+    h.get_by_label("Create a folder in the open folder").click();
+    h.run_steps(3);
+    h.event(egui::Event::Text("backup".into()));
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    let want = VfsUri::parse(&dir.path().join("backup").to_string_lossy()).expect("uri");
+    let hint = format!(
+        "Will choose the open folder: {}",
+        fm_engine::item_cmds::display_path(&want)
+    );
+    for _ in 0..200 {
+        h.run_steps(2);
+        if h.query_by_label(&hint).is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let line = h.get_by_label(&hint);
+    assert_eq!(
+        line.accesskit_node().live(),
+        egui::accesskit::Live::Polite,
+        "read out by a screen reader"
+    );
+    h.get_by_label("Choose folder").click();
+    h.run_steps(3);
+    assert!(h.state().picker.is_none());
+    let right = h
+        .state()
+        .sync
+        .current_state()
+        .map(|st| st.profile.right.clone());
+    assert_eq!(right, Some(want.to_string()));
+}
+
+#[test]
 fn sync_window_width_is_stable_across_frames() {
     for view in ["wizard", "advanced"] {
         let tokens = Tokens::dark();

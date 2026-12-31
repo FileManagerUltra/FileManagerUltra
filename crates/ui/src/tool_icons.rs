@@ -43,8 +43,8 @@ pub(crate) enum Icon {
     Files,
     /// A pulse line: a log followed as it grows.
     Pulse,
-    /// A row of workspace tabs with one panel under all of them.
-    AllWorkspaces,
+    /// Keeps a panel attached in every workspace.
+    Paperclip,
 }
 
 /// Hit area of an icon button at zoom 1.
@@ -367,17 +367,25 @@ pub(crate) fn paint(p: &Painter, icon: Icon, c: Pos2, size: f32, color: Color32)
                 (3.0, 3.5),
             ]);
         }
-        Icon::AllWorkspaces => {
-            for x in [-7.5, -2.0, 3.5] {
-                let tab = Rect::from_min_max(at(x, -6.5), at(x + 4.0, -3.5));
-                p.rect_filled(tab, 0.5 * k, color);
+        Icon::Paperclip => {
+            // One wire: three half turns joined by straight parts, drawn upright and tilted.
+            let (sin, cos) = 40.0_f32.to_radians().sin_cos();
+            let mut wire = vec![(4.0, -4.0)];
+            for (x, y, r, from) in [
+                (0.0, 3.2, 4.0, 0.0_f32),
+                (-1.3, -4.3, 2.7, 180.0),
+                (0.0, 2.8, 1.4, 0.0),
+            ] {
+                wire.extend((0..=10).map(|i| {
+                    let (s, c) = (from + 18.0 * i as f32).to_radians().sin_cos();
+                    (x + r * c, y + r * s)
+                }));
             }
-            p.rect_stroke(
-                Rect::from_min_max(at(-6.75, -0.5), at(6.75, 6.0)),
-                1.0 * k,
-                st,
-                egui::StrokeKind::Middle,
-            );
+            wire.push((-1.4, -2.6));
+            let tilted = wire
+                .into_iter()
+                .map(|(x, y)| at(x * cos - y * sin, x * sin + y * cos));
+            p.add(Shape::line(tilted.collect(), st));
         }
         Icon::Pulse => {
             line(&[
