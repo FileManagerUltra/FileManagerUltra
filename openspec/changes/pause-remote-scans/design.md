@@ -1,7 +1,8 @@
 ## Context
 
 - Copies run on the `BulkSftp`/`BulkSmb`/`BulkMtp` lanes, listings on `Sftp`/`Smb`/`Mtp`. Folder
-  counts (`SummaryHub`, 4 workers) and gallery walks have their own threads, outside the lanes.
+  counts (`SummaryHub`, 4 workers) have their own threads, outside the lanes. Thumbnails view never
+  searches subfolders on a server, so it needs nothing.
 - An SFTP connection has two channels, files and directories, over one TCP connection. Counts load
   the second one, and listing links also uses the first.
 - The transfer itself is not the bottleneck by design: `russh-sftp` keeps 16 reads and 16 writes in
@@ -25,13 +26,15 @@
 5. **Never wait on a job lane.** The quick look Content takes at a remote folder runs on the
    listing lane; waiting there would hold up the listings it should give way to. It keeps its
    existing time budget and counts as user work.
-6. **One background scan per server**; the newest request still goes first. Local counts keep four
-   workers, and a waiting server scan does not take one of their places.
+6. **One background request at a time per server**, by a `Vfs` wrapper whose `read_dir` waits its
+   turn (`Traffic::polite`): several counts on one server alternate folder by folder. Local counts
+   keep their four workers; server counts have four of their own, so a waiting one never takes a
+   local place.
 7. **Paused time is not scan time:** it does not count for "slow scan" caching.
 
 ## Risks
 
 - A copy of hours keeps a count paused for hours. That is what is asked, and the text says why.
-- Another program using the server is not seen.
+- Another program using the server is not seen, nor is a Synchronize Folders run.
 - If the copy is still slow with scans paused, the cause is elsewhere (server disk, cipher, many
   small files) and needs its own change. Task 1.1 decides that before anything is built.

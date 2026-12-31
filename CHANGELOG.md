@@ -35,6 +35,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Your accent colour now marks the active pane, focus, links, ticks and selections, and is made darker or lighter on screen where needed to stay readable.
 - Properties is one window with tabs: General, Storage, Permissions, and details for pictures, media and documents. It keeps its size, and Close and what you may do with the item stay in view. Storage shows which subfolders take the most room, with statistics and file types.
 - Properties and Content share one folder count instead of scanning twice.
+- Counting a folder on a server or phone waits while you copy, move or delete there, or open a folder or file, and then goes on where it was. Such a copy is no longer slowed down by the count. While a job runs, Properties and Information say that counting is paused.
 - Item count, selection and free space are shown below each Files pane instead of in the window's bottom bar.
 - The Activity button is now the Jobs button at the left of the status bar.
 - Jobs and messages are rows over the full width instead of coloured cards: what runs comes first, with its progress and buttons at the right, and results only mention skipped or failed items when there are any.

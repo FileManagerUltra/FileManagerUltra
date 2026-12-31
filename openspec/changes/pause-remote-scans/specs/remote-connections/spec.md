@@ -1,11 +1,11 @@
 ## ADDED Requirements
 
 ### Requirement: Background scans give way to the user's work on a server
-While the app carries out work the user asked for on an SFTP server, SMB server or phone, background folder scans on that same server SHALL pause, and SHALL continue from where they were when that work is done. Background scans are the folder counts of Properties and Content, and the subfolder walk of Thumbnails view. The user's work is a file operation with its source or destination on the server, opening a folder, and reading a file to show or open it. A file operation that waits for the user's decision SHALL NOT keep scans paused, and the automatic refresh of a visible folder SHALL NOT pause them. Searches and Synchronize Folders SHALL NOT be paused. At most one background scan SHALL run on a server at a time. Scans of local folders and of other servers SHALL NOT be affected. A paused scan SHALL keep the totals it has, SHALL say that it is paused and why, also to screen readers, and SHALL still stop at once when it is cancelled or nothing shows it any more.
+While the app carries out work the user asked for on an SFTP server, SMB server or phone, background folder scans on that same server SHALL pause, and SHALL continue from where they were when that work is done. Background scans are the folder counts of Properties and of Content's Information view. The user's work is a file operation with its source or destination on the server, opening a folder, and reading a file to show or open it. A file operation that waits for the user's decision SHALL NOT keep scans paused, and the automatic refresh of a visible folder SHALL NOT pause them. Searches and Synchronize Folders SHALL NOT be paused. Background scans SHALL together make at most one request at a time to a server. Scans of local folders and of other servers SHALL NOT be affected. A paused scan SHALL keep the totals it has, SHALL, while a file operation pauses it, say so, also to screen readers, and SHALL still stop at once when it is cancelled or nothing shows it any more.
 
 #### Scenario: Copy during a count
 - **WHEN** Properties counts a large folder on an SFTP server and the user copies a file from that server
-- **THEN** the count opens no further folders until the copy ends, shows "Paused while files are copied", and then continues without starting over
+- **THEN** the count opens no further folders until the copy ends, shows "Paused while a job runs on this server", and then continues without starting over
 
 #### Scenario: Opening a folder during a count
 - **WHEN** a count runs on a server and the user opens another folder there

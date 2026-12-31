@@ -503,7 +503,9 @@ impl Session {
                     crate::content_multi::MAX_SOURCES
                 ));
             }
+            let hold = self.contents.summaries.traffic().action(&entry.uri);
             self.jobs.submit(lane_for(entry.uri.scheme()), move |_ctx| {
+                let _hold = hold;
                 let body = crate::content_multi::render(
                     vfs,
                     entries,
@@ -550,6 +552,7 @@ impl Session {
                 .map(Body::Static);
         }
         let lane = lane_for(entry.uri.scheme());
+        let hold = self.contents.summaries.traffic().action(&entry.uri);
         let job = RenderJob {
             vfs,
             entry,
@@ -579,6 +582,7 @@ impl Session {
             }
         } else {
             self.jobs.submit(lane, move |_ctx| {
+                let _hold = hold;
                 work();
                 Ok(())
             });

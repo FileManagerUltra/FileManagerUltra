@@ -24,6 +24,7 @@ use fm_vfs::{FmError, Vfs, VfsUri};
 use crate::backends::{VfsRegistry, bulk_lane_for};
 use crate::dircache::DirState;
 use crate::jobs::{JobCtx, JobEvent, JobId};
+use crate::server_traffic::JobHold;
 use crate::session::Session;
 
 /// Cap on the sources of one job (hostile or accidental selections).
@@ -677,6 +678,7 @@ fn run(
     shared: &Mutex<Shared>,
     decisions: &Receiver<Decision>,
     retarget_links: bool,
+    hold: &JobHold,
 ) -> Result<(), FmError> {
     let cancel = CancelFlag::from_shared(ctx.cancel_shared());
     if let OpRequest::OpenRemote { uri, name, size } = request {
@@ -756,7 +758,7 @@ fn run(
     };
     let park_cancel = cancel.clone();
     // Wait for the UI's answer; a cancel or a dropped job table answers Cancel.
-    let park = || loop {
+    let answer = || loop {
         if park_cancel.is_cancelled() {
             break Decision {
                 choice: Choice::Cancel,
@@ -774,6 +776,8 @@ fn run(
             }
         }
     };
+    // Its servers are free for background scans meanwhile.
+    let park = || hold.aside(answer);
     let mut on_conflict = |conflict: &Conflict| {
         lock(shared).conflict = Some(conflict.clone());
         ctx.notify_conflict();
@@ -1125,7 +1129,9 @@ impl Session {
         let retarget_links = self.prefs.retarget_links;
         let request_for_log = request.clone();
         let playing = self.release_for(&request);
+        let traffic = self.contents.summaries.traffic().clone();
         let id = self.jobs.submit(lane, move |ctx| {
+            let hold = traffic.job(&request.uris());
             crate::media_release::wait_released(&playing, &|| ctx.is_cancelled());
             run(
                 &request,
@@ -1134,6 +1140,7 @@ impl Session {
                 &worker_shared,
                 &decisions,
                 retarget_links,
+                &hold,
             )
         });
         let dest = match &request_for_log {

@@ -491,7 +491,10 @@ impl Session {
         let inbox = self.inbox.clone();
         let lost = self.remote.lost.clone();
         let staged_uri = uri.clone();
+        // Held from now on: it may wait behind another read. Dropped with the job.
+        let hold = self.contents.summaries.traffic().action(&uri);
         let job = self.jobs.submit(lane, move |ctx| {
+            let _hold = hold;
             // One blocking call on the lane; cancellation is checked by the
             // lane itself around the job, not inside std::fs.
             let outcome = match backend.read_dir(&staged_uri) {
@@ -539,6 +542,11 @@ impl Session {
             .retain(|uri, _| !mount.is_same_or_descendant_of(uri));
         self.dirs
             .invalidate_where(|uri| mount.is_same_or_descendant_of(uri));
+    }
+
+    /// Whether background scans of `uri` are paused because a file job runs on its server.
+    pub fn scans_paused(&self, uri: &VfsUri) -> bool {
+        self.contents.summaries.traffic().job_running(uri)
     }
 
     /// Invalidate `uri` and re-read it (nav.refresh / watcher path).
