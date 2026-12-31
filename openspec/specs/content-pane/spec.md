@@ -247,7 +247,10 @@ counted as an entry but SHALL add no bytes to the total, the largest file or a
 subfolder's size (listings report its target's size; `/dev/core` points at the
 kernel's 128 TiB `/proc/kcore`), and the scan SHALL NOT enter a folder on another
 filesystem than the scanned folder (a mount point), saying how many it left out.
-Backends that cannot tell filesystems apart SHALL be walked as before.
+Backends that cannot tell filesystems apart SHALL be walked as before, except that
+`/proc`, `/sys`, `/dev` and `/run` SHALL NOT be entered from the top folder of an SFTP
+server that has both `/proc` and `/sys`; they are reported as left out. `/proc/kcore`,
+which reports the size of the kernel's address space, SHALL add no bytes anywhere.
 
 A folder on this computer or on an SFTP or SMB server SHALL be summarised recursively to
 completion, with running totals, until the user stops it or nothing shows it any more. On a
@@ -266,6 +269,10 @@ drop the kept scan and scan again, keeping the old totals until new ones arrive.
 #### Scenario: Symlinks and other filesystems in a recursive summary
 - **WHEN** `/` is summarised recursively and `/dev/core` links to `/proc/kcore`
 - **THEN** the link counts as a file but adds no bytes, `/dev`, `/proc` and other mounts are not walked, and the summary says how many folders on other filesystems were not counted
+
+#### Scenario: The top folder of a Linux server
+- **WHEN** `/` on an SFTP server is summarised recursively, or `/proc` there is
+- **THEN** the total does not include the 128 TiB that `/proc/kcore` reports, and disks mounted elsewhere on the server are counted
 
 #### Scenario: A large folder on a server
 - **WHEN** a folder with more than 2 000 subfolders on an SFTP or SMB server is summarised with subfolders

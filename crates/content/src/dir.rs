@@ -5,7 +5,7 @@ const PROGRESS_EVERY: Duration = Duration::from_millis(500);
 /// The first report comes sooner, so a scan that takes long shows something quickly.
 const PROGRESS_FIRST: Duration = Duration::from_millis(250);
 
-use fm_vfs::{Entry, FmError, Vfs};
+use fm_vfs::{Entry, FmError, Scheme, Vfs};
 
 use crate::{DirDoc, Limits};
 
@@ -80,6 +80,22 @@ fn on_other_filesystem(scan: &Scan, child: &Entry) -> bool {
     matches!((scan.device, child.meta.device), (Some(root), Some(dev)) if root != dev)
 }
 
+/// Whether `list` is the top folder of a Linux server: it has both `/proc` and `/sys`. An
+/// SFTP listing does not say which filesystem an entry is on, so its system folders are known
+/// by name; a NAS that shows shares at the top may well have one called `dev`.
+fn is_linux_server_root(list: &[Entry]) -> bool {
+    let has = |path: &str| {
+        list.iter()
+            .any(|e| e.is_dir() && e.uri.scheme() == Scheme::Sftp && e.uri.path_str() == path)
+    };
+    has("/proc") && has("/sys")
+}
+
+/// A folder the kernel makes up, or that lives in memory, at the top of a Linux server.
+fn is_system_folder(entry: &Entry) -> bool {
+    matches!(entry.uri.path_str(), "/proc" | "/sys" | "/dev" | "/run")
+}
+
 /// One pass over a recursive tree, depth-first so a folder's own files come before its
 /// subfolders. Iterative (no recursion: hostile trees must not overflow the stack).
 fn walk(vfs: &dyn Vfs, root: Vec<Entry>, scan: &Scan, mut doc: DirDoc) -> DirDoc {
@@ -99,6 +115,7 @@ fn walk(vfs: &dyn Vfs, root: Vec<Entry>, scan: &Scan, mut doc: DirDoc) -> DirDoc
     'walk: while let Some((list, prefix, depth)) = stack.pop() {
         let mut list = list;
         list.sort_by(entry_order);
+        let system_root = is_linux_server_root(&list);
         let mut below: Vec<(Vec<Entry>, String, usize)> = Vec::new();
         for child in list {
             if cancel.is_some_and(|c| c()) {
@@ -133,7 +150,7 @@ fn walk(vfs: &dyn Vfs, root: Vec<Entry>, scan: &Scan, mut doc: DirDoc) -> DirDoc
                 }
             }
             if child.is_dir() {
-                if on_other_filesystem(scan, &child) {
+                if on_other_filesystem(scan, &child) || (system_root && is_system_folder(&child)) {
                     doc.other_filesystems += 1;
                     continue;
                 }
@@ -187,9 +204,12 @@ fn tally_subdir(doc: &mut DirDoc, prefix: &str, child: &Entry) {
 
 /// Bytes an entry adds to the totals. A symlink adds none: listings report its target's
 /// size, which is counted where the target lives (or is not on disk at all: `/dev/core`
-/// points at `/proc/kcore`, 128 TiB of kernel address space).
+/// points at `/proc/kcore`, 128 TiB of kernel address space). Nor does that file itself, when
+/// `/proc` is what is counted.
 fn own_size(entry: &Entry) -> u64 {
-    if entry.is_symlink() {
+    let kernel_memory = matches!(entry.uri.scheme(), Scheme::File | Scheme::Sftp)
+        && entry.uri.path_str() == "/proc/kcore";
+    if entry.is_symlink() || kernel_memory {
         0
     } else {
         entry.size.unwrap_or(0)
@@ -322,7 +342,7 @@ mod tests {
     use super::{natural_cmp, summarize, summarize_cancellable};
     use crate::Limits;
     use fm_testkit::{FaultFs, MemFs};
-    use fm_vfs::{Entry, Vfs, VfsUri};
+    use fm_vfs::{Entry, Scheme, Vfs, VfsUri};
     use std::cmp::Ordering;
 
     fn uri(path: &str) -> VfsUri {
@@ -388,7 +408,7 @@ mod tests {
 
     impl Disk {
         fn tag(&self, mut e: Entry) -> Entry {
-            if e.is_symlink() {
+            if e.is_symlink() || e.uri.path_str() == "/proc/kcore" {
                 e.size = Some(self.link_size);
             }
             let other = self.mounts.iter().any(|m| e.uri.to_string().ends_with(m));
@@ -398,7 +418,7 @@ mod tests {
     }
 
     impl Vfs for Disk {
-        fn scheme(&self) -> fm_vfs::Scheme {
+        fn scheme(&self) -> Scheme {
             self.inner.scheme()
         }
         fn read_dir(&self, uri: &VfsUri) -> Result<Vec<Entry>, fm_vfs::FmError> {
@@ -462,6 +482,59 @@ mod tests {
         assert_eq!(doc.subdirs.get("docs"), Some(&(3, 16)));
         let shallow = summarize(&disk, &root, &Limits::default(), false).expect("summary");
         assert_eq!(shallow.bytes, 8);
+    }
+
+    /// A server at `sftp://me@nas` with a file of five bytes in each of `folders`, where
+    /// `/proc/kcore` reports 128 TiB.
+    fn server(folders: &[&str]) -> Disk {
+        let inner = MemFs::new().with_scheme(Scheme::Sftp);
+        for folder in folders {
+            let dir = uri(&format!("sftp://me@nas{folder}"));
+            inner.mkdirs(&dir).expect("dirs");
+            let name = if *folder == "/proc" { "kcore" } else { "file" };
+            inner
+                .put_file(&dir.join(name).expect("uri"), b"12345")
+                .expect("file");
+        }
+        Disk {
+            inner,
+            link_size: 1 << 47,
+            mounts: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn the_system_folders_of_a_linux_server_are_not_counted() {
+        let count = |disk: &Disk, folder: &str| {
+            let root = Entry::new(
+                uri(&format!("sftp://me@nas{folder}")),
+                fm_vfs::EntryKind::Dir,
+            );
+            summarize(disk, &root, &Limits::default(), true).expect("summary")
+        };
+        let linux = server(&[
+            "/proc",
+            "/sys",
+            "/dev",
+            "/run",
+            "/home",
+            "/mnt/data",
+            "/srv/dev",
+        ]);
+        let doc = count(&linux, "/");
+        assert_eq!(
+            (doc.files, doc.bytes),
+            (3, 15),
+            "home, mnt/data and srv/dev"
+        );
+        assert_eq!(doc.other_filesystems, 4);
+        // Chosen itself, it is counted, without the kernel's address space.
+        let proc = count(&linux, "/proc");
+        assert_eq!((proc.files, proc.bytes), (1, 0));
+        // Shares at the top of a NAS are only names.
+        let nas = server(&["/dev", "/run", "/video"]);
+        let doc = count(&nas, "/");
+        assert_eq!((doc.bytes, doc.other_filesystems), (15, 0));
     }
 
     #[test]

@@ -61,6 +61,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Folder totals of a Linux server over SFTP no longer include `/proc`, which could add 128 TB of kernel memory that is not on any disk. `/sys`, `/dev` and `/run` are left out too, as they are on your own computer.
 - Keeping folders in sync: when changes wait for your approval, for example because everything in a folder would be deleted, the Synchronize Folders window now opens, says why and has an Apply changes button. Before, there was no way to approve them without stopping the sync.
 - Find Files keeps its buttons on screen in a small window or with large text.
 - The Find Files window can be made smaller and larger; the list follows its height. Its form is lower, so there is more room for the results.
