@@ -14,6 +14,10 @@ Find files below a folder by name and/or content without blocking the UI.
 - **WHEN** the user presses Ctrl+Shift+F and searches for `notes.txt`
 - **THEN** every local drive is searched, and kernel or system pseudo-folders such as `/proc`, `/sys` and `/dev` are not entered
 
+#### Scenario: Search from the top folder of a Linux server
+- **WHEN** Find Files searches `/` on an SFTP server whose top folder has both `/proc` and `/sys`
+- **THEN** `/proc`, `/sys`, `/dev` and `/run` are not entered, everything else is, and a search started in one of them still looks there
+
 ### Requirement: Search is bounded and safe
 The walker SHALL NOT follow symlinks, SHALL stop at 10 000 results or depth 64, SHALL skip files whose first 8 KiB contain a NUL when matching content, and SHALL read at most 64 MiB per file. Local folders, SFTP servers and SMB shares SHALL be searchable; SFTP and SMB use one walker thread of their own, never a job lane, so a hung server blocks only that search. The Network and Servers folders and an SMB server root (which lists shares, not files) SHALL be refused with a message saying to open a share or server first. Local searches SHALL use at most 8 threads and SHALL NOT read metadata of entries that do not match.
 

@@ -83,7 +83,7 @@ fn on_other_filesystem(scan: &Scan, child: &Entry) -> bool {
 /// Whether `list` is the top folder of a Linux server: it has both `/proc` and `/sys`. An
 /// SFTP listing does not say which filesystem an entry is on, so its system folders are known
 /// by name; a NAS that shows shares at the top may well have one called `dev`.
-fn is_linux_server_root(list: &[Entry]) -> bool {
+pub fn is_linux_server_root(list: &[Entry]) -> bool {
     let has = |path: &str| {
         list.iter()
             .any(|e| e.is_dir() && e.uri.scheme() == Scheme::Sftp && e.uri.path_str() == path)
@@ -92,7 +92,8 @@ fn is_linux_server_root(list: &[Entry]) -> bool {
 }
 
 /// A folder the kernel makes up, or that lives in memory, at the top of a Linux server.
-fn is_system_folder(entry: &Entry) -> bool {
+/// Counts and searches leave these out.
+pub fn is_system_folder(entry: &Entry) -> bool {
     matches!(entry.uri.path_str(), "/proc" | "/sys" | "/dev" | "/run")
 }
 
