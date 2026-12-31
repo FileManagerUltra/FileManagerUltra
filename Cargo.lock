@@ -2447,7 +2447,7 @@ dependencies = [
  "fm-fs-local",
  "fm-testkit",
  "fm-vfs",
- "lzma-rust2 0.26.1",
+ "lzma-rust2 0.27.0",
  "ruzstd",
  "sevenz-rust2",
  "sha2",
@@ -5153,6 +5153,9 @@ name = "lzma-rust2"
 version = "0.27.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "20067898f0c218545f6e00c366a15d9e266ef4214de13dd68923f4d57a62ce9f"
+dependencies = [
+ "sha2",
+]
 
 [[package]]
 name = "mach2"
@@ -9517,7 +9520,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.4.4",
+ "getrandom 0.3.4",
  "once_cell",
  "rustix 1.1.7",
  "windows-sys 0.61.2",
