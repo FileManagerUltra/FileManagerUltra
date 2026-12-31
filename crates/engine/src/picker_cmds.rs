@@ -28,6 +28,9 @@ pub struct Picker {
     /// Opened from a dialog that is already showing (a sign-in form's key file): the window
     /// must stay above that dialog.
     pub nested: bool,
+    /// The job making a new folder here, and that folder: a folder chooser opens it once it
+    /// exists. Going elsewhere or selecting something first drops it.
+    pub creating: Option<(crate::JobId, VfsUri)>,
 }
 
 const MAX_TEXT: usize = 4096;
@@ -160,8 +163,28 @@ fn drive_places(entries: &[fm_vfs::Entry]) -> Vec<Place> {
     drives
 }
 
-/// Per-frame upkeep: once a sign-in finished, read the folder the picker was waiting on.
+/// Open the folder made with `picker.mkdir` once its job is done; a failed job leaves the
+/// picker where it was.
+fn open_created(s: &mut crate::Session) {
+    let Some((job, folder)) = s.picker.as_ref().and_then(|p| p.creating.clone()) else {
+        return;
+    };
+    let state = s.fileops.get(job).map(|j| j.state.clone());
+    if state.as_ref().is_some_and(|state| !state.is_finished()) {
+        return;
+    }
+    if let Some(p) = s.picker.as_mut() {
+        p.creating = None;
+    }
+    if state == Some(crate::fileops::OpState::Finished) {
+        s.dispatch_or_notice("picker.navigate", &json!({ "uri": folder.to_string() }));
+    }
+}
+
+/// Per-frame upkeep: open a folder just made here, and once a sign-in finished, read the
+/// folder the picker was waiting on.
 pub fn poll(s: &mut crate::Session) {
+    open_created(s);
     let Some(folder) = s.picker.as_ref().map(|p| p.folder.clone()) else {
         return;
     };
@@ -273,6 +296,7 @@ fn open() -> CommandSpec {
                 folder,
                 selected: None,
                 nested,
+                creating: None,
             });
             Ok(())
         },
@@ -299,6 +323,7 @@ fn navigate() -> CommandSpec {
             if let Some(p) = s.picker.as_mut() {
                 p.folder = uri;
                 p.selected = None;
+                p.creating = None;
             }
             Ok(())
         },
@@ -323,6 +348,7 @@ fn select() -> CommandSpec {
                 .as_mut()
                 .ok_or(FmError::Unsupported("no picker is open"))?;
             picker.selected = Some(uri);
+            picker.creating = None;
             Ok(())
         },
     }
@@ -342,6 +368,11 @@ fn accept() -> CommandSpec {
                 .picker
                 .clone()
                 .ok_or(FmError::Unsupported("no picker is open"))?;
+            if picker.creating.is_some() {
+                return Err(FmError::Unsupported(
+                    "the new folder is still being created; wait for it or select another folder",
+                ));
+            }
             let is_dir = |uri: &VfsUri| {
                 s.dirs
                     .entries(&picker.folder)
@@ -404,7 +435,8 @@ fn accept() -> CommandSpec {
     }
 }
 
-/// `picker.mkdir {name}`: create a folder in the folder being listed.
+/// `picker.mkdir {name}`: create a folder in the folder being listed; a folder chooser then
+/// opens it.
 fn mkdir() -> CommandSpec {
     CommandSpec {
         id: "picker.mkdir",
@@ -426,8 +458,13 @@ fn mkdir() -> CommandSpec {
                 .map(|p| p.folder.clone())
                 .filter(choosable)
                 .ok_or(FmError::Unsupported("open a real folder first"))?;
-            s.submit_op(crate::fileops::OpRequest::Mkdir { parent, name })
-                .map(|_| ())
+            let folder = parent.join(&name)?;
+            let job = s.submit_op(crate::fileops::OpRequest::Mkdir { parent, name })?;
+            if let Some(p) = s.picker.as_mut().filter(|p| p.kind == PickKind::Folder) {
+                p.selected = None;
+                p.creating = Some((job, folder));
+            }
+            Ok(())
         },
     }
 }
@@ -595,6 +632,93 @@ mod tests {
         s.dispatch("picker.navigate", &json!({"uri": "network:///"}))
             .expect("network");
         assert!(s.dispatch("picker.mkdir", &json!({"name": "x"})).is_err());
+    }
+
+    /// Run the picker until the new folder's job is over.
+    fn settle(s: &mut Session) {
+        for _ in 0..500 {
+            s.poll();
+            poll(s);
+            if s.picker.as_ref().is_none_or(|p| p.creating.is_none()) && s.fileops.running() == 0 {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        panic!("the new folder's job never ended");
+    }
+
+    #[test]
+    fn a_new_folder_is_opened_and_becomes_the_sync_side() {
+        let tmp = tempfile::tempdir().expect("tmp");
+        let start = tmp.path().to_string_lossy().to_string();
+        let mut s = Session::new().expect("session");
+        s.dispatch("sync.open", &json!({})).expect("sync");
+        s.dispatch(
+            "picker.open",
+            &json!({"purpose": "sync.right", "start": start}),
+        )
+        .expect("open");
+        s.dispatch("picker.mkdir", &json!({"name": "backup"}))
+            .expect("mkdir");
+        assert!(
+            s.dispatch("picker.accept", &json!({})).is_err(),
+            "the parent is not chosen while the new folder is being made"
+        );
+        settle(&mut s);
+        let want = VfsUri::parse(&tmp.path().join("backup").to_string_lossy()).expect("uri");
+        assert_eq!(s.picker.as_ref().map(|p| &p.folder), Some(&want));
+        s.dispatch("picker.accept", &json!({})).expect("accept");
+        let st = s.sync.current_state().expect("state");
+        assert_eq!(st.profile.right, want.to_string());
+    }
+
+    #[test]
+    fn a_new_folder_does_not_pull_the_user_back_or_open_after_a_failure() {
+        let tmp = tempfile::tempdir().expect("tmp");
+        std::fs::create_dir(tmp.path().join("other")).expect("dir");
+        let uri = |p: &std::path::Path| VfsUri::parse(&p.to_string_lossy()).expect("uri");
+        let (root, other) = (uri(tmp.path()), uri(&tmp.path().join("other")));
+        let mut s = Session::new().expect("session");
+        let open = |s: &mut Session, kind: &str| {
+            s.dispatch(
+                "picker.open",
+                &json!({"purpose": "x", "kind": kind, "start": root.to_string()}),
+            )
+            .expect("open");
+        };
+        open(&mut s, "folder");
+        // Went elsewhere before it was made.
+        s.dispatch("picker.mkdir", &json!({"name": "a"}))
+            .expect("mkdir");
+        s.dispatch("picker.navigate", &json!({"uri": other.to_string()}))
+            .expect("navigate");
+        settle(&mut s);
+        assert_eq!(s.picker.as_ref().map(|p| &p.folder), Some(&other));
+        // Selected something else before it was made.
+        s.dispatch("picker.navigate", &json!({"uri": root.to_string()}))
+            .expect("back");
+        s.dispatch("picker.mkdir", &json!({"name": "b"}))
+            .expect("mkdir");
+        s.dispatch("picker.select", &json!({"uri": other.to_string()}))
+            .expect("select");
+        settle(&mut s);
+        let picker = s.picker.clone().expect("picker");
+        assert_eq!(
+            (picker.folder, picker.selected),
+            (root.clone(), Some(other))
+        );
+        // It exists already: the job fails and the picker stays.
+        s.dispatch("picker.mkdir", &json!({"name": "a"}))
+            .expect("submitted");
+        settle(&mut s);
+        assert_eq!(s.picker.as_ref().map(|p| &p.folder), Some(&root));
+        s.dispatch("picker.cancel", &json!({})).expect("cancel");
+        // A file chooser stays: a new folder holds no file to choose.
+        open(&mut s, "file");
+        s.dispatch("picker.mkdir", &json!({"name": "c"}))
+            .expect("mkdir");
+        settle(&mut s);
+        assert_eq!(s.picker.as_ref().map(|p| &p.folder), Some(&root));
     }
 
     #[test]

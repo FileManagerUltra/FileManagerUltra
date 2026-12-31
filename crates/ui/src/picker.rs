@@ -53,6 +53,7 @@ fn depth_id(depth: usize) -> Id {
 
 /// Render the window while `s.picker` is open. Call once per frame.
 pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
+    fm_engine::picker_cmds::poll(s);
     let Some(picker) = s.picker.clone() else {
         ctx.data_mut(|d| d.remove_temp::<Draft>(draft_id()));
         return;
@@ -66,7 +67,6 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
         draft.path = folder_text;
         draft.creating = None;
     }
-    fm_engine::picker_cmds::poll(s);
     let sections = fm_engine::picker_cmds::places(s);
     let state = s.dirs.state(&picker.folder);
     let rows = s
@@ -311,6 +311,7 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
                             });
                         ui.separator();
                         let hint = match (&picker.selected, folder_kind) {
+                            _ if picker.creating.is_some() => "Creating the new folder…".into(),
                             (Some(sel), _) => format!("Will choose: {}", shown(sel)),
                             (None, true) => {
                                 format!("Will choose the open folder: {}", shown(&picker.folder))
@@ -318,10 +319,16 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
                             (None, false) => "Select a file in the list".to_string(),
                         };
                         // One line, so a long path never grows the window; full text on hover.
-                        ui.add(
-                            egui::Label::new(RichText::new(&hint).color(tokens.text)).truncate(),
-                        )
-                        .on_hover_text(&hint);
+                        let line = ui
+                            .add(
+                                egui::Label::new(RichText::new(&hint).color(tokens.text))
+                                    .truncate(),
+                            )
+                            .on_hover_text(&hint);
+                        // Read out what will be chosen, also when a new folder opens by itself.
+                        ui.ctx().accesskit_node_builder(line.id, |node| {
+                            node.set_live(egui::accesskit::Live::Polite);
+                        });
                         ui.horizontal(|ui| {
                             let here = fm_engine::picker_cmds::choosable(&picker.folder);
                             let label = if folder_kind {
@@ -330,7 +337,7 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
                                 "Choose file"
                             };
                             let ready = if folder_kind {
-                                here
+                                here && picker.creating.is_none()
                             } else {
                                 picker.selected.is_some()
                             };
