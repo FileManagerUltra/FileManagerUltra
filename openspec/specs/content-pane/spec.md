@@ -249,6 +249,10 @@ kernel's 128 TiB `/proc/kcore`), and the scan SHALL NOT enter a folder on anothe
 filesystem than the scanned folder (a mount point), saying how many it left out.
 Backends that cannot tell filesystems apart SHALL be walked as before.
 
+A folder on this computer or on an SFTP or SMB server SHALL be summarised recursively to
+completion, with running totals, until the user stops it or nothing shows it any more. On a
+phone or inside an archive the summary MAY stop at a limit and SHALL then say so.
+
 The summary of a recursive scan that takes at least 0.25 seconds SHALL be kept in
 memory, by folder path and hidden-files setting, without the thumbnail grid's entry
 list (Thumbnails scans again), for at most 1024 folders (the quickest scan to redo
@@ -262,6 +266,10 @@ drop the kept scan and scan again, keeping the old totals until new ones arrive.
 #### Scenario: Symlinks and other filesystems in a recursive summary
 - **WHEN** `/` is summarised recursively and `/dev/core` links to `/proc/kcore`
 - **THEN** the link counts as a file but adds no bytes, `/dev`, `/proc` and other mounts are not walked, and the summary says how many folders on other filesystems were not counted
+
+#### Scenario: A large folder on a server
+- **WHEN** a folder with more than 2 000 subfolders on an SFTP or SMB server is summarised with subfolders
+- **THEN** its totals keep growing until every folder is counted, and the count stops when the user presses Stop or selects something else
 
 #### Scenario: A slow scan is kept
 - **WHEN** a recursive scan of a large folder finished and the user selects it again

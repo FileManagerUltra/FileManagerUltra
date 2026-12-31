@@ -1006,7 +1006,7 @@ Dependencies added: `opener 0.9` (no default features; `xdg-open`-class hand-off
 
 ### Folder summaries and Properties
 
-`engine::summary::SummaryHub` runs every full folder count. A scan is named by folder, scope and hidden-files setting; whoever wants it subscribes, a matching scan is joined, and it stops when nobody is left. Content summaries, the Information view and Properties all use it, so they show the same numbers and count once: links add no bytes and other filesystems are not entered. `engine::inspection::Inspection` is one fixed selection being looked at. Properties holds one and never follows the Files pane, so a permission change always goes to the items it was opened on.
+`engine::summary::SummaryHub` runs every full folder count. A scan is named by folder, scope and hidden-files setting; whoever wants it subscribes, a matching scan is joined, and it stops when nobody is left. Content summaries (of local, SFTP and SMB folders; phones and archives get a bounded look), the Information view and Properties all use it, so they show the same numbers and count once: links add no bytes and other filesystems are not entered. `engine::inspection::Inspection` is one fixed selection being looked at. Properties holds one and never follows the Files pane, so a permission change always goes to the items it was opened on.
 
 ### Workspace tabs (`workspaces`)
 

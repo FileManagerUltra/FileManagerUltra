@@ -5,8 +5,8 @@
 //! A scan is named by its [`ScanKey`]: the folder (its location names the backend too), the
 //! scope and the hidden-files setting. Every scan here counts by the same rules, those of
 //! `fm_content::dir`: links add no bytes, other filesystems are not entered, and it runs to
-//! completion. (A bounded quick look at a remote folder has other rules, so it never comes
-//! through here.)
+//! completion. (The bounded quick look Content takes at a folder on a phone or in an archive
+//! has other rules, so it never comes through here.)
 //!
 //! Who wants a summary subscribes. A matching scan that is under way is joined, a slow one
 //! made earlier is shown again ([`ScanCache`]), otherwise a new one starts. Each subscriber
@@ -29,6 +29,12 @@ use fm_vfs::{Entry, Scheme, Vfs, VfsUri};
 
 use crate::dir_scan_cache::{SLOW_SCAN, ScanCache};
 use crate::server_traffic::Traffic;
+
+/// Whether Content counts `folder` with its subfolders completely, like Properties: local
+/// folders and those on a server, where the count gives way to the user's work.
+pub(crate) fn counts_fully(folder: &VfsUri) -> bool {
+    matches!(folder.scheme(), Scheme::File | Scheme::Sftp | Scheme::Smb)
+}
 
 /// Scans running at once, on local disks and on servers each.
 pub const WORKERS: usize = 4;
