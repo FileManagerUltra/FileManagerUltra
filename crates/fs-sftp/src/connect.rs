@@ -347,13 +347,11 @@ async fn connect_async(
         rejection: rejection.clone(),
         trace: trace.clone(),
     };
-    let config = client::Config {
-        keepalive_interval: Some(rt::keepalive_interval()),
-        keepalive_max: 3,
-        // Request/reply traffic: Nagle + delayed ACK would add ~40 ms per round trip.
-        nodelay: true,
-        ..Default::default()
-    };
+    let mut config = client::Config::default();
+    config.keepalive_interval = Some(rt::keepalive_interval());
+    config.keepalive_max = 3;
+    // Request/reply traffic: Nagle + delayed ACK would add ~40 ms per round trip.
+    config.nodelay = true;
     let addr = (params.host.clone(), params.port);
     let phase = Instant::now();
     trace.emit(|| {
