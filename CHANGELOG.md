@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- SFTP: updated the SSH library. A server that changes its host key during a session is now refused, and a malicious server can no longer make the app use more and more memory.
+
 ## [0.7.0] - 2026-12-31
 
 ### Added

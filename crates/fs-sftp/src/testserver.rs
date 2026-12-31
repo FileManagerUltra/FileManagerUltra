@@ -74,12 +74,11 @@ impl TestServer {
         let host = host_key();
         let host_public = host.public_key().clone();
         let authorized_key = client_key().public_key().clone();
-        let config = Arc::new(russh::server::Config {
-            keys: vec![host],
-            auth_rejection_time: Duration::from_millis(10),
-            auth_rejection_time_initial: Some(Duration::from_millis(0)),
-            ..Default::default()
-        });
+        let mut config = russh::server::Config::default();
+        config.keys = vec![host];
+        config.auth_rejection_time = Duration::from_millis(10);
+        config.auth_rejection_time_initial = Some(Duration::from_millis(0));
+        let config = Arc::new(config);
         let ctx = Arc::new(Ctx {
             root,
             user: user.to_string(),
