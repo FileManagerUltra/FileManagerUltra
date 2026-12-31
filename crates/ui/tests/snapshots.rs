@@ -5825,6 +5825,81 @@ fn properties_window_counts_a_folder_dark_light() {
     }
 }
 
+/// A count on a server stands still while a copy runs there, and says why (capability
+/// `remote-connections`).
+#[test]
+fn properties_paused_count_dark_light() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    const PAUSED: &str = "Paused while a job runs on this server";
+    let _gpu = lock_gpu();
+    let mut results = SnapshotResults::new();
+    for (tokens, theme) in [(Tokens::dark(), "dark"), (Tokens::light(), "light")] {
+        let at = VfsUri::parse("sftp://me@nas/photos").expect("uri");
+        let file = at.join("a.bin").expect("uri");
+        let mem = MemFs::new().with_scheme(fm_vfs::Scheme::Sftp);
+        mem.mkdirs(&at.join("sub").expect("uri")).expect("dirs");
+        mem.put_file(&file, b"12345").expect("file");
+        let fs = fm_testkit::FaultFs::new(mem);
+        let gate = Arc::new(AtomicBool::new(false));
+        let open = gate.clone();
+        fs.faults().read_hook = Some(Arc::new(move || {
+            let deadline = Instant::now() + Duration::from_secs(60);
+            while !open.load(Ordering::Relaxed) && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }));
+        let mut session = commanded_fixture();
+        session.backends.register_at(at.authority(), Arc::new(fs));
+        session
+            .dispatch(
+                "file.copy",
+                &serde_json::json!({
+                    "sources": [file.to_string()],
+                    "dest": at.join("sub").expect("uri").to_string(),
+                }),
+            )
+            .expect("copy");
+        wait_until(&mut session, |s| s.scans_paused(&at));
+        session
+            .dispatch(
+                "file.properties",
+                &serde_json::json!({"sources": [at.to_string()]}),
+            )
+            .expect("properties");
+        wait_until(&mut session, |s| {
+            s.properties
+                .as_ref()
+                .is_some_and(|p| p.info().stat.is_some())
+        });
+        let Some(renderer) = renderer_or_skip() else {
+            gate.store(true, Ordering::Relaxed);
+            return;
+        };
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(760.0, 760.0))
+            .renderer(renderer)
+            .build_ui(move |ui| {
+                theme::apply_to(ui.ctx(), &tokens);
+                ui.ctx().set_theme(if tokens.dark {
+                    egui::Theme::Dark
+                } else {
+                    egui::Theme::Light
+                });
+                session.poll();
+                fm_ui::properties::show(ui.ctx(), &mut session, &tokens);
+            });
+        harness.run_steps(6);
+        harness.get_by_label(PAUSED);
+        harness.snapshot(format!("dialog_properties_paused_{theme}"));
+        harness.get_by_label("Storage").click();
+        harness.run_steps(6);
+        harness.get_by_label(PAUSED);
+        harness.snapshot(format!("dialog_properties_paused_storage_{theme}"));
+        gate.store(true, Ordering::Relaxed);
+        results.extend_harness(&mut harness);
+    }
+}
+
 /// Keeping in sync, with deletes that wait for approval: the row in Jobs and the Review page.
 #[test]
 fn sync_waits_for_approval_dark_light() {

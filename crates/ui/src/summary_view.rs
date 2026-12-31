@@ -37,6 +37,8 @@ pub(crate) struct View<'a> {
     pub recursive: bool,
     /// Counting has not finished.
     pub counting: bool,
+    /// Counting waits for a file job on the same server.
+    pub paused: bool,
     /// Why there are no totals.
     pub failed: Option<&'a str>,
     /// Several items are summed up, not the inside of one folder.
@@ -130,7 +132,7 @@ pub(crate) fn show(ui: &mut Ui, tokens: &Tokens, view: &View<'_>) -> Option<Act>
     }
     let Some(summary) = view.summary else {
         if view.counting {
-            counting(ui, tokens, "Counting…");
+            counting(ui, tokens, view.paused, "Counting…");
         } else {
             crate::dialog_style::hint(ui, tokens, "Nothing was counted.");
         }
@@ -198,11 +200,18 @@ fn controls(ui: &mut Ui, tokens: &Tokens, view: &View<'_>, act: &mut Option<Act>
     }
 }
 
-fn counting(ui: &mut Ui, tokens: &Tokens, text: &str) {
-    ui.horizontal(|ui| {
-        ui.add(crate::spinner::Spinner::new());
-        crate::dialog_style::hint(ui, tokens, text);
-    });
+/// Why a count on a server stands still.
+pub(crate) const PAUSED: &str = "Paused while a job runs on this server";
+
+fn counting(ui: &mut Ui, tokens: &Tokens, paused: bool, text: &str) {
+    if paused {
+        crate::dialog_style::hint(ui, tokens, PAUSED);
+    } else {
+        ui.horizontal(|ui| {
+            ui.add(crate::spinner::Spinner::new());
+            crate::dialog_style::hint(ui, tokens, text);
+        });
+    }
     ui.ctx()
         .request_repaint_after(std::time::Duration::from_millis(300));
 }
@@ -224,7 +233,7 @@ fn totals(ui: &mut Ui, tokens: &Tokens, view: &View<'_>, doc: &DirDoc) {
             .color(tokens.text),
     );
     if view.counting {
-        counting(ui, tokens, "Still counting; totals so far");
+        counting(ui, tokens, view.paused, "Still counting; totals so far");
     }
     status(ui, tokens, doc);
 }
@@ -716,6 +725,7 @@ mod tests {
         summary: Option<Summary>,
         recursive: bool,
         counting: bool,
+        paused: bool,
         failed: Option<String>,
         act: Option<Act>,
     }
@@ -731,6 +741,7 @@ mod tests {
                         summary: c.summary.as_ref(),
                         recursive: c.recursive,
                         counting: c.counting,
+                        paused: c.paused,
                         failed: c.failed.as_deref(),
                         several: false,
                     };
@@ -749,6 +760,7 @@ mod tests {
             summary: Some(summary(true)),
             recursive: true,
             counting: false,
+            paused: false,
             failed: None,
             act: None,
         }
@@ -890,6 +902,29 @@ mod tests {
         h.get_by_label("Stop").click();
         h.run_steps(3);
         assert_eq!(h.state().act, Some(Act::Stop));
+    }
+
+    /// Capability `remote-connections`: a paused count says why, keeps its totals and can
+    /// still be stopped.
+    #[test]
+    fn a_paused_count_says_so_with_and_without_totals() {
+        for summary in [Some(summary(true)), None] {
+            let totals = summary.is_some();
+            let mut h = harness(Ctx {
+                summary,
+                counting: true,
+                paused: true,
+                ..ready()
+            });
+            h.run_steps(3);
+            h.get_by_label(PAUSED);
+            assert!(h.query_by_label("Still counting; totals so far").is_none());
+            assert!(h.query_by_label("Counting…").is_none());
+            assert_eq!(h.query_by_label("File statistics").is_some(), totals);
+            h.get_by_label("Stop").click();
+            h.run_steps(3);
+            assert_eq!(h.state().act, Some(Act::Stop));
+        }
     }
 
     /// Capability `content-pane`: a kept folder scan says when it was made, that it changed

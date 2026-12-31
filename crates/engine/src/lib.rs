@@ -147,6 +147,7 @@ pub mod search_cmds;
 pub mod search_preview;
 pub mod search_view_cmds;
 pub mod select_cmds;
+pub mod server_traffic;
 pub mod servers;
 pub mod session;
 pub mod sidebar_cmds;

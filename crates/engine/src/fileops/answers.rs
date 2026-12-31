@@ -274,7 +274,9 @@ impl Session {
         let (aside, answers) = (open.aside.clone(), open.answers.clone());
         let shared = job.shared.clone();
         let moving = job.kind == Some(fm_ops::OpKind::Move);
+        let (traffic, uris) = (self.contents.summaries.traffic().clone(), job.uris.clone());
         let pass = self.jobs.submit(job.lane, move |ctx| {
+            let _hold = traffic.job(&uris);
             let how = (retarget_links, moving);
             run(&aside, &answers, &backends, ctx, &shared, how)
         });

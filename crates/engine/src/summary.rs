@@ -14,8 +14,10 @@
 //! only stops when nobody is left. What a subscriber gets is always for the key it asked,
 //! so a result can never land on a newer target.
 //!
-//! At most [`WORKERS`] scans somebody waits for run at a time; the newest request goes
-//! first. A given-up scan stuck on a dead share does not take a place.
+//! At most [`WORKERS`] local scans somebody waits for run at a time, and as many on servers;
+//! the newest request goes first. A given-up scan stuck on a dead share does not take a
+//! place. Scans on a server give way to the user's work there ([`Traffic`]), and a paused one
+//! never keeps a local one waiting.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -23,11 +25,12 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
 use fm_content::{Content, DirDoc, Limits};
-use fm_vfs::{Entry, Vfs, VfsUri};
+use fm_vfs::{Entry, Scheme, Vfs, VfsUri};
 
 use crate::dir_scan_cache::{SLOW_SCAN, ScanCache};
+use crate::server_traffic::Traffic;
 
-/// Scans running at once.
+/// Scans running at once, on local disks and on servers each.
 pub const WORKERS: usize = 4;
 /// How often a running scan looks whether somebody still waits for it.
 const LOOK_EVERY: Duration = Duration::from_millis(20);
@@ -85,6 +88,10 @@ struct Scan {
 }
 
 impl Scan {
+    fn local(&self) -> bool {
+        self.key.folder.scheme() == Scheme::File
+    }
+
     /// Somebody still waits for it; drops who does not.
     fn wanted(&mut self) -> bool {
         self.subscribers
@@ -134,7 +141,10 @@ impl Inner {
 
 /// The shared scans of one session; clones are the same hub.
 #[derive(Clone, Default)]
-pub struct SummaryHub(Arc<Mutex<Inner>>);
+pub struct SummaryHub {
+    inner: Arc<Mutex<Inner>>,
+    traffic: Traffic,
+}
 
 impl std::fmt::Debug for SummaryHub {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -144,7 +154,12 @@ impl std::fmt::Debug for SummaryHub {
 
 impl SummaryHub {
     fn lock(&self) -> MutexGuard<'_, Inner> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.inner.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The servers in use, which scans give way to.
+    pub(crate) fn traffic(&self) -> &Traffic {
+        &self.traffic
     }
 
     /// Ask for a summary. A kept one is returned at once and `deliver` is not used;
@@ -207,15 +222,28 @@ impl SummaryHub {
             let id = {
                 let mut guard = self.lock();
                 let inner = &mut *guard;
-                let running = inner
-                    .active
-                    .iter()
-                    .filter(|id| inner.scans.get_mut(id).is_some_and(Scan::wanted))
-                    .count();
-                if running >= WORKERS {
-                    return;
+                let (mut local, mut remote) = (0, 0);
+                for id in &inner.active {
+                    if let Some(scan) = inner.scans.get_mut(id)
+                        && scan.wanted()
+                    {
+                        *(if scan.local() {
+                            &mut local
+                        } else {
+                            &mut remote
+                        }) += 1;
+                    }
                 }
-                let Some(id) = inner.queue.pop_back() else {
+                // The newest request that has room; one that is gone is cleared away below.
+                let next = inner.queue.iter().rposition(|id| {
+                    let running = match inner.scans.get(id) {
+                        Some(scan) if scan.local() => local,
+                        Some(_) => remote,
+                        None => 0,
+                    };
+                    running < WORKERS
+                });
+                let Some(id) = next.and_then(|at| inner.queue.remove(at)) else {
                     return;
                 };
                 let Some(scan) = inner.scans.get_mut(&id) else {
@@ -257,6 +285,14 @@ impl SummaryHub {
         else {
             return;
         };
+        let waited = Arc::new(Mutex::new(Duration::ZERO));
+        let hub = self.clone();
+        let vfs = self.traffic.polite(
+            vfs,
+            &key.folder,
+            move || hub.give_up(id),
+            Arc::clone(&waited),
+        );
         let looked = std::cell::Cell::new(Instant::now());
         let given_up = std::cell::Cell::new(false);
         let cancel = || {
@@ -290,7 +326,9 @@ impl SummaryHub {
             Ok(Err(e)) => Err(e.to_string()),
             Err(_) => Err("the folder scan failed".into()),
         };
-        self.finish(id, result, started.elapsed());
+        // Waiting for a copy does not make it a slow scan.
+        let waited = *waited.lock().unwrap_or_else(PoisonError::into_inner);
+        self.finish(id, result, started.elapsed().saturating_sub(waited));
     }
 
     /// Nobody waits for scan `id` any more: it is gone, and whoever asks next gets a new one.
@@ -404,7 +442,7 @@ pub(crate) mod tests {
     }
 
     impl Vfs for Gated {
-        fn scheme(&self) -> fm_vfs::Scheme {
+        fn scheme(&self) -> Scheme {
             self.inner.scheme()
         }
         fn read_dir(&self, uri: &VfsUri) -> Result<Vec<Entry>, FmError> {
@@ -637,5 +675,55 @@ pub(crate) mod tests {
         let doc = ask(&SummaryHub::default(), &vfs, "/r", true).wait();
         assert_eq!((doc.files, doc.dirs, doc.bytes), (0, 0, 0));
         assert!(!doc.truncated && !doc.stopped);
+    }
+
+    /// Capability `remote-connections`, "Background scans give way to the user's work".
+    fn on_server() -> (Arc<dyn Vfs>, VfsUri) {
+        let mem = MemFs::new().with_scheme(Scheme::Sftp);
+        let at = uri("sftp://me@nas/r");
+        for i in 0..3 {
+            let dir = at.join(&format!("d{i}")).expect("uri");
+            mem.mkdirs(&dir).expect("dirs");
+            mem.put_file(&dir.join("f.txt").expect("uri"), b"12345")
+                .expect("file");
+        }
+        (Arc::new(mem), at)
+    }
+
+    #[test]
+    fn a_count_on_a_server_waits_for_a_job_there_and_then_goes_on() {
+        let (vfs, at) = on_server();
+        let hub = SummaryHub::default();
+        let job = hub.traffic().job(std::slice::from_ref(&at));
+        let counts: Vec<Reader> = (0..=WORKERS)
+            .map(|i| ask(&hub, &vfs, &format!("{at}/d{}", i.min(2)), i > 2))
+            .collect();
+        let all = ask(&hub, &vfs, &at.as_str(), true);
+        // Neither another server nor the local disk waits, however many counts are paused.
+        let local: Arc<dyn Vfs> = Gated::new(true);
+        assert_eq!(ask(&hub, &local, "/r", true).wait().bytes, 15);
+        std::thread::sleep(SLOW_SCAN + Duration::from_millis(50));
+        assert!(all.last().is_none() && counts.iter().all(|c| c.last().is_none()));
+        drop(job);
+        let doc = all.wait();
+        assert_eq!((doc.files, doc.dirs, doc.bytes), (3, 3, 15));
+        assert_eq!(doc.unreadable, 0);
+        assert!(doc.scanned_at.is_none(), "the wait does not make it slow");
+        assert!(counts.iter().all(|c| c.wait().bytes == 5));
+    }
+
+    #[test]
+    fn a_paused_count_nobody_wants_ends_at_once() {
+        let (vfs, at) = on_server();
+        let hub = SummaryHub::default();
+        let _job = hub.traffic().job(std::slice::from_ref(&at));
+        let count = ask(&hub, &vfs, &at.as_str(), true);
+        assert_eq!(hub.scans_open(), 1);
+        count.released.store(true, Ordering::Relaxed);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while hub.scans_open() > 0 {
+            assert!(Instant::now() < deadline, "still waiting for the job");
+            std::thread::sleep(Duration::from_millis(2));
+        }
     }
 }

@@ -198,6 +198,7 @@ pub fn show(ctx: &Context, s: &mut Session, tokens: &Tokens) {
                                     summary: summary.as_ref(),
                                     recursive,
                                     counting: !info.counted,
+                                    paused: facts.paused,
                                     failed: info.failed.as_deref(),
                                     several: facts.items.len() > 1,
                                 },

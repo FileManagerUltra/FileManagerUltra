@@ -30,6 +30,8 @@ pub(crate) struct Facts {
     /// What kind of item it is, in words.
     pub kind: String,
     pub info: PropsInfo,
+    /// Counting waits for a file job on the same server.
+    pub paused: bool,
 }
 
 impl Facts {
@@ -46,6 +48,8 @@ impl Facts {
             Some((_, e)) => s.type_name(e).into_owned(),
             None => String::new(),
         };
+        let info = inspection.info();
+        let paused = !info.counted && inspection.items.iter().any(|item| s.scans_paused(item));
         Self {
             items: inspection.items.clone(),
             nested: inspection.nested,
@@ -53,7 +57,8 @@ impl Facts {
             volume: inspection.volume.clone(),
             on_volume,
             kind,
-            info: inspection.info(),
+            info,
+            paused,
         }
     }
 
@@ -360,6 +365,9 @@ fn sizes(ui: &mut Ui, tokens: &Tokens, facts: &Facts) {
         }
     }
     big_numbers(ui, tokens, &numbers);
+    if facts.paused {
+        crate::dialog_style::hint(ui, tokens, crate::summary_view::PAUSED);
+    }
     if !info.counted {
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_millis(200));
