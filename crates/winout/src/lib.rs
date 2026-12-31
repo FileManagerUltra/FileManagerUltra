@@ -27,6 +27,16 @@ pub fn drag(paths: Vec<PathBuf>, allow_move: bool) -> Result<Outcome, DragError>
     run(blob, allow_move)
 }
 
+/// Where the pointer is on the screen, in physical pixels. winit reports files dropped from
+/// another application without a position and sees no pointer during such a drag, so the app
+/// asks when a drop arrives. `None` when the system does not say, and on other platforms.
+pub fn pointer_on_screen() -> Option<(i32, i32)> {
+    #[cfg(windows)]
+    return ole::pointer_on_screen();
+    #[cfg(not(windows))]
+    None
+}
+
 #[cfg(windows)]
 fn run(blob: Vec<u8>, allow_move: bool) -> Result<Outcome, DragError> {
     ole::run(blob, allow_move)

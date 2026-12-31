@@ -57,6 +57,10 @@ Files dropped from the OS SHALL be imported by copy via `dnd.drop` with an exter
 - **WHEN** the user drags a file from the desktop onto the folder row `photos` in a Files pane (List, Regular or Details view)
 - **THEN** the file is copied into `photos`, and the original stays where it was
 
+#### Scenario: Drop on a pane that is not focused
+- **WHEN** the user drags a file from Explorer (Windows) or another file manager onto a pane other than the focused one
+- **THEN** the pane under the pointer receives the file, also on a scaled or second screen
+
 #### Scenario: OS drop
 - **WHEN** two files are dropped from the desktop onto a pane
 - **THEN** a copy job into that pane's directory starts

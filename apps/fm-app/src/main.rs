@@ -306,10 +306,33 @@ fn import_os_drops(ctx: &egui::Context, session: &mut Session) {
             .map(|p| p.to_string_lossy().into_owned())
             .collect()
     });
-    import_paths(ctx, session, paths, None);
+    if !paths.is_empty() {
+        import_paths(ctx, session, paths, os_drop_pos(ctx));
+    }
 }
 
-/// `at` overrides the pointer position (Wayland reports it with the drop).
+/// Where the pointer is while a drop from another application comes in, when egui cannot
+/// know: on Windows such a drag moves no pointer in the window, and winit leaves out where
+/// the drop was.
+fn os_drop_pos(ctx: &egui::Context) -> Option<egui::Pos2> {
+    #[cfg(windows)]
+    let pointer = fm_winout::pointer_on_screen();
+    #[cfg(not(windows))]
+    let pointer = None;
+    let (inner, scale) = ctx.input(|i| (i.viewport().inner_rect, i.pixels_per_point()));
+    pos_in_window(pointer?, inner?, scale)
+}
+
+/// A screen position in physical pixels as a position in the window, whose content is at
+/// `inner` on the screen (in points); `None` outside it.
+fn pos_in_window(pointer: (i32, i32), inner: egui::Rect, scale: f32) -> Option<egui::Pos2> {
+    let on_screen = egui::pos2(pointer.0 as f32, pointer.1 as f32) / scale;
+    inner
+        .contains(on_screen)
+        .then(|| (on_screen - inner.min).to_pos2())
+}
+
+/// `at` overrides the pointer position (Wayland and Windows tell it with the drop).
 fn import_paths(
     ctx: &egui::Context,
     session: &mut Session,
@@ -1084,6 +1107,29 @@ mod tests {
         );
         assert!(!session.command_enabled("media.drop"), "import submitted");
         assert!(session.fileops.jobs().is_empty(), "never submit a copy job");
+    }
+
+    /// Capability `drag-and-drop`, "External drops": Windows gives the pointer in physical
+    /// screen pixels, also on a scaled screen and one left of or above the main one.
+    #[test]
+    fn a_screen_position_is_found_in_the_window() {
+        let inner =
+            |x: f32, y: f32| egui::Rect::from_min_size(egui::pos2(x, y), egui::vec2(900.0, 600.0));
+        assert_eq!(
+            pos_in_window((350, 250), inner(100.0, 50.0), 1.0),
+            Some(egui::pos2(250.0, 200.0))
+        );
+        // 150 %: the window's content starts at pixel (150, 75).
+        assert_eq!(
+            pos_in_window((450, 375), inner(100.0, 50.0), 1.5),
+            Some(egui::pos2(200.0, 200.0))
+        );
+        assert_eq!(
+            pos_in_window((-1800, -100), inner(-1900.0, -200.0), 1.0),
+            Some(egui::pos2(100.0, 100.0))
+        );
+        assert_eq!(pos_in_window((50, 50), inner(100.0, 50.0), 1.0), None);
+        assert_eq!(pos_in_window((1, 1), inner(0.0, 0.0), 0.0), None);
     }
 
     /// A drop from another application finds the pane on screen, not one that was there before
