@@ -672,6 +672,16 @@ enum TitleAction {
     Close,
 }
 
+/// Hides the window of a sync that goes on in the background.
+pub(crate) fn hide_button(ui: &mut egui::Ui) -> egui::Response {
+    crate::kit::button(
+        ui,
+        crate::kit::Glyph::Minus,
+        "Hide window",
+        "Keep syncing in the background; Jobs shows the progress and opens this window again",
+    )
+}
+
 fn title_bar(ui: &mut egui::Ui, tokens: &Tokens, watching: bool) -> Option<TitleAction> {
     let mut action = None;
     let width = ui.available_width();
@@ -693,9 +703,7 @@ fn title_bar(ui: &mut egui::Ui, tokens: &Tokens, watching: bool) -> Option<Title
             {
                 action = Some(TitleAction::Close);
             }
-            if crate::search::title_button(ui, tokens, "Minimize to the Activity panel", false)
-                .clicked()
-            {
+            if crate::search::title_button(ui, tokens, "Minimize to Jobs", false).clicked() {
                 action = Some(TitleAction::Minimize);
             }
         },

@@ -307,7 +307,7 @@ fn question(state: &SyncState, step: u8) -> (&'static str, &'static str) {
         _ if state.held().is_some() => ("Review the changes", ""),
         _ if state.watching() => (
             "Keeping in sync",
-            "Changes are applied automatically. There is nothing you have to do.",
+            "Changes are applied automatically, also when you hide this window.",
         ),
         _ => (
             "Review the changes",
@@ -830,6 +830,13 @@ fn review_buttons(
         if crate::kit::cancel(ui, "Cancel", "Stop the running scan or synchronization").clicked() {
             commands.push(("sync.cancel", Value::Null));
         }
+        if state.watching() {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if crate::sync::hide_button(ui).clicked() {
+                    commands.push(("sync.minimize", Value::Null));
+                }
+            });
+        }
     } else {
         if sync_icons::button(ui, tokens, Icon::Back, "Back", false)
             .on_hover_text("Return to the previous question")
@@ -857,6 +864,9 @@ fn review_buttons(
                 }
                 // As high as the buttons at the left.
                 ui.spacing_mut().interact_size.y = compare.rect.height();
+                if crate::sync::hide_button(ui).clicked() {
+                    commands.push(("sync.minimize", Value::Null));
+                }
                 if crate::kit::cancel(
                     ui,
                     "Stop syncing",

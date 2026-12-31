@@ -2555,7 +2555,7 @@ fn sync_grid_headers_sort_and_the_window_minimizes_to_the_status_bar() {
     h.state_mut()
         .dispatch("sync.watch.confirm", &json!({}))
         .expect("confirm");
-    h.get_by_label("Minimize to the Activity panel").click();
+    h.get_by_label("Minimize to Jobs").click();
     h.run();
     assert!(h.state().sync.minimized);
     assert!(h.query_by_label("Synchronize Folders").is_none());
@@ -2604,6 +2604,64 @@ fn the_wizard_keeps_its_start_button_after_switching_views_and_stopping() {
     h.run();
     h.get_by_label("Start and keep in sync");
     assert!(h.query_by_label("The folders already match.").is_none());
+}
+
+#[test]
+fn the_guided_setup_hides_its_window_while_it_keeps_in_sync() {
+    let mut s = sync_session(&[("a", "x.txt", 10)], "Update");
+    s.dispatch(
+        "sync.profile.set",
+        &json!({"patch": {"watch": {"enabled": true, "poll_secs": 30}}}),
+    )
+    .expect("keep on");
+    s.dispatch("sync.wizard.go", &json!({"step": 6}))
+        .expect("review");
+    let wait = |s: &mut Session, done: &dyn Fn(&fm_engine::sync_hub::SyncState) -> bool| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        while !s.sync.current_state().is_some_and(done) {
+            s.poll();
+            assert!(std::time::Instant::now() < deadline, "timed out");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    };
+    wait(&mut s, &|st| {
+        st.arming == fm_engine::sync_hub::Arming::Confirm
+    });
+    let mut h = harness(Tokens::dark(), s, fm_ui::sync::show);
+    h.run();
+    assert!(
+        h.query_by_label("Hide window").is_none(),
+        "nothing runs yet"
+    );
+    h.get_by_label("Start and keep in sync").click();
+    h.step();
+    h.step();
+    // There at once, also while the first changes are applied.
+    h.get_by_label("Hide window");
+    wait(h.state_mut(), &|st| st.watching() && !st.busy());
+    h.run();
+    h.get_by_label("Stop syncing");
+    h.get_by_label("Hide window").click();
+    h.run();
+    assert!(h.state().sync.minimized);
+    assert!(h.query_by_label("Synchronize Folders").is_none());
+    assert!(
+        h.query_by_label("Stop syncing").is_none(),
+        "the window is gone"
+    );
+    assert!(
+        h.state()
+            .sync
+            .current_state()
+            .is_some_and(fm_engine::sync_hub::SyncState::watching),
+        "it goes on"
+    );
+    assert_eq!(fm_ui::sync::activity(h.state()).len(), 1, "Jobs shows it");
+    h.state_mut()
+        .dispatch("sync.restore", &json!({}))
+        .expect("restore");
+    h.run();
+    h.get_by_label("Hide window");
 }
 
 #[test]

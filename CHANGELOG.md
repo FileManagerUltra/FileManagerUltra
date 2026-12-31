@@ -43,6 +43,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - In a low Files pane, Places and Bookmarks get more room above the folder tree, and opening Bookmarks scrolls them into view.
 - The view button of a Files pane has moved from the column headings to the pane's header, with a menu beside it to pick a view or density directly. In a narrow pane, or with minimal headers, it stays above the list. Saved Content panes with thumbnails open as Files panes in Thumbnails view.
 - Files without a date come last, whichever way you sort by date.
+- Synchronize Folders: Guided setup has a Hide window button once you start keeping folders in sync. The sync goes on in the background, and Jobs opens the window again.
 - When you browse for a folder, for example as the source or target in Synchronize Folders, and create a new one there, it opens by itself, so Choose folder picks it.
 - Workspace tabs are flat, with a line under the active one. The close button shows when you point at a tab or reach it with the keyboard, and tabs that do not fit are listed under "N more", so the active tab is always in view.
 - Details view: choose columns in a searchable panel that stays open while you tick several. Open it with the small arrow after the last heading, by right-clicking the header, or with View > View mode > Choose Columns. The rows no longer have vertical lines.
