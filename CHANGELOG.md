@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-31
+
 ### Added
 
 - A target button finds your place again. In a Files pane's header it brings the current folder into view in the tree and scrolls to the selected item. In a Content pane's header it shows the file, or the thumbnail you selected, in the Files pane, with its folder open in the tree, and in a Git pane's header it does so for the selected file. Ctrl+Shift+L does the same.
@@ -767,7 +769,8 @@ First public release (beta).
 
 - macOS install notes: clear the quarantine flag on the downloaded `.dmg` (`xattr -d com.apple.quarantine`), as the app is not yet signed or notarized.
 
-[Unreleased]: https://github.com/FileManagerUltra/FileManagerUltra/compare/v0.6.1...HEAD
+[Unreleased]: https://github.com/FileManagerUltra/FileManagerUltra/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/FileManagerUltra/FileManagerUltra/compare/v0.6.1...v0.7.0
 [0.6.1]: https://github.com/FileManagerUltra/FileManagerUltra/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/FileManagerUltra/FileManagerUltra/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/FileManagerUltra/FileManagerUltra/compare/v0.4.6...v0.5.0
