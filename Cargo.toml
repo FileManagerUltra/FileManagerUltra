@@ -155,7 +155,7 @@ winapi-util = "0.1.11"
 nusb = "0.2.9"
 
 # external — SFTP (fm-fs-sftp only; tokio never leaks to other crates)
-russh = "0.66"
+russh = "0.67"
 russh-sftp = "3"
 # Already in the tree through russh; only fm-fs-sftp tests name it.
 bytes = "1.12"
