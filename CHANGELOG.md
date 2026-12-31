@@ -21,7 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Each Files pane can have its own row height (View > Density), or follow Preferences.
 - Pin workspace tabs to keep them at the front, duplicate a workspace, or close all other tabs: right-click a tab or press Shift+F10 on it. Double-click a tab to rename it. The list of tabs that do not fit can be searched.
 - Git, Terminal and Jobs open below the panes from the status bar. They are closed when the app starts; each workspace remembers how tall they were. The terminal there starts in your home folder.
-- Keep the panel below the panes open in all workspaces, with the same terminal running, with the button at its top right.
+- Keep the panel below the panes open in all workspaces, with the same terminal running, with the paperclip button at its top right.
 - Find Files shows the selected file below the results when you search for text, with line numbers, colours and all matches marked. Go through them with the arrow buttons or F3 and Shift+F3. Drag the line above it to change its height, or hide it with the eye button.
 - Open in Content, in Find Files, shows the selected file in a Content pane at the match you are looking at, with Find open on the text you searched for.
 - Find Files shows how many matches each file has when you search for text, and can sort by it.
