@@ -372,6 +372,71 @@ mod tests {
         });
     }
 
+    /// Capability `content-pane`: a server folder larger than the quick look's limits is
+    /// counted to the end, gives way to a job there, and stops when the pane moves on.
+    #[test]
+    fn a_large_folder_on_a_server_is_counted_completely_and_gives_way() {
+        let folders = fm_content::Limits::default().dir_scan_dirs + 50;
+        for scheme in ["sftp", "smb"] {
+            let root = uri(&format!("{scheme}://me@nas/share"));
+            let mem = fm_testkit::MemFs::new().with_scheme(root.scheme());
+            for i in 0..folders {
+                let dir = root.join(&format!("d{i}")).expect("uri");
+                mem.mkdirs(&dir).expect("dirs");
+                mem.put_file(&dir.join("a.txt").expect("uri"), b"12")
+                    .expect("file");
+            }
+            let (mut s, files, pane) = session(disk(), "/w");
+            s.backends.register_at(root.authority(), Arc::new(mem));
+            s.prefs.recursive_content = true;
+            // A job runs there first: the count is asked for and waits.
+            let job = s
+                .contents
+                .summaries
+                .traffic()
+                .job(std::slice::from_ref(&root));
+            let state = s.layout.state_mut(files).expect("pane");
+            state.navigate(root.clone());
+            state.listing.on_current = true;
+            s.ensure_read(root.clone()).expect("read");
+            settle(&mut s, "asked", |s| s.contents.summaries.scans_open() == 1);
+            for _ in 0..30 {
+                s.poll();
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            assert!(s.scans_paused(&root));
+            assert_eq!(s.contents.summaries.scans_open(), 1, "it waits");
+            drop(job);
+            let doc = |s: &Session| match s.content_slot(pane)?.body() {
+                Body::Static(c) => match c.as_ref() {
+                    Content::Dir(d) => Some(d.clone()),
+                    _ => None,
+                },
+                _ => None,
+            };
+            settle(&mut s, "counted", |s| {
+                doc(s).is_some_and(|d| !d.scanning && d.files == folders)
+            });
+            let done = doc(&s).expect("doc");
+            assert!(!done.truncated, "{scheme}");
+            assert_eq!(done.dirs, folders);
+
+            // Moving on while a count waits ends it, also with the job still running.
+            let job = s
+                .contents
+                .summaries
+                .traffic()
+                .job(std::slice::from_ref(&root));
+            s.dispatch("content.rescan", &json!({"pane": pane}))
+                .expect("again");
+            settle(&mut s, "again", |s| s.contents.summaries.scans_open() == 1);
+            s.prefs.recursive_content = false;
+            s.layout.state_mut(files).expect("pane").navigate(uri("/w"));
+            settle(&mut s, "ended", |s| s.contents.summaries.scans_open() == 0);
+            drop(job);
+        }
+    }
+
     #[test]
     fn properties_joins_the_scan_of_a_content_pane_that_then_moves_on() {
         let gate = crate::summary::tests::Gated::new(true);

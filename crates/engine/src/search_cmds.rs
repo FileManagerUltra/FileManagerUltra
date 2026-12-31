@@ -11,6 +11,7 @@ use std::sync::{Arc, Condvar, Mutex};
 
 use std::time::{Duration, Instant};
 
+use fm_content::dir::{is_linux_server_root, is_system_folder};
 use fm_layout::{SortDir, SortSpec};
 use fm_vfs::{Entry, EntryKind, FmError, Scheme, Vfs, VfsUri};
 
@@ -466,6 +467,7 @@ impl Walker<'_> {
                 continue;
             };
             children.sort_by(|a, b| a.name.cmp(&b.name));
+            let system_root = is_linux_server_root(&children);
             let mut found = Vec::new();
             let (mut files, mut dirs) = (0u64, 0u64);
             let first_pushed = stack.len();
@@ -482,7 +484,9 @@ impl Walker<'_> {
                 let is_dir = child.kind == EntryKind::Dir;
                 if is_dir {
                     dirs += 1;
-                    if depth + 1 < MAX_DEPTH && !is_pseudo_folder(&child.uri) {
+                    let skipped =
+                        is_pseudo_folder(&child.uri) || (system_root && is_system_folder(&child));
+                    if depth + 1 < MAX_DEPTH && !skipped {
                         stack.push((child.uri.clone(), depth + 1));
                     }
                 } else {
@@ -856,7 +860,7 @@ pub fn open_everywhere() -> CommandSpec {
     }
 }
 
-/// Kernel and system pseudo-folders that a whole-disk search must not walk: they are
+/// Kernel and system pseudo-folders of this computer that a whole-disk search must not walk: they are
 /// endless, mirror the disk again, or block on reads.
 fn is_pseudo_folder(uri: &VfsUri) -> bool {
     if uri.scheme() != Scheme::File {
@@ -1489,6 +1493,33 @@ mod tests {
             .expect("restore");
         assert!(!s.search.as_ref().expect("search").minimized);
         assert!(s.dispatch("search.restore", &json!([1])).is_err());
+    }
+
+    /// Capability `file-search`: `/proc` and the like of a Linux server are not walked; a NAS
+    /// share with such a name is.
+    #[test]
+    fn a_search_from_the_top_of_a_server_skips_its_system_folders() {
+        let search = |folders: &[&str], root: &str| {
+            let fs = fm_testkit::MemFs::new().with_scheme(Scheme::Sftp);
+            let at = |p: &str| VfsUri::parse(&format!("sftp://me@nas{p}")).expect("uri");
+            for folder in folders {
+                fs.mkdirs(&at(folder)).expect("dirs");
+                fs.put_file(&at(&format!("{folder}/hit.txt")), b"x")
+                    .expect("file");
+            }
+            let mut s = Session::new().expect("session");
+            s.backends.register_at(at("/").authority(), Arc::new(fs));
+            s.dispatch(
+                "search.start",
+                &json!({"name": "hit.txt", "root": at(root).to_string()}),
+            )
+            .expect("start");
+            finish(&s).found
+        };
+        let linux = ["/proc", "/sys", "/dev", "/run", "/home", "/srv/dev"];
+        assert_eq!(search(&linux, "/"), 2, "home and srv/dev");
+        assert_eq!(search(&linux, "/proc"), 1, "chosen itself");
+        assert_eq!(search(&["/dev", "/run", "/video"], "/"), 3, "shares");
     }
 
     #[test]

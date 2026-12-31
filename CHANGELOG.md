@@ -35,7 +35,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Your accent colour now marks the active pane, focus, links, ticks and selections, and is made darker or lighter on screen where needed to stay readable.
 - Properties is one window with tabs: General, Storage, Permissions, and details for pictures, media and documents. It keeps its size, and Close and what you may do with the item stay in view. Storage shows which subfolders take the most room, with statistics and file types.
 - Properties and Content share one folder count instead of scanning twice.
-- Counting a folder on a server or phone waits while you copy, move or delete there, or open a folder or file, and then goes on where it was. Such a copy is no longer slowed down by the count. While a job runs, Properties and Information say that counting is paused.
+- Counting a folder on a server or phone waits while you copy, move or delete there, or open a folder or file, and then goes on where it was. Such a copy is no longer slowed down by the count. While a job runs, Properties and Content say that counting is paused.
+- Content counts a folder on an SFTP or SMB server completely when subfolders are included, with running totals and a Stop button. It used to give up after 4 seconds or 2,000 subfolders.
 - Item count, selection and free space are shown below each Files pane instead of in the window's bottom bar.
 - The Activity button is now the Jobs button at the left of the status bar.
 - Jobs and messages are rows over the full width instead of coloured cards: what runs comes first, with its progress and buttons at the right, and results only mention skipped or failed items when there are any.
@@ -60,6 +61,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Folder totals of a Linux server over SFTP no longer include `/proc`, which could add 128 TB of kernel memory that is not on any disk. `/sys`, `/dev` and `/run` are left out too, as they are on your own computer.
+- Find Files from the top folder of a Linux server over SFTP skips `/proc`, `/sys`, `/dev` and `/run`, like a search of your own computer. Search in such a folder itself to look there anyway.
 - Keeping folders in sync: when changes wait for your approval, for example because everything in a folder would be deleted, the Synchronize Folders window now opens, says why and has an Apply changes button. Before, there was no way to approve them without stopping the sync.
 - Find Files keeps its buttons on screen in a small window or with large text.
 - The Find Files window can be made smaller and larger; the list follows its height. Its form is lower, so there is more room for the results.

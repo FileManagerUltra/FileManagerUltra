@@ -521,7 +521,7 @@ impl Session {
             });
             return None;
         }
-        if recursive && entry.is_dir_like() && entry.uri.scheme() == fm_vfs::Scheme::File {
+        if recursive && entry.is_dir_like() && crate::summary::counts_fully(&entry.uri) {
             let deliver = {
                 let flag = flag.clone();
                 move |content| {
