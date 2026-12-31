@@ -61,6 +61,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Windows: files dragged in from Explorer go to the pane, folder or terminal you drop them on. They went to the active pane instead.
 - Folder totals of a Linux server over SFTP no longer include `/proc`, which could add 128 TB of kernel memory that is not on any disk. `/sys`, `/dev` and `/run` are left out too, as they are on your own computer.
 - Find Files from the top folder of a Linux server over SFTP skips `/proc`, `/sys`, `/dev` and `/run`, like a search of your own computer. Search in such a folder itself to look there anyway.
 - Keeping folders in sync: when changes wait for your approval, for example because everything in a folder would be deleted, the Synchronize Folders window now opens, says why and has an Apply changes button. Before, there was no way to approve them without stopping the sync.

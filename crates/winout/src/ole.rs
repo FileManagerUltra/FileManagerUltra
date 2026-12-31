@@ -1,4 +1,4 @@
-//! The OLE drag source: the only module of this crate allowed to use `unsafe`.
+//! The OLE drag source, and where the pointer is when a drag from elsewhere drops: the only module of this crate allowed to use `unsafe`.
 //!
 //! Every `unsafe` block states the invariant it relies on. The data object offers exactly
 //! one format, `CF_HDROP` (the classic file list, built in safe code by
@@ -12,7 +12,7 @@ use fm_dragout::{DragError, Outcome};
 use windows::Win32::Foundation::{
     DATA_S_SAMEFORMATETC, DRAGDROP_S_CANCEL, DRAGDROP_S_DROP, DRAGDROP_S_USEDEFAULTCURSORS,
     DV_E_FORMATETC, DV_E_TYMED, E_NOTIMPL, E_OUTOFMEMORY, GlobalFree, HGLOBAL,
-    OLE_E_ADVISENOTSUPPORTED, S_OK,
+    OLE_E_ADVISENOTSUPPORTED, POINT, S_OK,
 };
 use windows::Win32::System::Com::{
     DATADIR_GET, DVASPECT_CONTENT, FORMATETC, IAdviseSink, IDataObject, IDataObject_Impl,
@@ -26,6 +26,7 @@ use windows::Win32::System::Ole::{
 use windows::Win32::System::SystemServices::{MK_LBUTTON, MODIFIERKEYS_FLAGS};
 use windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
 use windows::Win32::UI::Shell::SHCreateStdEnumFmtEtc;
+use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
 use windows::core::{BOOL, HRESULT, Ref, Result, implement};
 
 fn system(what: &str, err: windows::core::Error) -> DragError {
@@ -40,6 +41,14 @@ fn hdrop_format() -> FORMATETC {
         lindex: -1,
         tymed: TYMED_HGLOBAL.0 as u32,
     }
+}
+
+/// The pointer's position on the screen, in physical pixels.
+pub(crate) fn pointer_on_screen() -> Option<(i32, i32)> {
+    let mut at = POINT::default();
+    // SAFETY: `at` is a live, writable local for the whole call, which only fills it in.
+    unsafe { GetCursorPos(&raw mut at) }.ok()?;
+    Some((at.x, at.y))
 }
 
 /// Ends the drag on Escape or when the primary button is released.
