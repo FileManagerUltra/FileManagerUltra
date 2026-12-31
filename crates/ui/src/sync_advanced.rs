@@ -576,14 +576,7 @@ fn synchronize_row(
                 });
             }
             if keep {
-                if crate::kit::button(
-                    ui,
-                    crate::kit::Glyph::Minus,
-                    "Minimize to Activity panel",
-                    "Keep syncing in the background; progress shows in the Activity panel",
-                )
-                .clicked()
-                {
+                if sync::hide_button(ui).clicked() {
                     commands.push(("sync.minimize", Value::Null));
                 }
                 if state.arming == Arming::Confirm

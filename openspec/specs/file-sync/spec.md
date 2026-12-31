@@ -130,7 +130,11 @@ Sync behaviour SHALL be exposed as commands (`sync.open`, `sync.compare`, `sync.
 - **THEN** it returns an error and state is unchanged
 
 ### Requirement: Background presence
-The sync window SHALL be minimizable (`sync.minimize`, `sync.restore`). A minimized, watching or running sync SHALL appear in the Activity panel with its status and Show/Cancel/Stop actions, and the status bar SHALL show a one-line status (progress, conflicts needing a decision, or "Syncing <name>" while keeping in sync). Closing the window of a profile that keeps in sync SHALL minimize it instead of hiding it silently. The comparison grid SHALL be sortable (`sync.sort`) by folder order, name, size, modified time and action, in both directions.
+The sync window SHALL be minimizable (`sync.minimize`, `sync.restore`). A minimized, watching or running sync SHALL appear in the Activity panel with its status and Show/Cancel/Stop actions, and the status bar SHALL show a one-line status (progress, conflicts needing a decision, or "Syncing <name>" while keeping in sync). While a profile keeps in sync, also while its first changes are applied, Guided setup and Advanced SHALL both show a "Hide window" button that minimizes the window. Closing the window of a profile that keeps in sync SHALL minimize it instead of hiding it silently. The comparison grid SHALL be sortable (`sync.sort`) by folder order, name, size, modified time and action, in both directions.
+
+#### Scenario: Hide the window after starting
+- **WHEN** the user presses "Start and keep in sync" in Guided setup and then "Hide window"
+- **THEN** the window goes away, the sync goes on, and Jobs shows it with a way to open the window again
 
 #### Scenario: Keep in sync while minimized
 - **WHEN** a profile with "Keep in sync" is minimized
