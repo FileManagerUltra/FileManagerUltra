@@ -66,10 +66,20 @@ const CACHED_FOLDERS: usize = 256;
 /// show at the next listing; `read_dir` always lists.
 const FRESH: Duration = Duration::from_secs(10);
 
-/// A folder's children as last listed, and when.
+/// How often [`MtpFs::check`] reads a folder in full although its object ids are the same
+/// (a file that changed size keeps its id).
+const FULL_EVERY: Duration = Duration::from_secs(60);
+/// A folder that is slow to list is read in full at most this fraction of the time.
+const FULL_SHARE: u32 = 20;
+
+/// What a phone that shows no storages is asked for.
+pub const UNLOCK: &str = "Unlock your phone to allow access";
+
+/// A folder's children as last listed, when, and how long that took.
 #[derive(Clone)]
 struct Listing {
     at: Instant,
+    took: Duration,
     items: Vec<Item>,
 }
 
@@ -338,6 +348,7 @@ fn stalled_error() -> FmError {
 pub struct MtpFs {
     connect: Connector,
     stall: Duration,
+    full_every: Duration,
     phones: Mutex<HashMap<String, Shared>>,
     fast: Arc<fast::Fast>,
     /// Folders changed over ADB, whose MTP listings are out of date.
@@ -503,6 +514,7 @@ impl MtpFs {
         Self {
             connect,
             stall: STALL,
+            full_every: FULL_EVERY,
             phones: Mutex::new(HashMap::new()),
             fast: Arc::new(fast::Fast::new(None)),
             busy: Mutex::new(HashMap::new()),
@@ -635,6 +647,31 @@ impl MtpFs {
     pub fn stall_after(mut self, limit: Duration) -> Self {
         self.stall = limit.max(Duration::from_millis(10));
         self
+    }
+
+    /// How often [`MtpFs::check`] reads a folder in full (default one minute).
+    pub fn full_check_every(mut self, every: Duration) -> Self {
+        self.full_every = every;
+        self
+    }
+
+    /// The entries of `uri` for a background refresh: asks the phone for the folder's object
+    /// ids (one request) and lists it in full only when they differ from the last listing,
+    /// or when that listing is old. A folder that is gone is looked up once more by name.
+    pub fn check(&self, uri: &VfsUri) -> Result<Vec<Entry>, FmError> {
+        if segments(uri).is_empty() {
+            return self.read_dir(uri);
+        }
+        if let Some(listed) = self.fast_read_dir(uri) {
+            return listed;
+        }
+        self.with(uri, |p| match p.check(uri, self.full_every) {
+            Err(FmError::NotFound(_)) => {
+                p.folders.clear();
+                p.check(uri, self.full_every)
+            }
+            other => other,
+        })
     }
 
     /// Run `f` on the phone; a disconnected phone is forgotten so the next use reconnects.
@@ -839,6 +876,17 @@ fn entry(uri: VfsUri, o: &Item) -> Entry {
     e
 }
 
+/// The entries of folder `uri`. A name that cannot be a path segment is dropped, not
+/// trusted; of two objects with one name, the first is shown.
+fn entries(uri: &VfsUri, items: &[Item]) -> Vec<Entry> {
+    let mut seen = HashSet::with_capacity(items.len());
+    items
+        .iter()
+        .filter(|o| usable(&o.name) && seen.insert(o.name.as_str()))
+        .filter_map(|o| Some(entry(uri.join(&o.name).ok()?, o)))
+        .collect()
+}
+
 /// Whether `name` may stand in a path: the same rules as joining a URI.
 fn usable(name: &str) -> bool {
     VfsUri::root_file().join(name).is_ok() && !name.contains('\\')
@@ -881,10 +929,7 @@ impl Phone {
             stores.push(Store { name, id, info });
         }
         if stores.is_empty() {
-            return Err(FmError::backend(
-                SCHEME,
-                "Unlock your phone to allow access",
-            ));
+            return Err(FmError::backend(SCHEME, UNLOCK));
         }
         self.stores = stores;
         Ok(())
@@ -909,6 +954,7 @@ impl Phone {
 
     /// List a folder from the phone and remember it.
     fn list(&mut self, path: &str, at: &Folder) -> Result<Vec<Item>, FmError> {
+        let started = Instant::now();
         let list = self.session.list(at.place()).map_err(|e| map(e, path))?;
         if list.len() > MAX_DIR_ENTRIES {
             return Err(FmError::backend(
@@ -923,10 +969,27 @@ impl Phone {
             path.to_owned(),
             Listing {
                 at: Instant::now(),
+                took: started.elapsed(),
                 items: list.clone(),
             },
         );
         Ok(list)
+    }
+
+    /// See [`MtpFs::check`].
+    fn check(&mut self, uri: &VfsUri, full_every: Duration) -> Result<Vec<Entry>, FmError> {
+        let at = self.folder(uri)?;
+        let path = uri.path_str();
+        if let Some(l) = self.folders.get(path)
+            && l.at.elapsed() < full_every.max(l.took.saturating_mul(FULL_SHARE))
+        {
+            let now = self.session.ids(at.place()).map_err(|e| map(e, path))?;
+            let now: HashSet<&Id> = now.iter().collect();
+            if now.len() == l.items.len() && l.items.iter().all(|o| now.contains(&o.id)) {
+                return Ok(entries(uri, &l.items));
+            }
+        }
+        Ok(entries(uri, &self.list(path, &at)?))
     }
 
     fn children(&mut self, path: &str, at: &Folder) -> Result<Vec<Item>, FmError> {
@@ -1089,18 +1152,7 @@ impl Vfs for MtpFs {
             }
             let at = p.folder(uri)?;
             let list = p.list(uri.path_str(), &at)?;
-            let mut out: Vec<Entry> = Vec::with_capacity(list.len());
-            for o in &list {
-                // A name that cannot be a path segment is dropped, not trusted; of two
-                // objects with one name, the first is shown.
-                if !usable(&o.name) || out.iter().any(|e| e.name == o.name) {
-                    continue;
-                }
-                if let Ok(child) = uri.join(&o.name) {
-                    out.push(entry(child, o));
-                }
-            }
-            Ok(out)
+            Ok(entries(uri, &list))
         });
         // MTP is held by another program (or off) while the fast path is on: the phone
         // shows its main storage, served over ADB.
@@ -1867,6 +1919,7 @@ impl Drop for SpoolWriter {
 mod tests {
     use super::*;
     use crate::fake::{FakeDevice, Fault};
+    use crate::ops::op;
 
     fn fs(dev: &FakeDevice) -> MtpFs {
         let dev = dev.clone();
@@ -2231,6 +2284,65 @@ mod tests {
         assert_eq!(read(&fs, &at(&format!("{STORE}/new.jpg")), 0), b"jpeg");
     }
 
+    fn checked(fs: &MtpFs, uri: &VfsUri) -> Vec<(String, Option<u64>)> {
+        let mut v: Vec<_> = fs
+            .check(uri)
+            .expect("check")
+            .into_iter()
+            .map(|e| (e.name, e.size))
+            .collect();
+        v.sort();
+        v
+    }
+
+    #[test]
+    fn an_unchanged_folder_is_checked_with_one_request() {
+        let dev = FakeDevice::new();
+        let dcim = dev.add_folder(0, "DCIM");
+        let old = dev.add_file(dcim, "a.jpg", b"one");
+        let fs = fs(&dev);
+        let at = at(&format!("{STORE}/DCIM"));
+        let a = ("a.jpg".to_owned(), Some(3));
+        assert_eq!(names(&fs, &at), ["a.jpg"]);
+        dev.clear_ops();
+        assert_eq!(checked(&fs, &at), [a]);
+        assert_eq!(dev.ops(), [op::GET_OBJECT_HANDLES]);
+        dev.add_file(dcim, "b.jpg", b"four");
+        dev.remove(old);
+        assert_eq!(checked(&fs, &at), [("b.jpg".to_owned(), Some(4))]);
+    }
+
+    #[test]
+    fn a_resized_file_shows_at_the_next_full_check() {
+        let dev = FakeDevice::new();
+        let a = dev.add_file(0, "a.txt", b"one");
+        let at = at(STORE);
+        let quick = fs(&dev);
+        let full = fs(&dev).full_check_every(Duration::ZERO);
+        for fs in [&quick, &full] {
+            assert_eq!(names(fs, &at), ["a.txt"]);
+        }
+        dev.report_size(a, 9);
+        assert_eq!(checked(&quick, &at), [("a.txt".to_owned(), Some(3))]);
+        // A slow listing waits longer; this one took microseconds.
+        std::thread::sleep(Duration::from_millis(50));
+        assert_eq!(checked(&full, &at), [("a.txt".to_owned(), Some(9))]);
+    }
+
+    #[test]
+    fn a_folder_deleted_or_replaced_on_the_phone_is_noticed() {
+        let dev = FakeDevice::new();
+        let dcim = dev.add_folder(0, "DCIM");
+        let fs = fs(&dev);
+        let at = at(&format!("{STORE}/DCIM"));
+        assert!(names(&fs, &at).is_empty());
+        dev.remove(dcim);
+        assert!(matches!(fs.check(&at), Err(FmError::NotFound(_))));
+        let again = dev.add_folder(0, "DCIM");
+        dev.add_file(again, "new.jpg", b"x");
+        assert_eq!(checked(&fs, &at), [("new.jpg".to_owned(), Some(1))]);
+    }
+
     #[test]
     fn a_folder_goes_in_one_request() {
         let dev = FakeDevice::new();
@@ -2249,7 +2361,7 @@ mod tests {
         let deletes = dev
             .ops()
             .iter()
-            .filter(|&&o| o == crate::ops::op::DELETE_OBJECT)
+            .filter(|&&o| o == op::DELETE_OBJECT)
             .count();
         assert_eq!(deletes, 1);
         assert_eq!(names(&fs, &at(STORE)), ["keep.jpg"]);
@@ -2285,7 +2397,7 @@ mod tests {
         let lists = dev
             .ops()
             .iter()
-            .filter(|&&o| o == crate::ops::op::GET_OBJECT_PROP_LIST)
+            .filter(|&&o| o == op::GET_OBJECT_PROP_LIST)
             .count();
         assert!(
             lists <= crate::session::LISTED.len(),
@@ -2300,7 +2412,7 @@ mod tests {
         let lists = dev
             .ops()
             .iter()
-            .filter(|&&o| o == crate::ops::op::GET_OBJECT_PROP_LIST)
+            .filter(|&&o| o == op::GET_OBJECT_PROP_LIST)
             .count();
         assert!(
             lists <= crate::session::LISTED.len(),

@@ -492,7 +492,7 @@ impl Device {
         unsafe { self.properties.GetValues(PCWSTR(w.as_ptr()), wanted) }.map_err(err)
     }
 
-    fn enumerate(&self, parent: &str) -> Result<Vec<String>, Error> {
+    pub(crate) fn enumerate(&self, parent: &str) -> Result<Vec<String>, Error> {
         com()?;
         let w = wide(parent);
         // SAFETY: `w` is NUL-terminated and outlives the call.

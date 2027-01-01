@@ -233,6 +233,19 @@ impl Device {
         }
     }
 
+    /// The ids of the objects in folder (or storage) `parent`, without their properties.
+    pub fn child_ids(&self, parent: &str) -> Result<Vec<String>, Error> {
+        #[cfg(windows)]
+        {
+            self.inner.enumerate(parent)
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = parent;
+            Err(Error::Unsupported)
+        }
+    }
+
     /// Stream at most `max` bytes of object `id` into `sink`, skipping the first `skip`;
     /// returns the bytes written. `cancel` is checked between buffers.
     pub fn read(
