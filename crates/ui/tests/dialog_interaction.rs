@@ -1782,7 +1782,8 @@ fn the_buttons_below_the_results_follow_the_selected_file() {
     assert_eq!(found_actions_on(&h), [true; 3]);
     let largest = tmp
         .path()
-        .join("two/same.pdf")
+        .join("two")
+        .join("same.pdf")
         .to_string_lossy()
         .to_string();
     for sort in ["Sort by Size", "Sort by Name", "Sort by Modified"] {
@@ -1797,7 +1798,8 @@ fn the_buttons_below_the_results_follow_the_selected_file() {
     h.run_steps(3);
     let smallest = tmp
         .path()
-        .join("one/same.pdf")
+        .join("one")
+        .join("same.pdf")
         .to_string_lossy()
         .to_string();
     let at = rows(&h).first().expect("row").center();

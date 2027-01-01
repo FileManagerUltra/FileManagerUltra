@@ -901,6 +901,20 @@ pub(crate) mod tests {
         let mut h = harness(900.0);
         h.get_by_label("Columns").click();
         h.run_steps(4);
+        let uri = fm_vfs::VfsUri::parse("/d").expect("uri");
+        let waiting = |h: &egui_kittest::Harness<'_, Session>, id| {
+            let entries = h.state().dirs.entries(&uri).expect("entries");
+            entries
+                .iter()
+                .any(|e| fm_engine::props::pending(h.state(), e, id))
+        };
+        // Windows reads the shown Owner and Group columns in the background: let that end.
+        let started = std::time::Instant::now();
+        while waiting(&h, ColumnId::Owner) {
+            assert!(started.elapsed().as_secs() < 20, "the owners are read");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            h.step();
+        }
         let generation = h.state().props.generation();
         for text in ["camera", " model", "zzz"] {
             h.event(egui::Event::Text(text.into()));
@@ -908,14 +922,6 @@ pub(crate) mod tests {
             assert_eq!(h.state().props.queued(), 0, "{text}");
             assert_eq!(h.state().props.generation(), generation, "{text}");
         }
-        let uri = fm_vfs::VfsUri::parse("/d").expect("uri");
-        let entries = h.state().dirs.entries(&uri).expect("entries");
-        for e in entries.iter() {
-            assert!(!fm_engine::props::pending(
-                h.state(),
-                e,
-                ColumnId::CameraModel
-            ));
-        }
+        assert!(!waiting(&h, ColumnId::CameraModel));
     }
 }

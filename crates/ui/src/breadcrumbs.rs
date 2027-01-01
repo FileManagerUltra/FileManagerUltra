@@ -415,6 +415,18 @@ mod tests {
 
     const DEEP: &str = "/work/projects/holiday/france";
 
+    /// The first folders above [`DEEP`]. The root is no part of a path on Windows.
+    const ABOVE: &[&str] = if cfg!(windows) {
+        &["/work", "/work/projects"]
+    } else {
+        &["/", "/work", "/work/projects"]
+    };
+
+    /// The label of folder `path`, in the form this system shows paths in.
+    fn go_to(path: &str) -> String {
+        format!("Go to {}", display_path(&uri(path)))
+    }
+
     /// A header of `width` at [`DEEP`], over an in-memory tree.
     fn harness(width: f32, tokens: Tokens) -> Harness<'static, Session> {
         let mut s = Session::default();
@@ -456,11 +468,11 @@ mod tests {
             let mut h = harness(700.0, tokens);
             let other = h.state().layout.focused();
             assert!(h.query_by_label_contains("further up").is_none());
-            for name in ["Go to /", "Go to /work", "Go to /work/projects"] {
-                let rect = h.get_by_label(name).rect();
-                assert!(rect.width() >= 24.0 && rect.height() >= 24.0, "{name}");
+            for path in ABOVE {
+                let rect = h.get_by_label(&go_to(path)).rect();
+                assert!(rect.width() >= 24.0 && rect.height() >= 24.0, "{path}");
             }
-            h.get_by_label("Go to /work").click();
+            h.get_by_label(&go_to("/work")).click();
             h.run_steps(3);
             assert_eq!(at(&h, 1), uri("/work"));
             assert_eq!(at(&h, other), uri(DEEP), "the neighbour stays");
@@ -480,17 +492,17 @@ mod tests {
         let mut h = harness(170.0, Tokens::dark());
         let other = h.state().layout.focused();
         assert!(
-            h.query_by_label("Go to /work").is_none(),
+            h.query_by_label(&go_to("/work")).is_none(),
             "not in the header"
         );
         let menu = h.get_by_label_contains("further up");
         assert!(menu.rect().width() >= 24.0);
         menu.click();
         h.run_steps(3);
-        for name in ["Go to /", "Go to /work", "Go to /work/projects"] {
-            h.get_by_label(name);
+        for path in ABOVE {
+            h.get_by_label(&go_to(path));
         }
-        h.get_by_label("Go to /work/projects").click();
+        h.get_by_label(&go_to("/work/projects")).click();
         h.run_steps(3);
         assert_eq!(at(&h, 1), uri("/work/projects"));
         h.state_mut()
@@ -503,7 +515,7 @@ mod tests {
     #[test]
     fn the_keyboard_presses_a_folder_and_keeps_tab() {
         let mut h = harness(700.0, Tokens::dark());
-        h.get_by_label("Go to /work/projects").focus();
+        h.get_by_label(&go_to("/work/projects")).focus();
         h.run_steps(2);
         assert!(crate::find_bar::owns_keyboard(&h.ctx));
         h.key_press(egui::Key::Enter);
@@ -514,12 +526,15 @@ mod tests {
     #[test]
     fn copy_path_takes_the_whole_path_of_a_folder() {
         let mut h = harness(700.0, Tokens::dark());
-        h.get_by_label("Go to /work/projects").click_secondary();
+        h.get_by_label(&go_to("/work/projects")).click_secondary();
         h.run_steps(3);
         h.get_by_label("Copy path").click();
         h.run_steps(3);
         let said = h.state().info.as_ref().map(|(text, _)| text.clone());
-        assert_eq!(said.as_deref(), Some("Copied path: /work/projects"));
+        assert_eq!(
+            said.as_deref(),
+            Some(format!("Copied path: {}", display_path(&uri("/work/projects"))).as_str())
+        );
     }
 
     /// The current folder's own name edits the path; a drag, also one that starts on a
@@ -527,8 +542,8 @@ mod tests {
     #[test]
     fn the_current_name_edits_and_a_drag_over_folders_selects() {
         let mut h = harness(700.0, Tokens::dark());
-        let from = h.get_by_label("Go to /work").rect().center();
-        let to = h.get_by_label("Go to /work/projects/holiday").rect();
+        let from = h.get_by_label(&go_to("/work")).rect().center();
+        let to = h.get_by_label(&go_to("/work/projects/holiday")).rect();
         h.hover_at(from);
         h.run_steps(1);
         h.drag_at(from);
