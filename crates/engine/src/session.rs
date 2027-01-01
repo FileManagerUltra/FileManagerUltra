@@ -204,6 +204,8 @@ pub struct Session {
     pub volumes: crate::devices::Devices,
     /// Phones' fast transfers being connected (USB debugging).
     pub phone_links: crate::phone_cmds::PhoneLinks,
+    /// Background checks of the phone folders on show.
+    pub(crate) phone_refresh: crate::phone_refresh::PhoneRefresh,
     pub(crate) devices: DeviceCache,
     /// Staged read results, written by workers, drained by [`Session::poll`].
     /// Staged directory-read outcomes by job: a stale read of the same folder (several
@@ -230,6 +232,7 @@ impl Default for Session {
             standard_places: crate::places_cmds::StandardPlaces::detect(),
             volumes: Default::default(),
             phone_links: Default::default(),
+            phone_refresh: Default::default(),
             properties: None,
             search: None,
             coming_match: None,
@@ -572,6 +575,7 @@ impl Session {
             || self.git_panel_busy()
             || self.diff_busy()
             || self.remote.is_busy()
+            || self.phone_refresh.is_busy()
             || self.contents.is_busy()
             || self.editors.is_busy()
             || self.media.is_busy()
@@ -625,6 +629,7 @@ impl Session {
         self.sync_servers();
         self.normalize_sftp_panes();
         self.remote_tick();
+        self.phone_tick();
         crate::view_mode_cmds::apply_default_view(self);
         changed |= crate::gallery::tick(self);
         changed |= self.refresh_contents();
@@ -657,7 +662,9 @@ impl Session {
                 }
                 continue;
             }
-            if ev.is_terminal() && (self.finish_op(ev) || self.finish_remote(ev)) {
+            if ev.is_terminal()
+                && (self.finish_op(ev) || self.finish_remote(ev) || self.finish_phone_check(ev))
+            {
                 continue;
             }
             let job = match ev {

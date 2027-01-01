@@ -61,3 +61,22 @@ When the user has enabled USB debugging, approved this computer and switched the
 #### Scenario: Many small files with ADB
 - **WHEN** 2 000 small files are copied from a phone with the fast path on
 - **THEN** they arrive through one stream and the job is faster than the same copy over MTP
+
+### Requirement: Phone panes refresh by themselves
+A phone folder shown by a visible Files pane SHALL be checked in the background at the remote refresh interval and on window focus regain, and SHALL show files added, removed or renamed on the phone without user action. A check SHALL ask for the folder's object ids first and list the folder in full only when they differ or when the last full listing is older than one minute (longer for a folder that is slow to list). Checks SHALL take at most a tenth of the phone's time, SHALL wait while a file job uses the phone, SHALL back off after failures, and SHALL never open a phone the user released. Selection and focus SHALL be kept as for any refresh.
+
+#### Scenario: Photo taken with the folder open
+- **WHEN** a visible pane shows the Camera folder and a photo is taken on the phone
+- **THEN** the photo appears in the pane without F5 and the selection stays
+
+#### Scenario: Nothing changed
+- **WHEN** a check finds the same object ids
+- **THEN** one short request was sent, no full listing was made and the pane is not redrawn
+
+#### Scenario: Copy in progress
+- **WHEN** a copy to or from the phone runs
+- **THEN** no check is made until it ends
+
+#### Scenario: Folder deleted on the phone
+- **WHEN** the folder on show is deleted on the phone
+- **THEN** the pane says it was not found instead of showing the old listing

@@ -135,3 +135,110 @@ fn a_locked_phone_says_what_to_do() {
     let shown = format!("{:?}", s.dirs.state(&root));
     assert!(shown.contains("Unlock your phone"), "{shown}");
 }
+
+/// A session with one Files pane on `at`, checking phones every second.
+fn showing(dev: &FakeDevice, at: &VfsUri) -> Session {
+    let mut s = session(dev, &MemFs::new());
+    s.prefs.remote_poll_secs = 1;
+    let pane = s.layout.focused();
+    s.layout.state_mut(pane).expect("pane").navigate(at.clone());
+    s.ensure_read(at.clone()).expect("read");
+    s
+}
+
+/// Poll for longer than two refresh intervals.
+fn idle(s: &mut Session) {
+    let end = Instant::now() + Duration::from_millis(2300);
+    while Instant::now() < end {
+        s.poll();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn revision(s: &Session, at: &VfsUri) -> Option<u64> {
+    match s.dirs.state(at) {
+        fm_engine::DirState::Ready { revision, .. } => Some(revision),
+        _ => None,
+    }
+}
+
+#[test]
+fn a_phone_pane_shows_changes_by_itself() {
+    let dev = FakeDevice::new();
+    let dcim = dev.add_folder(0, "DCIM");
+    let a = dev.add_file(dcim, "a.jpg", b"a");
+    dev.add_file(dcim, "b.jpg", b"b");
+    let at = phone(&format!("/{STORE}/DCIM"));
+    let mut s = showing(&dev, &at);
+    poll_until(&mut s, "listing", |s| s.dirs.state(&at).is_ready());
+    let pane = s.layout.focused();
+    s.dispatch("edit.select_all", &json!(null)).expect("select");
+
+    // Nothing changed: the pane is not redrawn, and no full listing was asked for.
+    let before = revision(&s, &at);
+    dev.clear_ops();
+    idle(&mut s);
+    assert_eq!(revision(&s, &at), before);
+    assert!(!dev.ops().is_empty(), "the folder was checked");
+    assert!(
+        dev.ops()
+            .iter()
+            .all(|o| *o == fm_fs_mtp::ops::op::GET_OBJECT_HANDLES)
+    );
+
+    dev.add_file(dcim, "c.jpg", b"c");
+    dev.remove(a);
+    poll_until(&mut s, "the change", |s| {
+        names(s, &at) == ["b.jpg", "c.jpg"]
+    });
+    let listing = &s.layout.state(pane).expect("pane").listing;
+    assert!(listing.is_selected("b.jpg"), "selection kept");
+    assert!(!listing.is_selected("c.jpg"));
+
+    dev.remove(dcim);
+    poll_until(&mut s, "the folder to be gone", |s| {
+        matches!(s.dirs.state(&at), fm_engine::DirState::Failed { .. })
+    });
+}
+
+#[test]
+fn hidden_and_released_phones_are_left_alone() {
+    let dev = FakeDevice::new();
+    let at = phone(&format!("/{STORE}"));
+    let mut s = showing(&dev, &at);
+    poll_until(&mut s, "listing", |s| s.dirs.state(&at).is_ready());
+    let phone_pane = s.layout.focused();
+    s.dispatch("pane.split.horizontal", &json!(null))
+        .expect("split");
+    let other = s.layout.focused();
+    assert_ne!(other, phone_pane);
+    s.layout
+        .state_mut(other)
+        .expect("pane")
+        .navigate(VfsUri::root_file());
+    s.layout.maximized = Some(other);
+    dev.clear_ops();
+    idle(&mut s);
+    assert!(dev.ops().is_empty(), "hidden: {:?}", dev.ops());
+
+    s.layout.maximized = None;
+    let key = at.mtp_device().expect("key").to_owned();
+    s.backends.mtp().expect("mtp").release(&key);
+    dev.clear_ops();
+    idle(&mut s);
+    assert!(dev.ops().is_empty(), "released: {:?}", dev.ops());
+    assert!(s.backends.mtp().expect("mtp").is_released(&key));
+}
+
+#[test]
+fn a_locked_phone_opens_once_unlocked() {
+    let dev = FakeDevice::new();
+    dev.lock_screen(true);
+    let root = phone("/");
+    let mut s = showing(&dev, &root);
+    poll_until(&mut s, "phone root", |s| {
+        matches!(s.dirs.state(&root), fm_engine::DirState::Failed { .. })
+    });
+    dev.lock_screen(false);
+    poll_until(&mut s, "the storages", |s| names(s, &root) == [STORE]);
+}

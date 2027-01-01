@@ -22,7 +22,7 @@ mod wpd;
 
 pub use fs::{
     AdbConnector, Connector, FastPath, MAX_SPOOL, MtpFs, PRIMARY_ROOT, PhoneInfo, Resetter,
-    TransportConnector, device_key, phones,
+    TransportConnector, UNLOCK, device_key, phones,
 };
 pub use log::{LogLevel, set_log};
 
