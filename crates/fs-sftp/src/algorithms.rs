@@ -126,6 +126,45 @@ mod tests {
         }
     }
 
+    /// Fails when a russh update adds a key exchange. Put it in `POST_QUANTUM` or
+    /// `CLASSICAL`, or here with the reason we do not offer it.
+    #[test]
+    fn every_key_exchange_of_the_library_is_offered_or_left_out_on_purpose() {
+        const NOT_OFFERED: [(kex::Name, &str); 5] = [
+            (kex::DH_G1_SHA1, "SHA-1 and a 1024-bit group"),
+            (kex::DH_G14_SHA1, "SHA-1"),
+            (kex::DH_GEX_SHA1, "SHA-1"),
+            (
+                kex::ECDH_SHA2_NISTP256,
+                "curve under 384 bits; Curve25519 is the fallback",
+            ),
+            (kex::NONE, "no encryption keys at all"),
+        ];
+        let p = preferred(None, false);
+        let offered = names(&p);
+        let library: Vec<&str> = kex::ALL_KEX_ALGORITHMS.iter().map(|k| k.as_ref()).collect();
+        for name in &library {
+            let left_out = NOT_OFFERED.iter().any(|(k, _)| k.as_ref() == *name);
+            assert!(
+                offered.contains(name) != left_out,
+                "{name}: russh supports it; offer it or list it in NOT_OFFERED, not both"
+            );
+        }
+        for name in POST_QUANTUM.iter().chain(&CLASSICAL).map(AsRef::as_ref) {
+            assert!(library.contains(&name), "{name} is not built into russh");
+        }
+    }
+
+    /// Fails when a russh update adds a host key type to its defaults: give it a place in
+    /// `host_keys`.
+    #[test]
+    fn every_default_host_key_type_of_the_library_is_offered() {
+        let ours = host_keys();
+        for key in Preferred::DEFAULT.key.iter() {
+            assert!(ours.contains(key), "{key:?} is missing from host_keys()");
+        }
+    }
+
     #[test]
     fn requiring_post_quantum_leaves_no_other_method() {
         let p = preferred(None, true);
