@@ -131,6 +131,7 @@ pub mod pdf_sign_cmds;
 pub mod pdf_view;
 pub mod pdf_view_cmds;
 pub mod phone_cmds;
+mod phone_content;
 pub mod phone_refresh;
 pub mod picker_cmds;
 pub mod place_cmds;

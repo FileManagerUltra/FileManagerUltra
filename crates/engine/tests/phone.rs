@@ -257,3 +257,126 @@ fn a_change_the_phone_reports_shows_at_once() {
     // Well within the minute between regular checks.
     poll_until(&mut s, "the photo", |s| names(s, &at) == ["new.jpg"]);
 }
+
+/// A Content pane beside the Files pane of `showing`, following it.
+fn with_content(s: &mut Session) -> fm_layout::PaneId {
+    let files = s.layout.focused();
+    let pane = s
+        .layout
+        .split(files, fm_layout::Axis::Horizontal, 0.5)
+        .expect("split");
+    s.layout.state_mut(pane).expect("pane").kind = fm_layout::PaneKind::Content;
+    s.layout.focus_pane(files).expect("focus");
+    pane
+}
+
+fn shows(
+    s: &Session,
+    pane: fm_layout::PaneId,
+    what: impl Fn(&fm_content::Content) -> bool,
+) -> bool {
+    s.contents.slot(pane).is_some_and(
+        |slot| matches!(slot.body(), fm_engine::content_cmds::Body::Static(c) if what(c)),
+    )
+}
+
+/// Poll for `ms`, longer than a selection takes to settle.
+fn settle(s: &mut Session, ms: u64) {
+    let end = Instant::now() + Duration::from_millis(ms);
+    while Instant::now() < end {
+        s.poll();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// The one worker of the phone's lane waits until the returned sender is dropped.
+fn hold_the_phone(s: &Session) -> std::sync::mpsc::Sender<()> {
+    let (release, held) = std::sync::mpsc::channel::<()>();
+    s.jobs.submit(fm_engine::JobLane::Mtp, move |_| {
+        let _ = held.recv();
+        Ok(())
+    });
+    release
+}
+
+#[test]
+fn content_shows_an_opened_phone_folder_without_listing_it_again() {
+    // Settling before and after the listing arrives: both must cost one listing.
+    for slow in [false, true] {
+        let dev = FakeDevice::new();
+        let dcim = dev.add_folder(0, "DCIM");
+        for n in 0..5 {
+            dev.add_file(dcim, &format!("{n}.jpg"), b"jpeg");
+        }
+        let at = phone(&format!("/{STORE}/DCIM"));
+        let mut s = session(&dev, &MemFs::new());
+        s.prefs.remote_poll_secs = 60;
+        let store = phone(&format!("/{STORE}"));
+        s.ensure_read(store.clone()).expect("read");
+        poll_until(&mut s, "storage", |s| s.dirs.state(&store).is_ready());
+        let content = with_content(&mut s);
+        let files = s.layout.focused();
+        dev.clear_ops();
+
+        let held = slow.then(|| hold_the_phone(&s));
+        let state = s.layout.state_mut(files).expect("pane");
+        state.navigate(at.clone());
+        state.listing.on_current = true;
+        s.ensure_read(at.clone()).expect("read");
+        if slow {
+            settle(&mut s, 300);
+        }
+        drop(held);
+        poll_until(&mut s, "the folder in Content", |s| {
+            shows(
+                s,
+                content,
+                |c| matches!(c, fm_content::Content::Dir(d) if d.files == 5),
+            )
+        });
+        assert!(s.dirs.state(&at).is_ready());
+        let asked = dev.ops();
+        // What one listing takes.
+        dev.clear_ops();
+        let vfs = s.backends.require(&at).expect("phone");
+        vfs.read_dir(&at).expect("listing");
+        assert_eq!(asked, dev.ops(), "slow {slow}");
+    }
+}
+
+#[test]
+fn photos_the_user_passed_are_not_read_from_the_phone() {
+    use fm_fs_mtp::ops::op;
+    let dev = FakeDevice::new();
+    let dcim = dev.add_folder(0, "DCIM");
+    for n in 0..4 {
+        dev.add_file(dcim, &format!("{n}.txt"), format!("photo {n}").as_bytes());
+    }
+    let at = phone(&format!("/{STORE}/DCIM"));
+    let mut s = showing(&dev, &at);
+    s.prefs.remote_poll_secs = 60;
+    poll_until(&mut s, "listing", |s| s.dirs.state(&at).is_ready());
+    let content = with_content(&mut s);
+    let files = s.layout.focused();
+    settle(&mut s, 300);
+    dev.clear_ops();
+
+    let held = hold_the_phone(&s);
+    for row in 0..4 {
+        let listing = &mut s.layout.state_mut(files).expect("pane").listing;
+        listing.on_current = false;
+        listing.select_only(Some(&format!("{row}.txt")), row);
+        settle(&mut s, 200);
+    }
+    drop(held);
+    poll_until(&mut s, "the last one", |s| {
+        shows(
+            s,
+            content,
+            |c| matches!(c, fm_content::Content::Text(t) if t.text().contains("photo 3")),
+        )
+    });
+    settle(&mut s, 300);
+    let reads = dev.ops().iter().filter(|o| **o == op::GET_OBJECT).count();
+    assert_eq!(reads, 1, "only the file on show, once: {:x?}", dev.ops());
+}

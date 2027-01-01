@@ -97,7 +97,7 @@ fn pause(interval: Duration, took: Duration, failures: u32) -> Duration {
 
 impl Session {
     /// The phone folders visible Files panes show.
-    fn shown_phone_folders(&self) -> Vec<VfsUri> {
+    pub(crate) fn shown_phone_folders(&self) -> Vec<VfsUri> {
         let panes = match self.layout.maximized {
             Some(p) => vec![p],
             None => self.layout.panes(),

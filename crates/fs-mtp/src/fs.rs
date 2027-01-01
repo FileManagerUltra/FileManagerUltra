@@ -715,6 +715,19 @@ impl MtpFs {
         })
     }
 
+    /// The listing of folder `uri` when it was read moments ago and nothing in it is known
+    /// to have changed: for a second look at a folder that is being opened.
+    pub fn listed_just_now(&self, uri: &VfsUri) -> Option<Vec<Entry>> {
+        let listed = self.with(uri, |p| {
+            let l = p.folders.get(uri.path_str());
+            Ok(
+                l.filter(|l| !l.old && l.changed.is_empty() && l.at.elapsed() < FRESH)
+                    .map(|l| entries(uri, &l.items)),
+            )
+        });
+        listed.ok().flatten()
+    }
+
     /// Run `f` on the phone; a disconnected phone is forgotten so the next use reconnects.
     fn with<R>(
         &self,
