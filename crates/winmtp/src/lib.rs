@@ -154,6 +154,18 @@ pub fn devices() -> Result<Vec<PhoneDevice>, Error> {
 /// long call from a silent phone.
 pub type Progress = Arc<dyn Fn() + Send + Sync>;
 
+/// Something changed on the phone.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Event {
+    /// An object or storage came or went.
+    Listing,
+    /// The object with this id changed.
+    Object(String),
+}
+
+/// Receives the phone's events, on a thread of Windows. Must not block.
+pub type EventSink = Arc<dyn Fn(Event) + Send + Sync>;
+
 /// Stops what an open phone is doing, from any thread: the call in progress (a stream read
 /// or write blocked on the phone) fails with [`Error::Cancelled`]. Calling it while nothing
 /// runs does nothing; the phone stays usable afterwards.
@@ -199,6 +211,28 @@ impl Device {
         self.inner.set_progress(hook);
         #[cfg(not(windows))]
         let _ = hook;
+    }
+
+    /// Report what changes on the phone to `sink` from now on. A phone that offers no
+    /// events stays quiet.
+    pub fn listen(&mut self, sink: EventSink) {
+        #[cfg(windows)]
+        self.inner.listen(sink);
+        #[cfg(not(windows))]
+        let _ = sink;
+    }
+
+    /// Object `id` as [`children`](Self::children) gives it; `None` without a usable name.
+    pub fn object(&self, id: &str) -> Result<Option<Object>, Error> {
+        #[cfg(windows)]
+        {
+            self.inner.object(id)
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = id;
+            Err(Error::Unsupported)
+        }
     }
 
     /// A handle that cancels this phone's operation in progress from another thread.

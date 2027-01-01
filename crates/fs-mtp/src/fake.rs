@@ -9,6 +9,7 @@ use crate::codec::{HEADER, Header, Kind, LENGTH_UNKNOWN, Params, Reader, Writer,
 use crate::dataset::{
     DeviceInfo, ObjectInfo, PropEntry, SIZE_UNKNOWN, StorageInfo, Value, encode_prop_list,
 };
+use crate::events::RawSink;
 use crate::ops::{format, op, prop, rc, special};
 use crate::session::{Transport, TransportError};
 
@@ -60,6 +61,7 @@ struct State {
     outbox: VecDeque<(Vec<u8>, usize)>,
     pending: Option<Params>,
     sending: Option<u32>,
+    listener: Option<RawSink>,
 }
 
 /// The device; clone-cheap handle shared with its transports.
@@ -174,6 +176,18 @@ impl FakeDevice {
 
     pub fn clear_ops(&self) {
         self.st().ops.clear();
+    }
+
+    /// Send MTP event `code` about `handle`, as a phone does after a change made on it.
+    pub fn emit(&self, code: u16, handle: u32) {
+        if let Some(sink) = &self.st().listener {
+            sink(&Params {
+                kind: Kind::Event,
+                code,
+                transaction: 0,
+                params: vec![handle],
+            });
+        }
     }
 
     /// Delete an object on the phone itself.
@@ -610,6 +624,10 @@ impl Transport for FakeTransport {
 
     /// The fake MTP device never leaves answers from an earlier connection.
     fn discard_stale(&mut self, _quiet: std::time::Duration) {}
+
+    fn listen(&mut self, sink: RawSink) {
+        lock(&self.state).listener = Some(sink);
+    }
 
     fn cancel(&mut self, _transaction: u32) -> Result<(), TransportError> {
         let mut s = lock(&self.state);

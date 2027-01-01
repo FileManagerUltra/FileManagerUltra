@@ -13,6 +13,7 @@ use fm_winmtp as wpd;
 
 use crate::dataset::StorageInfo;
 use crate::device::{Device, Id, Interrupt, Item, Place, Progress};
+use crate::events::{Event, Sink};
 use crate::fs::{PhoneInfo, device_key, real_identity};
 use crate::ops::rc;
 use crate::session::{MtpError, TransportError};
@@ -80,6 +81,16 @@ fn parent(place: Place<'_>) -> Result<&str, MtpError> {
     name(place.folder.unwrap_or(place.storage))
 }
 
+fn item(o: wpd::Object) -> Item {
+    Item {
+        id: Id::Name(o.id),
+        name: o.name,
+        dir: o.dir,
+        size: o.size,
+        modified: o.modified,
+    }
+}
+
 struct Wpd(wpd::Device);
 
 impl Device for Wpd {
@@ -90,6 +101,23 @@ impl Device for Wpd {
     fn interrupter(&self) -> Option<Interrupt> {
         let c = self.0.canceller();
         Some(Arc::new(move || c.cancel()))
+    }
+
+    fn listen(&mut self, sink: Sink) {
+        self.0.listen(Arc::new(move |event| {
+            sink(match event {
+                wpd::Event::Listing => Event::Listing,
+                wpd::Event::Object(id) => Event::Object(Id::Name(id)),
+            });
+        }));
+    }
+
+    fn item(&mut self, id: &Id) -> Result<Option<Item>, MtpError> {
+        match self.0.object(name(id)?) {
+            Ok(o) => Ok(o.map(item)),
+            Err(wpd::Error::NotFound) => Ok(None),
+            Err(e) => Err(error(e)),
+        }
     }
 
     fn storages(&mut self) -> Result<Vec<(Id, StorageInfo)>, MtpError> {
@@ -117,13 +145,7 @@ impl Device for Wpd {
             .children(parent(place)?)
             .map_err(error)?
             .into_iter()
-            .map(|o| Item {
-                id: Id::Name(o.id),
-                name: o.name,
-                dir: o.dir,
-                size: o.size,
-                modified: o.modified,
-            })
+            .map(item)
             .collect())
     }
 

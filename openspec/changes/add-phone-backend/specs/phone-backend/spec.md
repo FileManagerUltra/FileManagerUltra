@@ -63,11 +63,19 @@ When the user has enabled USB debugging, approved this computer and switched the
 - **THEN** they arrive through one stream and the job is faster than the same copy over MTP
 
 ### Requirement: Phone panes refresh by themselves
-A phone folder shown by a visible Files pane SHALL be checked in the background at the remote refresh interval and on window focus regain, and SHALL show files added, removed or renamed on the phone without user action. A check SHALL ask for the folder's object ids first and list the folder in full only when they differ or when the last full listing is older than one minute (longer for a folder that is slow to list). Checks SHALL take at most a tenth of the phone's time, SHALL wait while a file job uses the phone, SHALL back off after failures, and SHALL never open a phone the user released. Selection and focus SHALL be kept as for any refresh.
+A phone folder shown by a visible Files pane SHALL be checked in the background at the remote refresh interval and on window focus regain, and SHALL show files added, removed or renamed on the phone without user action. A change the phone reports itself (MTP or WPD events) SHALL bring the next check forward, so that it shows within about a second; such a report SHALL only be a hint, and the interval checks SHALL go on beside it. A check SHALL ask for the folder's object ids first and then only for new files and those reported as changed, and SHALL list the folder in full only when there are many of those or when the last full listing is older than one minute (longer for a folder that is slow to list). Checks SHALL take at most a tenth of the phone's time, SHALL wait while a file job uses the phone, SHALL back off after failures, and SHALL never open a phone the user released. Selection and focus SHALL be kept as for any refresh.
 
 #### Scenario: Photo taken with the folder open
 - **WHEN** a visible pane shows the Camera folder and a photo is taken on the phone
 - **THEN** the photo appears in the pane without F5 and the selection stays
+
+#### Scenario: Phone reports a change
+- **WHEN** the phone sends an event for a file added to the folder on show
+- **THEN** the file appears within about a second, and only that file is asked about
+
+#### Scenario: Flood of events
+- **WHEN** the phone sends thousands of events
+- **THEN** the memory they take is bounded and the folder is listed once instead of asking file by file
 
 #### Scenario: Nothing changed
 - **WHEN** a check finds the same object ids

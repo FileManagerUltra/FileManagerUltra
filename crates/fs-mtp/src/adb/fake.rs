@@ -791,6 +791,7 @@ impl Transport for FakeAdbTransport {
         Ok(())
     }
 
+    fn listen(&mut self, _: crate::events::RawSink) {}
     fn discard_stale(&mut self, _quiet: Duration) {
         lock(&self.state).out.clear();
     }

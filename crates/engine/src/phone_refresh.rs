@@ -1,7 +1,8 @@
 //! Phone panes refresh by themselves (change `add-phone-backend`, task 4.5).
 //!
 //! Every phone folder a visible Files pane shows is checked in the background on the `mtp`
-//! lane. [`MtpFs::check`](fm_fs_mtp::MtpFs::check) keeps a check to one short request while
+//! lane: at the remote refresh interval, and at once when the phone reports a change.
+//! [`MtpFs::check`](fm_fs_mtp::MtpFs::check) keeps a check to one short request while
 //! nothing changed. A phone answers one request at a time, so checks stay away while a file
 //! job uses the phone, and the pause after a check grows with the time it took.
 
@@ -20,6 +21,11 @@ const SHARE: u32 = 10;
 /// The pause after a failed check; it doubles with every further failure.
 const RETRY: Duration = Duration::from_secs(30);
 const RETRY_MAX: Duration = Duration::from_secs(600);
+/// After a phone reports a change, the check waits this long for the rest of it (one photo
+/// is several reports).
+const SETTLE: Duration = Duration::from_millis(200);
+/// Checks the phone's reports ask for use at most this fraction of its time.
+const REPORTED_SHARE: u32 = 2;
 /// A check faster than this is repeated at once when the window regains focus.
 const QUICK: Duration = Duration::from_millis(500);
 
@@ -29,8 +35,35 @@ type Checked = (Result<Arc<[Entry]>, FmError>, Duration);
 #[derive(Clone, Copy, Debug)]
 struct Plan {
     due: Instant,
+    /// The last check's end and duration.
+    ended: Instant,
     took: Duration,
+    /// The phone reported a change then, and no check has started since.
+    reported: Option<Instant>,
     failures: u32,
+}
+
+impl Plan {
+    fn new(now: Instant, interval: Duration) -> Self {
+        Self {
+            due: now + interval,
+            ended: now,
+            took: Duration::ZERO,
+            reported: None,
+            failures: 0,
+        }
+    }
+
+    /// When the next check starts.
+    fn next(&self) -> Instant {
+        match self.reported {
+            Some(at) if self.failures == 0 => {
+                let rested = self.ended + self.took.saturating_mul(REPORTED_SHARE);
+                self.due.min((at + SETTLE).max(rested))
+            }
+            _ => self.due,
+        }
+    }
 }
 
 /// Checks planned and running.
@@ -94,6 +127,13 @@ impl Session {
         };
         let now = Instant::now();
         let interval = self.prefs.remote_poll();
+        for key in mtp.take_changed() {
+            for (uri, plan) in &mut self.phone_refresh.plans {
+                if uri.mtp_device() == Some(key.as_str()) {
+                    plan.reported.get_or_insert(now);
+                }
+            }
+        }
         for uri in shown {
             let state = self.dirs.state(&uri);
             if !state.is_ready() && !waits_for_unlock(&state) {
@@ -101,12 +141,12 @@ impl Session {
                 self.phone_refresh.plans.remove(&uri);
                 continue;
             }
-            let plan = *self.phone_refresh.plans.entry(uri.clone()).or_insert(Plan {
-                due: now + interval,
-                took: Duration::ZERO,
-                failures: 0,
-            });
-            if now < plan.due
+            let plan = *self
+                .phone_refresh
+                .plans
+                .entry(uri.clone())
+                .or_insert_with(|| Plan::new(now, interval));
+            if now < plan.next()
                 || self.phone_refresh.running.values().any(|u| *u == uri)
                 || self.scans_paused(&uri)
                 || self.volumes.blocks(&uri)
@@ -125,6 +165,9 @@ impl Session {
                     .insert(ctx.id(), (found, started.elapsed()));
                 Ok(())
             });
+            if let Some(plan) = self.phone_refresh.plans.get_mut(&uri) {
+                plan.reported = None;
+            }
             self.phone_refresh.running.insert(job, uri);
         }
     }
@@ -169,7 +212,8 @@ impl Session {
         if let Some(plan) = self.phone_refresh.plans.get_mut(&uri) {
             plan.failures = if failed { plan.failures + 1 } else { 0 };
             plan.took = took;
-            plan.due = Instant::now() + pause(interval, took, plan.failures);
+            plan.ended = Instant::now();
+            plan.due = plan.ended + pause(interval, took, plan.failures);
         }
         true
     }
@@ -193,12 +237,12 @@ impl Session {
 
     /// When the app must call [`Session::poll`] for the next check, if a phone is on show.
     pub fn phone_refresh_wake(&self) -> Option<Duration> {
-        let next = self.phone_refresh.plans.values().map(|p| p.due).min()?;
-        // Overdue checks wait for a file job, whose progress wakes the app anyway.
-        Some(
-            next.saturating_duration_since(Instant::now())
-                .max(Duration::from_millis(250)),
-        )
+        let next = self.phone_refresh.plans.values().map(Plan::next).min()?;
+        // An overdue check waits for a file job or the running check: look now and then.
+        Some(match next.saturating_duration_since(Instant::now()) {
+            Duration::ZERO => Duration::from_millis(250),
+            left => left,
+        })
     }
 }
 
@@ -214,6 +258,20 @@ mod tests {
         assert_eq!(pause(s(5), s(0), 1), s(30));
         assert_eq!(pause(s(5), s(0), 2), s(60));
         assert_eq!(pause(s(5), s(0), u32::MAX), RETRY_MAX);
+    }
+
+    #[test]
+    fn a_report_brings_the_next_check_forward() {
+        let (now, s) = (Instant::now(), Duration::from_secs);
+        let mut p = Plan::new(now, s(5));
+        assert_eq!(p.next(), now + s(5));
+        p.reported = Some(now);
+        assert_eq!(p.next(), now + SETTLE);
+        // A slow folder rests first, and a failing phone is not pressed.
+        p.took = s(2);
+        assert_eq!(p.next(), now + s(4));
+        p.failures = 1;
+        assert_eq!(p.next(), now + s(5));
     }
 
     #[test]

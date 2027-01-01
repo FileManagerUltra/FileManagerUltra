@@ -981,6 +981,10 @@ impl App {
         set_egui_theme_preference(&cc.egui_ctx, theme_pref);
         let wake_ctx = cc.egui_ctx.clone();
         session.watch.set_waker(move || wake_ctx.request_repaint());
+        if let Some(mtp) = session.backends.mtp() {
+            let phone_ctx = cc.egui_ctx.clone();
+            mtp.set_waker(move || phone_ctx.request_repaint());
+        }
         let scan_ctx = cc.egui_ctx.clone();
         session
             .volumes

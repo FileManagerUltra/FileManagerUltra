@@ -242,3 +242,18 @@ fn a_locked_phone_opens_once_unlocked() {
     dev.lock_screen(false);
     poll_until(&mut s, "the storages", |s| names(s, &root) == [STORE]);
 }
+
+#[test]
+fn a_change_the_phone_reports_shows_at_once() {
+    let dev = FakeDevice::new();
+    let dcim = dev.add_folder(0, "DCIM");
+    let at = phone(&format!("/{STORE}/DCIM"));
+    let mut s = showing(&dev, &at);
+    s.prefs.remote_poll_secs = 60;
+    poll_until(&mut s, "listing", |s| s.dirs.state(&at).is_ready());
+    s.poll();
+    let photo = dev.add_file(dcim, "new.jpg", b"jpeg");
+    dev.emit(fm_fs_mtp::ops::ev::OBJECT_ADDED, photo);
+    // Well within the minute between regular checks.
+    poll_until(&mut s, "the photo", |s| names(s, &at) == ["new.jpg"]);
+}
