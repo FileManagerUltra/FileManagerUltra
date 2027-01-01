@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Phone panes refresh by themselves: a photo taken or a file deleted on the phone shows within a few seconds, without F5. The Refresh interval in Preferences applies to phones too. Checks wait while you copy, move or delete on the phone, and a pane of a locked phone opens once you unlock it.
+
 ### Security
 
 - SFTP: updated the SSH library. A server that changes its host key during a session is now refused, and a malicious server can no longer make the app use more and more memory.

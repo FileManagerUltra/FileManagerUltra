@@ -176,6 +176,11 @@ impl FakeDevice {
         self.st().ops.clear();
     }
 
+    /// Delete an object on the phone itself.
+    pub fn remove(&self, handle: u32) {
+        self.st().objects.remove(&handle);
+    }
+
     pub fn exists(&self, handle: u32) -> bool {
         self.st().objects.contains_key(&handle)
     }
@@ -385,6 +390,9 @@ impl State {
             }
             op::GET_OBJECT_HANDLES => {
                 let parent = arg(2);
+                if root(parent) != 0 && !self.objects.contains_key(&parent) {
+                    return self.respond(rc::INVALID_PARENT_OBJECT, tid, vec![]);
+                }
                 let handles: Vec<u32> = self
                     .objects
                     .iter()

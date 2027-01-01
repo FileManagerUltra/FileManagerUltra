@@ -127,6 +127,16 @@ impl Device for Wpd {
             .collect())
     }
 
+    fn ids(&mut self, place: Place<'_>) -> Result<Vec<Id>, MtpError> {
+        Ok(self
+            .0
+            .child_ids(parent(place)?)
+            .map_err(error)?
+            .into_iter()
+            .map(Id::Name)
+            .collect())
+    }
+
     fn ranges(&self, _: Option<u64>) -> bool {
         true
     }

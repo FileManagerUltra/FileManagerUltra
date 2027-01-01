@@ -525,15 +525,19 @@ impl eframe::App for App {
         if self.session.shows_network() || self.session.reach.is_busy() {
             ctx.request_repaint_after(std::time::Duration::from_millis(250));
         }
-        // Remote panes refresh on a timer and when the window regains focus.
+        // Remote and phone panes refresh on a timer and when the window regains focus.
         if self.session.remote.has_ready() {
             ctx.request_repaint_after(self.session.prefs.remote_poll());
-            let focused = ctx.input(|i| i.viewport().focused).unwrap_or(true);
-            if focused && !self.was_focused {
-                self.session.refresh_remote_panes();
-            }
-            self.was_focused = focused;
         }
+        if let Some(wake) = self.session.phone_refresh_wake() {
+            ctx.request_repaint_after(wake);
+        }
+        let focused = ctx.input(|i| i.viewport().focused).unwrap_or(true);
+        if focused && !self.was_focused {
+            self.session.refresh_remote_panes();
+            self.session.refresh_phone_panes();
+        }
+        self.was_focused = focused;
         // Shell output arrives without any input event; poll terminals at ~60 Hz while any exist.
         if self.session.has_terminals() {
             ctx.request_repaint_after(std::time::Duration::from_millis(16));

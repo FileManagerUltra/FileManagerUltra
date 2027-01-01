@@ -328,9 +328,14 @@ impl<T: Transport> Session<T> {
         Ok(objects.into_iter().filter(|o| o.handle != parent).collect())
     }
 
-    fn list_each(&mut self, storage: u32, parent: u32) -> Result<Vec<Object>, MtpError> {
+    /// The handles of a folder's children, in one request.
+    pub fn handles(&mut self, storage: u32, parent: u32) -> Result<Vec<u32>, MtpError> {
         let bytes = self.collect(op::GET_OBJECT_HANDLES, &[storage, 0, parent], MAX_DATASET)?;
-        let handles = Reader::new(&bytes).array_u32()?;
+        Ok(Reader::new(&bytes).array_u32()?)
+    }
+
+    fn list_each(&mut self, storage: u32, parent: u32) -> Result<Vec<Object>, MtpError> {
+        let handles = self.handles(storage, parent)?;
         let mut out = Vec::with_capacity(handles.len().min(4096));
         for h in handles {
             match self.object_info(h) {

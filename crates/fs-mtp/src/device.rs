@@ -63,6 +63,10 @@ pub trait Device: Send {
 
     fn storages(&mut self) -> Result<Vec<(Id, StorageInfo)>, MtpError>;
     fn list(&mut self, place: Place<'_>) -> Result<Vec<Item>, MtpError>;
+    /// The ids of a folder's children, without their names: much cheaper than [`list`](Device::list).
+    fn ids(&mut self, place: Place<'_>) -> Result<Vec<Id>, MtpError> {
+        Ok(self.list(place)?.into_iter().map(|o| o.id).collect())
+    }
     /// Whether `download_range` works for an object of this size.
     fn ranges(&self, size: Option<u64>) -> bool;
     /// Whether a long read may be split into ranged parts (so other calls can go between
@@ -173,6 +177,14 @@ impl<T: Transport> Device for Session<T> {
         Ok(Session::list(self, storage, parent)?
             .into_iter()
             .map(item)
+            .collect())
+    }
+
+    fn ids(&mut self, place: Place<'_>) -> Result<Vec<Id>, MtpError> {
+        let (storage, parent) = folder(place)?;
+        Ok(Session::handles(self, storage, parent)?
+            .into_iter()
+            .map(Id::Handle)
             .collect())
     }
 
