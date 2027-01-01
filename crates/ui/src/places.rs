@@ -900,7 +900,7 @@ mod tests {
         }
         let tree = h.get_by_label("the tree").rect();
         for n in 9..12 {
-            let row = h.get_by_label(&format!("/d/place{n}")).rect();
+            let row = h.get_by_label(&display_path(&uri(n))).rect();
             assert!(row.top() > 0.0 && row.bottom() <= tree.top(), "{n}: {row}");
         }
         assert!(tree.bottom() < 280.0, "the tree keeps its part: {tree}");

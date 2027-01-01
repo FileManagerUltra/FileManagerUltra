@@ -1272,6 +1272,7 @@ mod tests {
             let state = s.layout.state_mut(1).expect("pane");
             state.kind = kind;
             state.location = VfsUri::parse(path).expect("uri");
+            let shown = fm_engine::item_cmds::display_path(&state.location);
             s.prefs.minimal_pane_headers = minimal;
             let tokens = Tokens::dark();
             let mut harness = egui_kittest::Harness::builder()
@@ -1289,7 +1290,7 @@ mod tests {
             harness.hover_at(egui::pos2(60.0, 28.0));
             harness.run_steps(3);
             let target = harness.get_by_label(TARGET).rect();
-            let label = harness.get_by_label(path).rect();
+            let label = harness.get_by_label(&shown).rect();
             assert!(target.width() >= 24.0 && target.height() >= 24.0, "{case}");
             let picker = harness.get_by_label(&format!("{}   ", kind.label())).rect();
             assert!(
@@ -1653,6 +1654,11 @@ mod tests {
                 .expect("split");
             s.layout.focus_pane(other).expect("focus");
             let deep = VfsUri::parse("/first/second/third/fourth/fifth/sixth").expect("uri");
+            // `/` or `\\`: the start of every folder above it.
+            let first = fm_engine::item_cmds::display_path(&deep)
+                .split_once("first")
+                .map(|(start, _)| format!("Go to {start}"))
+                .expect("first folder");
             s.layout.state_mut(1).expect("pane").location = deep;
             let tokens = Tokens::dark();
             let mut h = egui_kittest::Harness::builder()
@@ -1666,7 +1672,7 @@ mod tests {
                 );
             h.run_steps(3);
             let folders = |h: &egui_kittest::Harness<'_, Session>| {
-                h.query_all_by_label_contains("Go to /")
+                h.query_all_by_label_contains(&first)
                     .map(|n| n.rect())
                     .collect::<Vec<_>>()
             };
