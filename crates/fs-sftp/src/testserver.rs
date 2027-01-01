@@ -14,10 +14,11 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
 
+use russh::keys::ssh_key::Algorithm;
 use russh::keys::ssh_key::private::Ed25519Keypair;
 use russh::keys::{PrivateKey, PublicKey};
 use russh::server::{Auth, ChannelOpenHandle, Msg, Session};
-use russh::{Channel, ChannelId};
+use russh::{Channel, ChannelId, Preferred};
 use russh_sftp::protocol::{
     Attrs, Data, File, FileAttributes, FileMode, Handle, Name, OpenFlags, Status, StatusCode,
     Version,
@@ -37,6 +38,8 @@ pub struct Faults {
     pub hostile_entries: AtomicUsize,
     /// Refuse every file open with "permission denied".
     pub deny_open: AtomicBool,
+    /// Login attempts seen so far.
+    pub logins: AtomicUsize,
     kill: Notify,
 }
 
@@ -45,6 +48,17 @@ impl Faults {
     pub fn kill_connections(&self) {
         self.kill.notify_waiters();
     }
+}
+
+/// Kinds of server the algorithm choices have to cope with.
+#[derive(Clone, Copy, Debug)]
+pub enum Kind {
+    /// Proves its identity only with an RSA key and SHA-1.
+    Outdated,
+    /// Knows only Curve25519 for the key exchange.
+    Classical,
+    /// Has a post-quantum host key (the largest kind).
+    PostQuantumKey,
 }
 
 /// Deterministic keys: the host key and the one authorised client key.
@@ -69,13 +83,55 @@ pub struct TestServer {
 impl TestServer {
     /// Serve `root` as `/` for `user` / `password` (or the fixed [`client_key`]).
     pub fn start(root: &Path, user: &str, password: &str) -> std::io::Result<Self> {
+        Self::start_with(root, user, password, vec![host_key()], Preferred::DEFAULT)
+    }
+
+    pub fn start_kind(
+        root: &Path,
+        user: &str,
+        password: &str,
+        kind: Kind,
+    ) -> std::io::Result<Self> {
+        let mut preferred = Preferred::DEFAULT;
+        let random = |algorithm| {
+            PrivateKey::random(&mut russh::keys::key::safe_rng(), algorithm)
+                .map_err(std::io::Error::other)
+        };
+        let key = match kind {
+            Kind::Outdated => {
+                let sha1 = Algorithm::Rsa { hash: None };
+                preferred.key = vec![sha1.clone()].into();
+                random(sha1)?
+            }
+            Kind::Classical => {
+                preferred.kex = vec![russh::kex::CURVE25519].into();
+                host_key()
+            }
+            Kind::PostQuantumKey => random(Algorithm::MlDsa87P384)?,
+        };
+        Self::start_with(root, user, password, vec![key], preferred)
+    }
+
+    /// Like [`Self::start`], with these host keys (the first is [`Self::host_public`]) and
+    /// SSH algorithms.
+    pub fn start_with(
+        root: &Path,
+        user: &str,
+        password: &str,
+        keys: Vec<PrivateKey>,
+        preferred: Preferred,
+    ) -> std::io::Result<Self> {
         let root = root.canonicalize()?;
         let faults = Arc::new(Faults::default());
-        let host = host_key();
-        let host_public = host.public_key().clone();
+        let host_public = keys
+            .first()
+            .ok_or_else(|| std::io::Error::other("no host key"))?
+            .public_key()
+            .clone();
         let authorized_key = client_key().public_key().clone();
         let mut config = russh::server::Config::default();
-        config.keys = vec![host];
+        config.keys = keys;
+        config.preferred = preferred;
         config.auth_rejection_time = Duration::from_millis(10);
         config.auth_rejection_time_initial = Some(Duration::from_millis(0));
         let config = Arc::new(config);
@@ -175,6 +231,7 @@ impl russh::server::Handler for SshSession {
     type Error = russh::Error;
 
     async fn auth_password(&mut self, user: &str, password: &str) -> Result<Auth, Self::Error> {
+        self.ctx.faults.logins.fetch_add(1, Ordering::SeqCst);
         if user == self.ctx.user && password == self.ctx.password {
             Ok(Auth::Accept)
         } else {

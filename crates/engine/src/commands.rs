@@ -41,6 +41,7 @@ pub fn specs() -> Vec<CommandSpec> {
         prefs_cmds::terminal_shell(),
         prefs_cmds::sftp_timing(),
         prefs_cmds::smb_encryption(),
+        prefs_cmds::sftp_post_quantum(),
         prefs_cmds::zoom_in(),
         prefs_cmds::zoom_out(),
         prefs_cmds::zoom_reset(),

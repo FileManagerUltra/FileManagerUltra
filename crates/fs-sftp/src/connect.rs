@@ -13,11 +13,33 @@ use russh::keys::{HashAlg, PrivateKeyWithHashAlg, PublicKeyOrCertificate};
 use russh_sftp::client::{RawSftpSession, SftpSession};
 use secrecy::{ExposeSecret, SecretString};
 
+use crate::algorithms;
 use crate::fs::SftpFs;
 use crate::rt;
 use crate::trace::Trace;
+use crate::waits::Waits;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// Shorter limit for a test binary of its own, so it need not sit out the real one.
+#[cfg(feature = "test-server")]
+static TEST_LIMIT: std::sync::OnceLock<Duration> = std::sync::OnceLock::new();
+
+#[cfg(feature = "test-server")]
+#[doc(hidden)]
+pub fn set_connect_limit_for_tests(limit: Duration) {
+    let _ = TEST_LIMIT.set(limit);
+}
+
+fn connect_limit() -> Duration {
+    #[cfg(feature = "test-server")]
+    if let Some(limit) = TEST_LIMIT.get() {
+        return *limit;
+    }
+    CONNECT_TIMEOUT
+}
+
+const NO_POST_QUANTUM: &str = "This server has no post-quantum encryption, which is required in Preferences > Connections. Update the server, or turn that setting off";
 const MAX_FIELD_BYTES: usize = 1024;
 
 /// How to prove who we are. Secrets live in zeroizing types and are never printed.
@@ -61,6 +83,19 @@ pub struct ConnectParams {
     pub auth: AuthMethod,
     /// Directory to open first; `None` = the server's default (home).
     pub start_dir: Option<String>,
+    /// Refuse servers without a post-quantum key exchange (before any login).
+    pub require_post_quantum: bool,
+}
+
+/// How a connection is protected, as negotiated in the SSH handshake.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Protection {
+    /// The key exchange holds against a quantum computer.
+    pub post_quantum: bool,
+    /// Name of the key exchange method.
+    pub key_exchange: String,
+    /// The server proved its identity with a SHA-1 signature.
+    pub outdated_identity: bool,
 }
 
 impl ConnectParams {
@@ -129,6 +164,17 @@ pub enum HostKeyVerdict {
 /// implementation may wait for the user.
 pub trait HostKeyVerifier: Send + Sync {
     fn verify(&self, info: &HostKeyInfo) -> HostKeyVerdict;
+
+    /// The type of the key on file for this server (`ssh-ed25519`), so it is asked for first.
+    fn saved_algorithm(&self, _host: &str, _port: u16) -> Option<String> {
+        None
+    }
+
+    /// The server (whose key passed [`Self::verify`]) can prove its identity only with a
+    /// SHA-1 signature. Asked before any login; refused unless an implementation agrees.
+    fn accept_outdated(&self, _info: &HostKeyInfo) -> HostKeyVerdict {
+        HostKeyVerdict::Reject("the server uses outdated security".into())
+    }
 }
 
 /// Trusts nothing: the safe default for tests that must not connect.
@@ -146,6 +192,11 @@ pub(crate) struct Handler {
     verifier: Arc<dyn HostKeyVerifier>,
     rejection: Arc<Mutex<Option<String>>>,
     trace: Trace,
+    waits: Arc<Waits>,
+    /// The key of this connection, once verified.
+    host_key: Option<HostKeyInfo>,
+    /// Set by the first key exchange and kept current by later ones.
+    protection: Arc<Mutex<Option<Protection>>>,
 }
 
 impl client::Handler for Handler {
@@ -182,6 +233,29 @@ impl client::Handler for Handler {
                 names.server_compression,
             )
         });
+        let now = Protection {
+            post_quantum: algorithms::is_post_quantum(names.kex.as_ref()),
+            key_exchange: names.kex.as_ref().to_string(),
+            outdated_identity: algorithms::is_outdated_signature(&names.key),
+        };
+        let before = self.protection.lock().ok().and_then(|p| p.clone());
+        let accepted = before.as_ref().is_some_and(|p| p.outdated_identity);
+        if now.outdated_identity && !accepted {
+            // Only the first exchange may ask; a later one must not get weaker.
+            if before.is_some() {
+                self.note("the server switched to outdated security");
+                return Err(russh::Error::UnknownKey);
+            }
+            let Some(info) = self.host_key.clone() else {
+                return Err(russh::Error::UnknownKey);
+            };
+            if !self.ask(move |v| v.accept_outdated(&info)).await {
+                return Err(russh::Error::UnknownKey);
+            }
+        }
+        if let Ok(mut slot) = self.protection.lock() {
+            *slot = Some(now);
+        }
         Ok(())
     }
 
@@ -204,25 +278,36 @@ impl client::Handler for Handler {
         };
         self.trace
             .emit(|| format!("host key offered: {} {}", info.algorithm, info.fingerprint));
-        let verifier = self.verifier.clone();
-        let verdict = tokio::task::spawn_blocking(move || verifier.verify(&info))
-            .await
-            .unwrap_or_else(|_| HostKeyVerdict::Reject("host key check failed".into()));
-        match verdict {
-            HostKeyVerdict::Trust => {
-                self.trace.emit(|| "host key accepted".into());
-                Ok(true)
-            }
-            HostKeyVerdict::Reject(why) => {
-                self.trace.emit(|| format!("host key rejected: {why}"));
-                self.note(&why);
-                Ok(false)
-            }
-        }
+        self.host_key = Some(info.clone());
+        Ok(self.ask(move |v| v.verify(&info)).await)
     }
 }
 
 impl Handler {
+    /// Put a question to the verifier, which may wait for the user.
+    async fn ask(
+        &self,
+        question: impl FnOnce(&dyn HostKeyVerifier) -> HostKeyVerdict + Send + 'static,
+    ) -> bool {
+        let verifier = self.verifier.clone();
+        let waiting = self.waits.begin();
+        let verdict = tokio::task::spawn_blocking(move || question(verifier.as_ref()))
+            .await
+            .unwrap_or_else(|_| HostKeyVerdict::Reject("host key check failed".into()));
+        drop(waiting);
+        match verdict {
+            HostKeyVerdict::Trust => {
+                self.trace.emit(|| "host key accepted".into());
+                true
+            }
+            HostKeyVerdict::Reject(why) => {
+                self.trace.emit(|| format!("host key rejected: {why}"));
+                self.note(&why);
+                false
+            }
+        }
+    }
+
     fn note(&self, why: &str) {
         if let Ok(mut slot) = self.rejection.lock() {
             *slot = Some(why.to_string());
@@ -318,10 +403,11 @@ fn connect_inner(
         }
         AuthMethod::Password(_) => None,
     };
-    let fut = connect_async(params, verifier, key, trace);
-    match rt::block_on(async { tokio::time::timeout(CONNECT_TIMEOUT * 2, fut).await })? {
-        Ok(result) => result,
-        Err(_) => Err(FmError::backend(
+    let waits = Arc::new(Waits::default());
+    let fut = connect_async(params, verifier, key, trace, waits.clone());
+    match rt::block_on(async { waits.limit(connect_limit() * 2, fut).await })? {
+        Some(result) => result,
+        None => Err(FmError::backend(
             "sftp",
             format!(
                 "Connection to {}:{} timed out. Check the server address, network or VPN, and firewall.",
@@ -336,22 +422,29 @@ async fn connect_async(
     verifier: Arc<dyn HostKeyVerifier>,
     key: Option<Arc<russh::keys::PrivateKey>>,
     trace: Trace,
+    waits: Arc<Waits>,
 ) -> Result<SftpFs, FmError> {
     let host = params.host.as_str();
     let fail = |what: &str| FmError::backend("sftp", format!("{what} ({}@{host})", params.user));
     let rejection = Arc::new(Mutex::new(None));
+    let protection = Arc::new(Mutex::new(None));
+    let saved = verifier.saved_algorithm(&params.host, params.port);
     let handler = Handler {
         host: params.host.clone(),
         port: params.port,
         verifier,
         rejection: rejection.clone(),
         trace: trace.clone(),
+        waits: waits.clone(),
+        host_key: None,
+        protection: protection.clone(),
     };
     let mut config = client::Config::default();
     config.keepalive_interval = Some(rt::keepalive_interval());
     config.keepalive_max = 3;
     // Request/reply traffic: Nagle + delayed ACK would add ~40 ms per round trip.
     config.nodelay = true;
+    config.preferred = algorithms::preferred(saved.as_deref(), params.require_post_quantum);
     let addr = (params.host.clone(), params.port);
     let phase = Instant::now();
     trace.emit(|| {
@@ -361,9 +454,13 @@ async fn connect_async(
         )
     });
     let connecting = client::connect(Arc::new(config), addr, handler);
-    let mut session = match tokio::time::timeout(CONNECT_TIMEOUT, connecting).await {
-        Ok(Ok(s)) => s,
-        Ok(Err(_)) => {
+    let mut session = match waits.limit(connect_limit(), connecting).await {
+        Some(Ok(s)) => s,
+        Some(Err(russh::Error::NoCommonAlgo {
+            kind: russh::AlgorithmKind::Kex,
+            ..
+        })) if params.require_post_quantum => return Err(fail(NO_POST_QUANTUM)),
+        Some(Err(_)) => {
             let why = rejection.lock().ok().and_then(|mut r| r.take());
             return Err(match why {
                 Some(why) => FmError::backend("sftp", why),
@@ -372,7 +469,7 @@ async fn connect_async(
                 ),
             });
         }
-        Err(_) => {
+        None => {
             return Err(fail(
                 "Connection timed out. Check the server address, network or VPN, and firewall",
             ));
@@ -476,6 +573,7 @@ async fn connect_async(
         params.authority(),
         home,
         trace,
+        protection,
     ))
 }
 

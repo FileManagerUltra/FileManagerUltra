@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- SFTP connections are protected against future quantum computers with many more servers, including those with OpenSSH 9.0 to 9.8. Hover over Disconnect in a pane's header to see how a connection is protected.
+- Preferences > Connections > Require post-quantum encryption refuses SFTP servers without that protection. It is off by default, because many older servers do not support it yet.
+- A warning in plain words when an SFTP server can only prove its identity in an outdated way, before your password is sent. You can still connect, and are not asked again for that server.
+- After signing a PDF, and in its signatures list, a note tells you when the certificate uses P-256, which is being phased out.
+
+### Changed
+
+- Checking for updates, installing FFmpeg and loading pictures in Markdown use post-quantum encryption when the other side supports it.
+
+### Fixed
+
+- Connecting to a new SFTP server no longer gives up after 15 seconds while you are still comparing its fingerprint; you now have two minutes.
+
 ### Security
 
 - SFTP: updated the SSH library. A server that changes its host key during a session is now refused, and a malicious server can no longer make the app use more and more memory.

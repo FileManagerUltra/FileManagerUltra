@@ -217,6 +217,7 @@ impl Session {
                 user,
                 auth: AuthMethod::Password(password.clone()),
                 start_dir,
+                require_post_quantum: false, // set when connecting
             };
             let mut retry = self.sftp_retry_prompt(&params, navigate, Some(uri.clone()));
             if let Err(err) = self.connect_sftp_to(params, navigate, Some(uri.clone())) {

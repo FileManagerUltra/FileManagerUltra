@@ -97,6 +97,8 @@ pub struct PdfSession {
     pub original: Arc<[u8]>,
     password: Option<Secret>,
     saving_bytes: Option<Arc<[u8]>>,
+    /// What to add to the confirmation about the certificate that signed this save.
+    sign_notes: Vec<String>,
     next_id: u64,
 }
 
@@ -160,6 +162,7 @@ pub(crate) enum FormMsg {
         pane: PaneId,
         target: SaveTarget,
         result: Result<Arc<[u8]>, String>,
+        notes: Vec<String>,
     },
     Visual {
         pane: PaneId,
@@ -275,6 +278,7 @@ fn edit(s: &mut Session, params: &Params) -> Result<(), FmError> {
         original: doc.bytes.clone(),
         password: password.clone(),
         saving_bytes: None,
+        sign_notes: Vec::new(),
         next_id: 0,
     };
     let source_id = doc.id;
@@ -556,6 +560,7 @@ impl Session {
                             pane,
                             target,
                             result,
+                            notes: Vec::new(),
                         })),
                     );
                 });
@@ -566,6 +571,7 @@ impl Session {
                 let vfs = self.backends.require(&job.cert)?;
                 let lane = crate::backends::lane_for(job.cert.scheme());
                 self.jobs.submit(lane, move |_ctx| {
+                    let mut notes = Vec::new();
                     let result = (|| {
                         let cert = read_capped(&*vfs, &job.cert, fm_pdf::cert::MAX_P12_BYTES)?;
                         let bytes = build_bytes(&builder, &values, &placements)?;
@@ -575,6 +581,7 @@ impl Session {
                         let signed =
                             fm_pdf::sign::sign(&bytes, password.as_ref(), &signer, &job.request)
                                 .map_err(|e| e.to_string())?;
+                        notes.clone_from(&signer.warnings);
                         drop(signer);
                         Ok::<_, String>(Arc::<[u8]>::from(signed))
                     })();
@@ -584,6 +591,7 @@ impl Session {
                             pane,
                             target,
                             result,
+                            notes,
                         })),
                     );
                     Ok(())
@@ -657,7 +665,13 @@ impl Session {
                 pane,
                 target,
                 result,
-            } => self.write_saved(pane, target, result),
+                notes,
+            } => {
+                if let Some(session) = self.pdf_view_mut(pane).and_then(|v| v.fill.as_mut()) {
+                    session.sign_notes = notes;
+                }
+                self.write_saved(pane, target, result);
+            }
             FormMsg::Visual { pane, result } => {
                 let Some(session) = self.pdf_view_mut(pane).and_then(|v| v.fill.as_mut()) else {
                     return;
@@ -755,6 +769,7 @@ impl Session {
                     .take()
                     .unwrap_or_else(|| Arc::from(Vec::new()));
                 let xfa = session.xfa_hybrid;
+                let notes = std::mem::take(&mut session.sign_notes);
                 if let Some(v) = self.pdf_view_mut(pane) {
                     v.fill = None;
                 }
@@ -769,6 +784,10 @@ impl Session {
                     info.push_str(
                         " The form's XFA part was removed so every viewer shows the filled values.",
                     );
+                }
+                for note in notes {
+                    info.push(' ');
+                    info.push_str(&note);
                 }
                 self.info = Some((info, std::time::Instant::now()));
                 self.close_save_finished(&crate::fileops::OpState::Finished);

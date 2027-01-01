@@ -676,6 +676,7 @@ impl eframe::App for App {
         fm_ui::ffmpeg_prompt::show(&ctx, &mut self.session, &tokens);
         fm_ui::compare_with::show(&ctx, &mut self.session, &tokens);
         fm_ui::remote::host_key_dialog(&ctx, &mut self.session, &tokens);
+        fm_ui::remote::outdated_dialog(&ctx, &mut self.session, &tokens);
         fm_ui::remote::login_dialog(&ctx, &mut self.session, &tokens);
         fm_ui::firewall_card::confirm_dialog(&ctx, &mut self.session, &tokens);
         fm_ui::sftp_popup::sftp_prompt_dialog(&ctx, &mut self.session, &tokens);
