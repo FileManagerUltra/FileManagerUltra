@@ -343,12 +343,15 @@ fn a_folder_link_is_not_entered_and_an_unreadable_folder_is_reported() {
     assert!(status.error.is_some());
 }
 
-/// Holds every folder read until it is let through.
+/// Holds every folder read until it is let through, except of the pane's own folder and of
+/// `/`, which the session lists by itself when it starts.
 #[derive(Clone)]
 struct Slow {
     inner: Fs,
     /// How often the pane's own folder was read.
     root_reads: Arc<std::sync::atomic::AtomicUsize>,
+    /// How many reads have come to the gate.
+    arrived: Arc<std::sync::atomic::AtomicUsize>,
     gate: Arc<(std::sync::Mutex<usize>, std::sync::Condvar)>,
 }
 
@@ -357,6 +360,7 @@ impl Slow {
         Self {
             inner,
             root_reads: Arc::default(),
+            arrived: Arc::default(),
             gate: Arc::default(),
         }
     }
@@ -374,15 +378,21 @@ macro_rules! forward {
 
 impl Vfs for Slow {
     fn read_dir(&self, uri: &VfsUri) -> Result<Vec<Entry>, FmError> {
-        if uri.path_str() != "/r" {
-            let mut left = self.gate.0.lock().expect("lock");
-            while *left == 0 {
-                left = self.gate.1.wait(left).expect("wait");
+        match uri.path_str() {
+            "/" => {}
+            "/r" => {
+                self.root_reads
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             }
-            *left -= 1;
-        } else {
-            self.root_reads
-                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            _ => {
+                self.arrived
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let mut left = self.gate.0.lock().expect("lock");
+                while *left == 0 {
+                    left = self.gate.1.wait(left).expect("wait");
+                }
+                *left -= 1;
+            }
         }
         self.inner.read_dir(uri)
     }
@@ -419,8 +429,11 @@ fn stop_keeps_what_was_found_and_refresh_starts_again() {
     // The folder's own files are there before any subfolder was read.
     assert_eq!(shown(&mut s, pane), ["a.jpg"]);
     assert!(s.gallery_scanning(pane));
-    // Results go out in batches, at the latest with the first folder after 100 ms.
-    slow.allow(1);
+    // Results go out in batches, at the latest with the first folder after 100 ms. Those
+    // count from before the search came to the gate, however late it started.
+    wait(&mut s, "the first subfolder", |_| {
+        slow.arrived.load(std::sync::atomic::Ordering::Relaxed) == 1
+    });
     std::thread::sleep(Duration::from_millis(150));
     slow.allow(1);
     wait(&mut s, "one folder", |s| {
