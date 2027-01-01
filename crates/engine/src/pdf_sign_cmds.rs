@@ -922,6 +922,10 @@ mod tests {
         wait(&mut s, |s| {
             s.pdf_view(pane).is_some_and(|v| v.fill.is_none())
         });
+        // The test certificate uses P-256: the confirmation says what to use instead.
+        let info = s.info.as_ref().map(|(t, _)| t.clone()).unwrap_or_default();
+        assert!(info.starts_with("Saved "), "{info}");
+        assert!(info.contains(fm_pdf::cert::P256_NOTE), "{info}");
         let bytes = std::fs::read(tmp.path().join("form (signed).pdf")).expect("signed");
         let doc = fm_pdf::Document::open(bytes.into(), None).expect("open");
         let reports = fm_pdf::verify::verify_all(&doc);

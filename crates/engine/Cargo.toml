@@ -7,6 +7,10 @@ license.workspace = true
 rust-version.workspace = true
 publish = false
 
+[package.metadata.cargo-machete]
+# Turns on a feature of the TLS library reqwest uses; only a test names it.
+ignored = ["rustls"]
+
 [lints]
 workspace = true
 
@@ -34,6 +38,7 @@ fm-archive.workspace = true
 fm-media.workspace = true
 opener.workspace = true
 reqwest.workspace = true
+rustls.workspace = true
 semver.workspace = true
 notify.workspace = true
 serde.workspace = true

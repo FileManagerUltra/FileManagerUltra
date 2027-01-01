@@ -286,6 +286,28 @@ pub fn smb_encryption() -> CommandSpec {
     }
 }
 
+/// `prefs.sftp.post_quantum` — require post-quantum encryption for new SFTP connections.
+pub fn sftp_post_quantum() -> CommandSpec {
+    CommandSpec {
+        id: "prefs.sftp.post_quantum",
+        label: "Require Post-Quantum SFTP",
+        menu: &["File", "Preferences", "Require post-quantum SFTP"],
+        shortcut: None,
+        params: "value?: bool",
+        enabled: |_session| true,
+        run: |session, params| {
+            session.prefs.sftp_require_post_quantum =
+                match object(params)?.and_then(|m| m.get("value")) {
+                    None => !session.prefs.sftp_require_post_quantum,
+                    Some(v) => v.as_bool().ok_or_else(|| {
+                        FmError::InvalidParams("value must be true or false".to_string())
+                    })?,
+                };
+            Ok(())
+        },
+    }
+}
+
 /// `prefs.remote.timing` — how fast a dead remote link is noticed.
 pub fn sftp_timing() -> CommandSpec {
     CommandSpec {
@@ -502,6 +524,18 @@ mod tests {
         );
         (terminal_shell().run)(&mut s, &json!({"value": "default"})).expect("set");
         assert_eq!(s.prefs.terminal_shell, TerminalShell::Default);
+    }
+
+    #[test]
+    fn sftp_post_quantum_toggles_and_rejects_bad_values() {
+        let mut s = Session::default();
+        assert!(!s.prefs.sftp_require_post_quantum);
+        (sftp_post_quantum().run)(&mut s, &Params::Null).expect("toggle");
+        assert!(s.prefs.sftp_require_post_quantum);
+        assert!((sftp_post_quantum().run)(&mut s, &json!({"value": "x"})).is_err());
+        assert!(s.prefs.sftp_require_post_quantum, "unchanged on error");
+        (sftp_post_quantum().run)(&mut s, &json!({"value": false})).expect("set");
+        assert!(!s.prefs.sftp_require_post_quantum);
     }
 
     #[test]

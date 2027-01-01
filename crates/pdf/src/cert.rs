@@ -141,6 +141,10 @@ impl std::fmt::Debug for Signer {
     }
 }
 
+/// Shown for certificates on the P-256 curve (NIST deprecated curves under 384 bits on
+/// 2026-12-30). Not a weakness: such signatures are not known to be forgeable.
+pub const P256_NOTE: &str = "P-256 signatures are being phased out. For documents that must stay verifiable for years, use a P-384 certificate or RSA with at least 3072 bits.";
+
 /// Open a PKCS#12 file and check its certificate can sign at `now`.
 pub fn load_pkcs12(data: &[u8], password: &Secret, now: SystemTime) -> Result<Signer, PdfError> {
     if data.len() > MAX_P12_BYTES {
@@ -187,6 +191,9 @@ pub fn load_pkcs12(data: &[u8], password: &Secret, now: SystemTime) -> Result<Si
         }
         Some(_) => {}
         None => warnings.push("The certificate does not state what it may be used for.".into()),
+    }
+    if matches!(key, SignKey::P256(_)) {
+        warnings.push(P256_NOTE.into());
     }
     Ok(Signer {
         key,
@@ -554,6 +561,11 @@ mod tests {
             assert_eq!(s.chain.len(), 1, "the CA comes along");
             assert_eq!(s.info.fingerprint.len(), 32 * 3 - 1);
             assert!(!format!("{s:?}").contains("test-pass"));
+            assert_eq!(
+                s.warnings.iter().any(|w| w == P256_NOTE),
+                key == KeySpec::P256,
+                "{key:?}"
+            );
         }
     }
 

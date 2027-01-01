@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use fm_engine::Session;
 use fm_engine::remote::{ConnState, KNOWN_HOSTS_FILE, KnownHosts};
 use fm_fs_sftp::HostKeyInfo;
-use fm_fs_sftp::testserver::TestServer;
+use fm_fs_sftp::testserver::{Kind, TestServer};
 use fm_vfs::{Scheme, VfsUri};
 use serde_json::json;
 
@@ -801,4 +801,145 @@ fn sftp_and_smb_connections_to_one_host_do_not_collide() {
     assert!(s.disconnect(Scheme::Sftp, uri.authority()).is_err());
     s.disconnect(Scheme::Smb, uri.authority())
         .expect("disconnect");
+}
+
+fn start_kind(kind: Kind) -> (tempfile::TempDir, tempfile::TempDir, TestServer) {
+    let root = tempfile::tempdir().unwrap();
+    let config = tempfile::tempdir().unwrap();
+    let server = TestServer::start_kind(root.path(), "alice", "s3cret", kind).unwrap();
+    (root, config, server)
+}
+
+fn logins(server: &TestServer) -> usize {
+    server
+        .faults
+        .logins
+        .load(std::sync::atomic::Ordering::SeqCst)
+}
+
+fn protection(s: &Session, server: &TestServer) -> fm_fs_sftp::Protection {
+    s.remote
+        .connection(Scheme::Sftp, &authority(server))
+        .and_then(|c| c.sftp_protection())
+        .expect("protection of a ready connection")
+}
+
+/// Connect, trust the key, and stop at the warning about outdated security.
+fn connect_to_the_warning(s: &mut Session, server: &TestServer) {
+    s.dispatch("remote.connect", &connect_args(server, "s3cret"))
+        .unwrap();
+    pump(s, "host key prompt", |s| {
+        s.remote.pending_host_key().is_some()
+    });
+    assert!(s.remote.pending_outdated().is_none(), "one at a time");
+    s.dispatch("remote.hostkey.answer", &json!({"accept": true}))
+        .unwrap();
+    pump(s, "warning", |s| s.remote.pending_outdated().is_some());
+    assert!(s.remote.pending_host_key().is_none());
+}
+
+#[test]
+fn an_outdated_server_warns_once_before_the_login_and_remembers_the_choice() {
+    let (_root, config, server) = start_kind(Kind::Outdated);
+    let mut s = session(config.path());
+    connect_to_the_warning(&mut s, &server);
+    assert_eq!(logins(&server), 0, "nothing was sent before the answer");
+
+    // Malformed answers and an answer to the other question change nothing.
+    for bad in [json!({}), json!({"accept": "yes"}), json!(1), json!(null)] {
+        assert!(s.dispatch("remote.outdated.answer", &bad).is_err());
+    }
+    assert!(s.answer_host_key(true).is_err());
+    assert!(s.remote.pending_outdated().is_some());
+
+    s.dispatch("remote.outdated.answer", &json!({"accept": true}))
+        .unwrap();
+    pump(&mut s, "connection", |s| is_ready(s, &server));
+    assert!(protection(&s, &server).outdated_identity);
+
+    // A second run connects without a question and still says so.
+    let mut again = session(config.path());
+    again
+        .dispatch("remote.connect", &connect_args(&server, "s3cret"))
+        .unwrap();
+    pump(&mut again, "silent connect", |s| {
+        assert!(s.remote.pending_outdated().is_none());
+        is_ready(s, &server)
+    });
+    assert!(protection(&again, &server).outdated_identity);
+
+    // Forgetting the host forgets the choice too.
+    let id = format!("127.0.0.1:{}", server.port());
+    again
+        .dispatch("remote.hostkey.forget", &json!({"host": id}))
+        .unwrap();
+    connect_to_the_warning(&mut session(config.path()), &server);
+}
+
+#[test]
+fn cancelling_the_warning_sends_no_login_and_remembers_nothing() {
+    let (_root, config, server) = start_kind(Kind::Outdated);
+    let mut s = session(config.path());
+    connect_to_the_warning(&mut s, &server);
+    s.dispatch("remote.outdated.answer", &json!({"accept": false}))
+        .unwrap();
+    pump(&mut s, "failure", |s| failed_message(s, &server).is_some());
+    let msg = failed_message(&s, &server).unwrap();
+    assert!(msg.contains("outdated security"), "{msg}");
+    assert_eq!(logins(&server), 0);
+    let text = std::fs::read_to_string(config.path().join(KNOWN_HOSTS_FILE)).unwrap();
+    assert!(!text.contains("outdated_accepted"), "{text}");
+}
+
+#[test]
+fn required_post_quantum_also_applies_to_a_reconnect() {
+    let (_root, config, server) = start_kind(Kind::Classical);
+    let mut s = session(config.path());
+    connect_and_trust(&mut s, &server);
+    let p = protection(&s, &server);
+    assert!(!p.post_quantum);
+    assert_eq!(p.key_exchange, "curve25519-sha256");
+    let before = logins(&server);
+
+    s.dispatch("prefs.sftp.post_quantum", &json!({"value": true}))
+        .unwrap();
+    s.reconnect(Scheme::Sftp, &authority(&server)).unwrap();
+    pump(&mut s, "refusal", |s| failed_message(s, &server).is_some());
+    let msg = failed_message(&s, &server).unwrap();
+    assert!(msg.contains("no post-quantum encryption"), "{msg}");
+    assert_eq!(logins(&server), before);
+
+    s.dispatch("prefs.sftp.post_quantum", &json!({"value": false}))
+        .unwrap();
+    s.reconnect(Scheme::Sftp, &authority(&server)).unwrap();
+    pump(&mut s, "reconnect", |s| is_ready(s, &server));
+}
+
+/// The largest host key fits the known-hosts limits and survives saving and loading.
+#[test]
+fn a_post_quantum_host_key_is_stored_and_recognised() {
+    let (_root, config, server) = start_kind(Kind::PostQuantumKey);
+    let mut s = session(config.path());
+    connect_and_trust(&mut s, &server);
+    assert!(protection(&s, &server).post_quantum);
+    assert_eq!(KnownHosts::load(config.path()).len(), 1);
+    let mut again = session(config.path());
+    again
+        .dispatch("remote.connect", &connect_args(&server, "s3cret"))
+        .unwrap();
+    pump(&mut again, "silent connect", |s| is_ready(s, &server));
+}
+
+#[test]
+fn known_hosts_of_older_versions_still_load() {
+    let config = tempfile::tempdir().unwrap();
+    std::fs::write(
+        config.path().join(KNOWN_HOSTS_FILE),
+        r#"{"hosts":[{"host":"nas:22","algorithm":"ssh-rsa","fingerprint":"SHA256:x","openssh":"ssh-rsa AAAA"}]}"#,
+    )
+    .unwrap();
+    let known = KnownHosts::load(config.path());
+    assert_eq!(known.len(), 1);
+    assert_eq!(known.algorithm("NAS", 22), Some("ssh-rsa"));
+    assert!(!known.entries()[0].outdated_accepted);
 }

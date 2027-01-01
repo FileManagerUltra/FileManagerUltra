@@ -216,6 +216,16 @@ mod tests {
         .expect("json")
     }
 
+    /// The app's HTTPS requests try X25519 with ML-KEM-768 first; a dependency update that
+    /// drops the rustls feature fails here.
+    #[test]
+    fn https_offers_post_quantum_key_exchange_first() {
+        let first = rustls::crypto::aws_lc_rs::DEFAULT_KX_GROUPS
+            .first()
+            .expect("group");
+        assert_eq!(first.name(), rustls::NamedGroup::X25519MLKEM768);
+    }
+
     #[test]
     fn compares_versions_semantically_and_ignores_old_or_prereleases() {
         assert!(

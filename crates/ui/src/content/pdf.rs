@@ -561,6 +561,9 @@ fn signatures(
                                     .color(tokens.sig_changed),
                             );
                         }
+                        if r.p256 {
+                            crate::dialog_style::hint(ui, tokens, fm_pdf::cert::P256_NOTE);
+                        }
                         if let Some(p) = &r.cert_time_problem {
                             ui.label(RichText::new(p).color(tokens.sig_changed));
                         }

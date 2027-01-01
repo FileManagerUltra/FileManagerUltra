@@ -363,6 +363,9 @@ pub struct Prefs {
     /// Refuse SMB connections that are not encrypted (applies to new connections).
     #[serde(default)]
     pub smb_require_encryption: bool,
+    /// Refuse SFTP servers without a post-quantum key exchange (applies to new connections).
+    #[serde(default)]
+    pub sftp_require_post_quantum: bool,
     /// UI zoom factor (Ctrl+Shift+Plus / Minus), restored on start.
     #[serde(default = "default_zoom")]
     pub zoom: f32,
@@ -799,6 +802,7 @@ impl Default for Prefs {
             remote_timeout_secs: default_remote_timeout(),
             remote_keepalive_secs: default_remote_keepalive(),
             smb_require_encryption: false,
+            sftp_require_post_quantum: false,
             zoom: default_zoom(),
             bookmarks: Vec::new(),
             search_history: Vec::new(),
@@ -1371,6 +1375,7 @@ mod tests {
                 "scroll_speed_pct",
                 "search_view",
                 "search_view_height",
+                "sftp_require_post_quantum",
                 "show_hidden",
                 "single_click_open",
                 "size_units",

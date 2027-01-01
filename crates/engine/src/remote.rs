@@ -11,12 +11,12 @@ use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use fm_fs_sftp::{
-    ConnectParams, HostKeyInfo, HostKeyVerdict, HostKeyVerifier, SecretString, SftpFs,
-};
+use fm_fs_sftp::{ConnectParams, HostKeyVerdict, HostKeyVerifier, SecretString, SftpFs};
 use fm_fs_smb::{ConnectParams as SmbParams, SmbFs};
 use fm_vfs::{Authority, Entry, FmError, Scheme, SpaceInfo, VfsUri};
 use serde::{Deserialize, Serialize};
+
+pub use fm_fs_sftp::{HostKeyInfo, Protection};
 
 use crate::jobs::{JobCtx, JobEvent, JobId, JobLane};
 use crate::session::Session;
@@ -44,6 +44,9 @@ pub struct KnownHost {
     pub algorithm: String,
     pub fingerprint: String,
     pub openssh: String,
+    /// The user chose to connect although this server can prove its identity only with SHA-1.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub outdated_accepted: bool,
 }
 
 /// Result of comparing a presented key with the store.
@@ -139,6 +142,22 @@ impl KnownHosts {
         }
     }
 
+    /// The type of the trusted key of `host:port`.
+    pub fn algorithm(&self, host: &str, port: u16) -> Option<&str> {
+        let id = format!("{}:{port}", host.to_ascii_lowercase());
+        self.entries
+            .iter()
+            .find(|h| h.host == id)
+            .map(|h| h.algorithm.as_str())
+    }
+
+    fn trusted_mut(&mut self, info: &HostKeyInfo) -> Option<&mut KnownHost> {
+        let id = host_id(info);
+        self.entries
+            .iter_mut()
+            .find(|h| h.host == id && h.fingerprint == info.fingerprint)
+    }
+
     /// Trust `info`. A host already on file is never replaced (v1 has no replace path).
     pub fn add(&mut self, info: &HostKeyInfo) -> Result<(), FmError> {
         let id = host_id(info);
@@ -157,6 +176,7 @@ impl KnownHosts {
             algorithm: info.algorithm.clone(),
             fingerprint: info.fingerprint.clone(),
             openssh: info.openssh.clone(),
+            outdated_accepted: false,
         };
         if [&row.host, &row.algorithm, &row.fingerprint, &row.openssh]
             .iter()
@@ -171,10 +191,20 @@ impl KnownHosts {
     }
 }
 
+/// What the user is asked about a server while it connects.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Question {
+    /// Trust this key?
+    UnknownKey,
+    /// Connect although the server uses outdated security (SHA-1)?
+    Outdated,
+}
+
 /// An unknown host key waiting for the user's answer.
 #[derive(Debug)]
 pub struct PendingHostKey {
     pub info: HostKeyInfo,
+    question: Question,
     reply: mpsc::Sender<bool>,
 }
 
@@ -202,29 +232,25 @@ struct Tofu {
     ctx: JobCtx,
 }
 
-impl HostKeyVerifier for Tofu {
-    fn verify(&self, info: &HostKeyInfo) -> HostKeyVerdict {
-        match lock(&self.known).check(info) {
-            HostCheck::Match => return HostKeyVerdict::Trust,
-            HostCheck::Changed { known } => {
-                return HostKeyVerdict::Reject(format!(
-                    "the {CHANGED_KEY} {}:{} changed (trusted {known}, presented {}); \
-                     refusing to connect — this may be an attack",
-                    info.host, info.port, info.fingerprint
-                ));
-            }
-            HostCheck::Unknown => {}
-        }
+impl Tofu {
+    /// Ask the user and wait for the answer; `Err` is the refusal.
+    fn ask(
+        &self,
+        info: &HostKeyInfo,
+        question: Question,
+        declined: &str,
+    ) -> Result<(), HostKeyVerdict> {
         let (tx, rx) = mpsc::channel();
         {
             let mut slot = lock(&self.pending);
             if slot.is_some() {
-                return HostKeyVerdict::Reject(
+                return Err(HostKeyVerdict::Reject(
                     "another host key confirmation is pending".to_string(),
-                );
+                ));
             }
             *slot = Some(PendingHostKey {
                 info: info.clone(),
+                question,
                 reply: tx,
             });
         }
@@ -242,8 +268,59 @@ impl HostKeyVerifier for Tofu {
                 Err(mpsc::RecvTimeoutError::Disconnected) => break false,
             }
         };
-        if !accepted {
-            return HostKeyVerdict::Reject("host key was not accepted".to_string());
+        if accepted {
+            Ok(())
+        } else {
+            Err(HostKeyVerdict::Reject(declined.to_string()))
+        }
+    }
+}
+
+impl HostKeyVerifier for Tofu {
+    fn saved_algorithm(&self, host: &str, port: u16) -> Option<String> {
+        lock(&self.known).algorithm(host, port).map(str::to_string)
+    }
+
+    fn accept_outdated(&self, info: &HostKeyInfo) -> HostKeyVerdict {
+        if lock(&self.known)
+            .trusted_mut(info)
+            .is_some_and(|h| h.outdated_accepted)
+        {
+            return HostKeyVerdict::Trust;
+        }
+        if let Err(refused) = self.ask(
+            info,
+            Question::Outdated,
+            "Not connected: this server uses outdated security",
+        ) {
+            return refused;
+        }
+        let mut known = lock(&self.known);
+        if let Some(host) = known.trusted_mut(info) {
+            host.outdated_accepted = true;
+        }
+        if let Some(dir) = &self.dir
+            && let Err(err) = known.save(dir)
+        {
+            return HostKeyVerdict::Reject(format!("could not save your choice: {err}"));
+        }
+        HostKeyVerdict::Trust
+    }
+
+    fn verify(&self, info: &HostKeyInfo) -> HostKeyVerdict {
+        match lock(&self.known).check(info) {
+            HostCheck::Match => return HostKeyVerdict::Trust,
+            HostCheck::Changed { known } => {
+                return HostKeyVerdict::Reject(format!(
+                    "the {CHANGED_KEY} {}:{} changed (trusted {known}, presented {}); \
+                     refusing to connect — this may be an attack",
+                    info.host, info.port, info.fingerprint
+                ));
+            }
+            HostCheck::Unknown => {}
+        }
+        if let Err(refused) = self.ask(info, Question::UnknownKey, "host key was not accepted") {
+            return refused;
         }
         let mut known = lock(&self.known);
         if let Err(err) = known.add(info) {
@@ -275,6 +352,8 @@ pub struct Connection {
     /// The live SMB session, kept so Disconnect can close it (the SFTP link closes with
     /// its backend).
     smb: Option<SmbFs>,
+    /// The live SFTP link, kept to show how it is protected.
+    sftp: Option<SftpFs>,
 }
 
 /// Credentials kept in memory only, per protocol.
@@ -330,6 +409,11 @@ impl Connection {
             Some(Login::Smb(p)) => Some(p),
             _ => None,
         }
+    }
+
+    /// For an SFTP connection: how it is protected.
+    pub fn sftp_protection(&self) -> Option<Protection> {
+        self.sftp.as_ref().map(SftpFs::protection)
     }
 
     /// For an SMB connection: whether the session is encrypted (otherwise it is signed).
@@ -481,6 +565,7 @@ impl RemoteHub {
                 state,
                 login: None,
                 smb: None,
+                sftp: None,
             },
         );
     }
@@ -497,7 +582,31 @@ impl RemoteHub {
 
     /// The unknown host key the user must answer, if any.
     pub fn pending_host_key(&self) -> Option<HostKeyInfo> {
-        lock(&self.pending).as_ref().map(|p| p.info.clone())
+        self.pending_question(Question::UnknownKey)
+    }
+
+    /// The server with outdated security the user must decide about, if any.
+    pub fn pending_outdated(&self) -> Option<HostKeyInfo> {
+        self.pending_question(Question::Outdated)
+    }
+
+    fn pending_question(&self, question: Question) -> Option<HostKeyInfo> {
+        lock(&self.pending)
+            .as_ref()
+            .filter(|p| p.question == question)
+            .map(|p| p.info.clone())
+    }
+
+    /// Show a question without connecting, for UI tests.
+    #[doc(hidden)]
+    pub fn ask_outdated_for_tests(&mut self, info: HostKeyInfo) -> mpsc::Receiver<bool> {
+        let (reply, answer) = mpsc::channel();
+        *lock(&self.pending) = Some(PendingHostKey {
+            info,
+            question: Question::Outdated,
+            reply,
+        });
+        answer
     }
 
     /// A connect, poll or space job is in flight.
@@ -566,13 +675,28 @@ impl Session {
 
     /// Answer the pending host-key prompt.
     pub fn answer_host_key(&mut self, accept: bool) -> Result<(), FmError> {
-        let pending = lock(&self.remote.pending).take();
-        match pending {
+        self.answer_connect_question(Question::UnknownKey, accept, "pending host key")
+    }
+
+    /// Answer the warning about a server with outdated security.
+    pub fn answer_outdated(&mut self, accept: bool) -> Result<(), FmError> {
+        self.answer_connect_question(Question::Outdated, accept, "pending security warning")
+    }
+
+    /// An answer only ever counts for the question it was given to.
+    fn answer_connect_question(
+        &mut self,
+        question: Question,
+        accept: bool,
+        what: &str,
+    ) -> Result<(), FmError> {
+        let mut slot = lock(&self.remote.pending);
+        match slot.take_if(|p| p.question == question) {
             Some(p) => {
                 let _ = p.reply.send(accept);
                 Ok(())
             }
-            None => Err(FmError::NotFound("pending host key".to_string())),
+            None => Err(FmError::NotFound(what.to_string())),
         }
     }
 
@@ -607,11 +731,13 @@ impl Session {
     /// Like [`Self::start_connect`]; `landing` is the folder whose read triggered it.
     pub(crate) fn connect_sftp_to(
         &mut self,
-        params: ConnectParams,
+        mut params: ConnectParams,
         navigate: bool,
         landing: Option<VfsUri>,
     ) -> Result<JobId, FmError> {
         params.validate()?;
+        // The setting of now, also for a reconnect with the login of an earlier connect.
+        params.require_post_quantum = self.prefs.sftp_require_post_quantum;
         self.prefs.apply_sftp();
         // The file can change under a running app (edited by hand, or by another instance).
         if let Some(dir) = &self.remote.config_dir {
@@ -714,6 +840,7 @@ impl Session {
                 state: ConnState::Connecting,
                 login: Some(login),
                 smb: None,
+                sftp: None,
             },
         );
         Ok((key, authority))
@@ -853,22 +980,24 @@ impl Session {
     fn finish_connect(&mut self, job: ConnectJob, outcome: Result<Opened, FmError>) {
         match outcome {
             Ok(opened) => {
-                let (start, smb) = match opened {
+                let (start, smb, sftp) = match opened {
                     Opened::Sftp(fs) => {
                         let start = fs.start_uri();
-                        self.backends.register_at(&job.authority, Arc::new(fs));
-                        (start, None)
+                        self.backends
+                            .register_at(&job.authority, Arc::new(fs.clone()));
+                        (start, None, Some(fs))
                     }
                     Opened::Smb(fs) => {
                         let start = fs.start_uri();
                         self.backends
                             .register_at(&job.authority, Arc::new(fs.clone()));
-                        (start, Some(fs))
+                        (start, Some(fs), None)
                     }
                 };
                 if let Some(conn) = self.remote.conns.get_mut(&job.key) {
                     conn.state = ConnState::Ready;
                     conn.smb = smb;
+                    conn.sftp = sftp;
                 }
                 self.console.info(
                     remote_source(job.scheme),
