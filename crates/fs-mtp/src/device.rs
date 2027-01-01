@@ -6,6 +6,7 @@ use std::io::{Read, Write};
 use std::sync::Arc;
 
 use crate::dataset::{Object, StorageInfo};
+use crate::events::Sink;
 use crate::ops::{op, rc, special};
 use crate::session::{MtpError, NewFile, Session, Transport};
 
@@ -61,12 +62,19 @@ pub trait Device: Send {
         None
     }
 
+    /// Report what changes on the phone to `sink` from now on, where the device can tell.
+    fn listen(&mut self, sink: Sink) {
+        let _ = sink;
+    }
+
     fn storages(&mut self) -> Result<Vec<(Id, StorageInfo)>, MtpError>;
     fn list(&mut self, place: Place<'_>) -> Result<Vec<Item>, MtpError>;
     /// The ids of a folder's children, without their names: much cheaper than [`list`](Device::list).
     fn ids(&mut self, place: Place<'_>) -> Result<Vec<Id>, MtpError> {
         Ok(self.list(place)?.into_iter().map(|o| o.id).collect())
     }
+    /// One object as [`list`](Device::list) gives it; `None` when it is gone or unusable.
+    fn item(&mut self, id: &Id) -> Result<Option<Item>, MtpError>;
     /// Whether `download_range` works for an object of this size.
     fn ranges(&self, size: Option<u64>) -> bool;
     /// Whether a long read may be split into ranged parts (so other calls can go between
@@ -165,6 +173,29 @@ fn item(o: Object) -> Item {
 }
 
 impl<T: Transport> Device for Session<T> {
+    fn listen(&mut self, sink: Sink) {
+        Session::listen(self, sink);
+    }
+
+    fn item(&mut self, id: &Id) -> Result<Option<Item>, MtpError> {
+        let h = handle(id)?;
+        let found = self.object_info(h).and_then(|info| {
+            let mut o = info.object(h);
+            if o.size.is_none() && !o.is_dir() {
+                o.size = Some(self.size_of(h)?);
+            }
+            Ok(o)
+        });
+        match found {
+            Ok(o) => Ok(Some(item(o))),
+            Err(MtpError::Refused {
+                code: rc::INVALID_OBJECT_HANDLE,
+                ..
+            }) => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
     fn storages(&mut self) -> Result<Vec<(Id, StorageInfo)>, MtpError> {
         Ok(Session::storages(self)?
             .into_iter()

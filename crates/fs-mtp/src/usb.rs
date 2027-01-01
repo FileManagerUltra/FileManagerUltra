@@ -8,12 +8,19 @@
 //! previous one. Buffers are reused (zero-copy where the OS allows it).
 
 use std::collections::VecDeque;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::task::{Context, Poll, Wake, Waker};
+use std::thread::{JoinHandle, Thread};
 use std::time::{Duration, Instant};
 
 use nusb::descriptors::TransferType;
-use nusb::transfer::{Buffer, Bulk, ControlIn, ControlOut, ControlType, In, Out, Recipient};
+use nusb::transfer::{
+    Buffer, Bulk, ControlIn, ControlOut, ControlType, In, Interrupt, Out, Recipient,
+};
 use nusb::{Endpoint, Interface, MaybeFuture};
 
+use crate::events::{Packets, RawSink};
 use crate::session::{CHUNK, Transport, TransportError};
 
 /// Transfers kept in flight in each direction.
@@ -483,6 +490,76 @@ pub struct UsbTransport {
     in_spare: Option<Buffer>,
     /// Which device this is, to tell an unplugged phone from a failed transfer.
     id: nusb::DeviceId,
+    /// Reads the phone's events, once asked to.
+    listener: Option<Listener>,
+}
+
+/// The thread that reads the interrupt endpoint. It sleeps until an event arrives or it is
+/// told to stop, and it is gone (with its hold on the interface) when this is dropped.
+struct Listener {
+    stop: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+}
+
+struct Unpark(Thread);
+
+impl Wake for Unpark {
+    fn wake(self: Arc<Self>) {
+        self.0.unpark();
+    }
+}
+
+impl Listener {
+    fn start(mut events: Endpoint<Interrupt, In>, sink: RawSink) -> Option<Self> {
+        let stop = Arc::new(AtomicBool::new(false));
+        let stopped = Arc::clone(&stop);
+        let thread = std::thread::Builder::new()
+            .name("fm-mtp-events".into())
+            .spawn(move || {
+                // One packet per read: a read of several would wait for a short packet.
+                let packet = events.max_packet_size();
+                let mut packets = Packets::default();
+                let waker = Waker::from(Arc::new(Unpark(std::thread::current())));
+                let mut cx = Context::from_waker(&waker);
+                let buf = events.allocate(packet);
+                events.submit(buf);
+                while !stopped.load(Ordering::Acquire) {
+                    let Poll::Ready(done) = events.poll_next_complete(&mut cx) else {
+                        std::thread::park();
+                        continue;
+                    };
+                    if done.status.is_err() {
+                        // Unplugged, or events are not usable: the regular checks remain.
+                        return;
+                    }
+                    let data = done.buffer.get(..done.actual_len).unwrap_or_default();
+                    if let Some(event) = packets.push(data) {
+                        sink(&event);
+                    }
+                    let mut again = done.buffer;
+                    again.clear();
+                    again.set_requested_len(packet);
+                    events.submit(again);
+                }
+                events.cancel_all();
+                let _ = events.wait_next_complete(Duration::from_secs(1));
+            })
+            .ok()?;
+        Some(Self {
+            stop,
+            thread: Some(thread),
+        })
+    }
+}
+
+impl Drop for Listener {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Release);
+        if let Some(t) = self.thread.take() {
+            t.thread().unpark();
+            let _ = t.join();
+        }
+    }
 }
 
 impl UsbTransport {
@@ -551,6 +628,7 @@ impl UsbTransport {
             exact,
             in_spare: None,
             id,
+            listener: None,
         };
         t.prime();
         Ok(t)
@@ -755,6 +833,20 @@ impl Transport for UsbTransport {
             }
         }
         self.partial.clear();
+    }
+
+    fn listen(&mut self, sink: RawSink) {
+        let address = self.interface.descriptor().and_then(|d| {
+            d.endpoints()
+                .find(|e| e.transfer_type() == TransferType::Interrupt && e.address() & 0x80 != 0)
+                .map(|e| e.address())
+        });
+        // The old one first: an endpoint has one owner.
+        self.listener = None;
+        self.listener = address
+            .and_then(|a| self.interface.endpoint::<Interrupt, In>(a).ok())
+            .filter(|e| e.max_packet_size() > 0)
+            .and_then(|e| Listener::start(e, sink));
     }
 
     fn cancel(&mut self, transaction: u32) -> Result<(), TransportError> {

@@ -919,6 +919,7 @@ mod tests {
         fn cancel(&mut self, t: u32) -> Result<(), TransportError> {
             self.inner.cancel(t)
         }
+        fn listen(&mut self, _: crate::events::RawSink) {}
         fn discard_stale(&mut self, quiet: Duration) {
             self.inner.discard_stale(quiet);
         }
@@ -1485,6 +1486,9 @@ mod tests {
     struct Limited(Box<dyn Device>, u64);
 
     impl Device for Limited {
+        fn item(&mut self, id: &Id) -> Result<Option<Item>, MtpError> {
+            self.0.item(id)
+        }
         fn storages(&mut self) -> Result<Vec<(Id, StorageInfo)>, MtpError> {
             self.0.storages()
         }

@@ -24,20 +24,22 @@ use std::time::{Duration, Instant};
 
 use windows::Win32::Devices::PortableDevices::{
     IPortableDevice, IPortableDeviceContent, IPortableDeviceDataStream,
-    IPortableDeviceKeyCollection, IPortableDeviceManager, IPortableDevicePropVariantCollection,
-    IPortableDeviceProperties, IPortableDevicePropertiesBulk,
-    IPortableDevicePropertiesBulkCallback, IPortableDevicePropertiesBulkCallback_Impl,
-    IPortableDeviceResources, IPortableDeviceValues, IPortableDeviceValuesCollection,
-    PortableDeviceFTM, PortableDeviceKeyCollection, PortableDeviceManager,
-    PortableDevicePropVariantCollection, PortableDeviceValues, WPD_CLIENT_MAJOR_VERSION,
-    WPD_CLIENT_MINOR_VERSION, WPD_CLIENT_NAME, WPD_CLIENT_REVISION,
+    IPortableDeviceEventCallback, IPortableDeviceEventCallback_Impl, IPortableDeviceKeyCollection,
+    IPortableDeviceManager, IPortableDevicePropVariantCollection, IPortableDeviceProperties,
+    IPortableDevicePropertiesBulk, IPortableDevicePropertiesBulkCallback,
+    IPortableDevicePropertiesBulkCallback_Impl, IPortableDeviceResources, IPortableDeviceValues,
+    IPortableDeviceValuesCollection, PortableDeviceFTM, PortableDeviceKeyCollection,
+    PortableDeviceManager, PortableDevicePropVariantCollection, PortableDeviceValues,
+    WPD_CLIENT_MAJOR_VERSION, WPD_CLIENT_MINOR_VERSION, WPD_CLIENT_NAME, WPD_CLIENT_REVISION,
     WPD_CLIENT_SECURITY_QUALITY_OF_SERVICE, WPD_CONTENT_TYPE_FOLDER,
     WPD_CONTENT_TYPE_FUNCTIONAL_OBJECT, WPD_CONTENT_TYPE_GENERIC_FILE, WPD_DEVICE_OBJECT_ID,
-    WPD_FUNCTIONAL_CATEGORY_STORAGE, WPD_FUNCTIONAL_OBJECT_CATEGORY, WPD_OBJECT_CONTENT_TYPE,
-    WPD_OBJECT_DATE_MODIFIED, WPD_OBJECT_FORMAT, WPD_OBJECT_FORMAT_UNSPECIFIED, WPD_OBJECT_ID,
-    WPD_OBJECT_NAME, WPD_OBJECT_ORIGINAL_FILE_NAME, WPD_OBJECT_PARENT_ID, WPD_OBJECT_SIZE,
-    WPD_RESOURCE_DEFAULT, WPD_RESOURCE_THUMBNAIL, WPD_STORAGE_ACCESS_CAPABILITY,
-    WPD_STORAGE_CAPACITY, WPD_STORAGE_DESCRIPTION, WPD_STORAGE_FREE_SPACE_IN_BYTES,
+    WPD_EVENT_OBJECT_ADDED, WPD_EVENT_OBJECT_REMOVED, WPD_EVENT_OBJECT_UPDATED,
+    WPD_EVENT_PARAMETER_EVENT_ID, WPD_FUNCTIONAL_CATEGORY_STORAGE, WPD_FUNCTIONAL_OBJECT_CATEGORY,
+    WPD_OBJECT_CONTENT_TYPE, WPD_OBJECT_DATE_MODIFIED, WPD_OBJECT_FORMAT,
+    WPD_OBJECT_FORMAT_UNSPECIFIED, WPD_OBJECT_ID, WPD_OBJECT_NAME, WPD_OBJECT_ORIGINAL_FILE_NAME,
+    WPD_OBJECT_PARENT_ID, WPD_OBJECT_SIZE, WPD_RESOURCE_DEFAULT, WPD_RESOURCE_THUMBNAIL,
+    WPD_STORAGE_ACCESS_CAPABILITY, WPD_STORAGE_CAPACITY, WPD_STORAGE_DESCRIPTION,
+    WPD_STORAGE_FREE_SPACE_IN_BYTES,
 };
 use windows::Win32::Foundation::{PROPERTYKEY, RPC_E_CHANGED_MODE};
 use windows::Win32::System::Com::StructuredStorage::{PROPVARIANT, PropVariantClear};
@@ -49,8 +51,8 @@ use windows::Win32::System::Variant::{VT_DATE, VT_LPWSTR};
 use windows_core::{GUID, HRESULT, Interface, PCWSTR, PWSTR, Ref, implement};
 
 use crate::{
-    Error, MAX_CHILDREN, MAX_TEXT, MAX_THUMB, Object, PhoneDevice, Progress, Storage, device_text,
-    ole_date_to_unix, usb_identity,
+    Error, Event, EventSink, MAX_CHILDREN, MAX_TEXT, MAX_THUMB, Object, PhoneDevice, Progress,
+    Storage, device_text, ole_date_to_unix, usb_identity,
 };
 
 /// Transfer buffer when the device suggests none (or an absurd one).
@@ -347,6 +349,27 @@ impl IPortableDevicePropertiesBulkCallback_Impl for BulkCallback_Impl {
     }
 }
 
+/// Receives the phone's events. Converts them to plain data at once, so nothing COM crosses
+/// threads.
+#[implement(IPortableDeviceEventCallback)]
+struct EventCallback(EventSink);
+
+impl IPortableDeviceEventCallback_Impl for EventCallback_Impl {
+    fn OnEvent(&self, event: Ref<IPortableDeviceValues>) -> windows_core::Result<()> {
+        if let Some(v) = event.as_ref() {
+            let kind = guid(v, &WPD_EVENT_PARAMETER_EVENT_ID);
+            if kind == Some(WPD_EVENT_OBJECT_ADDED) || kind == Some(WPD_EVENT_OBJECT_REMOVED) {
+                (self.0)(Event::Listing);
+            } else if kind == Some(WPD_EVENT_OBJECT_UPDATED)
+                && let Some(id) = string(v, &WPD_OBJECT_ID)
+            {
+                (self.0)(Event::Object(id));
+            }
+        }
+        Ok(())
+    }
+}
+
 /// Portable devices that are USB phones.
 pub(crate) fn devices() -> Result<Vec<PhoneDevice>, Error> {
     let manager: IPortableDeviceManager = create(&PortableDeviceManager)?;
@@ -406,6 +429,8 @@ pub(crate) struct Device {
     properties: IPortableDeviceProperties,
     resources: IPortableDeviceResources,
     progress: Option<Progress>,
+    /// The event registration, to end it with (NUL-terminated).
+    events: Option<Vec<u16>>,
 }
 
 /// Cancels the device's pending operation from another thread.
@@ -439,6 +464,7 @@ unsafe impl Send for Device {}
 
 impl Drop for Device {
     fn drop(&mut self) {
+        self.unlisten();
         // SAFETY: closing an open device; errors (already gone) are irrelevant.
         let _ = unsafe { self.device.Close() };
     }
@@ -478,8 +504,43 @@ impl Device {
                 properties,
                 resources,
                 progress: None,
+                events: None,
             })
         }
+    }
+
+    /// Errors are ignored: without events the regular checks still find every change.
+    pub(crate) fn listen(&mut self, sink: EventSink) {
+        self.unlisten();
+        if com().is_err() {
+            return;
+        }
+        let callback: IPortableDeviceEventCallback = EventCallback(sink).into();
+        // SAFETY: a live device and callback; WPD keeps its own reference to the callback
+        // until `Unadvise`. The cookie it returns is a CoTaskMem string we own and `take`
+        // frees.
+        let cookie = unsafe {
+            self.device
+                .Advise(0, &callback, None::<&IPortableDeviceValues>)
+                .ok()
+                .and_then(|p| take(p))
+        };
+        self.events = cookie.map(|c| wide(&c));
+    }
+
+    fn unlisten(&mut self) {
+        if let Some(cookie) = self.events.take()
+            && com().is_ok()
+        {
+            // SAFETY: `cookie` is NUL-terminated and outlives the call; an error (device
+            // already gone) needs no handling.
+            let _ = unsafe { self.device.Unadvise(PCWSTR(cookie.as_ptr())) };
+        }
+    }
+
+    pub(crate) fn object(&self, id: &str) -> Result<Option<Object>, Error> {
+        let v = self.values(id, &keys(&LIST_KEYS)?)?;
+        Ok(object(&v, id.to_owned()))
     }
 
     fn values(

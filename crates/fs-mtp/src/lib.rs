@@ -12,6 +12,7 @@ pub mod adb;
 pub mod codec;
 pub mod dataset;
 pub mod device;
+pub mod events;
 mod fs;
 mod log;
 pub mod ops;

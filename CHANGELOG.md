@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Phone panes refresh by themselves: a photo taken or a file deleted on the phone shows within a few seconds, without F5. The Refresh interval in Preferences applies to phones too. Checks wait while you copy, move or delete on the phone, and a pane of a locked phone opens once you unlock it.
+- Phone panes refresh by themselves: a photo taken or a file deleted on the phone shows without F5: at once when the phone reports the change, otherwise within a few seconds. The Refresh interval in Preferences applies to phones too. Checks wait while you copy, move or delete on the phone, and a pane of a locked phone opens once you unlock it.
 
 ### Security
 

@@ -25,6 +25,7 @@ use fm_vfs::{
 
 use crate::dataset::StorageInfo;
 use crate::device::{Device, Id, Interrupt, Item, Place, Progress};
+use crate::events::{Changed, Changes, RawSink};
 use crate::ops::rc;
 use crate::session::{CHUNK, MtpError, Session, Transport, TransportError, never};
 
@@ -72,6 +73,9 @@ const FULL_EVERY: Duration = Duration::from_secs(60);
 /// A folder that is slow to list is read in full at most this fraction of the time.
 const FULL_SHARE: u32 = 20;
 
+/// New and changed files a check asks about one by one; with more, it lists the folder.
+const FEW: usize = 16;
+
 /// What a phone that shows no storages is asked for.
 pub const UNLOCK: &str = "Unlock your phone to allow access";
 
@@ -81,6 +85,10 @@ struct Listing {
     at: Instant,
     took: Duration,
     items: Vec<Item>,
+    /// Files in it changed that could not be kept apart: list it again.
+    old: bool,
+    /// Listed files the phone reported as changed.
+    changed: HashSet<Id>,
 }
 
 /// Opens a phone by device key.
@@ -102,6 +110,9 @@ impl Transport for Box<dyn Transport> {
     }
     fn discard_stale(&mut self, quiet: Duration) {
         (**self).discard_stale(quiet);
+    }
+    fn listen(&mut self, sink: RawSink) {
+        (**self).listen(sink);
     }
 }
 
@@ -359,6 +370,8 @@ pub struct MtpFs {
     /// Phones the user released: not opened again (by thumbnails, previews, queued
     /// listings) until [`MtpFs::reopen`].
     released: Mutex<HashSet<String>>,
+    /// What phones reported and no check has handled yet.
+    changes: Arc<Changes>,
 }
 
 /// Resets a phone by device key, and waits for it to come back.
@@ -520,6 +533,7 @@ impl MtpFs {
             busy: Mutex::new(HashMap::new()),
             reset: None,
             released: Mutex::new(HashSet::new()),
+            changes: Arc::default(),
             stale: Arc::new(Mutex::new(Stale::default())),
         }
     }
@@ -612,6 +626,19 @@ impl MtpFs {
             session.set_progress(hook);
             calls.watch(Arc::clone(stop), self.stall, key.to_owned());
         }
+        let changes = Arc::downgrade(&self.changes);
+        let from = key.to_owned();
+        let first = std::sync::Once::new();
+        session.listen(Arc::new(move |event| {
+            first.call_once(|| {
+                crate::log::phone(crate::log::LogLevel::Debug, &from, || {
+                    "it reports changes by itself".into()
+                });
+            });
+            if let Some(c) = changes.upgrade() {
+                c.note(&from, event);
+            }
+        }));
         let phone = Arc::new(Mutex::new(Phone {
             key: key.to_owned(),
             interrupt,
@@ -655,9 +682,20 @@ impl MtpFs {
         self
     }
 
+    /// Call `wake` when a phone reports a change (from any thread).
+    pub fn set_waker(&self, wake: impl Fn() + Send + Sync + 'static) {
+        self.changes.set_waker(Arc::new(wake));
+    }
+
+    /// The phones (device keys) that reported a change since the last call.
+    pub fn take_changed(&self) -> Vec<String> {
+        self.changes.hinted()
+    }
+
     /// The entries of `uri` for a background refresh: asks the phone for the folder's object
-    /// ids (one request) and lists it in full only when they differ from the last listing,
-    /// or when that listing is old. A folder that is gone is looked up once more by name.
+    /// ids (one request) and then only about new files and those it reported as changed. It
+    /// lists the folder in full when there are many of them, or when the last listing is
+    /// old. A folder that is gone is looked up once more by name.
     pub fn check(&self, uri: &VfsUri) -> Result<Vec<Entry>, FmError> {
         if segments(uri).is_empty() {
             return self.read_dir(uri);
@@ -665,12 +703,15 @@ impl MtpFs {
         if let Some(listed) = self.fast_read_dir(uri) {
             return listed;
         }
-        self.with(uri, |p| match p.check(uri, self.full_every) {
-            Err(FmError::NotFound(_)) => {
-                p.folders.clear();
-                p.check(uri, self.full_every)
+        self.with(uri, |p| {
+            p.note_changed(self.changes.take(&p.key));
+            match p.check(uri, self.full_every) {
+                Err(FmError::NotFound(_)) => {
+                    p.folders.clear();
+                    p.check(uri, self.full_every)
+                }
+                other => other,
             }
-            other => other,
         })
     }
 
@@ -701,6 +742,7 @@ impl MtpFs {
     /// fast path connects again when asked to.
     pub fn forget_device(&self, key: &str) {
         self.fast_unplugged(key);
+        self.changes.forget(key);
         let had = self
             .phones
             .lock()
@@ -971,21 +1013,57 @@ impl Phone {
                 at: Instant::now(),
                 took: started.elapsed(),
                 items: list.clone(),
+                old: false,
+                changed: HashSet::new(),
             },
         );
         Ok(list)
+    }
+
+    /// Remember what the phone reported as changed with the listings it is in. A file in
+    /// none of them is asked about when it is first listed.
+    fn note_changed(&mut self, changed: Changed) {
+        match changed {
+            Changed::TooMany => self.folders.values_mut().for_each(|l| l.old = true),
+            Changed::These(ids) if ids.is_empty() => {}
+            Changed::These(ids) => {
+                for l in self.folders.values_mut() {
+                    let here = l.items.iter().filter(|o| ids.contains(&o.id));
+                    l.changed.extend(here.map(|o| o.id.clone()));
+                }
+            }
+        }
     }
 
     /// See [`MtpFs::check`].
     fn check(&mut self, uri: &VfsUri, full_every: Duration) -> Result<Vec<Entry>, FmError> {
         let at = self.folder(uri)?;
         let path = uri.path_str();
-        if let Some(l) = self.folders.get(path)
+        if let Some(l) = self.folders.get_mut(path)
+            && !l.old
             && l.at.elapsed() < full_every.max(l.took.saturating_mul(FULL_SHARE))
         {
-            let now = self.session.ids(at.place()).map_err(|e| map(e, path))?;
-            let now: HashSet<&Id> = now.iter().collect();
-            if now.len() == l.items.len() && l.items.iter().all(|o| now.contains(&o.id)) {
+            let ids = self.session.ids(at.place()).map_err(|e| map(e, path))?;
+            let now: HashSet<&Id> = ids.iter().collect();
+            let known: HashSet<&Id> = l.items.iter().map(|o| &o.id).collect();
+            let ask: Vec<Id> = ids
+                .iter()
+                .filter(|id| !known.contains(id) || l.changed.contains(id))
+                .cloned()
+                .collect();
+            if ask.len() <= FEW {
+                let mut found = Vec::with_capacity(ask.len());
+                for id in &ask {
+                    found.extend(self.session.item(id).map_err(|e| map(e, path))?);
+                }
+                l.items.retain(|o| now.contains(&o.id));
+                for o in found {
+                    match l.items.iter_mut().find(|old| old.id == o.id) {
+                        Some(old) => *old = o,
+                        None => l.items.push(o),
+                    }
+                }
+                l.changed.clear();
                 return Ok(entries(uri, &l.items));
             }
         }
@@ -1919,7 +1997,7 @@ impl Drop for SpoolWriter {
 mod tests {
     use super::*;
     use crate::fake::{FakeDevice, Fault};
-    use crate::ops::op;
+    use crate::ops::{ev, op};
 
     fn fs(dev: &FakeDevice) -> MtpFs {
         let dev = dev.clone();
@@ -2030,6 +2108,7 @@ mod tests {
         fn cancel(&mut self, t: u32) -> Result<(), TransportError> {
             self.inner.cancel(t)
         }
+        fn listen(&mut self, _: RawSink) {}
         fn discard_stale(&mut self, quiet: Duration) {
             self.inner.discard_stale(quiet);
         }
@@ -2310,6 +2389,51 @@ mod tests {
         dev.add_file(dcim, "b.jpg", b"four");
         dev.remove(old);
         assert_eq!(checked(&fs, &at), [("b.jpg".to_owned(), Some(4))]);
+    }
+
+    #[test]
+    fn new_and_reported_files_are_asked_about_one_by_one() {
+        let dev = FakeDevice::new();
+        let dcim = dev.add_folder(0, "DCIM");
+        let a = dev.add_file(dcim, "a.jpg", b"one");
+        let fs = fs(&dev);
+        let at = at(&format!("{STORE}/DCIM"));
+        assert_eq!(names(&fs, &at), ["a.jpg"]);
+        let b = dev.add_file(dcim, "b.jpg", b"");
+        dev.emit(ev::OBJECT_ADDED, b);
+        assert_eq!(fs.take_changed(), [at.mtp_device().expect("key")]);
+        dev.report_size(a, 9);
+        dev.emit(ev::OBJECT_INFO_CHANGED, a);
+        dev.clear_ops();
+        let size = |n: &str, s| (n.to_owned(), Some(s));
+        assert_eq!(checked(&fs, &at), [size("a.jpg", 9), size("b.jpg", 0)]);
+        assert_eq!(
+            dev.ops(),
+            [
+                op::GET_OBJECT_HANDLES,
+                op::GET_OBJECT_INFO,
+                op::GET_OBJECT_INFO
+            ]
+        );
+        // The new file was still being written.
+        dev.report_size(b, 7);
+        dev.emit(ev::OBJECT_INFO_CHANGED, b);
+        assert_eq!(checked(&fs, &at), [size("a.jpg", 9), size("b.jpg", 7)]);
+    }
+
+    #[test]
+    fn many_new_files_are_listed_together() {
+        let dev = FakeDevice::new();
+        let dcim = dev.add_folder(0, "DCIM");
+        let fs = fs(&dev);
+        let at = at(&format!("{STORE}/DCIM"));
+        assert!(names(&fs, &at).is_empty());
+        for i in 0..=FEW {
+            dev.add_file(dcim, &format!("{i}.jpg"), b"x");
+        }
+        dev.clear_ops();
+        assert_eq!(checked(&fs, &at).len(), FEW + 1);
+        assert!(!dev.ops().contains(&op::GET_OBJECT_INFO));
     }
 
     #[test]
@@ -2598,6 +2722,9 @@ mod tests {
                     modified: None,
                 },
             ])
+        }
+        fn item(&mut self, _: &Id) -> Result<Option<Item>, MtpError> {
+            Ok(None)
         }
         fn ranges(&self, _: Option<u64>) -> bool {
             true

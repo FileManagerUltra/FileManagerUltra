@@ -14,6 +14,7 @@ use crate::codec::{DecodeError, HEADER, Header, Kind, MAX_DATASET, Params, Reade
 use crate::dataset::{
     DeviceInfo, Object, ObjectInfo, SIZE_UNKNOWN, StorageInfo, decode_prop_list, objects_from_props,
 };
+use crate::events::{RawSink, Sink, meaning};
 use crate::ops::{format, op, prop, rc, special};
 
 /// Size of one USB transfer in a data phase, and of each of the session's two buffers.
@@ -63,6 +64,9 @@ pub trait Transport: Send {
     /// meant for an earlier program), waiting until it has been quiet for `quiet`. No
     /// default: a wrapper that forgot to pass it on would quietly skip it.
     fn discard_stale(&mut self, quiet: std::time::Duration);
+    /// Pass the events the device sends from now on to `sink`, until this transport is
+    /// dropped. A device without events keeps quiet. No default, like `discard_stale`.
+    fn listen(&mut self, sink: RawSink);
 }
 
 /// What a session operation fails with.
@@ -255,6 +259,15 @@ impl<T: Transport> Session<T> {
 
     pub fn device(&self) -> &DeviceInfo {
         &self.device
+    }
+
+    /// Report the phone's events to `sink` from now on.
+    pub fn listen(&mut self, sink: Sink) {
+        self.transport.listen(Box::new(move |event| {
+            if let Some(event) = meaning(event) {
+                sink(event);
+            }
+        }));
     }
 
     /// End the session. Errors are ignored: the device may already be gone.
