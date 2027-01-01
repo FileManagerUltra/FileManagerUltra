@@ -78,6 +78,8 @@ pub struct SignatureReport {
     pub status: SigStatus,
     /// Weak algorithms used (SHA-1, RSA under 2048 bits).
     pub weak: Vec<String>,
+    /// The certificate uses P-256, which is being phased out ([`crate::cert::P256_NOTE`]).
+    pub p256: bool,
     /// The certificate was outside its validity period at the claimed signing time.
     pub cert_time_problem: Option<String>,
 }
@@ -113,6 +115,7 @@ pub fn verify_all(doc: &Document) -> Vec<SignatureReport> {
                 kind: f.sub_filter.clone(),
                 status: SigStatus::Broken("the signature could not be checked".into()),
                 weak: Vec::new(),
+                p256: false,
                 cert_time_problem: None,
             })
         })
@@ -260,6 +263,7 @@ fn verify_one(bytes: &[u8], f: &Found) -> SignatureReport {
         kind: f.sub_filter.clone(),
         status: SigStatus::Valid,
         weak: Vec::new(),
+        p256: false,
         cert_time_problem: None,
     };
     match check(bytes, f, &mut r) {
@@ -636,6 +640,7 @@ fn verify_signature(
         use p256::pkcs8::DecodePublicKey;
         let ok = match curve {
             Some(c) if c == OID_P256 => {
+                r.p256 = true;
                 let vk = p256::ecdsa::VerifyingKey::from_public_key_der(&spki)
                     .map_err(|_| mismatch())?;
                 let s = p256::ecdsa::Signature::from_der(sig).map_err(|_| mismatch())?;
@@ -775,6 +780,26 @@ mod tests {
     fn reports(bytes: Vec<u8>) -> Vec<SignatureReport> {
         let doc = Document::open(bytes.into(), None).expect("open");
         verify_all(&doc)
+    }
+
+    #[test]
+    fn p256_gets_a_note_and_stays_valid() {
+        for (key, noted) in [
+            (certs::KeySpec::P256, true),
+            (certs::KeySpec::P384, false),
+            (certs::KeySpec::Rsa2048, false),
+        ] {
+            let p12 = certs::p12(&certs::P12Spec {
+                key,
+                ..Default::default()
+            });
+            let s =
+                load_pkcs12(&p12, &Secret::new("test-pass"), SystemTime::now()).expect("signer");
+            let r = reports(sign(&fixtures::form(), None, &s, &Request::default()).expect("sign"));
+            assert_eq!(r[0].status, SigStatus::Valid, "{key:?}");
+            assert_eq!(r[0].p256, noted, "{key:?}");
+            assert!(r[0].weak.is_empty(), "{key:?}");
+        }
     }
 
     #[test]

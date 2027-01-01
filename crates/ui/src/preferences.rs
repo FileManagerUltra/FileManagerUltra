@@ -1242,6 +1242,19 @@ fn settings(ui: &mut egui::Ui, s: &mut Session, tokens: &Tokens, topic: Topic) {
                 }
             });
 
+            section(ui, tokens, "SFTP", None, |ui| {
+                let mut require = s.prefs.sftp_require_post_quantum;
+                if ui
+                    .checkbox(&mut require, "Require post-quantum encryption")
+                    .on_hover_text(
+                        "Refuse SFTP servers whose encryption could be broken by a future quantum computer. Many older servers do not support this yet.",
+                    )
+                    .changed()
+                {
+                    s.dispatch_or_notice("prefs.sftp.post_quantum", &json!({"value": require}));
+                }
+            });
+
             let mut poll = s.prefs.remote_poll_secs;
             let mut timeout = s.prefs.remote_timeout_secs;
             let mut keepalive = s.prefs.remote_keepalive_secs;
@@ -2541,6 +2554,9 @@ mod tests {
             h.get_by_label("Require encrypted connections").click();
             h.run();
             assert_eq!(h.state().prefs.smb_require_encryption, !encryption);
+            h.get_by_label("Require post-quantum encryption").click();
+            h.run();
+            assert!(h.state().prefs.sftp_require_post_quantum);
             h.get_by_label("Refresh interval");
             h.get_by_label("Stalled call timeout");
             h.get_by_label("Keepalive interval");
@@ -2746,6 +2762,11 @@ mod tests {
             h.get_by_label("Connections").click();
             h.run();
             h.run_steps(3);
+            // The list is below the settings: scroll to it as a user would.
+            if let Some(last) = h.get_all_by_label("Forget").last() {
+                last.scroll_to_me();
+            }
+            h.run();
             let buttons: Vec<_> = h.get_all_by_label("Forget").collect();
             assert_eq!(buttons.len(), 2);
             assert!((buttons[0].rect().left() - buttons[1].rect().left()).abs() < 1.0);

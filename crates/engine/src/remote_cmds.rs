@@ -114,6 +114,7 @@ fn parse_connect(s: &Session, params: &Params) -> Result<ConnectParams, FmError>
         user,
         auth,
         start_dir,
+        require_post_quantum: false, // set when connecting
     };
     params.validate()?;
     Ok(params)
@@ -319,6 +320,27 @@ pub fn hostkey_answer() -> CommandSpec {
     }
 }
 
+/// `remote.outdated.answer` — connect to a server with outdated security, or not.
+pub fn outdated_answer() -> CommandSpec {
+    CommandSpec {
+        id: "remote.outdated.answer",
+        label: "Answer Security Warning",
+        menu: &["File", "Connect to Server…", "Security warning"],
+        shortcut: None,
+        params: "accept: bool",
+        enabled: |s| s.remote.pending_outdated().is_some(),
+        run: |s, params: &Params| {
+            let accept = object(params)?
+                .and_then(|m| m.get("accept"))
+                .and_then(|v| v.as_bool())
+                .ok_or_else(|| {
+                    FmError::InvalidParams("accept must be true or false".to_string())
+                })?;
+            s.answer_outdated(accept)
+        },
+    }
+}
+
 /// `remote.hostkey.forget` — stop trusting a host; the next connect asks again.
 pub fn hostkey_forget() -> CommandSpec {
     CommandSpec {
@@ -432,6 +454,7 @@ pub fn specs() -> Vec<CommandSpec> {
         reconnect(),
         disconnect(),
         hostkey_answer(),
+        outdated_answer(),
         hostkey_forget(),
         profile_save(),
         profile_delete(),

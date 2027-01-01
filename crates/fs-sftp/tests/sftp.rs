@@ -2,9 +2,11 @@
 #![cfg(unix)]
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use std::borrow::Cow;
 use std::io::{Read, Write};
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use fm_fs_sftp::testserver::{TestServer, client_key};
 use fm_fs_sftp::{
@@ -12,6 +14,9 @@ use fm_fs_sftp::{
     Trace, connect, connect_traced, is_transport_error,
 };
 use fm_vfs::{EntryKind, FmError, Vfs, VfsUri, WriteOpts};
+use russh::keys::ssh_key::Algorithm;
+use russh::keys::{HashAlg, PrivateKey};
+use russh::{Preferred, kex};
 
 struct TrustAll;
 impl HostKeyVerifier for TrustAll {
@@ -27,6 +32,7 @@ fn params(server: &TestServer, password: &str) -> ConnectParams {
         user: server.user.clone(),
         auth: AuthMethod::Password(SecretString::from(password.to_string())),
         start_dir: None,
+        require_post_quantum: false,
     }
 }
 
@@ -228,10 +234,7 @@ fn host_key_verifier_sees_the_fingerprint_and_can_refuse() {
     let seen = spy.0.lock().unwrap().clone().unwrap();
     assert_eq!(
         seen.fingerprint,
-        server
-            .host_public
-            .fingerprint(russh::keys::HashAlg::Sha256)
-            .to_string()
+        server.host_public.fingerprint(HashAlg::Sha256).to_string()
     );
     assert!(seen.fingerprint.starts_with("SHA256:"));
     assert!(seen.openssh.starts_with("ssh-ed25519 "));
@@ -285,7 +288,7 @@ fn dropped_connection_is_a_transport_error() {
     server.faults.kill_connections();
     let err = (0..50)
         .find_map(|_| {
-            std::thread::sleep(std::time::Duration::from_millis(100));
+            std::thread::sleep(Duration::from_millis(100));
             fs.read_dir(&uri(&fs, "/")).err()
         })
         .expect("listing should fail once the link is gone");
@@ -316,7 +319,7 @@ fn a_slow_server_delays_only_the_calling_thread() {
         .read_to_string(&mut got)
         .unwrap();
     assert_eq!(got, "abc");
-    assert!(started.elapsed() >= std::time::Duration::from_millis(300));
+    assert!(started.elapsed() >= Duration::from_millis(300));
 }
 
 #[test]
@@ -579,4 +582,173 @@ fn the_trace_shows_the_handshake_and_each_request_without_secrets() {
         assert!(all.contains(expected), "missing `{expected}` in:\n{all}");
     }
     assert!(!all.contains("s3cret"));
+}
+
+// ---- key exchange, host key types and outdated servers ----
+
+/// Trusts the server; `outdated` decides about SHA-1.
+#[derive(Default)]
+struct Policy {
+    saved: Option<&'static str>,
+    outdated: bool,
+    asked: AtomicUsize,
+    seen: Mutex<Option<HostKeyInfo>>,
+}
+
+impl HostKeyVerifier for Policy {
+    fn verify(&self, info: &HostKeyInfo) -> HostKeyVerdict {
+        *self.seen.lock().unwrap() = Some(info.clone());
+        HostKeyVerdict::Trust
+    }
+    fn saved_algorithm(&self, _: &str, _: u16) -> Option<String> {
+        self.saved.map(str::to_string)
+    }
+    fn accept_outdated(&self, _: &HostKeyInfo) -> HostKeyVerdict {
+        self.asked.fetch_add(1, Ordering::SeqCst);
+        if self.outdated {
+            HostKeyVerdict::Trust
+        } else {
+            HostKeyVerdict::Reject("declined".into())
+        }
+    }
+}
+
+fn kex_only(names: &[kex::Name]) -> Preferred {
+    Preferred {
+        kex: Cow::Owned(names.to_vec()),
+        ..Preferred::DEFAULT
+    }
+}
+
+fn key(algorithm: Algorithm) -> PrivateKey {
+    PrivateKey::random(&mut russh::keys::key::safe_rng(), algorithm).unwrap()
+}
+
+fn rsa_server(hash: Option<HashAlg>) -> (tempfile::TempDir, TestServer) {
+    let dir = tempfile::tempdir().unwrap();
+    let preferred = Preferred {
+        key: Cow::Owned(vec![Algorithm::Rsa { hash }]),
+        ..Preferred::DEFAULT
+    };
+    let keys = vec![key(Algorithm::Rsa { hash: None })];
+    let server = TestServer::start_with(dir.path(), "alice", "pw", keys, preferred).unwrap();
+    (dir, server)
+}
+
+#[test]
+fn the_strongest_common_key_exchange_is_used_and_reported() {
+    for (offered, used, post_quantum) in [
+        (
+            vec![kex::CURVE25519, kex::MLKEM768X25519_SHA256],
+            "mlkem768x25519-sha256",
+            true,
+        ),
+        // OpenSSH 9.0 to 9.8.
+        (
+            vec![kex::CURVE25519, kex::SNTRUP761X25519_SHA512_OPENSSH],
+            "sntrup761x25519-sha512@openssh.com",
+            true,
+        ),
+        (
+            vec![kex::CURVE25519, kex::ECDH_SHA2_NISTP384],
+            "ecdh-sha2-nistp384",
+            false,
+        ),
+        (vec![kex::CURVE25519], "curve25519-sha256", false),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let keys = vec![fm_fs_sftp::testserver::host_key()];
+        let server =
+            TestServer::start_with(dir.path(), "alice", "pw", keys, kex_only(&offered)).unwrap();
+        let fs = connect(&params(&server, "pw"), Arc::new(TrustAll)).unwrap();
+        let p = fs.protection();
+        assert_eq!(p.key_exchange, used);
+        assert_eq!(p.post_quantum, post_quantum, "{used}");
+        assert!(!p.outdated_identity);
+        assert!(fs.read_dir(&uri(&fs, "/")).is_ok());
+    }
+}
+
+#[test]
+fn required_post_quantum_fails_before_any_login() {
+    let dir = tempfile::tempdir().unwrap();
+    let keys = vec![fm_fs_sftp::testserver::host_key()];
+    let server = TestServer::start_with(
+        dir.path(),
+        "alice",
+        "pw",
+        keys,
+        kex_only(&[kex::CURVE25519]),
+    )
+    .unwrap();
+    let mut p = params(&server, "pw");
+    p.require_post_quantum = true;
+    let err = connect(&p, Arc::new(TrustAll)).unwrap_err().to_string();
+    assert!(err.contains("post-quantum"), "{err}");
+    assert!(err.contains("Preferences"), "{err}");
+    assert_eq!(server.faults.logins.load(Ordering::SeqCst), 0);
+
+    // A current server is fine with the same setting.
+    let modern = TestServer::start(dir.path(), "alice", "pw").unwrap();
+    let mut p = params(&modern, "pw");
+    p.require_post_quantum = true;
+    assert!(
+        connect(&p, Arc::new(TrustAll))
+            .unwrap()
+            .protection()
+            .post_quantum
+    );
+}
+
+#[test]
+fn a_trusted_server_that_gains_a_stronger_key_keeps_the_trusted_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let keys = vec![
+        fm_fs_sftp::testserver::host_key(),
+        key(Algorithm::MlDsa44Ed25519),
+    ];
+    let server =
+        TestServer::start_with(dir.path(), "alice", "pw", keys, Preferred::DEFAULT).unwrap();
+    for (saved, expected) in [
+        (Some("ssh-ed25519"), "ssh-ed25519".to_string()),
+        (None, Algorithm::MlDsa44Ed25519.as_str().to_string()),
+    ] {
+        let policy = Arc::new(Policy {
+            saved,
+            ..Policy::default()
+        });
+        connect(&params(&server, "pw"), policy.clone()).unwrap();
+        let seen = policy.seen.lock().unwrap().clone().unwrap();
+        assert_eq!(seen.algorithm, expected);
+    }
+}
+
+#[test]
+fn an_rsa_key_with_a_modern_signature_asks_nothing() {
+    let (_dir, server) = rsa_server(Some(HashAlg::Sha256));
+    let policy = Arc::new(Policy::default());
+    let fs = connect(&params(&server, "pw"), policy.clone()).unwrap();
+    assert!(!fs.protection().outdated_identity);
+    assert_eq!(policy.asked.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn a_sha1_server_is_refused_or_accepted_before_the_login() {
+    let (_dir, server) = rsa_server(None);
+    let no = Arc::new(Policy::default());
+    let err = connect(&params(&server, "pw"), no.clone()).unwrap_err();
+    assert!(err.to_string().contains("declined"), "{err}");
+    assert_eq!(no.asked.load(Ordering::SeqCst), 1);
+    // A policy that says nothing about it refuses too.
+    assert!(connect(&params(&server, "pw"), Arc::new(TrustAll)).is_err());
+    assert_eq!(server.faults.logins.load(Ordering::SeqCst), 0);
+
+    let yes = Arc::new(Policy {
+        outdated: true,
+        ..Policy::default()
+    });
+    let fs = connect(&params(&server, "pw"), yes.clone()).unwrap();
+    assert!(fs.protection().outdated_identity);
+    assert_eq!(yes.asked.load(Ordering::SeqCst), 1);
+    assert_eq!(server.faults.logins.load(Ordering::SeqCst), 1);
 }

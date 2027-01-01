@@ -5421,6 +5421,84 @@ fn sftp_header_keeps_its_icons_together_dark_light() {
     }
 }
 
+/// A server that can prove its identity only with SHA-1: plain words, Cancel focused.
+#[test]
+fn outdated_server_warning_dark_light() {
+    let _gpu = lock_gpu();
+    let mut results = SnapshotResults::new();
+    for (tokens, theme) in [(Tokens::dark(), "dark"), (Tokens::light(), "light")] {
+        let Some(renderer) = renderer_or_skip() else {
+            return;
+        };
+        let mut session = Session::new().expect("session");
+        let answer = session
+            .remote
+            .ask_outdated_for_tests(fm_engine::remote::HostKeyInfo {
+                host: "nas.local".into(),
+                port: 22,
+                algorithm: "ssh-rsa".into(),
+                fingerprint: "SHA256:aaaa".into(),
+                openssh: "ssh-rsa AAAA".into(),
+            });
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(640.0, 480.0))
+            .renderer(renderer)
+            .build_ui(move |ui| {
+                theme::apply_to(ui.ctx(), &tokens);
+                ui.ctx().set_theme(if tokens.dark {
+                    egui::Theme::Dark
+                } else {
+                    egui::Theme::Light
+                });
+                fm_ui::remote::outdated_dialog(ui.ctx(), &mut session, &tokens);
+            });
+        harness.run();
+        harness.run_steps(3);
+        let cancel = harness.get_by_label_contains("Cancel. This server uses outdated security");
+        assert!(cancel.is_focused(), "Cancel has the keyboard");
+        assert!(
+            harness.query_by_label_contains("SHA-1").is_none(),
+            "no jargon until Technical details is opened"
+        );
+        harness.snapshot(format!("dialog_outdated_server_{theme}"));
+        harness.get_by_label("Technical details").click();
+        harness.run();
+        harness.get_by_label_contains("ssh-rsa (SHA-1)");
+        harness.key_press(egui::Key::Escape);
+        harness.run();
+        assert_eq!(answer.try_recv(), Ok(false), "Escape is Cancel");
+        results.extend_harness(&mut harness);
+    }
+}
+
+/// With very large text both answers stay on screen in a small window.
+#[test]
+fn outdated_server_warning_fits_with_large_text() {
+    let mut session = Session::new().expect("session");
+    let _answer = session
+        .remote
+        .ask_outdated_for_tests(fm_engine::remote::HostKeyInfo {
+            host: "a-rather-long-server-name.home.example".into(),
+            port: 22,
+            algorithm: "ssh-rsa".into(),
+            fingerprint: "SHA256:aaaa".into(),
+            openssh: "ssh-rsa AAAA".into(),
+        });
+    let mut tokens = Tokens::dark();
+    tokens.font_size *= 1.6;
+    let size = egui::vec2(700.0, 620.0);
+    let mut harness = Harness::builder().with_size(size).build_ui(move |ui| {
+        theme::apply_to(ui.ctx(), &tokens);
+        fm_ui::remote::outdated_dialog(ui.ctx(), &mut session, &tokens);
+    });
+    harness.run_steps(6);
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+    for name in ["Cancel. This server", "Connect anyway"] {
+        let rect = harness.get_by_label_contains(name).rect();
+        assert!(screen.contains_rect(rect), "{name}: {rect:?}");
+    }
+}
+
 #[test]
 fn changed_host_key_card_dark_light() {
     let _gpu = lock_gpu();

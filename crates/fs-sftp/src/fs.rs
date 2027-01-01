@@ -37,6 +37,7 @@ struct Inner {
     home: String,
     max_entries: usize,
     trace: Trace,
+    protection: Arc<std::sync::Mutex<Option<crate::connect::Protection>>>,
     /// Owner and group names seen in listings (long names), for the owner pickers when the
     /// server's account files cannot be read. Capped per kind.
     seen: std::sync::Mutex<Seen>,
@@ -93,6 +94,7 @@ impl SftpFs {
         authority: Authority,
         home: String,
         trace: Trace,
+        protection: Arc<std::sync::Mutex<Option<crate::connect::Protection>>>,
     ) -> Self {
         Self {
             inner: Arc::new(Inner {
@@ -102,6 +104,7 @@ impl SftpFs {
                 authority,
                 home,
                 trace,
+                protection,
                 max_entries: MAX_DIR_ENTRIES,
                 seen: std::sync::Mutex::new(Seen::default()),
                 me: std::sync::OnceLock::new(),
@@ -130,6 +133,16 @@ impl SftpFs {
     /// The directory the connection opened in (absolute).
     pub fn start_uri(&self) -> Result<VfsUri, FmError> {
         self.uri_for(&self.inner.home)
+    }
+
+    /// How the connection is protected right now (a rekey can change it).
+    pub fn protection(&self) -> crate::connect::Protection {
+        self.inner
+            .protection
+            .lock()
+            .ok()
+            .and_then(|p| p.clone())
+            .unwrap_or_default()
     }
 
     /// `false` once the link has dropped.

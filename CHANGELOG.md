@@ -9,7 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- SFTP connections are protected against future quantum computers with many more servers, including those with OpenSSH 9.0 to 9.8. Hover over Disconnect in a pane's header to see how a connection is protected.
+- Preferences > Connections > Require post-quantum encryption refuses SFTP servers without that protection. It is off by default, because many older servers do not support it yet.
+- A warning in plain words when an SFTP server can only prove its identity in an outdated way, before your password is sent. You can still connect, and are not asked again for that server.
+- After signing a PDF, and in its signatures list, a note tells you when the certificate uses P-256, which is being phased out.
 - Phone panes refresh by themselves: a photo taken or a file deleted on the phone shows within a few seconds, without F5. The Refresh interval in Preferences applies to phones too. Checks wait while you copy, move or delete on the phone, and a pane of a locked phone opens once you unlock it.
+
+### Changed
+
+- Checking for updates, installing FFmpeg and loading pictures in Markdown use post-quantum encryption when the other side supports it.
+
+### Fixed
+
+- Connecting to a new SFTP server no longer gives up after 15 seconds while you are still comparing its fingerprint; you now have two minutes.
 
 ### Security
 

@@ -63,6 +63,90 @@ pub fn host_key_dialog(ctx: &Context, s: &mut Session, tokens: &Tokens) {
     }
 }
 
+/// The warning about a server that can prove its identity only with SHA-1, in words for
+/// people who do not know the term. Cancel has the keyboard; nothing was sent yet.
+pub fn outdated_dialog(ctx: &Context, s: &mut Session, tokens: &Tokens) {
+    let window = Id::NULL.with("fm-outdated-dialog");
+    let focused = window.with("focused");
+    let Some(info) = s.remote.pending_outdated() else {
+        crate::dialog_style::raise_on_open(ctx, window, false);
+        ctx.data_mut(|d| d.remove::<bool>(focused));
+        return;
+    };
+    crate::dialog_style::raise_on_open(ctx, window, true);
+    let mut answer = crate::dialog_style::escape(ctx, window).then_some(false);
+    let mut open = true;
+    crate::dialog_style::sign_in_window(
+        ctx,
+        tokens,
+        window,
+        "This server uses outdated security",
+        &mut open,
+    )
+    .show(ctx, |ui| {
+        crate::dialog_style::apply(ui, tokens);
+        let paragraphs = [
+            format!(
+                "{} is using an old way to prove its identity. Someone on your network could \
+                 pretend to be this server and see your password and files.",
+                info.host
+            ),
+            "This often happens with older devices. Installing the latest updates on the \
+             server usually fixes it."
+                .to_string(),
+            "If you trust this network, for example at home, you can still connect.".to_string(),
+        ];
+        for text in &paragraphs {
+            ui.label(text);
+        }
+        ui.add_space(tokens.padding);
+        ui.horizontal_wrapped(|ui| {
+            let cancel = crate::kit::cancel(ui, "Cancel", "Do not connect to this server (Esc)");
+            // The focused button carries the whole warning, so a screen reader says it.
+            cancel.widget_info(|| {
+                egui::WidgetInfo::labeled(
+                    egui::Role::Button,
+                    true,
+                    format!(
+                        "Cancel. This server uses outdated security. {}",
+                        paragraphs.join(" ")
+                    ),
+                )
+            });
+            if !ctx.data(|d| d.get_temp::<bool>(focused)).unwrap_or(false) {
+                cancel.request_focus();
+                ctx.data_mut(|d| d.insert_temp(focused, true));
+            }
+            if cancel.clicked() {
+                answer = Some(false);
+            }
+            if crate::kit::button(
+                ui,
+                crate::kit::Glyph::Unlock,
+                "Connect anyway",
+                "Connect, and do not ask again for this server",
+            )
+            .clicked()
+            {
+                answer = Some(true);
+            }
+        });
+        ui.collapsing("Technical details", |ui| {
+            crate::dialog_style::hint(
+                ui,
+                tokens,
+                format!("Host key signature: {} (SHA-1)", info.algorithm),
+            );
+        });
+    });
+    if !open {
+        answer = Some(false);
+    }
+    if let Some(accept) = answer {
+        s.dispatch_or_notice("remote.outdated.answer", &json!({"accept": accept}));
+    }
+}
+
 /// Input of the Authentication Required popup, reseeded whenever the prompt changes.
 #[derive(Clone, Default)]
 struct LoginForm {
@@ -351,20 +435,40 @@ fn pane_state(s: &Session, pane: PaneId) -> Option<(String, ConnState)> {
     Some((loc.authority().to_string(), state))
 }
 
-/// `" (encrypted)"` / `" (signed)"` for a ready SMB pane, otherwise empty.
-fn smb_security(s: &Session, pane: PaneId) -> &'static str {
-    let Some(loc) = s.layout.state(pane).map(|p| &p.location) else {
-        return "";
+/// How a ready pane's connection is protected, as a sentence part; empty when unknown.
+fn security(s: &Session, pane: PaneId) -> String {
+    let Some(conn) = s.layout.state(pane).and_then(|p| {
+        s.remote
+            .connection(p.location.scheme(), p.location.authority())
+    }) else {
+        return String::new();
     };
-    match s
-        .remote
-        .connection(loc.scheme(), loc.authority())
-        .and_then(|c| c.smb_encrypted())
-    {
-        Some(true) => " (encrypted)",
-        Some(false) => " (signed)",
-        None => "",
+    match conn.smb_encrypted() {
+        Some(true) => return " (encrypted)".to_string(),
+        Some(false) => return " (signed)".to_string(),
+        None => {}
     }
+    conn.sftp_protection()
+        .map(|p| protection_text(&p))
+        .unwrap_or_default()
+}
+
+fn protection_text(p: &fm_engine::remote::Protection) -> String {
+    let mut text = if p.post_quantum {
+        format!(
+            " (encrypted, also against future quantum computers: {})",
+            p.key_exchange
+        )
+    } else {
+        format!(
+            " (encrypted, but not post-quantum: {}. Updating the server can add that)",
+            p.key_exchange
+        )
+    };
+    if p.outdated_identity {
+        text.push_str(". This server uses outdated security to prove its identity");
+    }
+    text
 }
 
 /// Connection badge for a pane header. `focused` headers sit on the accent colour.
@@ -372,7 +476,7 @@ pub fn badge(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens, focuse
     let Some((who, state)) = pane_state(s, pane) else {
         return;
     };
-    let security = smb_security(s, pane);
+    let security = security(s, pane);
     let (tip, colour) = match &state {
         ConnState::Ready => (
             format!("Connected to {who}{security}. Click to disconnect"),
@@ -392,7 +496,11 @@ pub fn badge(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens, focuse
     ui.scope(|ui| {
         ui.visuals_mut().widgets.inactive.weak_bg_fill = Default::default();
         ui.visuals_mut().widgets.inactive.bg_stroke = egui::Stroke::new(1.0, colour);
-        disconnect = ui.button(rich).on_hover_text(tip).clicked();
+        let button = ui.button(rich).on_hover_text(&tip);
+        // A tooltip is not read aloud; the description is.
+        ui.ctx()
+            .accesskit_node_builder(button.id, |node| node.set_description(tip.as_str()));
+        disconnect = button.clicked();
     });
     if disconnect {
         let _ = s.layout.focus_pane(pane);
@@ -453,6 +561,23 @@ mod tests {
     use super::*;
     use fm_layout::PaneKind;
     use fm_vfs::VfsUri;
+
+    #[test]
+    fn protection_is_described_without_alarm() {
+        let mut p = fm_engine::remote::Protection {
+            post_quantum: true,
+            key_exchange: "mlkem768x25519-sha256".into(),
+            outdated_identity: false,
+        };
+        assert!(protection_text(&p).contains("quantum computers: mlkem768x25519-sha256"));
+        p.post_quantum = false;
+        p.key_exchange = "curve25519-sha256".into();
+        let text = protection_text(&p);
+        assert!(text.contains("encrypted, but not post-quantum: curve25519-sha256"));
+        assert!(!text.contains("outdated"));
+        p.outdated_identity = true;
+        assert!(protection_text(&p).contains("outdated security"));
+    }
 
     #[test]
     fn a_restored_sftp_pane_without_a_connection_shows_saved_servers() {
