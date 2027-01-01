@@ -88,3 +88,14 @@ A phone folder shown by a visible Files pane SHALL be checked in the background 
 #### Scenario: Folder deleted on the phone
 - **WHEN** the folder on show is deleted on the phone
 - **THEN** the pane says it was not found instead of showing the old listing
+
+### Requirement: Previews do not keep a phone's folders waiting
+A Content pane SHALL show a phone folder from the listing the app already has when a visible Files pane shows that folder or it was listed moments ago, instead of requesting it again. A preview that is no longer wanted SHALL request nothing more from the phone: one still waiting SHALL be skipped, and one under way SHALL stop at its next read, also while it counts subfolders. A preview SHALL NOT download a file again because it looked at the file's start first.
+
+#### Scenario: Open a large folder with Content open
+- **WHEN** a folder with thousands of photos is opened in a Files pane that a Content pane follows
+- **THEN** the phone is asked for that folder's listing once
+
+#### Scenario: Move through photos
+- **WHEN** the cursor passes several files while the phone is busy
+- **THEN** only the file the cursor rests on is read, and a small one only once

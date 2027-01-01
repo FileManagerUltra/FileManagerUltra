@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Connecting to a new SFTP server no longer gives up after 15 seconds while you are still comparing its fingerprint; you now have two minutes.
+- A phone is faster to browse with a Content pane open: Content no longer asks the phone for the same folder again, no longer downloads a photo twice to show it, and stops reading a file once you move on to another.
 
 ### Security
 

@@ -489,7 +489,7 @@ impl Session {
         let vfs: Arc<dyn Vfs> = match snapshot {
             Some(text) => text,
             None => match self.backends.require(&entry.uri) {
-                Ok(vfs) => vfs,
+                Ok(vfs) => self.phone_content(&entry, &flag).unwrap_or(vfs),
                 Err(e) => return failed(e.to_string()),
             },
         };
@@ -506,6 +506,9 @@ impl Session {
             let hold = self.contents.summaries.traffic().action(&entry.uri);
             self.jobs.submit(lane_for(entry.uri.scheme()), move |_ctx| {
                 let _hold = hold;
+                if flag.load(std::sync::atomic::Ordering::Relaxed) {
+                    return Ok(());
+                }
                 let body = crate::content_multi::render(
                     vfs,
                     entries,
@@ -562,8 +565,9 @@ impl Session {
             logs: self.prefs.log_limits(),
             filters,
         };
+        let waiting = flag.clone();
         let work = move || {
-            render_progressive(job, budget, move |content| {
+            let in_time = render_progressive(job, budget, move |content| {
                 ContentHub::push(
                     &inbox,
                     Msg::Rendered {
@@ -573,6 +577,9 @@ impl Session {
                     },
                 );
             });
+            if !in_time {
+                flag.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
         };
         if live {
             // In memory already: never behind a slow remote on a lane.
@@ -583,7 +590,10 @@ impl Session {
         } else {
             self.jobs.submit(lane, move |_ctx| {
                 let _hold = hold;
-                work();
+                // The pane moved on while this waited behind other reads.
+                if !waiting.load(std::sync::atomic::Ordering::Relaxed) {
+                    work();
+                }
                 Ok(())
             });
         }
@@ -1174,12 +1184,13 @@ pub(crate) fn render_budgeted(
 
 /// Render `job`, delivering through `deliver`: a large text file's first part as soon as it
 /// is read, then the whole. Once a first part is shown the whole is delivered whenever it is
-/// done; otherwise the job gives up after `budget`, as [`render_budgeted`] does.
+/// done; otherwise the job gives up after `budget`, as [`render_budgeted`] does, and the
+/// answer is `false`.
 pub(crate) fn render_progressive(
     job: RenderJob,
     budget: Duration,
     deliver: impl Fn(Content) + Send + Sync + 'static,
-) {
+) -> bool {
     use std::sync::atomic::{AtomicU8, Ordering};
     const RUNNING: u8 = 0;
     const SHOWN: u8 = 1;
@@ -1209,17 +1220,21 @@ pub(crate) fn render_progressive(
         });
     if spawned.is_err() {
         deliver(Content::Error("could not start the preview".into()));
-        return;
+        return true;
     }
     match rx.recv_timeout(budget) {
-        Ok(content) => deliver(content),
+        Ok(content) => {
+            deliver(content);
+            true
+        }
         Err(_) => {
-            if state
+            let given_up = state
                 .compare_exchange(RUNNING, ABANDONED, Ordering::AcqRel, Ordering::Acquire)
-                .is_ok()
-            {
+                .is_ok();
+            if given_up {
                 deliver(slow);
             }
+            !given_up
         }
     }
 }
