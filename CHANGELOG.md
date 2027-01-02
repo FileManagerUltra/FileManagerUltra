@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A pane of a phone that is set to charge only opens by itself once you choose File transfer on the phone. It also opens again after the phone was unplugged for a moment or used by another program.
 - The folder tree shows the phone you are browsing, under its own name, and returns to your local folders when you leave it.
 - Windows and Linux: drag files and folders from a phone or an SFTP or SMB server to the desktop, the file manager or another program. They are read when you drop them, and always copied, so they also stay where they were. On Linux they are first copied to a temporary folder, with progress and Cancel in the jobs panel, because programs there need files on this computer. Links and special files inside a folder are left out, and the app says so.
+- macOS: drag files and folders out of the window to Finder, the desktop or another program, also from a phone or an SFTP or SMB server. Those are written straight to where you drop them, with progress and Cancel in the jobs panel. Programs that only take files already on the Mac refuse them.
 
 ### Changed
 

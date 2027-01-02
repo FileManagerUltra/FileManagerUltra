@@ -43,4 +43,9 @@ Reading for a drop counts as a file job of the user: folder counts on that phone
 
 ## D6. macOS
 
-`NSFilePromiseProvider` fits D1: the promise is written when the receiver asks. It needs Objective-C calls, so a crate of its own under the same rules as `fm-winout`, and testing on a Mac. Nothing is started before the user approves the `unsafe`.
+`NSFilePromiseProvider` fits D1: the promise is written when the receiver asks. It needs Objective-C calls, so a crate of its own under the same rules as `fm-winout`, and testing on a Mac. The user approved the `unsafe` on 2027-01-02.
+
+- `fm-macout` uses `objc2`, which the window library already brings. Nearly all calls are safe there; `unsafe` is left for declaring two classes (`NSDraggingSource`, `NSFilePromiseProviderDelegate`), the drag picture, keeping the delegate alive, and handing the completion handler to another thread.
+- Dragged items on this computer are file URLs, so every program takes them. Others are promises of the fixed types `public.data` and `public.folder`; programs that only take URLs refuse them.
+- The receiver gives the place, so nothing is copied twice. Requests come one per item; those within 200 ms become one job. Each is told when its own item is complete, and one that fails does not stop the others.
+- An existing file is never replaced, and a failed or cancelled item leaves nothing behind.

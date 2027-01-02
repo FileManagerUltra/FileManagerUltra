@@ -1,7 +1,8 @@
 //! Files on a phone or server for a drag to another program: what the receiver is told, and
 //! how it gets them once they are dropped. Nothing is read before that. Windows reads the
 //! contents itself ([`Promised`]); elsewhere a program needs files with a path, so they are
-//! copied to a private temporary folder first ([`HandOver`]).
+//! copied to a private temporary folder first ([`HandOver`]), or on macOS straight to where
+//! the receiver wants them ([`Placement`]).
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -71,6 +72,36 @@ pub struct HandOver(Arc<Order>);
 struct Order {
     files: Vec<Wanted>,
     tell: Mutex<Option<Tell>>,
+    /// Where the receiver wants each of `files`; empty for a temporary copy.
+    places: Vec<Place>,
+}
+
+/// Told whether one dropped item is complete.
+type Placed = Box<dyn FnOnce(Result<(), String>) + Send>;
+
+struct Place {
+    target: PathBuf,
+    placed: Mutex<Option<Placed>>,
+}
+
+impl Place {
+    fn tell(&self, result: Result<(), String>) {
+        let placed = self
+            .placed
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(placed) = placed {
+            placed(result);
+        }
+    }
+}
+
+/// A dropped item that its receiver wants at `target`. `placed` is always told once.
+pub struct Placement {
+    pub source: VfsUri,
+    pub target: PathBuf,
+    pub placed: Placed,
 }
 
 #[derive(Clone)]
@@ -174,6 +205,9 @@ impl Order {
 impl Drop for Order {
     fn drop(&mut self) {
         self.tell(Vec::new());
+        for place in &self.places {
+            place.tell(Err("the copy was stopped".to_owned()));
+        }
     }
 }
 
@@ -213,6 +247,9 @@ impl HandOver {
         cancelled: &(dyn Fn() -> bool + Sync),
         progress: &mut dyn FnMut(Progress),
     ) -> Result<OpReport, FmError> {
+        if !self.0.places.is_empty() {
+            return put(&self.0, backends, cancelled, progress);
+        }
         let base = crate::open_cmds::roomy_temp_dir();
         let (paths, report) = stage(&self.0.files, &base, backends, cancelled, progress)?;
         self.0.tell(paths);
@@ -250,9 +287,25 @@ fn stage(
         return Err(FmError::NoSpace("the temporary copy".to_owned()));
     }
     let dir = crate::open_cmds::private_temp_dir_in(base)?;
-    match copy_all(&files, needed, &dir, backends, cancelled, progress) {
-        Ok(mut paths) => {
-            paths.truncate(top.len());
+    let inside = |f: &Wanted| f.path.iter().fold(dir.clone(), |p, n| p.join(n));
+    // Those on this computer stay where they are.
+    let remote: Vec<Wanted> = files
+        .iter()
+        .filter(|f| f.on_phone_or_server())
+        .cloned()
+        .collect();
+    match copy_all(&remote, needed, &inside, backends, cancelled, progress) {
+        Ok(()) => {
+            let paths = top
+                .iter()
+                .map(|item| {
+                    if local(item) {
+                        crate::open_cmds::local_path(&item.uri)
+                    } else {
+                        Ok(inside(item))
+                    }
+                })
+                .collect::<Result<_, _>>()?;
             let skipped = left_out.len() as u64;
             left_out.truncate(MAX_NAMED);
             let report = OpReport {
@@ -270,22 +323,101 @@ fn stage(
     }
 }
 
+/// Write every item of `order` where its receiver wants it. One that fails does not stop the
+/// others, and leaves nothing behind.
+fn put(
+    order: &Order,
+    backends: &VfsRegistry,
+    cancelled: &(dyn Fn() -> bool + Sync),
+    progress: &mut dyn FnMut(Progress),
+) -> Result<OpReport, FmError> {
+    let mut report = OpReport::default();
+    let places = order.files.iter().zip(&order.places);
+    for (nth, (item, place)) in places.enumerate() {
+        let mut shown = |mut p: Progress| {
+            if order.files.len() > 1 {
+                p.items = TransferProgress {
+                    done: nth as u64,
+                    total: order.files.len() as u64,
+                };
+            }
+            progress(p);
+        };
+        match put_one(item, &place.target, backends, cancelled, &mut shown) {
+            Ok((done, left_out)) => {
+                place.tell(Ok(()));
+                report.done += done;
+                report.skipped += left_out.len() as u64;
+                let room = MAX_NAMED.saturating_sub(report.left_out.len());
+                report.left_out.extend(left_out.into_iter().take(room));
+            }
+            // The rest is told when the order is dropped.
+            Err(FmError::Cancelled) => return Err(FmError::Cancelled),
+            Err(e) => {
+                place.tell(Err(e.to_string()));
+                report.failed.push((item.uri.clone(), e));
+            }
+        }
+    }
+    Ok(report)
+}
+
+fn put_one(
+    item: &Wanted,
+    target: &Path,
+    backends: &VfsRegistry,
+    cancelled: &(dyn Fn() -> bool + Sync),
+    progress: &mut dyn FnMut(Progress),
+) -> Result<(u64, LeftOut), FmError> {
+    let folder = target.parent().filter(|_| target.is_absolute());
+    let folder = folder.ok_or_else(|| FmError::InvalidParams("no folder to write to".into()))?;
+    if target.symlink_metadata().is_ok() {
+        return Err(FmError::AlreadyExists(target.display().to_string()));
+    }
+    let top = std::slice::from_ref(item);
+    let (files, left_out) = expand(top, backends, &|_| false, cancelled, &mut |name| {
+        progress(Progress {
+            current: name.to_owned(),
+            ..Progress::default()
+        });
+    })?;
+    let needed = files
+        .iter()
+        .fold(0u64, |sum, f| sum.saturating_add(f.size.unwrap_or(0)));
+    if free_space(folder).is_some_and(|free| free < needed) {
+        return Err(FmError::NoSpace(item.name()));
+    }
+    let place = |f: &Wanted| {
+        f.path
+            .iter()
+            .skip(1)
+            .fold(target.to_path_buf(), |p, n| p.join(n))
+    };
+    let copied = copy_all(&files, needed, &place, backends, cancelled, progress);
+    if let Err(e) = copied {
+        // It was not there before, so what is there now is ours.
+        let _ = if item.folder {
+            std::fs::remove_dir_all(target)
+        } else {
+            std::fs::remove_file(target)
+        };
+        return Err(e);
+    }
+    Ok((files.len() as u64, left_out))
+}
+
+/// Copy `files` to where `place` says.
 fn copy_all(
     files: &[Wanted],
     total: u64,
-    dir: &Path,
+    place: &dyn Fn(&Wanted) -> PathBuf,
     backends: &VfsRegistry,
     cancelled: &dyn Fn() -> bool,
     progress: &mut dyn FnMut(Progress),
-) -> Result<Vec<PathBuf>, FmError> {
-    let mut paths = Vec::with_capacity(files.len());
+) -> Result<(), FmError> {
     let mut before = 0u64;
     for (nth, file) in files.iter().enumerate() {
-        if !file.on_phone_or_server() {
-            paths.push(crate::open_cmds::local_path(&file.uri)?);
-            continue;
-        }
-        let path = file.path.iter().fold(dir.to_path_buf(), |p, n| p.join(n));
+        let path = place(file);
         let named = |e: FmError| match e {
             FmError::Cancelled => e,
             e if e.is_no_space() => FmError::NoSpace(file.name()),
@@ -294,7 +426,6 @@ fn copy_all(
         if file.folder {
             // Its parent came before it.
             std::fs::create_dir(&path).map_err(|e| named(FmError::Io(e)))?;
-            paths.push(path);
             continue;
         }
         let mut moved = |bytes: u64| {
@@ -314,9 +445,8 @@ fn copy_all(
         };
         let bytes = copy_one(file, &path, backends, cancelled, &mut moved).map_err(named)?;
         before = before.saturating_add(bytes);
-        paths.push(path);
     }
-    Ok(paths)
+    Ok(())
 }
 
 fn copy_one(
@@ -400,6 +530,7 @@ impl Session {
         let mut order = Order {
             files: Vec::new(),
             tell: Mutex::new(Some(Box::new(tell))),
+            places: Vec::new(),
         };
         if sources.len() > fm_dragout::MAX_PATHS {
             return Err(FmError::InvalidParams(format!(
@@ -409,6 +540,26 @@ impl Session {
         }
         let promised = self.promise_files(sources)?;
         order.files = wanted(sources, promised);
+        self.submit_op(OpRequest::HandOver(HandOver(Arc::new(order))))
+    }
+
+    /// Write dropped items where their receiver wants them, as one job.
+    pub fn place(&mut self, items: Vec<Placement>) -> Result<JobId, FmError> {
+        let mut order = Order {
+            files: Vec::new(),
+            tell: Mutex::new(None),
+            places: Vec::new(),
+        };
+        let mut sources = Vec::new();
+        for item in items {
+            sources.push(item.source);
+            order.places.push(Place {
+                target: item.target,
+                placed: Mutex::new(Some(item.placed)),
+            });
+        }
+        let promised = self.promise_files(&sources)?;
+        order.files = wanted(&sources, promised);
         self.submit_op(OpRequest::HandOver(HandOver(Arc::new(order))))
     }
 
@@ -739,5 +890,71 @@ mod tests {
         assert_eq!(told(&[gone]), (true, Vec::new()), "the job fails");
         assert_eq!(told(&many), (false, Vec::new()), "no job");
         assert!(rx.try_recv().is_err(), "told once each");
+    }
+
+    #[test]
+    fn items_are_written_where_the_receiver_wants_them() {
+        let root = uri("sftp://host/r");
+        let trip = root.join("trip").expect("uri");
+        let mem = MemFs::new().with_scheme(Scheme::Sftp);
+        mem.mkdirs(&trip.join("empty").expect("uri")).expect("dirs");
+        mem.put_file(&trip.join("a.jpg").expect("uri"), b"0123")
+            .expect("file");
+        let mut backends = VfsRegistry::new();
+        backends.register_at(root.authority(), Arc::new(mem));
+        let base = tempfile::tempdir().expect("base");
+        let (tx, rx) = std::sync::mpsc::channel();
+        let place = |name: &str| {
+            let (tx, at) = (tx.clone(), name.to_owned());
+            Place {
+                target: base.path().join(name),
+                placed: Mutex::new(Some(Box::new(move |r: Result<(), String>| {
+                    let _ = tx.send((at, r.is_ok()));
+                }))),
+            }
+        };
+        std::fs::write(base.path().join("taken"), b"mine").expect("file");
+        let mut folder = item(&trip, "trip", 0);
+        folder.folder = true;
+        let order = Order {
+            files: vec![
+                // The receiver may choose another name.
+                folder.clone(),
+                item(&trip.join("a.jpg").expect("uri"), "cut.jpg", 1000),
+                item(&trip.join("a.jpg").expect("uri"), "a.jpg", 4),
+                item(&trip.join("a.jpg").expect("uri"), "a.jpg", 4),
+            ],
+            tell: Mutex::new(None),
+            places: ["trip 2", "cut.jpg", "taken", "a.jpg"].map(place).into(),
+        };
+        let report = put(&order, &backends, &|| false, &mut |_| {}).expect("report");
+        drop(order);
+        assert_eq!((report.done, report.failed.len()), (4, 2));
+        let told: Vec<_> = rx.try_iter().collect();
+        let ok = |name: &str, ok| (name.to_owned(), ok);
+        assert_eq!(
+            told,
+            [
+                ok("trip 2", true),
+                ok("cut.jpg", false),
+                ok("taken", false),
+                ok("a.jpg", true)
+            ]
+        );
+        let read = |name: &str| std::fs::read(base.path().join(name)).ok();
+        assert_eq!(read("trip 2/a.jpg"), Some(b"0123".to_vec()));
+        assert!(base.path().join("trip 2/empty").is_dir());
+        assert_eq!(read("taken"), Some(b"mine".to_vec()), "never overwritten");
+        assert_eq!(read("cut.jpg"), None, "no half file");
+
+        let order = Order {
+            files: vec![folder],
+            tell: Mutex::new(None),
+            places: vec![place("trip 3")],
+        };
+        assert!(put(&order, &backends, &|| true, &mut |_| {}).is_err());
+        drop(order);
+        assert_eq!(rx.try_iter().collect::<Vec<_>>(), [ok("trip 3", false)]);
+        assert!(!base.path().join("trip 3").exists());
     }
 }

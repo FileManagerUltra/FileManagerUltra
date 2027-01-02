@@ -2432,6 +2432,7 @@ dependencies = [
  "fm-dragout",
  "fm-engine",
  "fm-layout",
+ "fm-macout",
  "fm-testkit",
  "fm-ui",
  "fm-vfs",
@@ -2654,6 +2655,17 @@ dependencies = [
  "fm-vfs",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "fm-macout"
+version = "0.7.0"
+dependencies = [
+ "block2 0.6.2",
+ "fm-dragout",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
 ]
 
 [[package]]

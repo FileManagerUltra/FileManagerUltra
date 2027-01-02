@@ -24,6 +24,7 @@ fm-testkit = { path = "crates/testkit" }
 fm-dragout = { path = "crates/dragout" }
 fm-wayland = { path = "crates/wayland" }
 fm-winout = { path = "crates/winout" }
+fm-macout = { path = "crates/macout" }
 fm-winsec = { path = "crates/winsec" }
 fm-winmtp = { path = "crates/winmtp" }
 fm-ops = { path = "crates/ops" }
@@ -148,6 +149,11 @@ wayland-client = "0.31"
 wayland-backend = { version = "0.3", default-features = false }
 rustix = "1"
 windows-core = "0.101"
+# macOS drag source (fm-macout); eframe and souvlaki bring the same versions.
+block2 = "0.6"
+objc2 = "0.6"
+objc2-foundation = "0.3"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std"] }
 windows = "0.101"
 winresource = "0.1"
 # Safe volume serial numbers, to tell whether a move stays on one disk.

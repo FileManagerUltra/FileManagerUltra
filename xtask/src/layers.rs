@@ -24,6 +24,7 @@ const TABLE: &[(&str, u8)] = &[
     ("fm-dragout", 0),
     ("fm-wayland", 0),
     ("fm-winout", 0),
+    ("fm-macout", 0),
     ("fm-winsec", 0),
     ("fm-winmtp", 0),
     ("fm-ops", 1),

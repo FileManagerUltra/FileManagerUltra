@@ -2,14 +2,19 @@
 //! files continue as an OS drag so other applications (a browser drop field, an editor)
 //! can receive them. The protocol work lives in `fm-dragout`; this only decides *when*.
 
+#[cfg(any(target_os = "macos", test))]
+mod mac;
+
 use std::path::PathBuf;
 
 use eframe::egui;
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
+use fm_dragout::DragOut;
+#[cfg(not(any(windows, target_os = "macos")))]
 use fm_dragout::later::Answer;
 #[cfg(windows)]
 use fm_dragout::remote::{List, Progress, RemoteItem};
-use fm_dragout::{DragError, DragOut, Outcome};
+use fm_dragout::{DragError, Outcome};
 use fm_engine::Session;
 #[cfg(not(windows))]
 use fm_engine::fileops::OpState;
@@ -18,9 +23,12 @@ use fm_ui::dnd::DragPayload;
 #[derive(Default)]
 pub struct OutDrag {
     /// The drag under way, and earlier drops that are still being served.
+    #[cfg(not(any(windows, target_os = "macos")))]
     active: Vec<DragOut>,
+    #[cfg(target_os = "macos")]
+    mac: mac::MacDrag,
     /// Files on a phone or server that need a copy on this computer once they are dropped.
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "macos")))]
     later: Vec<Later>,
     /// The compositor owns the pointer during an OS drag, so egui never sees the button
     /// release and would ignore the next press. Inject it where the drag started.
@@ -42,7 +50,7 @@ struct Taken {
 }
 
 /// A drag of files from a phone or server to a program that needs files with a path.
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 struct Later {
     answer: Answer,
     sources: Vec<fm_vfs::VfsUri>,
@@ -128,16 +136,13 @@ impl OutDrag {
     /// Call once per frame, before the panes draw. Returns files dropped by other apps.
     pub fn update(&mut self, ctx: &egui::Context, session: &mut Session) -> Vec<Incoming> {
         let incoming = self.poll_wayland(ctx, session);
-        let (over, active): (Vec<_>, Vec<_>) = std::mem::take(&mut self.active)
-            .into_iter()
-            .partition(DragOut::is_finished);
-        self.active = active;
-        for drag in over {
-            self.report(session, drag);
-        }
+        #[cfg(not(any(windows, target_os = "macos")))]
+        self.follow_active(session);
+        #[cfg(target_os = "macos")]
+        self.mac.follow(ctx, session);
         #[cfg(windows)]
         self.follow_taken(session);
-        #[cfg(not(windows))]
+        #[cfg(not(any(windows, target_os = "macos")))]
         self.follow_later(session);
         self.start_if_leaving(ctx, session);
         incoming
@@ -179,11 +184,21 @@ impl OutDrag {
         Vec::new()
     }
 
+    /// Report drags that ended, and keep the others.
+    #[cfg(not(any(windows, target_os = "macos")))]
+    fn follow_active(&mut self, session: &mut Session) {
+        let (over, active): (Vec<_>, Vec<_>) = std::mem::take(&mut self.active)
+            .into_iter()
+            .partition(DragOut::is_finished);
+        self.active = active;
+        for drag in over {
+            self.report(session, drag);
+        }
+    }
+
+    #[cfg(not(any(windows, target_os = "macos")))]
     fn report(&self, session: &mut Session, drag: DragOut) {
-        #[cfg(not(windows))]
         let told = !self.later.is_empty();
-        #[cfg(windows)]
-        let told = false;
         match drag.finish() {
             Ok(Outcome::Dropped) if !told => {
                 session.info = Some((
@@ -221,7 +236,7 @@ impl OutDrag {
     }
 
     /// Copy dropped files of a phone or server for their receiver, and say how that went.
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "macos")))]
     fn follow_later(&mut self, session: &mut Session) {
         let say = |session: &mut Session, text: String| {
             session.info = Some((text, std::time::Instant::now()));
@@ -279,7 +294,7 @@ impl OutDrag {
 
     /// Offer files on a phone or server. They are copied to this computer once they are
     /// dropped; the receiver waits for that.
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "macos")))]
     fn start_remote(&mut self, ctx: &egui::Context, payload: &DragPayload, session: &mut Session) {
         // Says now what cannot be dragged, rather than after the drop.
         if let Err(err) = session.promise_files(&payload.sources) {
@@ -300,7 +315,7 @@ impl OutDrag {
     }
 
     /// Start the drag on the window system in use. It replaces one that was not dropped yet.
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "macos")))]
     fn start_answered(&mut self, answer: Answer, allow_move: bool) -> Result<(), DragError> {
         #[cfg(target_os = "linux")]
         if let Some(wl) = self.wl.as_mut() {
@@ -366,6 +381,14 @@ impl OutDrag {
         }
     }
 
+    /// Offer files on a phone or server; they are written where they are dropped.
+    #[cfg(target_os = "macos")]
+    fn start_remote(&mut self, ctx: &egui::Context, payload: &DragPayload, session: &mut Session) {
+        if let Err(err) = self.mac.start(ctx, &payload.sources, false, session) {
+            session.notice = Some(err);
+        }
+    }
+
     fn start_if_leaving(&mut self, ctx: &egui::Context, session: &mut Session) {
         let Some(payload) = egui::DragAndDrop::payload::<DragPayload>(ctx) else {
             return;
@@ -389,7 +412,7 @@ impl OutDrag {
         // Other applications copy; Shift held as the drag leaves the window allows a move.
         let allow_move = ctx.input(|i| i.modifiers.shift);
         let paths = local_paths(&payload);
-        if cfg!(any(windows, target_os = "linux")) && paths.len() < payload.sources.len() {
+        if paths.len() < payload.sources.len() {
             self.start_remote(ctx, &payload, session);
             return;
         }
@@ -399,6 +422,11 @@ impl OutDrag {
             );
             return;
         }
+        #[cfg(target_os = "macos")]
+        if let Err(err) = self.mac.start(ctx, &payload.sources, allow_move, session) {
+            session.notice = Some(err);
+        }
+        #[cfg(not(target_os = "macos"))]
         self.start_native(paths, allow_move, session);
     }
 
@@ -417,7 +445,7 @@ impl OutDrag {
         }
     }
 
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "macos")))]
     fn start_native(&mut self, paths: Vec<PathBuf>, allow_move: bool, session: &mut Session) {
         let started = fm_dragout::uri_list(&paths)
             .and_then(|list| self.start_answered(Answer::ready(list), allow_move));

@@ -18,6 +18,7 @@ workspace = true
 [dependencies]
 fm-brand.workspace = true
 fm-dragout.workspace = true
+fm-macout.workspace = true
 fm-engine.workspace = true
 fm-layout.workspace = true
 fm-ui.workspace = true
