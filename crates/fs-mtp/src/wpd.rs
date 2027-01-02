@@ -120,6 +120,20 @@ impl Device for Wpd {
         }
     }
 
+    fn lists_in_parts(&self) -> bool {
+        // Measured on a Pixel 7 (2027-01): 16 objects a request are as fast as 128.
+        true
+    }
+
+    fn items(&mut self, ids: &[Id]) -> Result<Vec<Item>, MtpError> {
+        let names = ids
+            .iter()
+            .map(|id| name(id).map(str::to_owned))
+            .collect::<Result<Vec<_>, _>>()?;
+        let found = self.0.objects(&names).map_err(error)?;
+        Ok(found.into_iter().map(item).collect())
+    }
+
     fn storages(&mut self) -> Result<Vec<(Id, StorageInfo)>, MtpError> {
         Ok(self
             .0

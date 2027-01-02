@@ -13,6 +13,7 @@
 use std::cell::Cell;
 use std::collections::{BTreeSet, HashMap};
 use std::io::{Read, Write};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -118,6 +119,17 @@ impl Traffic {
     /// Whether a file job runs on the server of `uri`, so background scans there are paused.
     pub fn job_running(&self, uri: &VfsUri) -> bool {
         server_of(uri).is_some_and(|server| self.lock().get(&server).is_some_and(|s| s.jobs > 0))
+    }
+
+    /// Whether the user waits for something on the server of `uri` at this moment.
+    pub(crate) fn user_waits(&self, uri: &VfsUri) -> bool {
+        server_of(uri).is_some_and(|server| self.in_use(&server))
+    }
+
+    fn in_use(&self, server: &str) -> bool {
+        self.lock()
+            .get(server)
+            .is_some_and(|s| s.jobs > 0 || s.actions > 0)
     }
 
     /// `vfs` for a background scan of `folder`: on a server every folder read waits its turn,
@@ -243,11 +255,28 @@ impl Vfs for Polite {
         self.vfs.scheme()
     }
     fn read_dir(&self, uri: &VfsUri) -> Result<Vec<Entry>, FmError> {
-        let asked = Instant::now();
-        let turn = self.traffic.turn(&self.server, &*self.ended);
-        *self.waited.lock().unwrap_or_else(PoisonError::into_inner) += asked.elapsed();
-        let _turn = turn.ok_or(FmError::Cancelled)?;
-        self.vfs.read_dir(uri)
+        // The folder the user just opened is counted at once: nobody has to wait for that.
+        if let Some(listed) = self.vfs.listed_just_now(uri) {
+            return Ok(listed);
+        }
+        loop {
+            let asked = Instant::now();
+            let turn = self.traffic.turn(&self.server, &*self.ended);
+            *self.waited.lock().unwrap_or_else(PoisonError::into_inner) += asked.elapsed();
+            let _turn = turn.ok_or(FmError::Cancelled)?;
+            // A phone stops half-way a folder when the user wants something: then it waits
+            // for its turn again and goes on.
+            let gave_way = AtomicBool::new(false);
+            let stop = || {
+                let wanted = self.traffic.in_use(&self.server);
+                gave_way.store(wanted, Ordering::Relaxed);
+                wanted || (self.ended)()
+            };
+            match self.vfs.read_dir_aside(uri, &stop) {
+                Err(FmError::Cancelled) if gave_way.load(Ordering::Relaxed) => {}
+                listed => return listed,
+            }
+        }
     }
     fn stat(&self, uri: &VfsUri) -> Result<Entry, FmError> {
         self.vfs.stat(uri)
@@ -279,7 +308,6 @@ impl Vfs for Polite {
 mod tests {
     use super::*;
     use fm_testkit::MemFs;
-    use std::sync::atomic::{AtomicBool, Ordering};
 
     fn uri(u: &str) -> VfsUri {
         VfsUri::parse(u).expect("uri")

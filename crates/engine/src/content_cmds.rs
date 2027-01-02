@@ -486,9 +486,15 @@ impl Session {
             );
         }
         let live = snapshot.is_some();
+        // A count may be shared with others, so it does not end with this preview.
+        let counted = entries.len() == 1
+            && recursive
+            && entry.is_dir_like()
+            && crate::summary::counts_fully(&entry.uri);
         let vfs: Arc<dyn Vfs> = match snapshot {
             Some(text) => text,
             None => match self.backends.require(&entry.uri) {
+                Ok(vfs) if counted => vfs,
                 Ok(vfs) => self.phone_content(&entry, &flag).unwrap_or(vfs),
                 Err(e) => return failed(e.to_string()),
             },
@@ -524,7 +530,7 @@ impl Session {
             });
             return None;
         }
-        if recursive && entry.is_dir_like() && crate::summary::counts_fully(&entry.uri) {
+        if counted {
             let deliver = {
                 let flag = flag.clone();
                 move |content| {

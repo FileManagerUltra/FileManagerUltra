@@ -294,9 +294,20 @@ impl<T: Transport> Session<T> {
     /// with GetObjectHandles and one GetObjectInfo per child. Sizes of 4 GiB and more are
     /// completed with the 64-bit size property.
     pub fn list(&mut self, storage: u32, parent: u32) -> Result<Vec<Object>, MtpError> {
+        self.list_until(storage, parent, &|| false)
+    }
+
+    /// [`list`](Self::list) that ends with [`MtpError::Cancelled`] before its next request
+    /// once `stop` says so.
+    pub fn list_until(
+        &mut self,
+        storage: u32,
+        parent: u32,
+        stop: &dyn Fn() -> bool,
+    ) -> Result<Vec<Object>, MtpError> {
         let mut objects = None;
         if parent != special::ROOT && self.prop_list != PropList::Broken {
-            match self.list_props(parent) {
+            match self.list_props(parent, stop) {
                 Ok(list) => {
                     self.prop_list = PropList::Works;
                     objects = Some(list);
@@ -311,7 +322,7 @@ impl<T: Transport> Session<T> {
         }
         let mut objects = match objects {
             Some(list) => list,
-            None => self.list_each(storage, parent)?,
+            None => self.list_each(storage, parent, stop)?,
         };
         for o in &mut objects {
             if o.size.is_none() && !o.is_dir() {
@@ -324,9 +335,16 @@ impl<T: Transport> Session<T> {
     /// One request per property we use, for all children at once: asking for every
     /// property makes Android look each file up in its media database (about 4 ms a file on
     /// a Pixel 7); these few come from the file itself.
-    fn list_props(&mut self, parent: u32) -> Result<Vec<Object>, MtpError> {
+    fn list_props(
+        &mut self,
+        parent: u32,
+        stop: &dyn Fn() -> bool,
+    ) -> Result<Vec<Object>, MtpError> {
         let mut props = Vec::new();
         for code in LISTED {
+            if stop() {
+                return Err(MtpError::Cancelled);
+            }
             let bytes = self.collect(
                 op::GET_OBJECT_PROP_LIST,
                 &[parent, 0, u32::from(code), 0, 1],
@@ -347,10 +365,18 @@ impl<T: Transport> Session<T> {
         Ok(Reader::new(&bytes).array_u32()?)
     }
 
-    fn list_each(&mut self, storage: u32, parent: u32) -> Result<Vec<Object>, MtpError> {
+    fn list_each(
+        &mut self,
+        storage: u32,
+        parent: u32,
+        stop: &dyn Fn() -> bool,
+    ) -> Result<Vec<Object>, MtpError> {
         let handles = self.handles(storage, parent)?;
         let mut out = Vec::with_capacity(handles.len().min(4096));
         for h in handles {
+            if stop() {
+                return Err(MtpError::Cancelled);
+            }
             match self.object_info(h) {
                 Ok(info) => out.push(info.object(h)),
                 // Removed between the two requests: skip it.

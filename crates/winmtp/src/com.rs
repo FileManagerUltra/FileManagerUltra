@@ -643,24 +643,29 @@ impl Device {
     }
 
     pub(crate) fn children(&self, parent: &str) -> Result<Vec<Object>, Error> {
-        let ids = self.enumerate(parent)?;
+        self.objects(&self.enumerate(parent)?)
+    }
+
+    /// The objects with these ids; ones that are gone are left out.
+    pub(crate) fn objects(&self, ids: &[String]) -> Result<Vec<Object>, Error> {
+        com()?;
         if ids.is_empty() {
             return Ok(Vec::new());
         }
-        if let Some(found) = self.children_bulk(&ids)? {
+        if let Some(found) = self.children_bulk(ids)? {
             return Ok(found);
         }
         let wanted = keys(&LIST_KEYS)?;
         let mut out = Vec::with_capacity(ids.len().min(4096));
         for id in ids {
             self.tick();
-            let v = match self.values(&id, &wanted) {
+            let v = match self.values(id, &wanted) {
                 Ok(v) => v,
                 // Removed meanwhile.
                 Err(Error::NotFound) => continue,
                 Err(e) => return Err(e),
             };
-            if let Some(o) = object(&v, id) {
+            if let Some(o) = object(&v, id.clone()) {
                 out.push(o);
             }
         }

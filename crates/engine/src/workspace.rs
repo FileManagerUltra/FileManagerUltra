@@ -757,6 +757,13 @@ impl Session {
                 st.tree = fm_layout::TreeState::new(net.clone());
                 st.navigate(net);
             }
+            // Saved before trees followed a pane to a phone.
+            if st.kind == PaneKind::Files
+                && st.location.scheme() == Scheme::Mtp
+                && st.tree.root.scheme() != Scheme::Mtp
+            {
+                st.reveal_location();
+            }
             // Only the selected folder is saved: local trees always start at `/`.
             if st.kind == PaneKind::Files
                 && st.location.scheme() == Scheme::File

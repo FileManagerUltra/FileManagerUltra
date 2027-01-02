@@ -83,11 +83,15 @@ Each pane SHALL show its current location in a chrome bar, in the location's dis
 - **THEN** the Authentication Required popup opens for `192.168.0.50`, no "no backend" error is shown, and after signing in the pane shows `media`
 
 ### Requirement: Show in Files
-`pane.reveal {pane?}` (Go > Show in Files, Ctrl+Shift+L, focused pane by default) SHALL reveal a Files pane's current folder in its own tree, expanding the sidebar if necessary, and scroll its cursor into view without changing selection. For Content, reveal the edited file, else first shown item or folder. For Git, reveal the selected row. These external reveals SHALL use the last focused compatible Files pane or open one when needed, focus it, clear its quick filter, expand and scroll its tree to the parent and select and scroll to the item even if already in that directory. With no target the command SHALL be disabled and return an error.
+`pane.reveal {pane?}` (Go > Show in Files, Ctrl+Shift+L, focused pane by default) SHALL reveal a Files pane's current folder in its own tree, expanding the sidebar if necessary, and scroll its cursor into view without changing selection. When the cursor is on a folder directly in the current folder, the tree SHALL also expand the current folder, scroll to that folder and outline it, with "selected in the file list, not opened" in its accessible description; the current folder SHALL stay the selected node, nothing SHALL be opened, and the outline SHALL go once the cursor leaves that folder. For Content, reveal the edited file, else first shown item or folder. For Git, reveal the selected row. These external reveals SHALL use the last focused compatible Files pane or open one when needed, focus it, clear its quick filter, expand and scroll its tree to the parent and select and scroll to the item even if already in that directory. With no target the command SHALL be disabled and return an error.
 
 #### Scenario: The tree was scrolled away
 - **WHEN** the user invokes the Files header target in a recursive gallery rooted at Holiday
 - **THEN** the tree reveals Holiday even if a tile in France is selected
+
+#### Scenario: A folder selected in the list
+- **WHEN** the pane shows `/work`, its cursor is on the folder `photos` and the user invokes the Files header target
+- **THEN** the tree scrolls to `photos` and outlines it, `/work` stays selected and the list still shows `/work`
 
 #### Scenario: A selected thumbnail
 - **WHEN** the user invokes the tile context action Show in Files for `/work/a/hooks/pre-push`

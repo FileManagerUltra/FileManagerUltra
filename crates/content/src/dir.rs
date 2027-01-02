@@ -118,6 +118,7 @@ fn walk(vfs: &dyn Vfs, root: Vec<Entry>, scan: &Scan, mut doc: DirDoc) -> DirDoc
         list.sort_by(entry_order);
         let system_root = is_linux_server_root(&list);
         let mut below: Vec<(Vec<Entry>, String, usize)> = Vec::new();
+        let mut folders: Vec<(Entry, String)> = Vec::new();
         for child in list {
             if cancel.is_some_and(|c| c()) {
                 break 'walk;
@@ -155,17 +156,41 @@ fn walk(vfs: &dyn Vfs, root: Vec<Entry>, scan: &Scan, mut doc: DirDoc) -> DirDoc
                     doc.other_filesystems += 1;
                     continue;
                 }
-                if depth >= limits.dir_scan_depth || opened >= limits.dir_scan_dirs {
-                    doc.truncated = true;
-                    continue;
+                folders.push((child, shown));
+            }
+        }
+        // Everything in this folder is counted before the first subfolder is read: one large
+        // folder on a phone takes half a minute.
+        for (child, shown) in folders {
+            if cancel.is_some_and(|c| c()) {
+                break 'walk;
+            }
+            if Instant::now() >= deadline
+                || depth >= limits.dir_scan_depth
+                || opened >= limits.dir_scan_dirs
+            {
+                doc.truncated = true;
+                continue;
+            }
+            // A local folder is read in no time: reporting early would only flicker.
+            let slow = child.uri.scheme() != Scheme::File;
+            if let Some(report) = progress
+                && ((slow && report_after == PROGRESS_FIRST)
+                    || last_report.elapsed() >= report_after)
+            {
+                report_after = PROGRESS_EVERY;
+                last_report = Instant::now();
+                report(DirDoc {
+                    scanning: true,
+                    ..doc.clone()
+                });
+            }
+            match vfs.read_dir(&child.uri) {
+                Ok(children) => {
+                    opened += 1;
+                    below.push((children, format!("{shown}/"), depth + 1));
                 }
-                match vfs.read_dir(&child.uri) {
-                    Ok(children) => {
-                        opened += 1;
-                        below.push((children, format!("{shown}/"), depth + 1));
-                    }
-                    Err(_) => doc.unreadable += 1,
-                }
+                Err(_) => doc.unreadable += 1,
             }
         }
         // Pop order reverses again: push the last folder first so the first one is walked next.
@@ -373,6 +398,26 @@ mod tests {
         fs.put_str("/r/docs/deep/c.txt", b"123456789").expect("c");
         fs.put_str("/r/.hidden/h.txt", b"hid").expect("h");
         fs
+    }
+
+    #[test]
+    fn a_remote_folder_reports_its_own_contents_before_reading_a_subfolder() {
+        let fs = MemFs::new().with_scheme(Scheme::Sftp);
+        let at = uri("sftp://host/r");
+        let sub = at.join("sub").expect("uri");
+        fs.mkdirs(&sub).expect("dirs");
+        for (folder, name) in [(&at, "a.txt"), (&at, "b.txt"), (&sub, "c.txt")] {
+            fs.put_file(&folder.join(name).expect("uri"), b"x")
+                .expect("file");
+        }
+        let seen = std::cell::RefCell::new(Vec::new());
+        let report = |d: crate::DirDoc| seen.borrow_mut().push((d.scanning, d.files, d.dirs));
+        let folder = Entry::new(at, fm_vfs::EntryKind::Dir);
+        let limits = Limits::default();
+        let doc = summarize_cancellable(&fs, &folder, &limits, true, true, None, Some(&report))
+            .expect("summary");
+        assert_eq!(seen.borrow().first(), Some(&(true, 2, 1)));
+        assert_eq!((doc.files, doc.dirs), (3, 1));
     }
 
     #[test]

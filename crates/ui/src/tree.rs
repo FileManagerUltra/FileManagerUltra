@@ -50,8 +50,12 @@ struct Pending {
 /// after the directory itself, so the flat list nests exactly like the tree.
 /// An explicit stack (never recursion) keeps deeply nested trees off the call
 /// stack and bounds the walk by [`MAX_ROWS`].
-fn root_label(root: &VfsUri) -> String {
-    if root.scheme() == fm_vfs::Scheme::Network {
+fn root_label(s: &Session, root: &VfsUri) -> String {
+    if root.scheme() == fm_vfs::Scheme::Mtp {
+        s.volumes
+            .phone_name(root)
+            .unwrap_or_else(|| "Phone".to_string())
+    } else if root.scheme() == fm_vfs::Scheme::Network {
         "Network".to_string()
     } else if root.scheme() == fm_vfs::Scheme::Servers {
         "Servers".to_string()
@@ -77,7 +81,7 @@ fn collect_rows(s: &Session, pane: PaneId, root: &VfsUri) -> Vec<Row> {
     // Children are pushed in reverse so the LIFO pop visits siblings in sorted order,
     // each one before its own children.
     let mut stack = vec![Pending {
-        name: root_label(root),
+        name: root_label(s, root),
         uri: root.clone(),
         depth: 0,
         parent: None,
@@ -222,6 +226,9 @@ enum KeyOutcome {
     CollapseAll,
 }
 
+/// What a screen reader hears about the folder the target button pointed out.
+const POINTED: &str = "selected in the file list, not opened";
+
 /// Render the tree for one pane. Returns the uri to open (`nav.open`), if the
 /// user activated an entry.
 pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Option<VfsUri> {
@@ -253,6 +260,9 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
         }
     }
     let rows = collect_rows(s, pane, &root);
+    let marked = s
+        .tree_mark(pane)
+        .filter(|uri| rows.iter().any(|r| r.uri == *uri));
     // egui drops keyboard focus the moment a widget stops rendering (its
     // dead-mans switch) — which happens to every child row while a refresh
     // re-reads the directory. `remembered` is the pane-state copy of the
@@ -285,6 +295,7 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
         ui.spacing_mut().interact_size.y = tokens.row_height;
         for row in &rows {
             let selected = row.uri == location;
+            let pointed = marked.as_ref() == Some(&row.uri);
             let indent = row.depth as f32 * (tokens.font_size + tokens.padding);
             ui.horizontal(|ui| {
                 ui.add_space(indent);
@@ -321,7 +332,21 @@ pub fn show(ui: &mut Ui, s: &mut Session, pane: PaneId, tokens: &Tokens) -> Opti
                              bar inside the archive"
                     ));
                 }
-                if reveal && selected {
+                if pointed {
+                    // Only pointed out: the folder the pane is in stays the selected one.
+                    ui.painter().rect_stroke(
+                        response.rect,
+                        2.0,
+                        egui::Stroke::new(2.0, tokens.accent),
+                        egui::StrokeKind::Inside,
+                    );
+                    // The path every row describes itself with, and why this one stands out.
+                    let path = fm_engine::item_cmds::display_path(&row.uri);
+                    ui.ctx().accesskit_node_builder(response.id, |node| {
+                        node.set_description(format!("{path} ({POINTED})"));
+                    });
+                }
+                if reveal && (pointed || (selected && marked.is_none())) {
                     response.scroll_to_me(Some(egui::Align::Center));
                     revealed = true;
                 }
@@ -1121,6 +1146,30 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_phone_shows_in_the_tree_by_its_name() {
+        let mut s = Session::default();
+        let phone = VfsUri::mtp_root("0123456789abcdef").expect("phone");
+        let store = phone.join("Internal shared storage").expect("uri");
+        let pane = s.layout.state_mut(1).expect("pane");
+        pane.navigate(store);
+        let root = pane.tree.root.clone();
+        assert_eq!(root, phone);
+        let first = |s: &Session| collect_rows(s, 1, &root).first().map(|r| r.name.clone());
+        assert_eq!(first(&s).as_deref(), Some("Phone"));
+        s.volumes.replace(vec![fm_engine::devices::Device {
+            name: "Pixel 7".into(),
+            mount: phone,
+            filesystem: String::new(),
+            total: None,
+            free: None,
+            identity: "0123456789abcdef".into(),
+            removal: fm_engine::devices::Removal::Release,
+            image: None,
+        }]);
+        assert_eq!(first(&s).as_deref(), Some("Pixel 7"));
+    }
+
     /// Navigating to a deep folder scrolls the tree to it, even while rows are still loading.
     #[test]
     fn navigating_scrolls_the_tree_to_the_folder() {
@@ -1222,6 +1271,51 @@ mod tests {
             );
         }
         assert_ne!(ctx.memory(|m| m.focused()), Some(beside));
+    }
+
+    #[test]
+    fn a_pointed_out_folder_is_named_and_the_open_one_stays_selected() {
+        use egui_kittest::kittest::{NodeT, Queryable};
+        let mut s = Session::new().expect("session");
+        let mem = MemFs::new();
+        mem.mkdirs_str("/home/alice/a").expect("mkdirs");
+        mem.mkdirs_str("/home/alice/b").expect("mkdirs");
+        s.backends.register(Arc::new(mem));
+        let home = VfsUri::parse("/home/alice").expect("uri");
+        {
+            let pane = s.layout.state_mut(1).expect("pane");
+            pane.tree = fm_layout::TreeState::new(home.clone());
+            pane.location = home.clone();
+            pane.listing.on_current = false;
+            pane.listing.on_parent = false;
+            pane.listing.select_only(Some("b"), 1);
+        }
+        s.submit_read(home.clone()).expect("submit");
+        wait_ready(&mut s, &home);
+        s.dispatch("pane.reveal", &serde_json::json!({"pane": 1}))
+            .expect("reveal");
+        for tokens in [Tokens::dark(), Tokens::light()] {
+            let mut h = egui_kittest::Harness::new_ui_state(
+                |ui, s: &mut Session| {
+                    assert!(show(ui, s, 1, &tokens).is_none(), "nothing opens");
+                },
+                std::mem::take(&mut s),
+            );
+            h.run_steps(3);
+            let about = |name: &str| {
+                let node = h.get_by_label_contains(name);
+                let node = node.accesskit_node();
+                (node.toggled(), node.description())
+            };
+            let (on, told) = about(" b");
+            assert_eq!(on, Some(egui::accesskit::Toggled::False));
+            assert!(told.is_some_and(|t| t.contains("/home/alice/b") && t.contains(POINTED)));
+            let (on, told) = about(" alice");
+            assert_eq!(on, Some(egui::accesskit::Toggled::True));
+            assert!(told.is_none_or(|t| !t.contains(POINTED)));
+            s = std::mem::take(h.state_mut());
+        }
+        assert_eq!(s.layout.state(1).expect("pane").location, home);
     }
 
     #[test]
