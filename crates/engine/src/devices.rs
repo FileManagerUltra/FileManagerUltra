@@ -366,6 +366,13 @@ impl Devices {
                 .is_some_and(|(_, device)| device.mount.is_same_or_descendant_of(uri))
     }
 
+    /// The name of the phone whose top folder is `root`, for display.
+    pub fn phone_name(&self, root: &VfsUri) -> Option<String> {
+        root.mtp_device()?;
+        let phone = self.entries.iter().find(|d| d.mount == *root)?;
+        Some(display_text(&phone.name))
+    }
+
     pub(crate) fn unavailable(&self, uri: &VfsUri) -> bool {
         self.unavailable
             .iter()
@@ -885,6 +892,61 @@ mod tests {
             })
             .is_none()
         );
+    }
+
+    #[test]
+    fn a_phone_that_left_usb_for_a_moment_opens_again() {
+        use fm_fs_mtp::fake::FakeDevice;
+        use fm_fs_mtp::session::Transport;
+
+        let key = fm_fs_mtp::device_key("18d1-4ee1-TEST");
+        let phone = phone_device(fm_fs_mtp::PhoneInfo {
+            key,
+            name: "Pixel 7".into(),
+        })
+        .expect("device");
+        let top = phone.mount.clone();
+        let root = top.join("Internal shared storage").expect("uri");
+        let dev = FakeDevice::new();
+        let mut s = crate::Session::default();
+        s.prefs.remote_poll_secs = 1;
+        s.backends
+            .register_mtp(std::sync::Arc::new(fm_fs_mtp::MtpFs::with_transport(
+                Box::new(move |_| Ok(Box::new(dev.transport()) as Box<dyn Transport>)),
+            )));
+        let pane = s.layout.focused();
+        s.layout
+            .state_mut(pane)
+            .expect("pane")
+            .navigate(root.clone());
+        let scan = |s: &mut crate::Session, found: Vec<Device>| {
+            s.volumes.start(move || Ok(found)).expect("scan");
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while s.volumes.scanning() {
+                s.pump_devices();
+                assert!(Instant::now() < deadline);
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        };
+        s.volumes.replace(vec![phone.clone()]);
+        scan(&mut s, Vec::new());
+        s.poll();
+        assert!(
+            matches!(s.dirs.state(&root), crate::DirState::Failed { message, .. }
+                if message.contains("was disconnected"))
+        );
+        assert!(s.phone_refresh_wake().is_none(), "nothing to wait for yet");
+        // The tree asks for the phone's top folder, which fails too.
+        s.ensure_read(top.clone()).expect("read");
+        assert!(matches!(s.dirs.state(&top), crate::DirState::Failed { .. }));
+        scan(&mut s, vec![phone]);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !s.dirs.state(&root).is_ready() {
+            s.poll();
+            assert!(Instant::now() < deadline, "{:?}", s.dirs.state(&root));
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(s.dirs.state(&top), crate::DirState::Absent, "read again");
     }
 
     #[test]

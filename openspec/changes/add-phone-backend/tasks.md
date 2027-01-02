@@ -33,6 +33,9 @@
 - [ ] 4.5 Phone panes refresh by themselves (plan approved by the user 2027-01-01, both steps). Step 1, regular checks, is done: `engine::phone_refresh` checks visible phone folders on the `mtp` lane with `MtpFs::check` (the ids of the folder in one request, a full listing only when they differ, or after a minute and at least 20 times the last listing's time), at the remote refresh interval and at most a tenth of the phone's time, not during file jobs. Step 2, the phone's own reports, is done against the fake phone: `fm-fs-mtp::events` takes MTP ObjectAdded/Removed/InfoChanged and StoreAdded/Removed from the USB interrupt endpoint and the WPD event callback (`Advise`) as hints; a hint brings the next check forward (0.2 s), and a check asks about up to 16 new or reported files one by one instead of listing the folder. Still open: a check of both steps on a real phone (the Console's "phone" source says "it reports changes by itself" at Debug level after the first report)
 - [ ] 4.4 AccessKit names for phone entries; Orca check (names and roles done for the fast-transfer switch, its state and Release, checked in egui_kittest; Orca check open)
 - [x] 4.6 Content beside a phone pane: no second listing, previews stop when the pane moves on (`engine::phone_content`)
+- [x] 4.7 A pane waiting for its phone (charge only, disconnected for a moment, held by another program) opens by itself, like a locked one (checked against the fake phone; real phone open)
+- [x] 4.8 The tree is rooted at the phone a pane shows, under its name, and at local files again after it
+- [x] 4.9 Counts and background checks give way to the user, also inside a large folder (`Vfs::read_dir_aside`, 16 objects at a time; checked against a slow fake phone; to measure on the Pixel 7 over WPD)
 
 ## 5. ADB fast path (per D3)
 

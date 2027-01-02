@@ -75,6 +75,14 @@ pub trait Device: Send {
     }
     /// One object as [`list`](Device::list) gives it; `None` when it is gone or unusable.
     fn item(&mut self, id: &Id) -> Result<Option<Item>, MtpError>;
+    /// Some objects as [`list`](Device::list) gives them, without those that are gone.
+    fn items(&mut self, ids: &[Id]) -> Result<Vec<Item>, MtpError> {
+        let mut out = Vec::with_capacity(ids.len());
+        for id in ids {
+            out.extend(self.item(id)?);
+        }
+        Ok(out)
+    }
     /// Whether `download_range` works for an object of this size.
     fn ranges(&self, size: Option<u64>) -> bool;
     /// Whether a long read may be split into ranged parts (so other calls can go between

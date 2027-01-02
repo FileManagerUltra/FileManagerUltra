@@ -50,8 +50,12 @@ struct Pending {
 /// after the directory itself, so the flat list nests exactly like the tree.
 /// An explicit stack (never recursion) keeps deeply nested trees off the call
 /// stack and bounds the walk by [`MAX_ROWS`].
-fn root_label(root: &VfsUri) -> String {
-    if root.scheme() == fm_vfs::Scheme::Network {
+fn root_label(s: &Session, root: &VfsUri) -> String {
+    if root.scheme() == fm_vfs::Scheme::Mtp {
+        s.volumes
+            .phone_name(root)
+            .unwrap_or_else(|| "Phone".to_string())
+    } else if root.scheme() == fm_vfs::Scheme::Network {
         "Network".to_string()
     } else if root.scheme() == fm_vfs::Scheme::Servers {
         "Servers".to_string()
@@ -77,7 +81,7 @@ fn collect_rows(s: &Session, pane: PaneId, root: &VfsUri) -> Vec<Row> {
     // Children are pushed in reverse so the LIFO pop visits siblings in sorted order,
     // each one before its own children.
     let mut stack = vec![Pending {
-        name: root_label(root),
+        name: root_label(s, root),
         uri: root.clone(),
         depth: 0,
         parent: None,
@@ -1119,6 +1123,30 @@ mod tests {
             ctx.memory(|m| m.focused()).is_some(),
             "tree keyboard focus is restored"
         );
+    }
+
+    #[test]
+    fn a_phone_shows_in_the_tree_by_its_name() {
+        let mut s = Session::default();
+        let phone = VfsUri::mtp_root("0123456789abcdef").expect("phone");
+        let store = phone.join("Internal shared storage").expect("uri");
+        let pane = s.layout.state_mut(1).expect("pane");
+        pane.navigate(store);
+        let root = pane.tree.root.clone();
+        assert_eq!(root, phone);
+        let first = |s: &Session| collect_rows(s, 1, &root).first().map(|r| r.name.clone());
+        assert_eq!(first(&s).as_deref(), Some("Phone"));
+        s.volumes.replace(vec![fm_engine::devices::Device {
+            name: "Pixel 7".into(),
+            mount: phone,
+            filesystem: String::new(),
+            total: None,
+            free: None,
+            identity: "0123456789abcdef".into(),
+            removal: fm_engine::devices::Removal::Release,
+            image: None,
+        }]);
+        assert_eq!(first(&s).as_deref(), Some("Pixel 7"));
     }
 
     /// Navigating to a deep folder scrolls the tree to it, even while rows are still loading.

@@ -22,8 +22,8 @@ pub mod usb;
 mod wpd;
 
 pub use fs::{
-    AdbConnector, Connector, FastPath, MAX_SPOOL, MtpFs, PRIMARY_ROOT, PhoneInfo, Resetter,
-    TransportConnector, UNLOCK, device_key, phones,
+    AdbConnector, CHARGING_ONLY, Connector, FastPath, MAX_SPOOL, MtpFs, PRIMARY_ROOT, PhoneInfo,
+    Resetter, TransportConnector, UNLOCK, device_key, opens_later, phones, says_disconnected,
 };
 pub use log::{LogLevel, set_log};
 

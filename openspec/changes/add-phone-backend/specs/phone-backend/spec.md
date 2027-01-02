@@ -65,6 +65,12 @@ When the user has enabled USB debugging, approved this computer and switched the
 ### Requirement: Phone panes refresh by themselves
 A phone folder shown by a visible Files pane SHALL be checked in the background at the remote refresh interval and on window focus regain, and SHALL show files added, removed or renamed on the phone without user action. A change the phone reports itself (MTP or WPD events) SHALL bring the next check forward, so that it shows within about a second; such a report SHALL only be a hint, and the interval checks SHALL go on beside it. A check SHALL ask for the folder's object ids first and then only for new files and those reported as changed, and SHALL list the folder in full only when there are many of those or when the last full listing is older than one minute (longer for a folder that is slow to list). Checks SHALL take at most a tenth of the phone's time, SHALL wait while a file job uses the phone, SHALL back off after failures, and SHALL never open a phone the user released. Selection and focus SHALL be kept as for any refresh.
 
+A visible pane whose phone could not be read because it is locked, set to charge only, disconnected or held by another program SHALL be tried again at the same interval while the phone is listed in Devices, SHALL open by itself once the phone can be read, and SHALL say what it waits for when that changes. Repeated tries with the same outcome SHALL NOT be logged again.
+
+#### Scenario: File transfer chosen on a charge-only phone
+- **WHEN** a pane says the phone is set to charge only and the user chooses File transfer on the phone, which drops off USB for a moment
+- **THEN** the pane lists the phone without F5
+
 #### Scenario: Photo taken with the folder open
 - **WHEN** a visible pane shows the Camera folder and a photo is taken on the phone
 - **THEN** the photo appears in the pane without F5 and the selection stays
@@ -99,3 +105,25 @@ A Content pane SHALL show a phone folder from the listing the app already has wh
 #### Scenario: Move through photos
 - **WHEN** the cursor passes several files while the phone is busy
 - **THEN** only the file the cursor rests on is read, and a small one only once
+
+### Requirement: The tree follows a pane to a phone
+When a Files pane goes to a phone, its tree SHALL be rooted at that phone, labelled with the phone's name, with the folders above the current one expanded. When the pane leaves the phone for local files, by any navigation including Back, the tree SHALL be rooted at the local files again. An archive opened on the phone SHALL stay in the phone's tree.
+
+#### Scenario: Phone opened from Devices
+- **WHEN** the user opens a phone from Devices
+- **THEN** the tree shows the phone's name at its top and the phone's storages below it
+
+#### Scenario: Back to a local folder
+- **WHEN** the user goes Back from the phone to a local folder
+- **THEN** the tree shows the local folders with that folder in view
+
+### Requirement: The user goes before background work on a phone
+Counting folders and the background checks of phone panes SHALL give way to what the user asks for on that phone (opening a folder or file, a file job): also while they list a large folder they SHALL leave the phone within about half a second, and SHALL go on afterwards without asking again for what they already know. They SHALL NOT occupy the queue the user's own listings wait in for longer than that.
+
+#### Scenario: Folder opened during a count
+- **WHEN** Content counts a folder with subfolders and is listing one of 5 000 photos, and the user opens another folder
+- **THEN** that folder's listing starts within about half a second
+
+#### Scenario: Count interrupted in a large folder
+- **WHEN** the count of a large folder is interrupted and goes on within ten minutes
+- **THEN** only the files not yet asked about, and new ones, are asked about

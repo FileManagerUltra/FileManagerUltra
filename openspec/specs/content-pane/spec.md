@@ -252,9 +252,9 @@ Backends that cannot tell filesystems apart SHALL be walked as before, except th
 server that has both `/proc` and `/sys`; they are reported as left out. `/proc/kcore`,
 which reports the size of the kernel's address space, SHALL add no bytes anywhere.
 
-A folder on this computer or on an SFTP or SMB server SHALL be summarised recursively to
-completion, with running totals, until the user stops it or nothing shows it any more. On a
-phone or inside an archive the summary MAY stop at a limit and SHALL then say so.
+A folder on this computer, on an SFTP or SMB server or on a phone SHALL be summarised
+recursively to completion, with running totals, until the user stops it or nothing shows it
+any more. Inside an archive the summary MAY stop at a limit and SHALL then say so.
 
 The summary of a recursive scan that takes at least 0.25 seconds SHALL be kept in
 memory, by folder path and hidden-files setting, without the thumbnail grid's entry

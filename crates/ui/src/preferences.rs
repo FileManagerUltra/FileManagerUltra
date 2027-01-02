@@ -1010,7 +1010,7 @@ fn settings(ui: &mut egui::Ui, s: &mut Session, tokens: &Tokens, topic: Topic) {
                 .checkbox(&mut recursive, "Recursive folder content")
                 .on_hover_text(
                     "The summary of a folder in the Content pane counts every file below it. \
-                     On a phone or in an archive it stops at a limit; links are never followed.",
+                     In an archive it stops at a limit; links are never followed.",
                 );
             if response.changed() {
                 s.dispatch_or_notice("prefs.content.recursive", &json!({"value": recursive}));

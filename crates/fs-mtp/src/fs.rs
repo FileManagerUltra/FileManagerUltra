@@ -45,7 +45,7 @@ const QUEUE: usize = 8;
 const STALL: Duration = Duration::from_secs(60);
 
 /// A phone set to charge only, with USB debugging on.
-const CHARGING_ONLY: &str = "The phone is set to charge only. On the phone, tap the USB \
+pub const CHARGING_ONLY: &str = "The phone is set to charge only. On the phone, tap the USB \
      notification and choose File transfer, or turn on Fast transfers (USB debugging) in the \
      phone's menu in the sidebar";
 
@@ -76,8 +76,36 @@ const FULL_SHARE: u32 = 20;
 /// New and changed files a check asks about one by one; with more, it lists the folder.
 const FEW: usize = 16;
 
+/// A background listing asks about this many objects at a time and then looks whether the
+/// user wants the phone: at most about a quarter of a second (8 to 15 ms an object on a Pixel
+/// 7 over Windows Portable Devices, where a folder of 5 000 photos takes over a minute).
+const ASIDE: usize = 16;
+/// Interrupted background listings kept per phone, and how long they can go on.
+const PARTS: usize = 8;
+const PART_KEPT: Duration = Duration::from_secs(600);
+
 /// What a phone that shows no storages is asked for.
 pub const UNLOCK: &str = "Unlock your phone to allow access";
+
+/// Whether a failed listing with this `message` opens by itself once the phone is ready:
+/// unlocked, set to File transfer, connected again (it drops off USB for a moment when its
+/// USB mode changes), or let go by another program.
+pub fn opens_later(message: &str) -> bool {
+    [
+        UNLOCK,
+        CHARGING_ONLY,
+        "disconnected",
+        "has the phone open",
+        "nother program is using the phone",
+    ]
+    .iter()
+    .any(|m| message.contains(m))
+}
+
+/// Whether `message` says the phone is gone, perhaps only while its USB mode changes.
+pub fn says_disconnected(message: &str) -> bool {
+    message.contains("disconnected")
+}
 
 /// A folder's children as last listed, when, and how long that took.
 #[derive(Clone)]
@@ -89,6 +117,14 @@ struct Listing {
     old: bool,
     /// Listed files the phone reported as changed.
     changed: HashSet<Id>,
+}
+
+/// A background listing under way: what is known of the folder's objects so far (`None`: gone,
+/// or without a usable name).
+struct Part {
+    at: Instant,
+    took: Duration,
+    done: HashMap<Id, Option<Item>>,
 }
 
 /// Opens a phone by device key.
@@ -184,6 +220,8 @@ struct Phone {
     stores: Vec<Store>,
     /// Folder path → its children as last listed, kept up to date by our own changes.
     folders: HashMap<String, Listing>,
+    /// Folder path → its background listing that has not ended.
+    parts: HashMap<String, Part>,
 }
 
 type Shared = Arc<Mutex<Phone>>;
@@ -571,9 +609,13 @@ impl MtpFs {
         if let Some(why) = self.refused(key) {
             return Err(why);
         }
-        crate::log::phone(crate::log::LogLevel::Debug, key, || {
-            "opening File transfer (MTP)".into()
-        });
+        // Asked again every few seconds while a pane waits for it: said once.
+        let last = lock(&self.busy).get(key).map(|(_, why)| why.clone());
+        if last.is_none() {
+            crate::log::phone(crate::log::LogLevel::Debug, key, || {
+                "opening File transfer (MTP)".into()
+            });
+        }
         let started = Instant::now();
         let mut session = match (self.connect)(key) {
             Ok(s) => s,
@@ -601,9 +643,11 @@ impl MtpFs {
                 } else {
                     crate::log::LogLevel::Error
                 };
-                crate::log::phone(level, key, || {
-                    format!("File transfer (MTP) not opened: {}", plain(&why))
-                });
+                if last != Some(plain(&why)) {
+                    crate::log::phone(level, key, || {
+                        format!("File transfer (MTP) not opened: {}", plain(&why))
+                    });
+                }
                 return Err(why);
             }
         };
@@ -649,6 +693,7 @@ impl MtpFs {
             session,
             stores: Vec::new(),
             folders: HashMap::new(),
+            parts: HashMap::new(),
         }));
         phones.insert(key.to_owned(), Arc::clone(&phone));
         Ok(phone)
@@ -657,16 +702,11 @@ impl MtpFs {
     /// A recent "another program holds it" for phone `key`, still standing: not asked again
     /// for every thumbnail and listing.
     fn refused(&self, key: &str) -> Option<FmError> {
-        let mut busy = lock(&self.busy);
-        match busy.get(key) {
+        match lock(&self.busy).get(key) {
             Some((at, why)) if at.elapsed() < BUSY_AGAIN => {
                 Some(FmError::backend(SCHEME, why.clone()))
             }
-            Some(_) => {
-                busy.remove(key);
-                None
-            }
-            None => None,
+            _ => None,
         }
     }
 
@@ -695,15 +735,16 @@ impl MtpFs {
     /// The entries of `uri` for a background refresh: asks the phone for the folder's object
     /// ids (one request) and then only about new files and those it reported as changed. It
     /// lists the folder in full when there are many of them, or when the last listing is
-    /// old. A folder that is gone is looked up once more by name.
-    pub fn check(&self, uri: &VfsUri) -> Result<Vec<Entry>, FmError> {
+    /// old; that gives way to the user like [`Vfs::read_dir_aside`]. A folder that is gone is
+    /// looked up once more by name.
+    pub fn check(&self, uri: &VfsUri, stop: &dyn Fn() -> bool) -> Result<Vec<Entry>, FmError> {
         if segments(uri).is_empty() {
             return self.read_dir(uri);
         }
         if let Some(listed) = self.fast_read_dir(uri) {
             return listed;
         }
-        self.with(uri, |p| {
+        let known = self.with(uri, |p| {
             p.note_changed(self.changes.take(&p.key));
             match p.check(uri, self.full_every) {
                 Err(FmError::NotFound(_)) => {
@@ -712,7 +753,52 @@ impl MtpFs {
                 }
                 other => other,
             }
-        })
+        })?;
+        match known {
+            Some(entries) => Ok(entries),
+            None => self.list_aside(uri, stop),
+        }
+    }
+
+    /// List `uri` a few objects at a time, leaving the phone to others in between.
+    fn list_aside(&self, uri: &VfsUri, stop: &dyn Fn() -> bool) -> Result<Vec<Entry>, FmError> {
+        // Finding a folder needs the listings of those above it, which may be large too.
+        let mut above = Vec::new();
+        let mut cur = uri.parent();
+        while let Some(u) = cur.filter(|u| !segments(u).is_empty()) {
+            cur = u.parent();
+            above.push(u);
+        }
+        let missing = self.with(uri, |p| {
+            above.retain(|u| !p.folders.contains_key(u.path_str()));
+            Ok(above)
+        })?;
+        for folder in missing.iter().rev() {
+            self.list_parts(folder, stop)?;
+        }
+        self.list_parts(uri, stop)
+    }
+
+    fn list_parts(&self, uri: &VfsUri, stop: &dyn Fn() -> bool) -> Result<Vec<Entry>, FmError> {
+        if stop() {
+            return Err(FmError::Cancelled);
+        }
+        let ids = self.with(uri, |p| {
+            p.note_changed(self.changes.take(&p.key));
+            p.begin_part(uri, self.full_every)
+        })?;
+        loop {
+            let missing = self.with(uri, |p| Ok(p.missing(uri.path_str(), &ids)))?;
+            if missing.is_empty() {
+                return self.with(uri, |p| Ok(entries(uri, &p.end_part(uri.path_str(), &ids))));
+            }
+            for some in missing.chunks(ASIDE) {
+                if stop() {
+                    return Err(FmError::Cancelled);
+                }
+                self.with(uri, |p| p.read_part(uri.path_str(), some))?;
+            }
+        }
     }
 
     /// The listing of folder `uri` when it was read moments ago and nothing in it is known
@@ -756,6 +842,7 @@ impl MtpFs {
     pub fn forget_device(&self, key: &str) {
         self.fast_unplugged(key);
         self.changes.forget(key);
+        lock(&self.busy).remove(key);
         let had = self
             .phones
             .lock()
@@ -1017,29 +1104,127 @@ impl Phone {
                 format!("folder too large (> {MAX_DIR_ENTRIES} entries)"),
             ));
         }
-        if self.folders.len() >= CACHED_FOLDERS {
-            self.folders.clear();
+        self.remember(path, Instant::now(), started.elapsed(), list.clone());
+        Ok(list)
+    }
+
+    /// Keep a listing. When there are too many, the one that is quickest to ask again goes.
+    fn remember(&mut self, path: &str, at: Instant, took: Duration, items: Vec<Item>) {
+        if self.folders.len() >= CACHED_FOLDERS && !self.folders.contains_key(path) {
+            let quickest = self.folders.iter().min_by_key(|(_, l)| (l.took, l.at));
+            if let Some(key) = quickest.map(|(k, _)| k.clone()) {
+                self.folders.remove(&key);
+            }
         }
         self.folders.insert(
             path.to_owned(),
             Listing {
-                at: Instant::now(),
-                took: started.elapsed(),
-                items: list.clone(),
+                at,
+                took,
+                items,
                 old: false,
                 changed: HashSet::new(),
             },
         );
-        Ok(list)
+    }
+
+    /// Start or go on with a background listing: the ids now in the folder. What an
+    /// interrupted one or a recent listing knows is not asked again.
+    fn begin_part(&mut self, uri: &VfsUri, full_every: Duration) -> Result<Vec<Id>, FmError> {
+        let at = self.folder(uri)?;
+        let path = uri.path_str();
+        let started = Instant::now();
+        let ids = self.session.ids(at.place()).map_err(|e| map(e, path))?;
+        if ids.len() > MAX_DIR_ENTRIES {
+            return Err(FmError::backend(
+                SCHEME,
+                format!("folder too large (> {MAX_DIR_ENTRIES} entries)"),
+            ));
+        }
+        self.parts.retain(|_, p| p.at.elapsed() < PART_KEPT);
+        if !self.parts.contains_key(path) {
+            let recent = self.folders.get(path).filter(|l| {
+                !l.old && l.at.elapsed() < full_every.max(l.took.saturating_mul(FULL_SHARE))
+            });
+            let part = match recent {
+                Some(l) => Part {
+                    at: l.at,
+                    took: l.took,
+                    done: l
+                        .items
+                        .iter()
+                        .filter(|o| !l.changed.contains(&o.id))
+                        .map(|o| (o.id.clone(), Some(o.clone())))
+                        .collect(),
+                },
+                None => Part {
+                    at: started,
+                    took: started.elapsed(),
+                    done: HashMap::new(),
+                },
+            };
+            if self.parts.len() >= PARTS {
+                let oldest = self.parts.iter().min_by_key(|(_, p)| p.at);
+                if let Some(key) = oldest.map(|(k, _)| k.clone()) {
+                    self.parts.remove(&key);
+                }
+            }
+            self.parts.insert(path.to_owned(), part);
+        }
+        Ok(ids)
+    }
+
+    /// Those of `ids` the background listing of `path` does not know yet.
+    fn missing(&self, path: &str, ids: &[Id]) -> Vec<Id> {
+        let part = self.parts.get(path);
+        ids.iter()
+            .filter(|id| part.is_none_or(|p| !p.done.contains_key(id)))
+            .cloned()
+            .collect()
+    }
+
+    /// Ask about some objects of folder `path`.
+    fn read_part(&mut self, path: &str, ids: &[Id]) -> Result<(), FmError> {
+        let started = Instant::now();
+        let found = self.session.items(ids).map_err(|e| map(e, path))?;
+        let part = self.parts.entry(path.to_owned()).or_insert_with(|| Part {
+            at: started,
+            took: Duration::ZERO,
+            done: HashMap::new(),
+        });
+        part.took += started.elapsed();
+        part.done.extend(ids.iter().map(|id| (id.clone(), None)));
+        part.done
+            .extend(found.into_iter().map(|o| (o.id.clone(), Some(o))));
+        Ok(())
+    }
+
+    /// The background listing of `path` knows all of `ids`: keep it like any other.
+    fn end_part(&mut self, path: &str, ids: &[Id]) -> Vec<Item> {
+        let Some(mut part) = self.parts.remove(path) else {
+            return Vec::new();
+        };
+        let items: Vec<Item> = ids
+            .iter()
+            .filter_map(|id| part.done.remove(id).flatten())
+            .collect();
+        self.remember(path, part.at, part.took, items.clone());
+        items
     }
 
     /// Remember what the phone reported as changed with the listings it is in. A file in
     /// none of them is asked about when it is first listed.
     fn note_changed(&mut self, changed: Changed) {
         match changed {
-            Changed::TooMany => self.folders.values_mut().for_each(|l| l.old = true),
+            Changed::TooMany => {
+                self.folders.values_mut().for_each(|l| l.old = true);
+                self.parts.clear();
+            }
             Changed::These(ids) if ids.is_empty() => {}
             Changed::These(ids) => {
+                for p in self.parts.values_mut() {
+                    p.done.retain(|id, _| !ids.contains(id));
+                }
                 for l in self.folders.values_mut() {
                     let here = l.items.iter().filter(|o| ids.contains(&o.id));
                     l.changed.extend(here.map(|o| o.id.clone()));
@@ -1048,8 +1233,8 @@ impl Phone {
         }
     }
 
-    /// See [`MtpFs::check`].
-    fn check(&mut self, uri: &VfsUri, full_every: Duration) -> Result<Vec<Entry>, FmError> {
+    /// See [`MtpFs::check`]; `None` when the folder has to be listed.
+    fn check(&mut self, uri: &VfsUri, full_every: Duration) -> Result<Option<Vec<Entry>>, FmError> {
         let at = self.folder(uri)?;
         let path = uri.path_str();
         if let Some(l) = self.folders.get_mut(path)
@@ -1077,10 +1262,10 @@ impl Phone {
                     }
                 }
                 l.changed.clear();
-                return Ok(entries(uri, &l.items));
+                return Ok(Some(entries(uri, &l.items)));
             }
         }
-        Ok(entries(uri, &self.list(path, &at)?))
+        Ok(None)
     }
 
     fn children(&mut self, path: &str, at: &Folder) -> Result<Vec<Item>, FmError> {
@@ -1108,6 +1293,7 @@ impl Phone {
 
     /// We created `item` in folder `parent`: add it to that folder's listing.
     fn added(&mut self, parent: &str, item: Item) {
+        self.parts.remove(parent);
         if let Some(l) = self.folders.get_mut(parent) {
             l.items.retain(|o| o.name != item.name);
             l.items.push(item);
@@ -1120,6 +1306,10 @@ impl Phone {
         let below = format!("{path}/");
         self.folders
             .retain(|k, _| *k != path && !k.starts_with(&below));
+        self.parts.remove(&path);
+        if let Some(parent) = uri.parent() {
+            self.parts.remove(parent.path_str());
+        }
         if let (Some(parent), Some(name)) = (uri.parent(), uri.file_name())
             && let Some(l) = self.folders.get_mut(parent.path_str())
         {
@@ -1186,8 +1376,10 @@ impl Phone {
         let below = format!("{path}/");
         self.folders
             .retain(|k, _| *k != path && !k.starts_with(&below));
+        self.parts.remove(&path);
         if let Some(parent) = uri.parent() {
             self.folders.remove(parent.path_str());
+            self.parts.remove(parent.path_str());
         }
     }
 }
@@ -1255,6 +1447,19 @@ impl Vfs for MtpFs {
             return Ok(vec![dir_entry(store)]);
         }
         listed
+    }
+
+    fn read_dir_aside(&self, uri: &VfsUri, stop: &dyn Fn() -> bool) -> Result<Vec<Entry>, FmError> {
+        if segments(uri).is_empty() {
+            return self.read_dir(uri);
+        }
+        if let Some(listed) = self.fast_read_dir(uri) {
+            return listed;
+        }
+        match self.listed_just_now(uri) {
+            Some(entries) => Ok(entries),
+            None => self.list_aside(uri, stop),
+        }
     }
 
     fn stat(&self, uri: &VfsUri) -> Result<Entry, FmError> {
@@ -2378,7 +2583,7 @@ mod tests {
 
     fn checked(fs: &MtpFs, uri: &VfsUri) -> Vec<(String, Option<u64>)> {
         let mut v: Vec<_> = fs
-            .check(uri)
+            .check(uri, &|| false)
             .expect("check")
             .into_iter()
             .map(|e| (e.name, e.size))
@@ -2435,6 +2640,77 @@ mod tests {
     }
 
     #[test]
+    fn a_background_listing_gives_way_and_goes_on_where_it_was() {
+        use std::cell::Cell;
+        let dev = FakeDevice::new();
+        let big = dev.add_folder(0, "Big");
+        let inner = dev.add_folder(big, "Sent");
+        dev.add_file(inner, "s.jpg", b"s");
+        for i in 0..99 {
+            dev.add_file(big, &format!("{i:02}.jpg"), b"x");
+        }
+        let fs = fs(&dev);
+        let at = at(&format!("{STORE}/Big"));
+        fs.stat(&at).expect("the folder above is known");
+        dev.clear_ops();
+        // Wanted by the user after two parts.
+        let asked = Cell::new(0);
+        let stop = || {
+            asked.set(asked.get() + 1);
+            asked.get() > 3
+        };
+        assert!(matches!(
+            fs.read_dir_aside(&at, &stop),
+            Err(FmError::Cancelled)
+        ));
+        let infos = |dev: &FakeDevice| {
+            dev.ops()
+                .iter()
+                .filter(|o| **o == op::GET_OBJECT_INFO)
+                .count()
+        };
+        assert_eq!(infos(&dev), 2 * ASIDE);
+        // Meanwhile one file went and one came.
+        dev.remove(dev.find(big, "00.jpg").expect("file"));
+        dev.add_file(big, "new.jpg", b"n");
+        let mut found: Vec<String> = fs
+            .read_dir_aside(&at, &|| false)
+            .expect("listing")
+            .into_iter()
+            .map(|e| e.name)
+            .collect();
+        found.sort();
+        assert_eq!(found.len(), 100);
+        assert!(found.contains(&"new.jpg".to_owned()) && !found.contains(&"00.jpg".to_owned()));
+        assert!(infos(&dev) <= 101, "nothing was asked twice");
+        // A folder inside it needs no second listing of the large one.
+        dev.clear_ops();
+        let sent = at.join("Sent").expect("uri");
+        assert_eq!(fs.read_dir_aside(&sent, &|| false).expect("list").len(), 1);
+        assert_eq!(infos(&dev), 1);
+    }
+
+    #[test]
+    fn the_quickest_listing_makes_room() {
+        let dev = FakeDevice::new();
+        let fs = fs(&dev);
+        let root = at(STORE);
+        fs.read_dir(&root).expect("connected");
+        fs.with(&root, |p| {
+            p.folders.clear();
+            let now = Instant::now();
+            p.remember("/slow", now, Duration::from_secs(70), Vec::new());
+            for i in 0..2 * CACHED_FOLDERS {
+                p.remember(&format!("/{i}"), now, Duration::from_millis(5), Vec::new());
+            }
+            assert_eq!(p.folders.len(), CACHED_FOLDERS);
+            assert!(p.folders.contains_key("/slow"));
+            Ok(())
+        })
+        .expect("phone");
+    }
+
+    #[test]
     fn many_new_files_are_listed_together() {
         let dev = FakeDevice::new();
         let dcim = dev.add_folder(0, "DCIM");
@@ -2446,7 +2722,9 @@ mod tests {
         }
         dev.clear_ops();
         assert_eq!(checked(&fs, &at).len(), FEW + 1);
-        assert!(!dev.ops().contains(&op::GET_OBJECT_INFO));
+        let asked = dev.ops();
+        let infos = asked.iter().filter(|o| **o == op::GET_OBJECT_INFO).count();
+        assert_eq!(infos, FEW + 1, "each new file once");
     }
 
     #[test]
@@ -2474,7 +2752,10 @@ mod tests {
         let at = at(&format!("{STORE}/DCIM"));
         assert!(names(&fs, &at).is_empty());
         dev.remove(dcim);
-        assert!(matches!(fs.check(&at), Err(FmError::NotFound(_))));
+        assert!(matches!(
+            fs.check(&at, &|| false),
+            Err(FmError::NotFound(_))
+        ));
         let again = dev.add_folder(0, "DCIM");
         dev.add_file(again, "new.jpg", b"x");
         assert_eq!(checked(&fs, &at), [("new.jpg".to_owned(), Some(1))]);

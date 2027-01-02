@@ -267,6 +267,20 @@ impl Device {
         }
     }
 
+    /// The objects with these ids as [`children`](Self::children) gives them; ones that are
+    /// gone are left out.
+    pub fn objects(&self, ids: &[String]) -> Result<Vec<Object>, Error> {
+        #[cfg(windows)]
+        {
+            self.inner.objects(ids)
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = ids;
+            Err(Error::Unsupported)
+        }
+    }
+
     /// The ids of the objects in folder (or storage) `parent`, without their properties.
     pub fn child_ids(&self, parent: &str) -> Result<Vec<String>, Error> {
         #[cfg(windows)]

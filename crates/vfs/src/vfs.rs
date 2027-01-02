@@ -59,6 +59,15 @@ pub trait Vfs: Send + Sync {
     /// Children of a directory, unsorted; backends may report them in any order.
     fn read_dir(&self, uri: &VfsUri) -> Result<Vec<Entry>, FmError>;
 
+    /// [`read_dir`](Vfs::read_dir) for background work that gives way to the user. A backend
+    /// that answers one request at a time asks `stop` every moment; once it says so, the
+    /// listing ends with [`FmError::Cancelled`], and asking again goes on where it ended.
+    /// The default lists in one go.
+    fn read_dir_aside(&self, uri: &VfsUri, stop: &dyn Fn() -> bool) -> Result<Vec<Entry>, FmError> {
+        let _ = stop;
+        self.read_dir(uri)
+    }
+
     /// Metadata for one path.
     fn stat(&self, uri: &VfsUri) -> Result<Entry, FmError>;
 

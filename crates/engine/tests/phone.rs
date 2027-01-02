@@ -380,3 +380,134 @@ fn photos_the_user_passed_are_not_read_from_the_phone() {
     let reads = dev.ops().iter().filter(|o| **o == op::GET_OBJECT).count();
     assert_eq!(reads, 1, "only the file on show, once: {:x?}", dev.ops());
 }
+
+#[test]
+fn a_phone_set_to_charge_only_opens_once_file_transfer_is_chosen() {
+    use fm_fs_mtp::session::TransportError;
+    use std::sync::Mutex;
+
+    let dev = FakeDevice::new();
+    let root = phone("/");
+    let mut s = Session::new().expect("session");
+    s.prefs.remote_poll_secs = 1;
+    // Why the phone cannot be opened now; `None` once it can.
+    let why = Arc::new(Mutex::new(Some(TransportError::Other(
+        fm_fs_mtp::CHARGING_ONLY.into(),
+    ))));
+    let (fake, now) = (dev.clone(), Arc::clone(&why));
+    s.backends
+        .register_mtp(Arc::new(MtpFs::with_transport(Box::new(
+            move |_| match now.lock().expect("state").clone() {
+                Some(e) => Err(e),
+                None => Ok(Box::new(fake.transport()) as Box<dyn Transport>),
+            },
+        ))));
+    let pane = s.layout.focused();
+    s.layout
+        .state_mut(pane)
+        .expect("pane")
+        .navigate(root.clone());
+    s.ensure_read(root.clone()).expect("read");
+    let says = |s: &Session, text: &str| {
+        matches!(s.dirs.state(&root), fm_engine::DirState::Failed { message, .. }
+            if message.contains(text))
+    };
+    poll_until(&mut s, "charge only", |s| says(s, "charge only"));
+
+    // The phone drops off USB while its mode changes: the message stays.
+    *why.lock().expect("state") = Some(TransportError::Disconnected);
+    idle(&mut s);
+    assert!(says(&s, "charge only"), "{:?}", s.dirs.state(&root));
+
+    // It waits for something else now: the pane says what.
+    *why.lock().expect("state") = None;
+    dev.lock_screen(true);
+    poll_until(&mut s, "locked", |s| says(s, "Unlock your phone"));
+
+    dev.lock_screen(false);
+    poll_until(&mut s, "the storages", |s| names(s, &root) == [STORE]);
+}
+
+/// A phone that takes a moment for every request.
+struct Slow(Box<dyn Transport>, Duration);
+
+impl Transport for Slow {
+    fn send(&mut self, bytes: &[u8], end: bool) -> Result<(), fm_fs_mtp::session::TransportError> {
+        std::thread::sleep(self.1);
+        self.0.send(bytes, end)
+    }
+    fn receive(&mut self, buf: &mut [u8]) -> Result<usize, fm_fs_mtp::session::TransportError> {
+        self.0.receive(buf)
+    }
+    fn cancel(&mut self, transaction: u32) -> Result<(), fm_fs_mtp::session::TransportError> {
+        self.0.cancel(transaction)
+    }
+    fn discard_stale(&mut self, quiet: Duration) {
+        self.0.discard_stale(quiet);
+    }
+    fn listen(&mut self, sink: fm_fs_mtp::events::RawSink) {
+        self.0.listen(sink);
+    }
+}
+
+#[test]
+fn a_folder_opens_at_once_while_content_counts_a_large_one() {
+    use fm_fs_mtp::ops::op;
+    const FILES: usize = 400;
+    let dev = FakeDevice::new();
+    let dcim = dev.add_folder(0, "DCIM");
+    let camera = dev.add_folder(dcim, "Camera");
+    for n in 0..FILES {
+        dev.add_file(camera, &format!("{n}.jpg"), b"jpeg");
+    }
+    let music = dev.add_folder(0, "Music");
+    dev.add_file(music, "a.mp3", b"mp3");
+    let mut s = Session::new().expect("session");
+    let fake = dev.clone();
+    s.backends
+        .register_mtp(Arc::new(MtpFs::with_transport(Box::new(move |_| {
+            let slow = Slow(Box::new(fake.transport()), Duration::from_millis(5));
+            Ok(Box::new(slow) as Box<dyn Transport>)
+        }))));
+    s.prefs.remote_poll_secs = 60;
+    s.prefs.recursive_content = true;
+    let store = phone(&format!("/{STORE}"));
+    s.ensure_read(store.clone()).expect("read");
+    poll_until(&mut s, "storage", |s| s.dirs.state(&store).is_ready());
+    let content = with_content(&mut s);
+    let files = s.layout.focused();
+    let go = |s: &mut Session, name: &str| {
+        let at = phone(&format!("/{STORE}/{name}"));
+        let state = s.layout.state_mut(files).expect("pane");
+        state.navigate(at.clone());
+        state.listing.on_current = true;
+        s.ensure_read(at.clone()).expect("read");
+        let asked = Instant::now();
+        poll_until(s, name, |s| s.dirs.state(&at).is_ready());
+        asked.elapsed()
+    };
+    let infos = |dev: &FakeDevice| {
+        dev.ops()
+            .iter()
+            .filter(|o| **o == op::GET_OBJECT_INFO)
+            .count()
+    };
+    go(&mut s, "DCIM");
+    dev.clear_ops();
+    // The count takes over two seconds; it is well inside Camera.
+    poll_until(&mut s, "counting", |_| infos(&dev) > 40);
+    let waited = go(&mut s, "Music");
+    assert!(infos(&dev) < FILES / 2, "the count was under way");
+    assert!(waited < Duration::from_millis(600), "waited {waited:?}");
+
+    // Back: the count goes on where it was, and is complete.
+    go(&mut s, "DCIM");
+    poll_until(&mut s, "the count", |s| {
+        shows(
+            s,
+            content,
+            |c| matches!(c, fm_content::Content::Dir(d) if !d.scanning && !d.truncated && d.files == FILES),
+        )
+    });
+    assert!(infos(&dev) < FILES + 60, "asked again: {}", infos(&dev));
+}

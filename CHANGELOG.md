@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A warning in plain words when an SFTP server can only prove its identity in an outdated way, before your password is sent. You can still connect, and are not asked again for that server.
 - After signing a PDF, and in its signatures list, a note tells you when the certificate uses P-256, which is being phased out.
 - Phone panes refresh by themselves: a photo taken or a file deleted on the phone shows without F5: at once when the phone reports the change, otherwise within a few seconds. The Refresh interval in Preferences applies to phones too. Checks wait while you copy, move or delete on the phone, and a pane of a locked phone opens once you unlock it.
+- A pane of a phone that is set to charge only opens by itself once you choose File transfer on the phone. It also opens again after the phone was unplugged for a moment or used by another program.
+- The folder tree shows the phone you are browsing, under its own name, and returns to your local folders when you leave it.
 
 ### Changed
 
@@ -23,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Connecting to a new SFTP server no longer gives up after 15 seconds while you are still comparing its fingerprint; you now have two minutes.
 - A phone is faster to browse with a Content pane open: Content no longer asks the phone for the same folder again, no longer downloads a photo twice to show it, and stops reading a file once you move on to another.
+- Counting subfolders on a phone no longer keeps you waiting. Opening a folder or file always goes first, and the count goes on afterwards where it was. The count is now complete instead of stopping at a limit.
 
 ### Security
 

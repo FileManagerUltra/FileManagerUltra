@@ -1263,7 +1263,8 @@ impl PaneState {
 
     /// Make the tree follow `location`: expand its ancestors (never the node itself, so a
     /// tree click can still collapse it), focus it and ask for it to be scrolled into view.
-    /// Locations outside the tree's root are ignored.
+    /// A phone is a tree of its own, so going to one (or leaving it) changes the tree's
+    /// root; other locations outside the root are ignored.
     pub fn reveal_location(&mut self) {
         self.reveal_location_via(&VfsUri::parent);
     }
@@ -1294,6 +1295,23 @@ impl PaneState {
             }
             self.tree.focused = Some(self.location.clone());
             self.tree.reveal = !self.tree.active;
+            return;
+        }
+        // An archive on a phone stays in the phone's tree: the engine finds its place.
+        let to_phone = self.location.scheme() == Scheme::Mtp;
+        let left_phone = self.tree.root.scheme() == Scheme::Mtp
+            && !matches!(self.location.scheme(), Scheme::Mtp | Scheme::Archive);
+        if self.location != self.tree.root && (to_phone || left_phone) {
+            let root = match self.location.scheme() {
+                Scheme::File => VfsUri::root_file(),
+                _ => chain.last().unwrap_or(&self.location).clone(),
+            };
+            self.tree = TreeState::new(root);
+            for uri in chain {
+                self.tree.expand(uri);
+            }
+            self.tree.focused = Some(self.location.clone());
+            self.tree.reveal = true;
             return;
         }
         if self.location == self.tree.root {
@@ -2150,6 +2168,33 @@ mod tests {
         let l: ListingState = serde_json::from_str(json).expect("deserialize");
         assert!(!l.on_current);
         assert_eq!(l.focused_row, 2);
+    }
+
+    #[test]
+    fn the_tree_changes_root_for_a_phone_and_back() {
+        let phone = VfsUri::mtp_root("0123456789abcdef").expect("phone");
+        let store = phone.join("Internal shared storage").expect("uri");
+        let dcim = store.join("DCIM").expect("uri");
+        let mut p = PaneState::new(uri("/"));
+        p.navigate(uri("/a/b"));
+        p.navigate(dcim.clone());
+        assert_eq!(p.tree.root, phone);
+        assert!(p.tree.is_expanded(&store));
+        assert_eq!(p.tree.focused.as_ref(), Some(&dcim));
+        assert!(p.tree.reveal);
+        // Within the phone the tree keeps what was expanded.
+        p.tree.expand(dcim.clone());
+        p.navigate(phone.clone());
+        assert!(p.tree.is_expanded(&dcim));
+        // Another phone is another tree; Back returns to the first, then to local files.
+        let other = VfsUri::mtp_root("fedcba9876543210").expect("phone");
+        p.navigate(other.clone());
+        assert_eq!(p.tree.root, other);
+        assert!(p.go_back());
+        assert_eq!(p.tree.root, phone);
+        p.navigate(uri("/a/b"));
+        assert_eq!(p.tree.root, VfsUri::root_file());
+        assert!(p.tree.is_expanded(&uri("/a")));
     }
 
     #[test]

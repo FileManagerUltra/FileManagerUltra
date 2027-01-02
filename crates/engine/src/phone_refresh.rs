@@ -81,9 +81,10 @@ impl PhoneRefresh {
     }
 }
 
-/// A failed listing that is asked for again by itself: the phone only has to be unlocked.
-fn waits_for_unlock(state: &DirState) -> bool {
-    matches!(state, DirState::Failed { message, .. } if message.contains(fm_fs_mtp::UNLOCK))
+/// A failed listing that is asked for again by itself: the phone only has to be unlocked,
+/// set to File transfer, connected again or let go by another program.
+fn waits_for_phone(state: &DirState) -> bool {
+    matches!(state, DirState::Failed { message, .. } if fm_fs_mtp::opens_later(message))
 }
 
 /// The pause after a check that took `took`, the `failures`th failure in a row.
@@ -136,8 +137,8 @@ impl Session {
         }
         for uri in shown {
             let state = self.dirs.state(&uri);
-            if !state.is_ready() && !waits_for_unlock(&state) {
-                // Read anew by the user: its plan starts over.
+            if !state.is_ready() && (!waits_for_phone(&state) || self.volumes.blocks(&uri)) {
+                // Read anew by the user, or unplugged: its plan starts over.
                 self.phone_refresh.plans.remove(&uri);
                 continue;
             }
@@ -156,9 +157,12 @@ impl Session {
             }
             let (fs, target) = (Arc::clone(&mtp), uri.clone());
             let inbox = Arc::clone(&self.phone_refresh.inbox);
+            let traffic = self.contents.summaries.traffic().clone();
             let job = self.jobs.submit(JobLane::Mtp, move |ctx| {
                 let started = Instant::now();
-                let found = fs.check(&target).map(Arc::from);
+                let found = fs
+                    .check(&target, &|| traffic.user_waits(&target))
+                    .map(Arc::from);
                 inbox
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
@@ -186,10 +190,11 @@ impl Session {
             .remove(&id);
         let (result, took) = staged.unwrap_or((Err(FmError::Cancelled), Duration::ZERO));
         let state = self.dirs.state(&uri);
-        let locked = waits_for_unlock(&state);
+        let waiting = waits_for_phone(&state);
         let failed = match result {
-            // Unlocked: read it the usual way.
-            Ok(_) if locked => {
+            // The phone is ready: read it the usual way.
+            Ok(_) if waiting => {
+                self.forget_waiting_folders(&uri);
                 self.reread_phone(uri.clone());
                 false
             }
@@ -200,13 +205,26 @@ impl Session {
                 false
             }
             // Deleted on the phone: show that instead of a listing of nothing.
-            Err(FmError::NotFound(_)) if state.is_ready() => {
+            Err(FmError::NotFound(_)) if state.is_ready() || waiting => {
                 self.reread_phone(uri.clone());
                 false
             }
-            // Still locked is no failure. Any other error leaves the listing as it is:
-            // Devices notices a phone that is gone.
-            Err(_) => !locked,
+            // It gave way to the user and goes on next time.
+            Err(FmError::Cancelled) => false,
+            // Still not ready is no failure. Say so when it now waits for something else
+            // (File transfer was chosen, but the phone is locked); a phone that is gone for
+            // a moment keeps its message.
+            Err(err) if waiting && fm_fs_mtp::opens_later(&err.to_string()) => {
+                let now = err.to_string();
+                let same = matches!(&state, DirState::Failed { message, .. } if *message == now);
+                if !same && !fm_fs_mtp::says_disconnected(&now) {
+                    self.dirs.set_failed(&uri, now);
+                    self.after_read(&uri);
+                }
+                false
+            }
+            // Any other error leaves the pane as it is: Devices notices a phone that is gone.
+            Err(_) => true,
         };
         let interval = self.prefs.remote_poll();
         if let Some(plan) = self.phone_refresh.plans.get_mut(&uri) {
@@ -216,6 +234,22 @@ impl Session {
             plan.due = plan.ended + pause(interval, took, plan.failures);
         }
         true
+    }
+
+    /// The phone of `uri` is ready: the folders its trees could not read are read again.
+    fn forget_waiting_folders(&mut self, uri: &VfsUri) {
+        let folders: Vec<VfsUri> = self
+            .layout
+            .states
+            .values()
+            .flat_map(|st| st.tree.expanded())
+            .filter(|u| u.mtp_device().is_some() && u.mtp_device() == uri.mtp_device())
+            .filter(|u| waits_for_phone(&self.dirs.state(u)))
+            .cloned()
+            .collect();
+        for folder in &folders {
+            self.dirs.invalidate(folder);
+        }
     }
 
     fn reread_phone(&mut self, uri: VfsUri) {
