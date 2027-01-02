@@ -438,6 +438,7 @@ mod tests {
     use std::thread::ThreadId;
     use std::time::Instant;
     use windows::Win32::System::Ole::ReleaseStgMedium;
+    use windows::Win32::UI::WindowsAndMessaging::{DispatchMessageW, MSG, PM_REMOVE, PeekMessageW};
 
     const DATA: &[u8] = b"0123456789";
 
@@ -509,5 +510,138 @@ mod tests {
         let readers = readers.lock().expect("lock");
         assert!(!readers.is_empty());
         assert!(readers.iter().all(|id| *id != std::thread::current().id()));
+    }
+
+    /// Every open and read takes as long as on a busy phone.
+    struct Slow(&'static [u8], Duration);
+
+    impl Read for Slow {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            std::thread::sleep(self.1);
+            self.0.read(buf)
+        }
+    }
+
+    /// Ends with an error after the first bytes, like a phone that is unplugged.
+    struct Unplugged(bool);
+
+    impl Read for Unplugged {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            if std::mem::replace(&mut self.0, true) {
+                return Err(std::io::Error::other("the phone was disconnected"));
+            }
+            let n = buf.len().min(4);
+            buf.iter_mut().take(n).for_each(|b| *b = b'x');
+            Ok(n)
+        }
+    }
+
+    type Taken = Vec<(HRESULT, Vec<u8>)>;
+
+    /// What Explorer does after the drop, from another apartment: take every file.
+    fn take(packed: Packed, files: i32) -> Result<Taken> {
+        // SAFETY: a new thread without an apartment; the one entered is left at the end, after
+        // every object was released. The packed interface is an `IDataObject`, unpacked once;
+        // the rest are live objects, constants and local out pointers.
+        unsafe {
+            CoInitializeEx(None, COINIT_MULTITHREADED).ok()?;
+            let taken = (|| {
+                let data: IDataObject =
+                    CoGetInterfaceAndReleaseStream(&*ManuallyDrop::new(packed.0))?;
+                let operation: IDataObjectAsyncCapability = data.cast()?;
+                operation.StartOperation(None)?;
+                let id = RegisterClipboardFormatW(CFSTR_FILECONTENTS) as u16;
+                let mut taken = Vec::new();
+                for index in 0..files {
+                    let mut wanted = format(id, TYMED_ISTREAM.0);
+                    wanted.lindex = index;
+                    let mut medium = data.GetData(&raw const wanted)?;
+                    let stream = (*medium.u.pstm).clone().ok_or(E_FAIL)?;
+                    ReleaseStgMedium(&raw mut medium);
+                    taken.push(read(&stream, 64));
+                }
+                operation.EndOperation(S_OK, None, 1)?;
+                Ok(taken)
+            })();
+            CoUninitialize();
+            taken
+        }
+    }
+
+    /// The window's thread: offer `items`, then only handle messages until they are taken.
+    /// Returns what the receiver got and the longest time a message could have waited.
+    fn hand_over(items: Vec<RemoteItem>, progress: &Progress) -> (Taken, Duration) {
+        super::super::initialise().expect("ole");
+        let files = i32::try_from(items.len()).expect("few");
+        let names = crate::descriptors::group(&items);
+        let data = promise(items, names, progress.clone()).expect("data object");
+        // SAFETY: `data` is a live object of this thread and the id is its interface's.
+        let packed = unsafe { CoMarshalInterThreadInterfaceInStream(&IDataObject::IID, &data) };
+        let packed = Packed(packed.expect("packed"));
+        let receiver = std::thread::spawn(move || take(packed, files));
+        let (began, mut last, mut longest) = (Instant::now(), Instant::now(), Duration::ZERO);
+        while !receiver.is_finished() {
+            assert!(
+                began.elapsed() < Duration::from_secs(30),
+                "the files never came"
+            );
+            let mut message = MSG::default();
+            // SAFETY: `message` is a live local; it is dispatched as it was received.
+            unsafe {
+                while PeekMessageW(&raw mut message, None, 0, 0, PM_REMOVE).as_bool() {
+                    DispatchMessageW(&raw const message);
+                }
+            }
+            std::thread::sleep(Duration::from_millis(1));
+            longest = longest.max(last.elapsed());
+            last = Instant::now();
+        }
+        let taken = receiver.join().expect("receiver").expect("files");
+        (taken, longest)
+    }
+
+    #[test]
+    fn a_slow_phone_does_not_hold_up_the_window() {
+        const WAIT: Duration = Duration::from_millis(700);
+        let items = ["a.jpg", "b.jpg"].map(|name| RemoteItem {
+            name: name.into(),
+            size: Some(DATA.len() as u64),
+            modified: None,
+            open: Arc::new(|_| {
+                std::thread::sleep(WAIT);
+                Ok(Box::new(Slow(DATA, WAIT)) as Box<dyn Read + Send>)
+            }),
+        });
+        let progress = Progress::new(|| {});
+        let began = Instant::now();
+        let (taken, longest) = hand_over(items.to_vec(), &progress);
+        assert_eq!(taken, vec![(S_FALSE, DATA.to_vec()); 2]);
+        assert!(began.elapsed() >= WAIT * 4, "the source was not slow");
+        assert!(longest < WAIT / 2, "the window was stuck for {longest:?}");
+        assert!(progress.is_over() && progress.take_failures().is_empty());
+    }
+
+    #[test]
+    fn a_phone_unplugged_half_way_fails_that_file_only() {
+        let broken = RemoteItem {
+            name: "broken.mp4".into(),
+            size: Some(1000),
+            modified: None,
+            open: Arc::new(|_| Ok(Box::new(Unplugged(false)) as Box<dyn Read + Send>)),
+        };
+        let whole = RemoteItem {
+            name: "whole.jpg".into(),
+            size: Some(DATA.len() as u64),
+            modified: None,
+            open: Arc::new(|_| Ok(Box::new(DATA) as Box<dyn Read + Send>)),
+        };
+        let progress = Progress::new(|| {});
+        let (taken, _) = hand_over(vec![broken, whole], &progress);
+        let results: Vec<HRESULT> = taken.iter().map(|(hr, _)| *hr).collect();
+        assert_eq!(results, [STG_E_READFAULT, S_FALSE]);
+        assert_eq!(
+            progress.take_failures(),
+            ["broken.mp4: the phone was disconnected"]
+        );
     }
 }
