@@ -69,12 +69,35 @@ pub trait Device: Send {
 
     fn storages(&mut self) -> Result<Vec<(Id, StorageInfo)>, MtpError>;
     fn list(&mut self, place: Place<'_>) -> Result<Vec<Item>, MtpError>;
+    /// [`list`](Device::list) that ends with [`MtpError::Cancelled`] at its next request once
+    /// `stop` says so.
+    fn list_until(
+        &mut self,
+        place: Place<'_>,
+        stop: &dyn Fn() -> bool,
+    ) -> Result<Vec<Item>, MtpError> {
+        let _ = stop;
+        self.list(place)
+    }
+    /// Whether [`ids`](Device::ids) and then a few [`items`](Device::items) at a time take no
+    /// longer than one [`list`](Device::list).
+    fn lists_in_parts(&self) -> bool {
+        false
+    }
     /// The ids of a folder's children, without their names: much cheaper than [`list`](Device::list).
     fn ids(&mut self, place: Place<'_>) -> Result<Vec<Id>, MtpError> {
         Ok(self.list(place)?.into_iter().map(|o| o.id).collect())
     }
     /// One object as [`list`](Device::list) gives it; `None` when it is gone or unusable.
     fn item(&mut self, id: &Id) -> Result<Option<Item>, MtpError>;
+    /// Some objects as [`list`](Device::list) gives them, without those that are gone.
+    fn items(&mut self, ids: &[Id]) -> Result<Vec<Item>, MtpError> {
+        let mut out = Vec::with_capacity(ids.len());
+        for id in ids {
+            out.extend(self.item(id)?);
+        }
+        Ok(out)
+    }
     /// Whether `download_range` works for an object of this size.
     fn ranges(&self, size: Option<u64>) -> bool;
     /// Whether a long read may be split into ranged parts (so other calls can go between
@@ -204,8 +227,16 @@ impl<T: Transport> Device for Session<T> {
     }
 
     fn list(&mut self, place: Place<'_>) -> Result<Vec<Item>, MtpError> {
+        Device::list_until(self, place, &|| false)
+    }
+
+    fn list_until(
+        &mut self,
+        place: Place<'_>,
+        stop: &dyn Fn() -> bool,
+    ) -> Result<Vec<Item>, MtpError> {
         let (storage, parent) = folder(place)?;
-        Ok(Session::list(self, storage, parent)?
+        Ok(Session::list_until(self, storage, parent, stop)?
             .into_iter()
             .map(item)
             .collect())

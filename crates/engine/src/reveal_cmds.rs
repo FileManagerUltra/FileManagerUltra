@@ -20,6 +20,20 @@ impl Session {
         }
     }
 
+    /// The folder the target button pointed out in `pane`'s tree, as long as the list's cursor
+    /// is on it.
+    pub fn tree_mark(&mut self, pane: PaneId) -> Option<VfsUri> {
+        let state = self.layout.state(pane)?;
+        let marked = state.tree.marked.clone()?;
+        let here = marked.parent().as_ref() == Some(&state.location);
+        let loading = !self.dirs.state(&state.location).is_ready();
+        if here && (loading || self.cursor_entry(pane).is_some_and(|e| e.uri == marked)) {
+            return Some(marked);
+        }
+        self.layout.state_mut(pane)?.tree.marked = None;
+        None
+    }
+
     /// What a Content pane is about: the edited file, or the file or
     /// folder it shows (the first of several); and whether to open it as a folder.
     fn content_place(&self, pane: PaneId) -> Option<(VfsUri, bool)> {
@@ -83,8 +97,21 @@ impl Session {
         let nothing = || FmError::InvalidParams("nothing to show in Files".to_string());
         match kind {
             kind if kind.is_files() => {
+                let under_cursor = self
+                    .cursor_entry(pane)
+                    .filter(|e| e.is_dir())
+                    .map(|e| e.uri);
                 if let Some(state) = self.layout.state_mut(pane) {
                     state.reveal_location_via(&tree_parent);
+                    state.tree.marked = None;
+                    if let Some(folder) = under_cursor
+                        && folder.parent().as_ref() == Some(&state.location)
+                        && state.tree.focused.as_ref() == Some(&state.location)
+                    {
+                        let open = state.location.clone();
+                        state.tree.expand(open);
+                        state.tree.marked = Some(folder);
+                    }
                     state.tree.reveal = true;
                     let listing = &mut state.listing;
                     listing.reveal_cursor = !listing.on_current && !listing.on_parent;
@@ -110,7 +137,8 @@ impl Session {
 }
 
 /// `pane.reveal {pane?}`: a Content pane's file or a Git pane's selected row in the Files
-/// pane; in a Files pane, its own folder in the tree and its cursor in the list.
+/// pane; in a Files pane, the folder under its cursor (else its own) in the tree and its
+/// cursor in the list.
 fn reveal() -> CommandSpec {
     CommandSpec {
         id: "pane.reveal",
@@ -185,6 +213,39 @@ mod tests {
         assert_eq!(st.tree.focused, Some(uri("/w/a/b")));
         assert!(st.listing.is_selected("x.txt") && st.listing.reveal_cursor);
         assert_eq!(s.layout.focused(), first);
+    }
+
+    #[test]
+    fn a_folder_under_the_cursor_is_marked_in_the_tree_until_the_cursor_leaves() {
+        let (mut s, first, ..) = session();
+        s.layout.state_mut(first).expect("pane").navigate(uri("/w"));
+        s.ensure_read(uri("/w")).expect("read");
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !s.pane_view_ready(first) && std::time::Instant::now() < until {
+            s.poll();
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        let st = s.layout.state_mut(first).expect("pane");
+        st.listing.on_current = false;
+        st.listing.on_parent = false;
+        st.listing.select_only(Some("a"), 0);
+        st.tree.collapse(&uri("/w"));
+        s.dispatch("pane.reveal", &json!({"pane": first}))
+            .expect("reveal");
+        let st = s.layout.state(first).expect("pane");
+        assert!(st.tree.is_expanded(&uri("/w")) && st.tree.reveal);
+        assert_eq!(st.location, uri("/w"), "not opened");
+        assert_eq!(
+            st.tree.focused,
+            Some(uri("/w")),
+            "the tree's own cursor stays"
+        );
+        assert!(st.listing.is_selected("a"));
+        assert_eq!(s.tree_mark(first), Some(uri("/w/a")));
+        s.layout.state_mut(first).expect("pane").listing.on_current = true;
+        assert_eq!(s.tree_mark(first), None);
+        s.layout.state_mut(first).expect("pane").listing.on_current = false;
+        assert_eq!(s.tree_mark(first), None, "gone for good");
     }
 
     #[test]
