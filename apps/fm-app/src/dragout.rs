@@ -5,6 +5,7 @@
 use std::path::PathBuf;
 
 use eframe::egui;
+use fm_dragout::remote::{Progress, RemoteItem};
 use fm_dragout::{DragError, DragOut, Outcome};
 use fm_engine::Session;
 use fm_ui::dnd::DragPayload;
@@ -15,9 +16,18 @@ pub struct OutDrag {
     /// The compositor owns the pointer during an OS drag, so egui never sees the button
     /// release and would ignore the next press. Inject it where the drag started.
     release_at: Option<egui::Pos2>,
+    /// Files on a phone or server that other programs are still reading.
+    taken: Vec<Taken>,
     /// Native Wayland drag and drop on the window's connection (None under X11).
     #[cfg(target_os = "linux")]
     wl: Option<fm_wayland::Dnd>,
+}
+
+/// A drop of files from a phone or server.
+struct Taken {
+    progress: Progress,
+    files: usize,
+    failed: bool,
 }
 
 /// Files another application dropped on the window, with the pointer position in points.
@@ -36,6 +46,19 @@ fn local_paths(payload: &DragPayload) -> Vec<PathBuf> {
         .collect()
 }
 
+/// Blocks until the drag ends, like [`OutDrag::start_native`]; the files are read later.
+#[cfg(windows)]
+fn offer_remote(items: Vec<RemoteItem>, progress: Progress) -> Result<Outcome, DragError> {
+    fm_winout::drag_remote(items, progress)
+}
+
+#[cfg(not(windows))]
+fn offer_remote(_items: Vec<RemoteItem>, _progress: Progress) -> Result<Outcome, DragError> {
+    Err(DragError::Unsupported(
+        "only local files can be dragged out",
+    ))
+}
+
 impl OutDrag {
     /// Attach to the window's Wayland connection when it is a Wayland window.
     #[cfg(target_os = "linux")]
@@ -47,6 +70,7 @@ impl OutDrag {
         Self {
             active: None,
             release_at: None,
+            taken: Vec::new(),
             wl,
         }
     }
@@ -78,6 +102,7 @@ impl OutDrag {
                 Self::report(session, drag);
             }
         }
+        self.follow_taken(session);
         self.start_if_leaving(ctx, session);
         incoming
     }
@@ -128,6 +153,61 @@ impl OutDrag {
         }
     }
 
+    /// Say how the receivers of files from a phone or server got on.
+    fn follow_taken(&mut self, session: &mut Session) {
+        self.taken.retain_mut(|t| {
+            // Asked first: a failure just before the end must not be missed.
+            let over = t.progress.is_over();
+            let failures = t.progress.take_failures();
+            if !failures.is_empty() {
+                t.failed = true;
+                session.notice = Some(format!("Not copied completely: {}", failures.join("; ")));
+            }
+            if over && !t.failed {
+                let files = if t.files == 1 { "file" } else { "files" };
+                session.info = Some((
+                    format!("Another application took {} {files}", t.files),
+                    std::time::Instant::now(),
+                ));
+            }
+            !over
+        });
+    }
+
+    /// Offer files on a phone or server; they are read once they are dropped, and only copied.
+    fn start_remote(&mut self, ctx: &egui::Context, payload: &DragPayload, session: &mut Session) {
+        let promised = match session.promise_files(&payload.sources) {
+            Ok(files) => files,
+            Err(err) => {
+                session.notice = Some(err.to_string());
+                return;
+            }
+        };
+        let items: Vec<RemoteItem> = promised
+            .into_iter()
+            .map(|file| RemoteItem {
+                name: file.name,
+                size: file.size,
+                modified: file.modified,
+                open: std::sync::Arc::new(move |from| {
+                    (file.open)(from).map_err(std::io::Error::other)
+                }),
+            })
+            .collect();
+        let files = items.len();
+        let ctx = ctx.clone();
+        let progress = Progress::new(move || ctx.request_repaint());
+        match offer_remote(items, progress.clone()) {
+            Ok(Outcome::Dropped) => self.taken.push(Taken {
+                progress,
+                files,
+                failed: false,
+            }),
+            Ok(_) => {}
+            Err(err) => session.notice = Some(err.to_string()),
+        }
+    }
+
     fn start_if_leaving(&mut self, ctx: &egui::Context, session: &mut Session) {
         let Some(payload) = egui::DragAndDrop::payload::<DragPayload>(ctx) else {
             return;
@@ -151,6 +231,10 @@ impl OutDrag {
         // Other applications copy; Shift held as the drag leaves the window allows a move.
         let allow_move = ctx.input(|i| i.modifiers.shift);
         let paths = local_paths(&payload);
+        if cfg!(windows) && paths.len() < payload.sources.len() {
+            self.start_remote(ctx, &payload, session);
+            return;
+        }
         if paths.is_empty() {
             session.notice = Some(
                 DragError::BadPayload("only local files can be dragged out".into()).to_string(),

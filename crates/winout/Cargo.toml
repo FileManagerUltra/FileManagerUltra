@@ -8,7 +8,7 @@ rust-version.workspace = true
 publish = false
 
 # Not `workspace = true`: the workspace forbids `unsafe`; this crate denies it and allows it
-# in `ole.rs` only (the COM calls). Path validation and conversion stay in safe code.
+# in `ole.rs` and its `ole/remote.rs` only (the COM calls). Path validation and conversion stay in safe code.
 [lints.rust]
 unsafe_code = "deny"
 
@@ -31,7 +31,9 @@ windows = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
     "Win32_System_Com",
+    "Win32_System_Com_Marshal",
     "Win32_System_Com_StructuredStorage",
+    "Win32_System_DataExchange",
     "Win32_System_Memory",
     "Win32_System_Ole",
     "Win32_System_SystemServices",

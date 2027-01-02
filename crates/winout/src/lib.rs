@@ -6,12 +6,16 @@
 //! so it must run on the UI thread that owns the window the button was pressed in (OLE reads
 //! the button state and takes the mouse capture from the calling thread). The files are
 //! never read, copied, staged or deleted here; a receiver that performs a "move" does so
-//! itself. On other platforms every drag is `Unsupported`.
+//! itself. [`drag_remote`] offers files that have no path here (on a phone or server): their
+//! contents are read when the receiver asks. On other platforms every drag is `Unsupported`.
 
 use std::path::PathBuf;
 
+use fm_dragout::remote::{Progress, RemoteItem, checked};
 pub use fm_dragout::{DragError, Outcome};
 
+#[cfg_attr(not(windows), allow(dead_code))]
+mod descriptors;
 #[cfg(windows)]
 mod ole;
 mod paths;
@@ -25,6 +29,22 @@ pub use paths::{dropfiles, wide_paths};
 pub fn drag(paths: Vec<PathBuf>, allow_move: bool) -> Result<Outcome, DragError> {
     let blob = dropfiles(&wide_paths(&paths)?)?;
     run(blob, allow_move)
+}
+
+/// Drag files that have no path on this computer; the rules of [`drag`] apply. The receiver may
+/// only copy, and may go on reading after this returned, until `progress` is over.
+pub fn drag_remote(items: Vec<RemoteItem>, progress: Progress) -> Result<Outcome, DragError> {
+    let items = checked(items)?;
+    #[cfg(windows)]
+    {
+        let names = descriptors::group(&items);
+        ole::remote::run(items, names, progress)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (items, progress);
+        Err(DragError::Unsupported("only Windows is implemented"))
+    }
 }
 
 /// Where the pointer is on the screen, in physical pixels. winit reports files dropped from

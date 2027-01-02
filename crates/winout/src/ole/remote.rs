@@ -1,0 +1,513 @@
+//! Dragging files without a path: a data object that offers names (`FileGroupDescriptorW`)
+//! and contents (`FileContents`, one `IStream` per file).
+//!
+//! The data object lives on the window's thread, where COM delivers the calls on it; those
+//! only hand out descriptions. Reading a phone there would freeze the window, so the streams
+//! are made on a thread of their own in the multithreaded apartment ([`serve`]) and are not
+//! agile: COM runs their `Read` on its own threads in this process. The object supports
+//! asynchronous copies, so Explorer reads after the drag has returned.
+
+use std::ffi::c_void;
+use std::mem::ManuallyDrop;
+use std::ptr;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use fm_dragout::remote::{Contents, Progress, RemoteItem};
+use fm_dragout::{DragError, Outcome};
+use windows::Win32::Foundation::{
+    DATA_S_SAMEFORMATETC, DV_E_FORMATETC, DV_E_LINDEX, DV_E_TYMED, E_FAIL, E_NOTIMPL,
+    OLE_E_ADVISENOTSUPPORTED, S_FALSE, S_OK, STG_E_ACCESSDENIED, STG_E_INVALIDFUNCTION,
+    STG_E_INVALIDPOINTER, STG_E_READFAULT,
+};
+use windows::Win32::System::Com::Marshal::CoMarshalInterThreadInterfaceInStream;
+use windows::Win32::System::Com::StructuredStorage::CoGetInterfaceAndReleaseStream;
+use windows::Win32::System::Com::{
+    COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize, DATADIR_GET, DVASPECT_CONTENT, FORMATETC,
+    IAdviseSink, IBindCtx, IDataObject, IDataObject_Impl, IEnumFORMATETC, IEnumSTATDATA,
+    ISequentialStream_Impl, IStream, IStream_Impl, LOCKTYPE, STATFLAG, STATSTG, STGC, STGMEDIUM,
+    STGMEDIUM_0, STGTY_STREAM, STREAM_SEEK, STREAM_SEEK_CUR, STREAM_SEEK_END, STREAM_SEEK_SET,
+    TYMED_HGLOBAL, TYMED_ISTREAM,
+};
+use windows::Win32::System::DataExchange::RegisterClipboardFormatW;
+use windows::Win32::UI::Shell::{
+    CFSTR_FILECONTENTS, CFSTR_FILEDESCRIPTORW, IDataObjectAsyncCapability,
+    IDataObjectAsyncCapability_Impl, SHCreateStdEnumFmtEtc,
+};
+use windows::core::{BOOL, HRESULT, Interface, Ref, Result, implement};
+
+/// How long the window's thread waits for a stream to be made (no file is opened for it).
+const MAKE: Duration = Duration::from_secs(5);
+const COPY_BUFFER: usize = 256 * 1024;
+
+/// The contents of one file, for the receiver to read. Lives in the multithreaded apartment.
+#[implement(IStream, Agile = false)]
+struct File {
+    contents: Mutex<Contents>,
+    /// Keeps the apartment in place while a receiver holds the stream.
+    alive: Arc<()>,
+}
+
+impl File_Impl {
+    fn contents(&self) -> std::sync::MutexGuard<'_, Contents> {
+        self.contents.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl ISequentialStream_Impl for File_Impl {
+    fn Read(&self, to: *mut c_void, len: u32, read: *mut u32) -> HRESULT {
+        // SAFETY: COM passes a valid or null out pointer.
+        let read = unsafe { read.as_mut() };
+        if to.is_null() {
+            return STG_E_INVALIDPOINTER;
+        }
+        // Zeroed first: the caller's buffer may be uninitialised.
+        // SAFETY: the caller guarantees `len` writable bytes at `to`, used by nobody else
+        // during the call.
+        let buf = unsafe {
+            ptr::write_bytes(to.cast::<u8>(), 0, len as usize);
+            std::slice::from_raw_parts_mut(to.cast::<u8>(), len as usize)
+        };
+        let got = self.contents().read(buf);
+        if let Some(read) = read {
+            *read = got
+                .as_ref()
+                .map_or(0, |n| u32::try_from(*n).unwrap_or(u32::MAX));
+        }
+        match got {
+            Ok(n) if n == len as usize => S_OK,
+            Ok(_) => S_FALSE,
+            Err(_) => STG_E_READFAULT,
+        }
+    }
+
+    fn Write(&self, _from: *const c_void, _len: u32, _written: *mut u32) -> HRESULT {
+        STG_E_ACCESSDENIED
+    }
+}
+
+impl IStream_Impl for File_Impl {
+    fn Seek(&self, by: i64, origin: STREAM_SEEK, now: *mut u64) -> Result<()> {
+        let mut contents = self.contents();
+        let base = match origin {
+            STREAM_SEEK_SET => 0,
+            STREAM_SEEK_CUR => contents.position(),
+            STREAM_SEEK_END => contents.size().ok_or(STG_E_INVALIDFUNCTION)?,
+            _ => return Err(STG_E_INVALIDFUNCTION.into()),
+        };
+        let to = base.checked_add_signed(by).ok_or(STG_E_INVALIDFUNCTION)?;
+        contents.seek(to);
+        // SAFETY: COM passes a valid or null out pointer.
+        if let Some(now) = unsafe { now.as_mut() } {
+            *now = to;
+        }
+        Ok(())
+    }
+
+    fn SetSize(&self, _size: u64) -> Result<()> {
+        Err(STG_E_ACCESSDENIED.into())
+    }
+
+    fn CopyTo(&self, to: Ref<IStream>, len: u64, read: *mut u64, written: *mut u64) -> Result<()> {
+        let to = to.ok()?;
+        let mut buf = vec![0u8; COPY_BUFFER];
+        let (mut left, mut done) = (len, 0u64);
+        while left > 0 {
+            let want = usize::try_from(left).map_or(COPY_BUFFER, |n| n.min(COPY_BUFFER));
+            let part = buf.get_mut(..want).unwrap_or_default();
+            let got = self.contents().read(part).map_err(|_| STG_E_READFAULT)?;
+            let mut rest = part.get(..got).unwrap_or_default();
+            while !rest.is_empty() {
+                let mut n = 0u32;
+                // SAFETY: `rest` is readable for its length (at most `COPY_BUFFER`) and `n` is
+                // a valid out pointer for the call.
+                unsafe { to.Write(rest.as_ptr().cast(), rest.len() as u32, Some(&raw mut n)) }
+                    .ok()?;
+                match rest.get(n as usize..) {
+                    Some(after) if n > 0 => rest = after,
+                    _ => return Err(E_FAIL.into()),
+                }
+            }
+            done += got as u64;
+            left -= got as u64;
+            if got < want {
+                break;
+            }
+        }
+        for out in [read, written] {
+            // SAFETY: COM passes valid or null out pointers.
+            if let Some(out) = unsafe { out.as_mut() } {
+                *out = done;
+            }
+        }
+        Ok(())
+    }
+
+    fn Commit(&self, _flags: &STGC) -> Result<()> {
+        Ok(())
+    }
+
+    fn Revert(&self) -> Result<()> {
+        Err(STG_E_INVALIDFUNCTION.into())
+    }
+
+    fn LockRegion(&self, _at: u64, _len: u64, _kind: &LOCKTYPE) -> Result<()> {
+        Err(STG_E_INVALIDFUNCTION.into())
+    }
+
+    fn UnlockRegion(&self, _at: u64, _len: u64, _kind: u32) -> Result<()> {
+        Err(STG_E_INVALIDFUNCTION.into())
+    }
+
+    fn Stat(&self, out: *mut STATSTG, _flag: &STATFLAG) -> Result<()> {
+        // SAFETY: COM passes a valid or null out pointer.
+        let out = unsafe { out.as_mut() }.ok_or(STG_E_INVALIDPOINTER)?;
+        *out = STATSTG {
+            r#type: STGTY_STREAM.0 as u32,
+            cbSize: self.contents().size().unwrap_or(0),
+            ..Default::default()
+        };
+        Ok(())
+    }
+
+    fn Clone(&self) -> Result<IStream> {
+        Ok(File {
+            contents: Mutex::new(self.contents().another()),
+            alive: Arc::clone(&self.alive),
+        }
+        .into())
+    }
+}
+
+/// An interface pointer packed for another thread, which unpacks it exactly once.
+struct Packed(IStream);
+
+// SAFETY: this is the stream made by `CoMarshalInterThreadInterfaceInStream`, whose purpose is
+// to be passed to one other thread; the sender gives it up.
+unsafe impl Send for Packed {}
+
+type Make = (RemoteItem, Sender<Result<Packed>>);
+
+/// The thread of the multithreaded apartment: makes streams until the data object is gone,
+/// and keeps the apartment until the last stream is.
+fn serve(jobs: &Receiver<Make>, progress: &Progress) {
+    // SAFETY: this thread was just started and has no apartment yet; it leaves the one it
+    // enters at the end, after the last use.
+    if unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_err() {
+        progress.finish();
+        return;
+    }
+    let alive = Arc::new(());
+    for (item, reply) in jobs {
+        let stream: IStream = File {
+            contents: Mutex::new(Contents::new(item, progress.clone())),
+            alive: Arc::clone(&alive),
+        }
+        .into();
+        // SAFETY: `stream` is a live object of this apartment and the id is its interface's.
+        let packed = unsafe { CoMarshalInterThreadInterfaceInStream(&IStream::IID, &stream) };
+        let _ = reply.send(packed.map(Packed));
+    }
+    while Arc::strong_count(&alive) > 1 {
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    progress.finish();
+    // SAFETY: pairs the successful call above; nothing of this apartment is left.
+    unsafe { CoUninitialize() };
+}
+
+/// The data object. Dropping it ends [`serve`].
+#[implement(IDataObject, IDataObjectAsyncCapability, Agile = false)]
+struct Promises {
+    items: Vec<RemoteItem>,
+    names: Vec<u8>,
+    descriptor: u16,
+    contents: u16,
+    make: Sender<Make>,
+    asynchronous: AtomicBool,
+    running: AtomicBool,
+    progress: Progress,
+}
+
+fn format(id: u16, tymed: i32) -> FORMATETC {
+    FORMATETC {
+        cfFormat: id,
+        ptd: ptr::null_mut(),
+        dwAspect: DVASPECT_CONTENT.0,
+        lindex: -1,
+        tymed: tymed as u32,
+    }
+}
+
+impl Promises_Impl {
+    /// The requested format when it is offered.
+    ///
+    /// # Safety
+    /// `wanted` must be null or point to a valid `FORMATETC`.
+    unsafe fn check(&self, wanted: *const FORMATETC) -> Result<FORMATETC> {
+        // SAFETY: the caller guarantees a null or valid pointer.
+        let f = *unsafe { wanted.as_ref() }.ok_or(DV_E_FORMATETC)?;
+        let kind = match f.cfFormat {
+            id if id == self.descriptor => TYMED_HGLOBAL.0,
+            id if id == self.contents => TYMED_ISTREAM.0,
+            _ => return Err(DV_E_FORMATETC.into()),
+        };
+        if f.dwAspect & DVASPECT_CONTENT.0 == 0 {
+            return Err(DV_E_FORMATETC.into());
+        }
+        if f.tymed & kind as u32 == 0 {
+            return Err(DV_E_TYMED.into());
+        }
+        Ok(f)
+    }
+
+    /// The contents of file `index`; nothing is read for it yet.
+    fn stream(&self, index: i32) -> Result<IStream> {
+        // A receiver that takes one file may leave the index out.
+        let index = match index {
+            -1 if self.items.len() == 1 => 0,
+            n => usize::try_from(n).map_err(|_| DV_E_LINDEX)?,
+        };
+        let item = self.items.get(index).ok_or(DV_E_LINDEX)?.clone();
+        let (reply, made) = channel();
+        self.make.send((item, reply)).map_err(|_| E_FAIL)?;
+        let packed = made.recv_timeout(MAKE).map_err(|_| E_FAIL)??;
+        // SAFETY: the packed interface is an `IStream` and is unpacked once, here; the call
+        // releases the packing stream, so its own reference must not be released again.
+        unsafe { CoGetInterfaceAndReleaseStream(&*ManuallyDrop::new(packed.0)) }
+    }
+}
+
+impl IDataObject_Impl for Promises_Impl {
+    fn GetData(&self, wanted: *const FORMATETC) -> Result<STGMEDIUM> {
+        // SAFETY: COM passes a valid `FORMATETC` pointer (or null, which `check` rejects).
+        let wanted = unsafe { self.check(wanted)? };
+        if wanted.cfFormat == self.descriptor {
+            return super::global(&self.names);
+        }
+        Ok(STGMEDIUM {
+            tymed: TYMED_ISTREAM.0 as u32,
+            u: STGMEDIUM_0 {
+                pstm: ManuallyDrop::new(Some(self.stream(wanted.lindex)?)),
+            },
+            pUnkForRelease: ManuallyDrop::new(None),
+        })
+    }
+
+    fn GetDataHere(&self, _format: *const FORMATETC, _medium: *mut STGMEDIUM) -> Result<()> {
+        Err(E_NOTIMPL.into())
+    }
+
+    fn QueryGetData(&self, wanted: *const FORMATETC) -> HRESULT {
+        // SAFETY: COM passes a valid `FORMATETC` pointer (or null, which `check` rejects).
+        match unsafe { self.check(wanted) } {
+            Ok(_) => S_OK,
+            Err(e) => e.code(),
+        }
+    }
+
+    fn GetCanonicalFormatEtc(&self, _in: *const FORMATETC, out: *mut FORMATETC) -> HRESULT {
+        // SAFETY: COM passes a valid output pointer (or null, which is skipped).
+        if let Some(out) = unsafe { out.as_mut() } {
+            out.ptd = ptr::null_mut();
+        }
+        DATA_S_SAMEFORMATETC
+    }
+
+    fn SetData(&self, _f: *const FORMATETC, _m: *const STGMEDIUM, _release: BOOL) -> Result<()> {
+        Err(E_NOTIMPL.into())
+    }
+
+    fn EnumFormatEtc(&self, direction: u32) -> Result<IEnumFORMATETC> {
+        if direction != DATADIR_GET.0 as u32 {
+            return Err(E_NOTIMPL.into());
+        }
+        let offered = [
+            format(self.descriptor, TYMED_HGLOBAL.0),
+            format(self.contents, TYMED_ISTREAM.0),
+        ];
+        // SAFETY: the slice is valid for the call; the shell copies the formats.
+        unsafe { SHCreateStdEnumFmtEtc(&offered) }
+    }
+
+    fn DAdvise(&self, _f: *const FORMATETC, _advf: u32, _sink: Ref<IAdviseSink>) -> Result<u32> {
+        Err(OLE_E_ADVISENOTSUPPORTED.into())
+    }
+
+    fn DUnadvise(&self, _connection: u32) -> Result<()> {
+        Err(OLE_E_ADVISENOTSUPPORTED.into())
+    }
+
+    fn EnumDAdvise(&self) -> Result<IEnumSTATDATA> {
+        Err(OLE_E_ADVISENOTSUPPORTED.into())
+    }
+}
+
+impl IDataObjectAsyncCapability_Impl for Promises_Impl {
+    fn SetAsyncMode(&self, on: BOOL) -> Result<()> {
+        self.asynchronous.store(on.as_bool(), Ordering::Relaxed);
+        Ok(())
+    }
+
+    fn GetAsyncMode(&self) -> Result<BOOL> {
+        Ok(self.asynchronous.load(Ordering::Relaxed).into())
+    }
+
+    fn StartOperation(&self, _reserved: Ref<IBindCtx>) -> Result<()> {
+        self.running.store(true, Ordering::Relaxed);
+        Ok(())
+    }
+
+    fn InOperation(&self) -> Result<BOOL> {
+        Ok(self.running.load(Ordering::Relaxed).into())
+    }
+
+    fn EndOperation(
+        &self,
+        _result: HRESULT,
+        _reserved: Ref<IBindCtx>,
+        _effects: u32,
+    ) -> Result<()> {
+        self.running.store(false, Ordering::Relaxed);
+        self.progress.finish();
+        Ok(())
+    }
+}
+
+/// The data object for `items`, on the calling thread, and the thread that serves its streams.
+/// `names` is their descriptor block.
+fn promise(
+    items: Vec<RemoteItem>,
+    names: Vec<u8>,
+    progress: Progress,
+) -> std::result::Result<IDataObject, DragError> {
+    // SAFETY: both names are NUL-terminated constants.
+    let (descriptor, contents) = unsafe {
+        (
+            RegisterClipboardFormatW(CFSTR_FILEDESCRIPTORW),
+            RegisterClipboardFormatW(CFSTR_FILECONTENTS),
+        )
+    };
+    let id = |n: u32| {
+        u16::try_from(n)
+            .ok()
+            .filter(|n| *n != 0)
+            .ok_or_else(|| DragError::System("no clipboard format".into()))
+    };
+    let (descriptor, contents) = (id(descriptor)?, id(contents)?);
+    let (make, jobs) = channel();
+    let told = progress.clone();
+    std::thread::Builder::new()
+        .name("fm-dragout-read".into())
+        .spawn(move || serve(&jobs, &told))
+        .map_err(|e| DragError::System(e.to_string()))?;
+    Ok(Promises {
+        items,
+        names,
+        descriptor,
+        contents,
+        make,
+        asynchronous: AtomicBool::new(true),
+        running: AtomicBool::new(false),
+        progress,
+    }
+    .into())
+}
+
+/// Runs the drag; same rules as [`super::run`]. A receiver may go on reading after it
+/// returned, until `progress` is over.
+pub fn run(
+    items: Vec<RemoteItem>,
+    names: Vec<u8>,
+    progress: Progress,
+) -> std::result::Result<Outcome, DragError> {
+    // Not undone: the receiver still calls the data object on this thread after the drag. OLE
+    // counts the calls and the process's end settles them.
+    super::initialise()?;
+    let data = promise(items, names, progress)?;
+    // SAFETY: OLE is initialised on this thread, above.
+    unsafe { super::drag(&data, false) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Read;
+    use std::thread::ThreadId;
+    use std::time::Instant;
+    use windows::Win32::System::Ole::ReleaseStgMedium;
+
+    const DATA: &[u8] = b"0123456789";
+
+    fn read(stream: &IStream, len: usize) -> (HRESULT, Vec<u8>) {
+        let (mut buf, mut got) = (vec![0u8; len], 0u32);
+        // SAFETY: `buf` has `len` writable bytes and `got` is a valid out pointer.
+        let hr = unsafe { stream.Read(buf.as_mut_ptr().cast(), len as u32, Some(&raw mut got)) };
+        buf.truncate(got as usize);
+        (hr, buf)
+    }
+
+    /// What Explorer does, from a window's thread: names first, then contents, which must be
+    /// read on another thread and only when asked for.
+    #[test]
+    fn contents_are_read_off_the_windows_thread_and_outlive_the_data_object() {
+        let readers: Arc<Mutex<Vec<ThreadId>>> = Arc::default();
+        let seen = Arc::clone(&readers);
+        let item = RemoteItem {
+            name: "a.jpg".into(),
+            size: Some(DATA.len() as u64),
+            modified: None,
+            open: Arc::new(move |from| {
+                seen.lock().expect("lock").push(std::thread::current().id());
+                let rest = DATA.get(from as usize..).unwrap_or_default();
+                Ok(Box::new(rest) as Box<dyn Read + Send>)
+            }),
+        };
+        let progress = Progress::new(|| {});
+        super::super::initialise().expect("ole");
+        let names = crate::descriptors::group(std::slice::from_ref(&item));
+        let data = promise(vec![item], names, progress.clone()).expect("data object");
+        // SAFETY: constants, and live objects and local out pointers throughout.
+        unsafe {
+            let id = |name| RegisterClipboardFormatW(name) as u16;
+            let named = format(id(CFSTR_FILEDESCRIPTORW), TYMED_HGLOBAL.0);
+            let mut names = data.GetData(&raw const named).expect("names");
+            ReleaseStgMedium(&raw mut names);
+            let mut wanted = format(id(CFSTR_FILECONTENTS), TYMED_ISTREAM.0);
+            wanted.lindex = 1;
+            assert!(
+                data.GetData(&raw const wanted).is_err(),
+                "there is one file"
+            );
+            wanted.lindex = 0;
+            let mut medium = data.GetData(&raw const wanted).expect("contents");
+            let stream = (*medium.u.pstm).clone().expect("stream");
+            ReleaseStgMedium(&raw mut medium);
+            assert!(readers.lock().expect("lock").is_empty(), "read too early");
+
+            let asynchronous: IDataObjectAsyncCapability = data.cast().expect("interface");
+            assert!(asynchronous.GetAsyncMode().expect("mode").as_bool());
+            drop(asynchronous);
+            drop(data);
+
+            assert_eq!(read(&stream, 4), (S_OK, b"0123".to_vec()));
+            stream.Seek(8, STREAM_SEEK_SET, None).expect("seek");
+            assert_eq!(read(&stream, 4), (S_FALSE, b"89".to_vec()));
+            let mut stat = STATSTG::default();
+            stream.Stat(&raw mut stat, STATFLAG(1)).expect("stat");
+            assert_eq!(stat.cbSize, DATA.len() as u64);
+            assert!(!progress.is_over(), "a stream is still out");
+            drop(stream);
+        }
+        let until = Instant::now() + Duration::from_secs(10);
+        while !progress.is_over() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(progress.is_over());
+        let readers = readers.lock().expect("lock");
+        assert!(!readers.is_empty());
+        assert!(readers.iter().all(|id| *id != std::thread::current().id()));
+    }
+}

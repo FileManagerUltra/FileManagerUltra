@@ -62,6 +62,7 @@ pub mod discovery_cmds;
 pub mod display_prefs_cmds;
 pub mod dnd_cmds;
 pub mod dock_cmds;
+pub mod drag_out;
 pub mod editor_cmds;
 pub mod editor_doc;
 pub mod editor_fold_cmds;

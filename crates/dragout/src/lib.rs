@@ -14,6 +14,7 @@
 use std::fmt;
 use std::path::PathBuf;
 
+pub mod remote;
 mod uri;
 #[cfg(all(unix, not(target_os = "macos")))]
 mod x11;

@@ -1,10 +1,13 @@
 //! The OLE drag source, and where the pointer is when a drag from elsewhere drops: the only module of this crate allowed to use `unsafe`.
 //!
-//! Every `unsafe` block states the invariant it relies on. The data object offers exactly
-//! one format, `CF_HDROP` (the classic file list, built in safe code by
+//! Every `unsafe` block states the invariant it relies on. For files on this computer the data
+//! object offers exactly one format, `CF_HDROP` (the classic file list, built in safe code by
 //! `paths::dropfiles`), so receivers take their plain "dropped files" route and nothing
-//! else is exposed; the files themselves are never opened.
+//! else is exposed; the files themselves are never opened. Files on a phone or server are
+//! offered by [`remote`].
 #![allow(unsafe_code)]
+
+pub(crate) mod remote;
 
 use std::ptr;
 
@@ -95,29 +98,34 @@ unsafe fn check(format: *const FORMATETC) -> Result<()> {
     Ok(())
 }
 
+/// A copy of `bytes` in global memory, for the receiver to keep.
+fn global(bytes: &[u8]) -> Result<STGMEDIUM> {
+    let len = bytes.len();
+    // SAFETY: the block is allocated for `len` bytes, locked while copying exactly `len`
+    // bytes from a slice of that length, then unlocked. Ownership of the HGLOBAL passes
+    // to the receiver, which releases it (`pUnkForRelease` is null).
+    unsafe {
+        let global: HGLOBAL = GlobalAlloc(GMEM_MOVEABLE, len)?;
+        let dst = GlobalLock(global);
+        if dst.is_null() {
+            let _ = GlobalFree(Some(global));
+            return Err(E_OUTOFMEMORY.into());
+        }
+        ptr::copy_nonoverlapping(bytes.as_ptr(), dst.cast::<u8>(), len);
+        let _ = GlobalUnlock(global);
+        Ok(STGMEDIUM {
+            tymed: TYMED_HGLOBAL.0 as u32,
+            u: STGMEDIUM_0 { hGlobal: global },
+            pUnkForRelease: std::mem::ManuallyDrop::new(None),
+        })
+    }
+}
+
 impl IDataObject_Impl for Files_Impl {
     fn GetData(&self, format: *const FORMATETC) -> Result<STGMEDIUM> {
         // SAFETY: COM passes a valid `FORMATETC` pointer (or null, which `check` rejects).
         unsafe { check(format)? };
-        let len = self.blob.len();
-        // SAFETY: the block is allocated for `len` bytes, locked while copying exactly `len`
-        // bytes from a slice of that length, then unlocked. Ownership of the HGLOBAL passes
-        // to the receiver, which releases it (`pUnkForRelease` is null).
-        unsafe {
-            let global: HGLOBAL = GlobalAlloc(GMEM_MOVEABLE, len)?;
-            let dst = GlobalLock(global);
-            if dst.is_null() {
-                let _ = GlobalFree(Some(global));
-                return Err(E_OUTOFMEMORY.into());
-            }
-            ptr::copy_nonoverlapping(self.blob.as_ptr(), dst.cast::<u8>(), len);
-            let _ = GlobalUnlock(global);
-            Ok(STGMEDIUM {
-                tymed: TYMED_HGLOBAL.0 as u32,
-                u: STGMEDIUM_0 { hGlobal: global },
-                pUnkForRelease: std::mem::ManuallyDrop::new(None),
-            })
-        }
+        global(&self.blob)
     }
 
     fn GetDataHere(&self, _format: *const FORMATETC, _medium: *mut STGMEDIUM) -> Result<()> {
@@ -170,25 +178,29 @@ impl IDataObject_Impl for Files_Impl {
 /// takes the mouse capture from the calling thread. `blob` is the `CF_HDROP` payload from
 /// `paths::dropfiles`.
 pub fn run(blob: Vec<u8>, allow_move: bool) -> Result2 {
-    // SAFETY: OLE is initialised on this thread before any COM call and uninitialised after
-    // the last COM object created here is released (`drag` returns before it).
+    initialise()?;
+    let data: IDataObject = Files { blob }.into();
+    // SAFETY: OLE is initialised above, and uninitialised after the last COM object created
+    // here is released.
     unsafe {
-        OleInitialize(None).map_err(|e| system("OLE initialisation failed", e))?;
-        let result = drag(blob, allow_move);
-        // The window system's own capture (taken on button press) never sees the button
-        // release that ended the drag; drop it so other windows get the mouse back.
-        let _ = ReleaseCapture();
+        let result = drag(&data, allow_move);
+        drop(data);
         OleUninitialize();
         result
     }
+}
+
+fn initialise() -> std::result::Result<(), DragError> {
+    // SAFETY: no reserved argument is given; the window's thread is a single-threaded
+    // apartment, which is what OLE needs.
+    unsafe { OleInitialize(None) }.map_err(|e| system("OLE initialisation failed", e))
 }
 
 type Result2 = std::result::Result<Outcome, DragError>;
 
 /// # Safety
 /// OLE must be initialised on the calling thread.
-unsafe fn drag(blob: Vec<u8>, allow_move: bool) -> Result2 {
-    let data: IDataObject = Files { blob }.into();
+unsafe fn drag(data: &IDataObject, allow_move: bool) -> Result2 {
     let source: IDropSource = Source.into();
     let mut effect = DROPEFFECT_NONE;
     // Copy by default; Move only when the user asked for it (Shift).
@@ -198,7 +210,11 @@ unsafe fn drag(blob: Vec<u8>, allow_move: bool) -> Result2 {
         DROPEFFECT_COPY
     };
     // SAFETY: `data` and `source` are live COM objects and `effect` is a valid out pointer.
-    let hr = unsafe { DoDragDrop(&data, &source, allowed, &mut effect) };
+    let hr = unsafe { DoDragDrop(data, &source, allowed, &mut effect) };
+    // The window system's own capture (taken on button press) never sees the button release
+    // that ended the drag; drop it so other windows get the mouse back.
+    // SAFETY: takes no arguments and only affects this thread's capture.
+    let _ = unsafe { ReleaseCapture() };
     if hr == DRAGDROP_S_DROP {
         Ok(if effect == DROPEFFECT_NONE {
             Outcome::NoTarget

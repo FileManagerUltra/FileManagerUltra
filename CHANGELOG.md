@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Phone panes refresh by themselves: a photo taken or a file deleted on the phone shows without F5: at once when the phone reports the change, otherwise within a few seconds. The Refresh interval in Preferences applies to phones too. Checks wait while you copy, move or delete on the phone, and a pane of a locked phone opens once you unlock it.
 - A pane of a phone that is set to charge only opens by itself once you choose File transfer on the phone. It also opens again after the phone was unplugged for a moment or used by another program.
 - The folder tree shows the phone you are browsing, under its own name, and returns to your local folders when you leave it.
+- Windows: drag files from a phone or an SFTP or SMB server to the desktop, Explorer or another program. They are read when you drop them, and always copied, so they also stay where they were. Folders follow later.
 
 ### Changed
 
