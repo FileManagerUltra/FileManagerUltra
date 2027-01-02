@@ -22,8 +22,8 @@
 
 ## 4. Folders
 
-- [ ] 4.1 Windows: relative names in the descriptors, listed after the drop
-- [ ] 4.2 Linux: whole folders through the same job
+- [x] 4.1 Windows: relative names in the descriptors, listed after the drop
+- [x] 4.2 Linux: whole folders through the same job
 
 ## 5. macOS (after the user approves `unsafe`)
 

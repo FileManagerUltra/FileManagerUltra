@@ -8,21 +8,22 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::SystemTime;
 
-use fm_ops::{Progress, TransferProgress};
-
-use fm_vfs::{FmError, Scheme, Vfs as _, VfsUri};
+use fm_ops::{OpReport, Progress, TransferProgress};
+use fm_vfs::{EntryKind, FmError, Scheme, Vfs as _, VfsUri};
 
 use crate::fileops::OpRequest;
 use crate::jobs::JobId;
-use crate::server_traffic::JobHold;
+use crate::server_traffic::{JobHold, Traffic};
 use crate::{Session, VfsRegistry};
 
 /// Opens a file from a byte offset. It blocks on the phone or server: never on the UI thread.
 pub type OpenAt = Arc<dyn Fn(u64) -> Result<Box<dyn Read + Send>, FmError> + Send + Sync>;
 
-/// One file another program may ask for.
+/// One file or folder another program may ask for.
 pub struct Promised {
-    pub name: String,
+    /// Names from the dragged item down; one for a dragged item itself.
+    pub path: Vec<String>,
+    pub folder: bool,
     pub size: Option<u64>,
     pub modified: Option<SystemTime>,
     pub open: OpenAt,
@@ -40,7 +41,25 @@ impl Read for Held {
     }
 }
 
+/// What the dragged items hold: first these items in their own order, then everything inside,
+/// every folder before its contents.
+pub struct Tree {
+    pub items: Vec<Promised>,
+    /// Links and special files in the folders, which are not handed over.
+    pub left_out: usize,
+}
+
+/// Lists the folders. It blocks on the phone or server: never on the UI thread.
+pub type ListTree = Arc<dyn Fn() -> Result<Tree, FmError> + Send + Sync>;
+
 const COPY_BUFFER: usize = 256 * 1024;
+/// Folders inside each other.
+const MAX_DEPTH: usize = 64;
+/// Left-out items named in the job's report; more are only counted.
+const MAX_NAMED: usize = 100;
+
+/// Items that are not handed over, with the reason.
+type LeftOut = Vec<(VfsUri, String)>;
 
 type Tell = Box<dyn FnOnce(Vec<PathBuf>) + Send>;
 
@@ -54,11 +73,89 @@ struct Order {
     tell: Mutex<Option<Tell>>,
 }
 
+#[derive(Clone)]
 struct Wanted {
     uri: VfsUri,
-    name: String,
+    /// Safe names from the dragged item down.
+    path: Vec<String>,
+    folder: bool,
     size: Option<u64>,
     modified: Option<SystemTime>,
+}
+
+impl Wanted {
+    fn name(&self) -> String {
+        self.path.join("/")
+    }
+
+    fn on_phone_or_server(&self) -> bool {
+        self.uri.scheme() != Scheme::File
+    }
+}
+
+/// Everything in `top`, in the order [`Tree`] promises, and what is left out with the reason.
+/// The contents of an item that `skip` names are not listed.
+fn expand(
+    top: &[Wanted],
+    backends: &VfsRegistry,
+    skip: &dyn Fn(&Wanted) -> bool,
+    cancelled: &(dyn Fn() -> bool + Sync),
+    listing: &mut dyn FnMut(&str),
+) -> Result<(Vec<Wanted>, LeftOut), FmError> {
+    let mut all = top.to_vec();
+    let mut left_out = Vec::new();
+    let mut next = 0;
+    while let Some(folder) = all.get(next).cloned() {
+        next += 1;
+        if !folder.folder || skip(&folder) {
+            continue;
+        }
+        if cancelled() {
+            return Err(FmError::Cancelled);
+        }
+        listing(&folder.name());
+        let failed = |e: FmError| match e {
+            FmError::Cancelled => e,
+            e => FmError::backend("drag", format!("{}: {e}", folder.name())),
+        };
+        if folder.path.len() >= MAX_DEPTH {
+            return Err(failed(FmError::Unsupported("folders nested too deeply")));
+        }
+        let vfs = backends.require(&folder.uri)?;
+        let mut entries = vfs.read_dir_until(&folder.uri, cancelled).map_err(failed)?;
+        entries.sort_by(|a, b| a.name.cmp(&b.name));
+        entries.retain(|e| {
+            let why = if e.meta.unusable.is_some() {
+                "its name cannot be used here"
+            } else if e.is_symlink() {
+                "links are not handed over"
+            } else if e.is_dir() || e.kind == EntryKind::File {
+                return true;
+            } else {
+                "special files are not handed over"
+            };
+            left_out.push((e.uri.clone(), why.to_owned()));
+            false
+        });
+        if all.len() + entries.len() + left_out.len() > fm_dragout::remote::MAX_TREE {
+            return Err(failed(FmError::Unsupported(
+                "too many files to hand over at once; copy the folder in another pane",
+            )));
+        }
+        let names = fm_dragout::remote::unique_names(entries.iter().map(|e| e.name.as_str()));
+        for (entry, name) in entries.into_iter().zip(names) {
+            let mut path = folder.path.clone();
+            path.push(name);
+            all.push(Wanted {
+                folder: entry.is_dir(),
+                size: entry.size.filter(|_| !entry.is_dir()),
+                modified: entry.modified,
+                uri: entry.uri,
+                path,
+            });
+        }
+    }
+    Ok((all, left_out))
 }
 
 impl Order {
@@ -82,7 +179,7 @@ impl Drop for Order {
 
 impl std::fmt::Debug for HandOver {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "HandOver({} files)", self.len())
+        write!(f, "HandOver({} items)", self.len())
     }
 }
 
@@ -106,20 +203,20 @@ impl HandOver {
     /// The phone or server sets the pace, not this computer.
     pub(crate) fn lane_uri(&self) -> Option<VfsUri> {
         let files = &self.0.files;
-        let remote = files.iter().find(|f| f.uri.scheme() != Scheme::File);
+        let remote = files.iter().find(|f| f.on_phone_or_server());
         remote.or(files.first()).map(|f| f.uri.clone())
     }
 
     pub(crate) fn run(
         &self,
         backends: &VfsRegistry,
-        cancelled: &dyn Fn() -> bool,
+        cancelled: &(dyn Fn() -> bool + Sync),
         progress: &mut dyn FnMut(Progress),
-    ) -> Result<(), FmError> {
+    ) -> Result<OpReport, FmError> {
         let base = crate::open_cmds::roomy_temp_dir();
-        let paths = stage(&self.0.files, &base, backends, cancelled, progress)?;
+        let (paths, report) = stage(&self.0.files, &base, backends, cancelled, progress)?;
         self.0.tell(paths);
-        Ok(())
+        Ok(report)
     }
 }
 
@@ -129,28 +226,48 @@ fn free_space(dir: &Path) -> Option<u64> {
     Some(space.available)
 }
 
-/// Copy the remote ones of `files` into a new private folder in `base`; the paths of all of
-/// them. Nothing is left behind unless every file is complete.
+/// Copy the remote ones of `top`, with everything in the folders, into a new private folder
+/// in `base`; the paths of all of `top`. Nothing is left behind unless every file is complete.
 fn stage(
-    files: &[Wanted],
+    top: &[Wanted],
     base: &Path,
     backends: &VfsRegistry,
-    cancelled: &dyn Fn() -> bool,
+    cancelled: &(dyn Fn() -> bool + Sync),
     progress: &mut dyn FnMut(Progress),
-) -> Result<Vec<PathBuf>, FmError> {
+) -> Result<(Vec<PathBuf>, OpReport), FmError> {
+    let local = |f: &Wanted| !f.on_phone_or_server();
+    let (files, mut left_out) = expand(top, backends, &local, cancelled, &mut |name| {
+        progress(Progress {
+            current: name.to_owned(),
+            ..Progress::default()
+        });
+    })?;
     let needed = files
         .iter()
-        .filter(|f| f.uri.scheme() != Scheme::File)
+        .filter(|f| f.on_phone_or_server())
         .fold(0u64, |sum, f| sum.saturating_add(f.size.unwrap_or(0)));
     if free_space(base).is_some_and(|free| free < needed) {
         return Err(FmError::NoSpace("the temporary copy".to_owned()));
     }
     let dir = crate::open_cmds::private_temp_dir_in(base)?;
-    let copied = copy_all(files, needed, &dir, backends, cancelled, progress);
-    if copied.is_err() {
-        let _ = std::fs::remove_dir_all(&dir);
+    match copy_all(&files, needed, &dir, backends, cancelled, progress) {
+        Ok(mut paths) => {
+            paths.truncate(top.len());
+            let skipped = left_out.len() as u64;
+            left_out.truncate(MAX_NAMED);
+            let report = OpReport {
+                done: files.len() as u64,
+                skipped,
+                left_out,
+                ..OpReport::default()
+            };
+            Ok((paths, report))
+        }
+        Err(e) => {
+            let _ = std::fs::remove_dir_all(&dir);
+            Err(e)
+        }
     }
-    copied
 }
 
 fn copy_all(
@@ -164,11 +281,22 @@ fn copy_all(
     let mut paths = Vec::with_capacity(files.len());
     let mut before = 0u64;
     for (nth, file) in files.iter().enumerate() {
-        if file.uri.scheme() == Scheme::File {
+        if !file.on_phone_or_server() {
             paths.push(crate::open_cmds::local_path(&file.uri)?);
             continue;
         }
-        let path = dir.join(&file.name);
+        let path = file.path.iter().fold(dir.to_path_buf(), |p, n| p.join(n));
+        let named = |e: FmError| match e {
+            FmError::Cancelled => e,
+            e if e.is_no_space() => FmError::NoSpace(file.name()),
+            e => FmError::backend("drag", format!("{}: {e}", file.name())),
+        };
+        if file.folder {
+            // Its parent came before it.
+            std::fs::create_dir(&path).map_err(|e| named(FmError::Io(e)))?;
+            paths.push(path);
+            continue;
+        }
         let mut moved = |bytes: u64| {
             let done = before.saturating_add(bytes);
             progress(Progress {
@@ -180,16 +308,11 @@ fn copy_all(
                     done,
                     total: total.max(done),
                 },
-                current: file.name.clone(),
+                current: file.name(),
                 ..Progress::default()
             });
         };
-        let bytes =
-            copy_one(file, &path, backends, cancelled, &mut moved).map_err(|e| match e {
-                FmError::Cancelled => e,
-                e if e.is_no_space() => FmError::NoSpace(file.name.clone()),
-                e => FmError::backend("drag", format!("{}: {e}", file.name)),
-            })?;
+        let bytes = copy_one(file, &path, backends, cancelled, &mut moved).map_err(named)?;
         before = before.saturating_add(bytes);
         paths.push(path);
     }
@@ -239,6 +362,32 @@ fn copy_one(
     Ok(done)
 }
 
+fn wanted(sources: &[VfsUri], promised: Vec<Promised>) -> Vec<Wanted> {
+    (sources.iter().zip(promised))
+        .map(|(uri, item)| Wanted {
+            uri: uri.clone(),
+            path: item.path,
+            folder: item.folder,
+            size: item.size,
+            modified: item.modified,
+        })
+        .collect()
+}
+
+fn opener(vfs: Arc<dyn fm_vfs::Vfs>, traffic: Traffic, uri: VfsUri) -> OpenAt {
+    Arc::new(move |from| {
+        let hold = traffic.job(std::slice::from_ref(&uri));
+        let reader = match from {
+            0 => vfs.open_read(&uri)?,
+            from => vfs.open_read_at(&uri, from)?,
+        };
+        Ok(Box::new(Held {
+            reader,
+            _hold: hold,
+        }))
+    })
+}
+
 impl Session {
     /// Copy `sources`, dropped on another program, to where it can open them, as a job.
     /// `tell` gets their paths, or none when that did not work.
@@ -259,21 +408,56 @@ impl Session {
             )));
         }
         let promised = self.promise_files(sources)?;
-        let names = fm_dragout::remote::unique_names(promised.iter().map(|p| p.name.as_str()));
-        order.files = (sources.iter().zip(promised).zip(names))
-            .map(|((uri, file), name)| Wanted {
-                uri: uri.clone(),
-                name,
-                size: file.size,
-                modified: file.modified,
-            })
-            .collect();
+        order.files = wanted(sources, promised);
         self.submit_op(OpRequest::HandOver(HandOver(Arc::new(order))))
     }
 
-    /// The files `sources` for a drag out of the window. Local ones may be among them.
+    /// The items `sources` for a drag out of the window, each under a safe name of its own.
+    /// Local ones may be among them.
     pub fn promise_files(&self, sources: &[VfsUri]) -> Result<Vec<Promised>, FmError> {
-        sources.iter().map(|uri| self.promise(uri)).collect()
+        let mut all = sources
+            .iter()
+            .map(|uri| self.promise(uri))
+            .collect::<Result<Vec<_>, _>>()?;
+        let given = all.iter().filter_map(|p| p.path.first());
+        let names = fm_dragout::remote::unique_names(given.map(String::as_str));
+        for (item, name) in all.iter_mut().zip(names) {
+            item.path = vec![name];
+        }
+        Ok(all)
+    }
+
+    /// Lists everything in `sources`; `None` when there is no folder among them.
+    pub fn promise_tree(&self, sources: &[VfsUri]) -> Result<Option<ListTree>, FmError> {
+        let promised = self.promise_files(sources)?;
+        if !promised.iter().any(|p| p.folder) {
+            return Ok(None);
+        }
+        let top = wanted(sources, promised);
+        let backends = self.backends.clone();
+        let traffic = self.contents.summaries.traffic().clone();
+        Ok(Some(Arc::new(move || {
+            let uris: Vec<VfsUri> = top.iter().map(|w| w.uri.clone()).collect();
+            let _hold = traffic.job(&uris);
+            let (all, left_out) = expand(&top, &backends, &|_| false, &|| false, &mut |_| {})?;
+            let items = all
+                .into_iter()
+                .map(|w| {
+                    let vfs = backends.require(&w.uri)?;
+                    Ok(Promised {
+                        path: w.path,
+                        folder: w.folder,
+                        size: w.size,
+                        modified: w.modified,
+                        open: opener(vfs, traffic.clone(), w.uri),
+                    })
+                })
+                .collect::<Result<_, FmError>>()?;
+            Ok(Tree {
+                items,
+                left_out: left_out.len(),
+            })
+        })))
     }
 
     fn promise(&self, uri: &VfsUri) -> Result<Promised, FmError> {
@@ -289,36 +473,28 @@ impl Session {
             .parent()
             .and_then(|folder| self.dirs.entries(&folder))
             .and_then(|all| all.iter().find(|e| e.uri == *uri).cloned());
-        // The top of a server or phone has no name to give a file.
-        let name = match (&entry, uri.file_name()) {
-            (Some(e), Some(_)) if !e.is_dir_like() => e.name.clone(),
+        // The top of a server or phone has no name to give.
+        let (name, folder) = match (&entry, uri.file_name()) {
+            (Some(e), Some(_)) => (e.name.clone(), e.is_dir_like()),
             // A folder that was listed here is one, also when the folder above it was not.
-            (None, Some(name)) if self.dirs.entries(uri).is_none() => name.to_string(),
-            _ => {
+            (None, Some(name)) => (name.to_string(), self.dirs.entries(uri).is_some()),
+            (_, None) => {
                 return Err(FmError::Unsupported(
-                    "folders on a phone or server cannot be dragged to another program yet; \
-                     copy them to a folder in another pane",
+                    "a whole phone or server cannot be dragged to another program; \
+                     drag the folders in it",
                 ));
             }
         };
+        // The size of a link is not that of the file it leads to.
+        let plain = entry.as_ref().filter(|e| e.kind == EntryKind::File);
         let vfs = self.backends.require(uri)?;
         let traffic = self.contents.summaries.traffic().clone();
-        let at = uri.clone();
         Ok(Promised {
-            name,
-            size: entry.as_ref().and_then(|e| e.size),
+            path: vec![name],
+            folder,
+            size: plain.and_then(|e| e.size),
             modified: entry.as_ref().and_then(|e| e.modified),
-            open: Arc::new(move |from| {
-                let hold = traffic.job(std::slice::from_ref(&at));
-                let reader = match from {
-                    0 => vfs.open_read(&at)?,
-                    from => vfs.open_read_at(&at, from)?,
-                };
-                Ok(Box::new(Held {
-                    reader,
-                    _hold: hold,
-                }))
-            }),
+            open: opener(vfs, traffic, uri.clone()),
         })
     }
 }
@@ -351,7 +527,10 @@ mod tests {
         }
         let files = s.promise_files(std::slice::from_ref(&file)).expect("files");
         let first = files.first().expect("one");
-        assert_eq!((first.name.as_str(), first.size), ("a.jpg", Some(10)));
+        assert_eq!(
+            (first.path.join("/"), first.size),
+            ("a.jpg".into(), Some(10))
+        );
         assert!(!s.contents.summaries.traffic().job_running(&file));
         let mut text = String::new();
         let mut reader = (first.open)(4).expect("open");
@@ -362,21 +541,36 @@ mod tests {
         assert!(!s.contents.summaries.traffic().job_running(&file));
 
         let folder = at.join("sub").expect("uri");
-        assert!(s.promise_files(&[file, folder]).is_err(), "no folders yet");
-        assert!(
-            s.promise_files(&[at]).is_err(),
-            "a folder whose parent was never listed"
+        let both = s.promise_files(&[file.clone(), folder]).expect("offered");
+        assert_eq!(
+            both.iter().map(|p| p.folder).collect::<Vec<_>>(),
+            [false, true]
         );
+        let listed = s.promise_files(std::slice::from_ref(&at)).expect("offered");
+        assert!(
+            listed.iter().all(|p| p.folder),
+            "its parent was never listed"
+        );
+        assert!(s.promise_files(&[at.root()]).is_err(), "not a whole server");
+        assert!(
+            s.promise_tree(&[file]).expect("tree").is_none(),
+            "no folder"
+        );
+        let list = s.promise_tree(&[at]).expect("tree").expect("a folder");
+        let tree = list().expect("listed");
+        let paths: Vec<String> = tree.items.iter().map(|p| p.path.join("/")).collect();
+        assert_eq!(paths, ["r", "r/a.jpg", "r/sub"]);
         // A file that went away fails when it is read, not before.
         let gone = s.promise_files(&[uri("sftp://host/gone.txt")]);
         let gone = gone.expect("offered");
         assert!(gone.iter().all(|f| (f.open)(0).is_err()));
     }
 
-    fn wanted(uri: &VfsUri, name: &str, size: u64) -> Wanted {
+    fn item(uri: &VfsUri, name: &str, size: u64) -> Wanted {
         Wanted {
             uri: uri.clone(),
-            name: name.into(),
+            path: vec![name.into()],
+            folder: false,
             size: Some(size),
             modified: Some(std::time::UNIX_EPOCH + Duration::from_secs(86_400)),
         }
@@ -404,9 +598,9 @@ mod tests {
         let (root, backends) = server(&[("a.jpg", b"0123"), ("b.jpg", b"456789")]);
         let base = tempfile::tempdir().expect("base");
         let files = ["a.jpg", "b.jpg"].map(|n| root.join(n).expect("uri"));
-        let files = [wanted(&files[0], "a.jpg", 4), wanted(&files[1], "b.jpg", 6)];
+        let files = [item(&files[0], "a.jpg", 4), item(&files[1], "b.jpg", 6)];
         let mut seen = Vec::new();
-        let paths = stage(&files, base.path(), &backends, &|| false, &mut |p| {
+        let (paths, _) = stage(&files, base.path(), &backends, &|| false, &mut |p| {
             seen.push((p.bytes.done, p.bytes.total));
         })
         .expect("staged");
@@ -431,9 +625,9 @@ mod tests {
     fn nothing_is_left_when_a_file_is_cut_short_missing_or_cancelled() {
         let (root, backends) = server(&[("a.jpg", b"0123"), ("cut.mp4", b"01")]);
         let base = tempfile::tempdir().expect("base");
-        let whole = || wanted(&root.join("a.jpg").expect("uri"), "a.jpg", 4);
+        let whole = || item(&root.join("a.jpg").expect("uri"), "a.jpg", 4);
         for bad in ["cut.mp4", "gone.mp4"] {
-            let files = [whole(), wanted(&root.join(bad).expect("uri"), bad, 1000)];
+            let files = [whole(), item(&root.join(bad).expect("uri"), bad, 1000)];
             let err = stage(&files, base.path(), &backends, &|| false, &mut |_| {});
             assert!(
                 err.expect_err("fails").to_string().contains(bad),
@@ -443,10 +637,77 @@ mod tests {
         }
         let err = stage(&[whole()], base.path(), &backends, &|| true, &mut |_| {});
         assert!(matches!(err, Err(FmError::Cancelled)));
-        let huge = [wanted(&root.join("a.jpg").expect("uri"), "a.jpg", u64::MAX)];
+        let huge = [item(&root.join("a.jpg").expect("uri"), "a.jpg", u64::MAX)];
         let err = stage(&huge, base.path(), &backends, &|| false, &mut |_| {});
         assert!(matches!(err, Err(FmError::NoSpace(_))));
         assert_eq!(left_in(base.path()), 0);
+    }
+
+    #[test]
+    fn a_folder_is_copied_with_everything_in_it() {
+        let root = uri("sftp://host/r");
+        let mut backends = VfsRegistry::new();
+        let mem = MemFs::new().with_scheme(Scheme::Sftp);
+        let trip = root.join("trip").expect("uri");
+        let day = trip.join("day 1").expect("uri");
+        mem.mkdirs(&day).expect("dirs");
+        mem.mkdirs(&trip.join("empty").expect("uri")).expect("dirs");
+        for (folder, name) in [(&day, "a.jpg"), (&day, "A.jpg"), (&trip, "notes.txt")] {
+            let file = folder.join(name).expect("uri");
+            mem.put_file(&file, name.as_bytes()).expect("file");
+        }
+        backends.register_at(root.authority(), Arc::new(mem));
+        let base = tempfile::tempdir().expect("base");
+        let mut top = item(&trip, "trip", 0);
+        top.folder = true;
+        let (paths, report) = stage(
+            &[top.clone()],
+            base.path(),
+            &backends,
+            &|| false,
+            &mut |_| {},
+        )
+        .expect("staged");
+        assert_eq!(paths.len(), 1, "only what was dragged is handed over");
+        let trip = &paths[0];
+        assert!(trip.ends_with("trip") && trip.join("empty").is_dir());
+        assert_eq!(
+            std::fs::read(trip.join("notes.txt")).ok(),
+            Some(b"notes.txt".to_vec())
+        );
+        // Names that differ only in case would be one file on some disks.
+        assert_eq!(
+            std::fs::read(trip.join("day 1/A.jpg")).ok(),
+            Some(b"A.jpg".to_vec())
+        );
+        assert_eq!(
+            std::fs::read(trip.join("day 1/a (2).jpg")).ok(),
+            Some(b"a.jpg".to_vec())
+        );
+        assert_eq!((report.done, report.skipped), (6, 0));
+        std::fs::remove_dir_all(trip.parent().expect("folder")).expect("removed");
+
+        let err = stage(&[top], base.path(), &backends, &|| true, &mut |_| {});
+        assert!(matches!(err, Err(FmError::Cancelled)));
+        assert_eq!(left_in(base.path()), 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn links_in_a_folder_are_left_out_and_reported() {
+        let dir = tempfile::tempdir().expect("dir");
+        std::fs::write(dir.path().join("a.txt"), b"a").expect("file");
+        std::os::unix::fs::symlink("/etc", dir.path().join("etc")).expect("link");
+        std::os::unix::fs::symlink(".", dir.path().join("loop")).expect("link");
+        let mut backends = VfsRegistry::new();
+        backends.register(Arc::new(fm_fs_local::LocalFs::new()));
+        let mut top = item(&uri(dir.path().to_str().expect("utf8")), "top", 0);
+        top.folder = true;
+        let (all, left_out) =
+            expand(&[top], &backends, &|_| false, &|| false, &mut |_| {}).expect("listed");
+        let names: Vec<String> = all.iter().map(Wanted::name).collect();
+        assert_eq!(names, ["top", "top/a.txt"]);
+        assert_eq!(left_out.len(), 2);
     }
 
     #[test]

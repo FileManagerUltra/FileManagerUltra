@@ -1,21 +1,24 @@
 //! Dragging files without a path: a data object that offers names (`FileGroupDescriptorW`)
 //! and contents (`FileContents`, one `IStream` per file).
 //!
-//! The data object lives on the window's thread, where COM delivers the calls on it; those
-//! only hand out descriptions. Reading a phone there would freeze the window, so the streams
-//! are made on a thread of their own in the multithreaded apartment ([`serve`]) and are not
-//! agile: COM runs their `Read` on its own threads in this process. The object supports
-//! asynchronous copies, so Explorer reads after the drag has returned.
+//! Listing a folder or reading a file on a phone takes long, and the window's thread must
+//! never wait for it. So the data object and its streams are made on a thread of their own in
+//! the multithreaded apartment ([`serve`]) and are not agile: whoever calls them, also through
+//! the window's thread, COM runs the call on its own threads in this process. The object
+//! supports asynchronous copies, so Explorer asks after the drag has returned.
+//!
+//! Folders are listed once the button is released. Whoever asks before that, while hovering,
+//! hears only what is dragged, so nothing is read for a drag that is given up.
 
 use std::ffi::c_void;
 use std::mem::ManuallyDrop;
 use std::ptr;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use fm_dragout::remote::{Contents, Progress, RemoteItem};
+use fm_dragout::remote::{Contents, List, Progress, RemoteItem, checked_tree};
 use fm_dragout::{DragError, Outcome};
 use windows::Win32::Foundation::{
     DATA_S_SAMEFORMATETC, DV_E_FORMATETC, DV_E_LINDEX, DV_E_TYMED, E_FAIL, E_NOTIMPL,
@@ -38,7 +41,7 @@ use windows::Win32::UI::Shell::{
 };
 use windows::core::{BOOL, HRESULT, Interface, Ref, Result, implement};
 
-/// How long the window's thread waits for a stream to be made (no file is opened for it).
+/// How long the window's thread waits for the data object to be made (nothing is read for it).
 const MAKE: Duration = Duration::from_secs(5);
 const COPY_BUFFER: usize = 256 * 1024;
 
@@ -188,28 +191,38 @@ struct Packed(IStream);
 // to be passed to one other thread; the sender gives it up.
 unsafe impl Send for Packed {}
 
-type Make = (RemoteItem, Sender<Result<Packed>>);
+/// What is offered: the items and their descriptor block.
+struct Offer {
+    items: Vec<RemoteItem>,
+    names: Vec<u8>,
+}
 
-/// The thread of the multithreaded apartment: makes streams until the data object is gone,
-/// and keeps the apartment until the last stream is.
-fn serve(jobs: &Receiver<Make>, progress: &Progress) {
+impl Offer {
+    fn new(items: Vec<RemoteItem>) -> Self {
+        let names = crate::descriptors::group(&items);
+        Self { items, names }
+    }
+}
+
+/// The thread of the multithreaded apartment: makes the data object, hands it to the window's
+/// thread and keeps the apartment until the object and its last stream are gone.
+fn serve(
+    top: Vec<RemoteItem>,
+    list: Option<List>,
+    dropped: Arc<AtomicBool>,
+    reply: &Sender<Result<Packed>>,
+    progress: &Progress,
+) {
     // SAFETY: this thread was just started and has no apartment yet; it leaves the one it
     // enters at the end, after the last use.
-    if unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_err() {
+    if let Err(e) = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.ok() {
+        let _ = reply.send(Err(e));
         progress.finish();
         return;
     }
     let alive = Arc::new(());
-    for (item, reply) in jobs {
-        let stream: IStream = File {
-            contents: Mutex::new(Contents::new(item, progress.clone())),
-            alive: Arc::clone(&alive),
-        }
-        .into();
-        // SAFETY: `stream` is a live object of this apartment and the id is its interface's.
-        let packed = unsafe { CoMarshalInterThreadInterfaceInStream(&IStream::IID, &stream) };
-        let _ = reply.send(packed.map(Packed));
-    }
+    let made = make(top, list, dropped, progress, &alive);
+    let _ = reply.send(made);
     while Arc::strong_count(&alive) > 1 {
         std::thread::sleep(Duration::from_millis(200));
     }
@@ -218,17 +231,54 @@ fn serve(jobs: &Receiver<Make>, progress: &Progress) {
     unsafe { CoUninitialize() };
 }
 
+fn make(
+    top: Vec<RemoteItem>,
+    list: Option<List>,
+    dropped: Arc<AtomicBool>,
+    progress: &Progress,
+    alive: &Arc<()>,
+) -> Result<Packed> {
+    // SAFETY: both names are NUL-terminated constants.
+    let (descriptor, contents) = unsafe {
+        (
+            RegisterClipboardFormatW(CFSTR_FILEDESCRIPTORW),
+            RegisterClipboardFormatW(CFSTR_FILECONTENTS),
+        )
+    };
+    let id = |n: u32| u16::try_from(n).ok().filter(|n| *n != 0).ok_or(E_FAIL);
+    let data: IDataObject = Promises {
+        top: Arc::new(Offer::new(top)),
+        list,
+        all: Mutex::new(None),
+        dropped,
+        descriptor: id(descriptor)?,
+        contents: id(contents)?,
+        asynchronous: AtomicBool::new(true),
+        running: AtomicBool::new(false),
+        progress: progress.clone(),
+        alive: Arc::clone(alive),
+    }
+    .into();
+    // SAFETY: `data` is a live object of this apartment and the id is its interface's.
+    unsafe { CoMarshalInterThreadInterfaceInStream(&IDataObject::IID, &data) }.map(Packed)
+}
+
 /// The data object. Dropping it ends [`serve`].
 #[implement(IDataObject, IDataObjectAsyncCapability, Agile = false)]
 struct Promises {
-    items: Vec<RemoteItem>,
-    names: Vec<u8>,
+    /// The dragged items themselves.
+    top: Arc<Offer>,
+    /// Lists the folders among them, if there are any.
+    list: Option<List>,
+    /// The result of `list`, or that it failed.
+    all: Mutex<Option<std::result::Result<Arc<Offer>, HRESULT>>>,
+    dropped: Arc<AtomicBool>,
     descriptor: u16,
     contents: u16,
-    make: Sender<Make>,
     asynchronous: AtomicBool,
     running: AtomicBool,
     progress: Progress,
+    alive: Arc<()>,
 }
 
 fn format(id: u16, tymed: i32) -> FORMATETC {
@@ -263,20 +313,47 @@ impl Promises_Impl {
         Ok(f)
     }
 
-    /// The contents of file `index`; nothing is read for it yet.
+    /// What is offered now. Takes as long as listing the folders, once.
+    fn offer(&self) -> Result<Arc<Offer>> {
+        let Some(list) = self.list.as_ref() else {
+            return Ok(Arc::clone(&self.top));
+        };
+        if !self.dropped.load(Ordering::Acquire) {
+            return Ok(Arc::clone(&self.top));
+        }
+        // Others that ask meanwhile wait for the same answer.
+        let mut all = self.all.lock().unwrap_or_else(PoisonError::into_inner);
+        let known = all.get_or_insert_with(|| {
+            let listed = list()
+                .map_err(|e| e.to_string())
+                .and_then(|l| checked_tree(&self.top.items, l).map_err(|e| e.to_string()));
+            match listed {
+                Ok(items) => Ok(Arc::new(Offer::new(items))),
+                Err(why) => {
+                    self.progress.failed("folders", &why);
+                    Err(STG_E_READFAULT)
+                }
+            }
+        });
+        Ok(known.as_ref().map(Arc::clone).map_err(|e| *e)?)
+    }
+
+    /// The contents of file `index`; nothing is read for it yet. The dragged items have the
+    /// same index before and after the folders were listed.
     fn stream(&self, index: i32) -> Result<IStream> {
+        let offer = self.offer()?;
         // A receiver that takes one file may leave the index out.
         let index = match index {
-            -1 if self.items.len() == 1 => 0,
+            -1 if offer.items.len() == 1 => 0,
             n => usize::try_from(n).map_err(|_| DV_E_LINDEX)?,
         };
-        let item = self.items.get(index).ok_or(DV_E_LINDEX)?.clone();
-        let (reply, made) = channel();
-        self.make.send((item, reply)).map_err(|_| E_FAIL)?;
-        let packed = made.recv_timeout(MAKE).map_err(|_| E_FAIL)??;
-        // SAFETY: the packed interface is an `IStream` and is unpacked once, here; the call
-        // releases the packing stream, so its own reference must not be released again.
-        unsafe { CoGetInterfaceAndReleaseStream(&*ManuallyDrop::new(packed.0)) }
+        let item = offer.items.get(index).filter(|i| !i.folder);
+        let item = item.ok_or(DV_E_LINDEX)?.clone();
+        Ok(File {
+            contents: Mutex::new(Contents::new(item, self.progress.clone())),
+            alive: Arc::clone(&self.alive),
+        }
+        .into())
     }
 }
 
@@ -285,7 +362,7 @@ impl IDataObject_Impl for Promises_Impl {
         // SAFETY: COM passes a valid `FORMATETC` pointer (or null, which `check` rejects).
         let wanted = unsafe { self.check(wanted)? };
         if wanted.cfFormat == self.descriptor {
-            return super::global(&self.names);
+            return super::global(&self.offer()?.names);
         }
         Ok(STGMEDIUM {
             tymed: TYMED_ISTREAM.0 as u32,
@@ -376,59 +453,43 @@ impl IDataObjectAsyncCapability_Impl for Promises_Impl {
     }
 }
 
-/// The data object for `items`, on the calling thread, and the thread that serves its streams.
-/// `names` is their descriptor block.
+/// The data object for `top`, for use on the calling thread, where OLE is initialised.
 fn promise(
-    items: Vec<RemoteItem>,
-    names: Vec<u8>,
+    top: Vec<RemoteItem>,
+    list: Option<List>,
+    dropped: Arc<AtomicBool>,
     progress: Progress,
 ) -> std::result::Result<IDataObject, DragError> {
-    // SAFETY: both names are NUL-terminated constants.
-    let (descriptor, contents) = unsafe {
-        (
-            RegisterClipboardFormatW(CFSTR_FILEDESCRIPTORW),
-            RegisterClipboardFormatW(CFSTR_FILECONTENTS),
-        )
-    };
-    let id = |n: u32| {
-        u16::try_from(n)
-            .ok()
-            .filter(|n| *n != 0)
-            .ok_or_else(|| DragError::System("no clipboard format".into()))
-    };
-    let (descriptor, contents) = (id(descriptor)?, id(contents)?);
-    let (make, jobs) = channel();
-    let told = progress.clone();
+    let system = |why: String| DragError::System(why);
+    let (reply, made) = channel();
     std::thread::Builder::new()
         .name("fm-dragout-read".into())
-        .spawn(move || serve(&jobs, &told))
-        .map_err(|e| DragError::System(e.to_string()))?;
-    Ok(Promises {
-        items,
-        names,
-        descriptor,
-        contents,
-        make,
-        asynchronous: AtomicBool::new(true),
-        running: AtomicBool::new(false),
-        progress,
-    }
-    .into())
+        .spawn(move || serve(top, list, dropped, &reply, &progress))
+        .map_err(|e| system(e.to_string()))?;
+    let packed = made
+        .recv_timeout(MAKE)
+        .map_err(|_| system("the files could not be offered".into()))?
+        .map_err(|e| system(e.to_string()))?;
+    // SAFETY: the packed interface is an `IDataObject` and is unpacked once, here; the call
+    // releases the packing stream, so its own reference must not be released again.
+    unsafe { CoGetInterfaceAndReleaseStream(&*ManuallyDrop::new(packed.0)) }
+        .map_err(|e| system(e.to_string()))
 }
 
 /// Runs the drag; same rules as [`super::run`]. A receiver may go on reading after it
 /// returned, until `progress` is over.
 pub fn run(
-    items: Vec<RemoteItem>,
-    names: Vec<u8>,
+    top: Vec<RemoteItem>,
+    list: Option<List>,
     progress: Progress,
 ) -> std::result::Result<Outcome, DragError> {
-    // Not undone: the receiver still calls the data object on this thread after the drag. OLE
-    // counts the calls and the process's end settles them.
+    // Not undone: this thread's link to the data object is used after the drag. OLE counts
+    // the calls and the process's end settles them.
     super::initialise()?;
-    let data = promise(items, names, progress)?;
+    let dropped = Arc::new(AtomicBool::new(false));
+    let data = promise(top, list, Arc::clone(&dropped), progress)?;
     // SAFETY: OLE is initialised on this thread, above.
-    unsafe { super::drag(&data, false) }
+    unsafe { super::drag(&data, false, dropped) }
 }
 
 #[cfg(test)]
@@ -437,6 +498,7 @@ mod tests {
     use std::io::Read;
     use std::thread::ThreadId;
     use std::time::Instant;
+    use windows::Win32::System::Memory::{GlobalLock, GlobalUnlock};
     use windows::Win32::System::Ole::ReleaseStgMedium;
     use windows::Win32::UI::WindowsAndMessaging::{DispatchMessageW, MSG, PM_REMOVE, PeekMessageW};
 
@@ -458,6 +520,7 @@ mod tests {
         let seen = Arc::clone(&readers);
         let item = RemoteItem {
             name: "a.jpg".into(),
+            folder: false,
             size: Some(DATA.len() as u64),
             modified: None,
             open: Arc::new(move |from| {
@@ -468,8 +531,8 @@ mod tests {
         };
         let progress = Progress::new(|| {});
         super::super::initialise().expect("ole");
-        let names = crate::descriptors::group(std::slice::from_ref(&item));
-        let data = promise(vec![item], names, progress.clone()).expect("data object");
+        let dropped = Arc::new(AtomicBool::new(true));
+        let data = promise(vec![item], None, dropped, progress.clone()).expect("data object");
         // SAFETY: constants, and live objects and local out pointers throughout.
         unsafe {
             let id = |name| RegisterClipboardFormatW(name) as u16;
@@ -552,10 +615,26 @@ mod tests {
                 operation.StartOperation(None)?;
                 let id = RegisterClipboardFormatW(CFSTR_FILECONTENTS) as u16;
                 let mut taken = Vec::new();
+                let named = format(
+                    RegisterClipboardFormatW(CFSTR_FILEDESCRIPTORW) as u16,
+                    TYMED_HGLOBAL.0,
+                );
+                let mut names = data.GetData(&raw const named)?;
+                let counted = GlobalLock(names.u.hGlobal).cast::<u32>().read_unaligned();
+                let _ = GlobalUnlock(names.u.hGlobal);
+                ReleaseStgMedium(&raw mut names);
+                assert_eq!(counted, files as u32, "files named");
                 for index in 0..files {
                     let mut wanted = format(id, TYMED_ISTREAM.0);
                     wanted.lindex = index;
-                    let mut medium = data.GetData(&raw const wanted)?;
+                    let mut medium = match data.GetData(&raw const wanted) {
+                        Ok(medium) => medium,
+                        // A folder has no contents.
+                        Err(e) => {
+                            taken.push((e.code(), Vec::new()));
+                            continue;
+                        }
+                    };
                     let stream = (*medium.u.pstm).clone().ok_or(E_FAIL)?;
                     ReleaseStgMedium(&raw mut medium);
                     taken.push(read(&stream, 64));
@@ -570,11 +649,15 @@ mod tests {
 
     /// The window's thread: offer `items`, then only handle messages until they are taken.
     /// Returns what the receiver got and the longest time a message could have waited.
-    fn hand_over(items: Vec<RemoteItem>, progress: &Progress) -> (Taken, Duration) {
+    fn hand_over(
+        items: Vec<RemoteItem>,
+        list: Option<List>,
+        files: i32,
+        progress: &Progress,
+    ) -> (Taken, Duration) {
         super::super::initialise().expect("ole");
-        let files = i32::try_from(items.len()).expect("few");
-        let names = crate::descriptors::group(&items);
-        let data = promise(items, names, progress.clone()).expect("data object");
+        let dropped = Arc::new(AtomicBool::new(true));
+        let data = promise(items, list, dropped, progress.clone()).expect("data object");
         // SAFETY: `data` is a live object of this thread and the id is its interface's.
         let packed = unsafe { CoMarshalInterThreadInterfaceInStream(&IDataObject::IID, &data) };
         let packed = Packed(packed.expect("packed"));
@@ -605,6 +688,7 @@ mod tests {
         const WAIT: Duration = Duration::from_millis(700);
         let items = ["a.jpg", "b.jpg"].map(|name| RemoteItem {
             name: name.into(),
+            folder: false,
             size: Some(DATA.len() as u64),
             modified: None,
             open: Arc::new(|_| {
@@ -614,7 +698,7 @@ mod tests {
         });
         let progress = Progress::new(|| {});
         let began = Instant::now();
-        let (taken, longest) = hand_over(items.to_vec(), &progress);
+        let (taken, longest) = hand_over(items.to_vec(), None, 2, &progress);
         assert_eq!(taken, vec![(S_FALSE, DATA.to_vec()); 2]);
         assert!(began.elapsed() >= WAIT * 4, "the source was not slow");
         assert!(longest < WAIT / 2, "the window was stuck for {longest:?}");
@@ -625,23 +709,113 @@ mod tests {
     fn a_phone_unplugged_half_way_fails_that_file_only() {
         let broken = RemoteItem {
             name: "broken.mp4".into(),
+            folder: false,
             size: Some(1000),
             modified: None,
             open: Arc::new(|_| Ok(Box::new(Unplugged(false)) as Box<dyn Read + Send>)),
         };
         let whole = RemoteItem {
             name: "whole.jpg".into(),
+            folder: false,
             size: Some(DATA.len() as u64),
             modified: None,
             open: Arc::new(|_| Ok(Box::new(DATA) as Box<dyn Read + Send>)),
         };
         let progress = Progress::new(|| {});
-        let (taken, _) = hand_over(vec![broken, whole], &progress);
+        let (taken, _) = hand_over(vec![broken, whole], None, 2, &progress);
         let results: Vec<HRESULT> = taken.iter().map(|(hr, _)| *hr).collect();
         assert_eq!(results, [STG_E_READFAULT, S_FALSE]);
         assert_eq!(
             progress.take_failures(),
             ["broken.mp4: the phone was disconnected"]
         );
+    }
+
+    fn trip() -> (RemoteItem, RemoteItem) {
+        let folder = RemoteItem {
+            name: "trip".into(),
+            folder: true,
+            size: None,
+            modified: None,
+            open: Arc::new(|_| Err(std::io::ErrorKind::IsADirectory.into())),
+        };
+        let photo = RemoteItem {
+            name: "trip\\a.jpg".into(),
+            folder: false,
+            size: Some(DATA.len() as u64),
+            modified: None,
+            open: Arc::new(|_| Ok(Box::new(DATA) as Box<dyn Read + Send>)),
+        };
+        (folder, photo)
+    }
+
+    #[test]
+    fn listing_a_slow_folder_does_not_hold_up_the_window() {
+        const WAIT: Duration = Duration::from_millis(1500);
+        let (folder, photo) = trip();
+        let all = vec![folder.clone(), photo];
+        let list: List = Arc::new(move || {
+            std::thread::sleep(WAIT);
+            Ok(all.clone())
+        });
+        let progress = Progress::new(|| {});
+        let (taken, longest) = hand_over(vec![folder], Some(list), 2, &progress);
+        assert_eq!(taken, [(DV_E_LINDEX, Vec::new()), (S_FALSE, DATA.to_vec())]);
+        assert!(longest < WAIT / 3, "the window was stuck for {longest:?}");
+        assert!(progress.take_failures().is_empty());
+    }
+
+    #[test]
+    fn a_folder_is_not_listed_while_the_files_only_hover() {
+        let (folder, photo) = trip();
+        let all = vec![folder.clone(), photo];
+        let listed = Arc::new(AtomicBool::new(false));
+        let seen = Arc::clone(&listed);
+        let list: List = Arc::new(move || {
+            seen.store(true, Ordering::SeqCst);
+            Ok(all.clone())
+        });
+        super::super::initialise().expect("ole");
+        let dropped = Arc::new(AtomicBool::new(false));
+        let data = promise(
+            vec![folder],
+            Some(list),
+            Arc::clone(&dropped),
+            Progress::new(|| {}),
+        )
+        .expect("data object");
+        // SAFETY: constants, a live object and local out pointers; the block holds a count.
+        let count = || unsafe {
+            let id = RegisterClipboardFormatW(CFSTR_FILEDESCRIPTORW) as u16;
+            let named = format(id, TYMED_HGLOBAL.0);
+            let mut names = data.GetData(&raw const named).expect("names");
+            let n = GlobalLock(names.u.hGlobal).cast::<u32>().read_unaligned();
+            let _ = GlobalUnlock(names.u.hGlobal);
+            ReleaseStgMedium(&raw mut names);
+            n
+        };
+        assert_eq!(count(), 1);
+        assert!(!listed.load(Ordering::SeqCst), "listed too early");
+        dropped.store(true, Ordering::Release);
+        assert_eq!(count(), 2);
+    }
+
+    #[test]
+    fn a_folder_that_cannot_be_listed_is_reported() {
+        let (folder, _) = trip();
+        let list: List = Arc::new(|| Err(std::io::Error::other("the phone was disconnected")));
+        super::super::initialise().expect("ole");
+        let progress = Progress::new(|| {});
+        let dropped = Arc::new(AtomicBool::new(true));
+        let data = promise(vec![folder], Some(list), dropped, progress.clone()).expect("object");
+        // SAFETY: a constant, a live object and a local format.
+        let got = unsafe {
+            let id = RegisterClipboardFormatW(CFSTR_FILEDESCRIPTORW) as u16;
+            let named = format(id, TYMED_HGLOBAL.0);
+            data.GetData(&raw const named).map(|_| ())
+        };
+        assert!(got.is_err());
+        let said = progress.take_failures();
+        assert_eq!(said, ["folders: the phone was disconnected"]);
     }
 }

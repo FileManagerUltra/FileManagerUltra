@@ -9,7 +9,7 @@
 - Formats: `FileGroupDescriptorW` (names, sizes, times) and `FileContents` (one `IStream` per item). `CF_HDROP` is not offered for remote items: receivers ask for it while hovering and would get paths that do not exist.
 - `DoDragDrop` has to run on the window's thread, and COM sends calls on the data object back to that thread. Reading a phone there would freeze the window. Therefore:
   - the data object implements `IDataObjectAsyncCapability`, so Explorer copies after `DoDragDrop` has returned;
-  - each `IStream` is created on a worker thread in the multithreaded apartment and is not agile, so its `Read` runs there and not on the window's thread.
+  - the data object and its `IStream`s are created on a worker thread in the multithreaded apartment and are not agile, so listing folders and every `Read` run there and not on the window's thread; `DoDragDrop` gets a proxy.
 - OLE must stay initialised and the data object alive until `EndOperation`; today `run` uninitialises OLE as soon as the drag returns.
 - Receivers without asynchronous support read during the drop. The window waits then; the streams still work.
 - To prove first, on a real Windows PC: that `Read` does not arrive on the window's thread, and that the window stays usable during a large copy.
@@ -29,6 +29,13 @@
 ## D4. Temporary copies
 
 They reuse the private folders of `open_cmds` (0700, removed on quit, older than a day at start), but in `/var/tmp`: `/tmp` is kept in memory on many systems, and a few videos would fill it. Receivers copy after they get the list and do not say when they are done, so copies stay until quit.
+
+## D7. Folders
+
+- One walk in the engine lists them, after the drop: the dragged items first, then everything inside, each folder before its contents. At most 100 000 items and 64 levels; a folder that cannot be read fails the whole drop, so nobody gets half a folder unnoticed.
+- Links and special files inside a folder are left out and counted in a notice: a link could lead out of the folder or back into it. Names are made safe and unique per folder.
+- Linux copies the tree to the temporary folder and hands over only the dragged items.
+- Windows names every item with its relative path (at most 259 characters, otherwise the drop fails and names the path). Before the button is released a receiver hears only the dragged items, whose index stays the same afterwards.
 
 ## D5. Priority
 

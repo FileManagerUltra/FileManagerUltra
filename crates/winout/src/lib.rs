@@ -11,7 +11,7 @@
 
 use std::path::PathBuf;
 
-use fm_dragout::remote::{Progress, RemoteItem, checked};
+use fm_dragout::remote::{List, Progress, RemoteItem, checked};
 pub use fm_dragout::{DragError, Outcome};
 
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -33,16 +33,22 @@ pub fn drag(paths: Vec<PathBuf>, allow_move: bool) -> Result<Outcome, DragError>
 
 /// Drag files that have no path on this computer; the rules of [`drag`] apply. The receiver may
 /// only copy, and may go on reading after this returned, until `progress` is over.
-pub fn drag_remote(items: Vec<RemoteItem>, progress: Progress) -> Result<Outcome, DragError> {
+///
+/// With folders among `items`, `list` gives everything in them; it is called after the drop,
+/// on another thread.
+pub fn drag_remote(
+    items: Vec<RemoteItem>,
+    list: Option<List>,
+    progress: Progress,
+) -> Result<Outcome, DragError> {
     let items = checked(items)?;
     #[cfg(windows)]
     {
-        let names = descriptors::group(&items);
-        ole::remote::run(items, names, progress)
+        ole::remote::run(items, list, progress)
     }
     #[cfg(not(windows))]
     {
-        let _ = (items, progress);
+        let _ = (items, list, progress);
         Err(DragError::Unsupported("only Windows is implemented"))
     }
 }

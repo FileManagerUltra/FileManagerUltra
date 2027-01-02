@@ -8,7 +8,7 @@ use eframe::egui;
 #[cfg(not(windows))]
 use fm_dragout::later::Answer;
 #[cfg(windows)]
-use fm_dragout::remote::{Progress, RemoteItem};
+use fm_dragout::remote::{List, Progress, RemoteItem};
 use fm_dragout::{DragError, DragOut, Outcome};
 use fm_engine::Session;
 #[cfg(not(windows))]
@@ -66,11 +66,29 @@ fn local_paths(payload: &DragPayload) -> Vec<PathBuf> {
         .collect()
 }
 
-#[cfg(not(windows))]
-fn count(files: usize) -> String {
-    match files {
-        1 => "1 file".to_owned(),
-        n => format!("{n} files"),
+fn count(items: usize) -> String {
+    match items {
+        1 => "1 item".to_owned(),
+        n => format!("{n} items"),
+    }
+}
+
+/// Links and special files in a dragged folder that stayed behind.
+fn stayed_behind(items: usize) -> String {
+    format!(
+        "{} not handed over: links and special files in folders are left out",
+        count(items)
+    )
+}
+
+#[cfg(windows)]
+fn offered(item: fm_engine::drag_out::Promised) -> RemoteItem {
+    RemoteItem {
+        name: item.path.join("\\"),
+        folder: item.folder,
+        size: item.size,
+        modified: item.modified,
+        open: std::sync::Arc::new(move |from| (item.open)(from).map_err(std::io::Error::other)),
     }
 }
 
@@ -190,11 +208,13 @@ impl OutDrag {
                 session.notice = Some(format!("Not copied completely: {}", failures.join("; ")));
             }
             if over && !t.failed {
-                let files = if t.files == 1 { "file" } else { "files" };
                 session.info = Some((
-                    format!("Another application took {} {files}", t.files),
+                    format!("Another application took {}", count(t.files)),
                     std::time::Instant::now(),
                 ));
+                if t.progress.left_out() > 0 {
+                    session.notice = Some(stayed_behind(t.progress.left_out()));
+                }
             }
             !over
         });
@@ -224,7 +244,10 @@ impl OutDrag {
                 }
                 return l.job.is_some();
             };
-            let state = session.fileops.get(id).map(|job| job.state.clone());
+            let job = session.fileops.get(id);
+            let state = job.map(|job| job.state.clone());
+            let skipped = job.and_then(|job| job.summary.as_ref()).map(|s| s.skipped);
+            let left_out = usize::try_from(skipped.unwrap_or(0)).unwrap_or(usize::MAX);
             match state {
                 Some(OpState::Running | OpState::Waiting) => {
                     if !l.answer.is_wanted() {
@@ -245,6 +268,9 @@ impl OutDrag {
                 Some(OpState::Finished) | None => {
                     let files = count(l.sources.len());
                     say(session, format!("Handed {files} to another application"));
+                    if left_out > 0 {
+                        session.notice = Some(stayed_behind(left_out));
+                    }
                 }
             }
             false
@@ -301,26 +327,40 @@ impl OutDrag {
                 return;
             }
         };
-        let items: Vec<RemoteItem> = promised
-            .into_iter()
-            .map(|file| RemoteItem {
-                name: file.name,
-                size: file.size,
-                modified: file.modified,
-                open: std::sync::Arc::new(move |from| {
-                    (file.open)(from).map_err(std::io::Error::other)
-                }),
-            })
-            .collect();
+        let tree = match session.promise_tree(&payload.sources) {
+            Ok(tree) => tree,
+            Err(err) => {
+                session.notice = Some(err.to_string());
+                return;
+            }
+        };
+        let items: Vec<RemoteItem> = promised.into_iter().map(offered).collect();
         let files = items.len();
         let ctx = ctx.clone();
         let progress = Progress::new(move || ctx.request_repaint());
-        match fm_winout::drag_remote(items, progress.clone()) {
-            Ok(Outcome::Dropped) => self.taken.push(Taken {
-                progress,
-                files,
-                failed: false,
-            }),
+        let seen = progress.clone();
+        let folders = tree.is_some();
+        let list = tree.map(|tree| -> List {
+            std::sync::Arc::new(move || {
+                let tree = tree().map_err(std::io::Error::other)?;
+                seen.set_left_out(tree.left_out);
+                Ok(tree.items.into_iter().map(offered).collect())
+            })
+        });
+        match fm_winout::drag_remote(items, list, progress.clone()) {
+            Ok(Outcome::Dropped) => {
+                if folders && !progress.is_over() {
+                    session.info = Some((
+                        "Listing the folders for another application".to_owned(),
+                        std::time::Instant::now(),
+                    ));
+                }
+                self.taken.push(Taken {
+                    progress,
+                    files,
+                    failed: false,
+                });
+            }
             Ok(_) => {}
             Err(err) => session.notice = Some(err.to_string()),
         }

@@ -725,7 +725,8 @@ fn run(
                 ctx.report(done, total);
             }
         };
-        return order.run(backends, &|| ctx.is_cancelled(), &mut on_progress);
+        let report = order.run(backends, &|| ctx.is_cancelled(), &mut on_progress)?;
+        return finish_report(report, shared);
     }
     if let OpRequest::Compress {
         sources,

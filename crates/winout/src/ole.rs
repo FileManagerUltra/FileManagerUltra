@@ -10,6 +10,8 @@
 pub(crate) mod remote;
 
 use std::ptr;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use fm_dragout::{DragError, Outcome};
 use windows::Win32::Foundation::{
@@ -56,13 +58,17 @@ pub(crate) fn pointer_on_screen() -> Option<(i32, i32)> {
 
 /// Ends the drag on Escape or when the primary button is released.
 #[implement(IDropSource)]
-struct Source;
+struct Source {
+    /// Set when the button is released, before the receiver is told about the drop.
+    dropped: Arc<AtomicBool>,
+}
 
 impl IDropSource_Impl for Source_Impl {
     fn QueryContinueDrag(&self, escape: BOOL, keys: MODIFIERKEYS_FLAGS) -> HRESULT {
         if escape.as_bool() {
             DRAGDROP_S_CANCEL
         } else if !keys.contains(MK_LBUTTON) {
+            self.dropped.store(true, Ordering::Release);
             DRAGDROP_S_DROP
         } else {
             S_OK
@@ -183,7 +189,7 @@ pub fn run(blob: Vec<u8>, allow_move: bool) -> Result2 {
     // SAFETY: OLE is initialised above, and uninitialised after the last COM object created
     // here is released.
     unsafe {
-        let result = drag(&data, allow_move);
+        let result = drag(&data, allow_move, Arc::default());
         drop(data);
         OleUninitialize();
         result
@@ -200,8 +206,8 @@ type Result2 = std::result::Result<Outcome, DragError>;
 
 /// # Safety
 /// OLE must be initialised on the calling thread.
-unsafe fn drag(data: &IDataObject, allow_move: bool) -> Result2 {
-    let source: IDropSource = Source.into();
+unsafe fn drag(data: &IDataObject, allow_move: bool, dropped: Arc<AtomicBool>) -> Result2 {
+    let source: IDropSource = Source { dropped }.into();
     let mut effect = DROPEFFECT_NONE;
     // Copy by default; Move only when the user asked for it (Shift).
     let allowed = if allow_move {

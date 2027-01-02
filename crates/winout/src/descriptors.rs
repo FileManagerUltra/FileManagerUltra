@@ -10,6 +10,8 @@ const ENTRY: usize = 592;
 /// Name field, in UTF-16 units with the final NUL.
 const NAME: usize = 260;
 
+const FD_ATTRIBUTES: u32 = 0x4;
+const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x10;
 const FD_WRITESTIME: u32 = 0x20;
 const FD_FILESIZE: u32 = 0x40;
 const FD_PROGRESSUI: u32 = 0x4000;
@@ -23,7 +25,7 @@ fn filetime(at: SystemTime) -> Option<u64> {
         .checked_add(u64::from(since.subsec_nanos() / 100))
 }
 
-/// The block for `items`, whose names were made safe by `fm_dragout::remote::checked`.
+/// The block for `items`, whose names were made safe by `fm_dragout::remote::checked` or `checked_tree`.
 pub fn group(items: &[RemoteItem]) -> Vec<u8> {
     let mut out = Vec::with_capacity(4 + items.len() * ENTRY);
     out.extend_from_slice(&u32::try_from(items.len()).unwrap_or(0).to_le_bytes());
@@ -36,9 +38,17 @@ pub fn group(items: &[RemoteItem]) -> Vec<u8> {
         if written.is_some() {
             flags |= FD_WRITESTIME;
         }
+        let mut attributes = 0;
+        if item.folder {
+            flags |= FD_ATTRIBUTES;
+            attributes = FILE_ATTRIBUTE_DIRECTORY;
+        }
         out.extend_from_slice(&flags.to_le_bytes());
-        // Class id, icon size and position, attributes, creation and access time: not given.
-        out.extend_from_slice(&[0; 16 + 8 + 8 + 4 + 8 + 8]);
+        // Class id, icon size and position: not given.
+        out.extend_from_slice(&[0; 16 + 8 + 8]);
+        out.extend_from_slice(&attributes.to_le_bytes());
+        // Creation and access time: not given.
+        out.extend_from_slice(&[0; 8 + 8]);
         out.extend_from_slice(&written.unwrap_or(0).to_le_bytes());
         let size = item.size.unwrap_or(0);
         out.extend_from_slice(&((size >> 32) as u32).to_le_bytes());
@@ -61,6 +71,7 @@ mod tests {
     fn a_block_holds_name_size_and_time_where_windows_looks() {
         let item = |name: &str, size, modified| RemoteItem {
             name: name.into(),
+            folder: name == "b",
             size,
             modified,
             open: Arc::new(|_| Err(std::io::ErrorKind::NotFound.into())),
@@ -84,6 +95,9 @@ mod tests {
         assert_eq!(time, (11_644_473_600 + 86_400) * 10_000_000);
         assert_eq!((u32_at(4 + 64), u32_at(4 + 68)), (5, 7));
         assert_eq!(u32_at(4 + 72), 'é' as u32 | ('.' as u32) << 16);
-        assert_eq!(u32_at(4 + ENTRY), FD_UNICODE | FD_PROGRESSUI);
+        let folder = FD_UNICODE | FD_PROGRESSUI | FD_ATTRIBUTES;
+        assert_eq!(u32_at(4 + ENTRY), folder);
+        assert_eq!(u32_at(4 + ENTRY + 36), FILE_ATTRIBUTE_DIRECTORY);
+        assert_eq!(u32_at(4 + 36), 0);
     }
 }

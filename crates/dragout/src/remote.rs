@@ -4,7 +4,7 @@
 use std::collections::HashSet;
 use std::fmt;
 use std::io::{self, Read};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::SystemTime;
 
@@ -18,10 +18,23 @@ const MAX_FAILURES: usize = 20;
 /// Opens the contents from a byte offset. Called off the window's thread.
 pub type Open = Arc<dyn Fn(u64) -> io::Result<Box<dyn Read + Send>> + Send + Sync>;
 
-/// One file on a phone or server.
+/// Most files and folders in one drag, with everything inside the folders.
+pub const MAX_TREE: usize = 100_000;
+/// Longest path below the folder of the drop, in UTF-16 units: Windows' descriptor holds 260
+/// with the final NUL.
+const MAX_RELATIVE: usize = 259;
+
+/// Everything in the dragged folders: first the dragged items in their own order, then what
+/// is inside, every folder before its contents. Called once, after the drop, off the window's
+/// thread.
+pub type List = Arc<dyn Fn() -> io::Result<Vec<RemoteItem>> + Send + Sync>;
+
+/// One file or folder on a phone or server.
 #[derive(Clone)]
 pub struct RemoteItem {
+    /// Its name; inside a dragged folder the path from that folder, with `\`.
     pub name: String,
+    pub folder: bool,
     pub size: Option<u64>,
     pub modified: Option<SystemTime>,
     pub open: Open,
@@ -51,6 +64,40 @@ pub fn checked(mut items: Vec<RemoteItem>) -> Result<Vec<RemoteItem>, DragError>
         item.name = name;
     }
     Ok(items)
+}
+
+/// Check what [`List`] gave for the dragged items `top`: the same items first, every name safe,
+/// and every folder before its contents.
+pub fn checked_tree(
+    top: &[RemoteItem],
+    all: Vec<RemoteItem>,
+) -> Result<Vec<RemoteItem>, DragError> {
+    let bad = |why: String| Err(DragError::BadPayload(why));
+    if all.len() > MAX_TREE {
+        return bad(format!("more than {MAX_TREE} files"));
+    }
+    let same = |(a, b): (&RemoteItem, &RemoteItem)| a.name == b.name && a.folder == b.folder;
+    if all.len() < top.len() || !top.iter().zip(&all).all(same) {
+        return bad("the dragged items changed".into());
+    }
+    let mut folders = HashSet::new();
+    for (nth, item) in all.iter().enumerate() {
+        let name = item.name.as_str();
+        if name.encode_utf16().count() > MAX_RELATIVE {
+            return bad(format!("the path is too long for Windows: {name}"));
+        }
+        let placed = match name.rsplit_once('\\') {
+            Some((parent, _)) => folders.contains(parent),
+            None => nth < top.len(),
+        };
+        if !placed || name.split('\\').any(|part| safe_name(part) != part) {
+            return bad(format!("unusable name: {}", safe_name(name)));
+        }
+        if item.folder {
+            folders.insert(name);
+        }
+    }
+    Ok(all)
 }
 
 /// [`safe_name`] of each, numbered where two would be the same in any case.
@@ -141,6 +188,7 @@ pub struct Progress(Arc<Shared>);
 
 struct Shared {
     over: AtomicBool,
+    left_out: AtomicUsize,
     failures: Mutex<Vec<String>>,
     wake: Box<dyn Fn() + Send + Sync>,
 }
@@ -150,6 +198,7 @@ impl Progress {
     pub fn new(wake: impl Fn() + Send + Sync + 'static) -> Self {
         Self(Arc::new(Shared {
             over: AtomicBool::new(false),
+            left_out: AtomicUsize::new(0),
             failures: Mutex::new(Vec::new()),
             wake: Box::new(wake),
         }))
@@ -178,6 +227,15 @@ impl Progress {
         }
         drop(all);
         (self.0.wake)();
+    }
+
+    /// Links and special files in the folders that the receiver does not get.
+    pub fn set_left_out(&self, items: usize) {
+        self.0.left_out.store(items, Ordering::Release);
+    }
+
+    pub fn left_out(&self) -> usize {
+        self.0.left_out.load(Ordering::Acquire)
     }
 
     /// The failures since the last call.
@@ -281,11 +339,11 @@ impl Contents {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::AtomicUsize;
 
     fn item(name: &str, data: &'static [u8], size: Option<u64>) -> RemoteItem {
         RemoteItem {
             name: name.into(),
+            folder: false,
             size,
             modified: None,
             open: Arc::new(move |from| {
@@ -334,6 +392,40 @@ mod tests {
         assert_eq!(names, ["a.jpg", "A (2).JPG", "a (3).jpg", "a_b", "a_b (2)"]);
         assert!(checked(Vec::new()).is_err());
         assert!(checked(vec![item("a", b"", None); MAX_PATHS + 1]).is_err());
+    }
+
+    #[test]
+    fn a_tree_keeps_the_dragged_items_first_and_cannot_leave_the_folder() {
+        let folder = |name: &str| RemoteItem {
+            folder: true,
+            ..item(name, b"", None)
+        };
+        let file = |name: &str| item(name, b"", None);
+        let top = [folder("trip"), file("b.jpg")];
+        let tree = |rest: &[RemoteItem]| {
+            checked_tree(&top, [&top[..], rest].concat()).map(|all| all.len())
+        };
+        let day = folder("trip\\day");
+        assert_eq!(tree(&[day.clone(), file("trip\\day\\a.jpg")]), Ok(4));
+        assert!(
+            tree(&[file("trip\\day\\a.jpg"), day]).is_err(),
+            "folder first"
+        );
+        for bad in [
+            "trip\\..\\x",
+            "\\x",
+            "trip\\",
+            "trip\\a/b",
+            "other",
+            "b.jpg\\x",
+        ] {
+            assert!(tree(&[file(bad)]).is_err(), "{bad}");
+        }
+        let long = format!("trip\\{}\\{}", "a".repeat(200), "b".repeat(100));
+        let parent = folder(&format!("trip\\{}", "a".repeat(200)));
+        assert!(tree(&[parent, file(&long)]).is_err());
+        assert!(checked_tree(&top, vec![file("b.jpg"), folder("trip")]).is_err());
+        assert!(checked_tree(&top, Vec::new()).is_err());
     }
 
     #[test]
