@@ -120,6 +120,11 @@ impl Device for Wpd {
         }
     }
 
+    fn lists_in_parts(&self) -> bool {
+        // Measured on a Pixel 7 (2027-01): 16 objects a request are as fast as 128.
+        true
+    }
+
     fn items(&mut self, ids: &[Id]) -> Result<Vec<Item>, MtpError> {
         let names = ids
             .iter()

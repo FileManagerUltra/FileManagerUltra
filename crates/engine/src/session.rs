@@ -212,8 +212,8 @@ pub struct Session {
     /// archive workers) can never take a newer read's result.
     inbox: Arc<Mutex<HashMap<JobId, ReadOutcome>>>,
     /// In-flight read jobs: uri → job id (dedup) and job id → uri (drain).
-    reads: HashMap<JobId, VfsUri>,
-    inflight: HashMap<VfsUri, JobId>,
+    pub(crate) reads: HashMap<JobId, VfsUri>,
+    pub(crate) inflight: HashMap<VfsUri, JobId>,
     /// Per-pane sorted view indexes, rebuilt when the revision or sort changes.
     indexes: HashMap<PaneId, ViewIndex>,
     /// Content-derived Details column values (EXIF, audio tags, PDF info, item counts).
@@ -496,11 +496,15 @@ impl Session {
         let staged_uri = uri.clone();
         // Held from now on: it may wait behind another read. Dropped with the job.
         let hold = self.contents.summaries.traffic().action(&uri);
+        // A phone answers one request at a time: a folder the user left makes room.
+        let left = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let gone = Arc::clone(&left);
         let job = self.jobs.submit(lane, move |ctx| {
             let _hold = hold;
             // One blocking call on the lane; cancellation is checked by the
             // lane itself around the job, not inside std::fs.
-            let outcome = match backend.read_dir(&staged_uri) {
+            let gone = || gone.load(std::sync::atomic::Ordering::Relaxed);
+            let outcome = match backend.read_dir_until(&staged_uri, &gone) {
                 Ok(entries) => ReadOutcome::Ok(entries.into()),
                 Err(err) => {
                     if crate::remote::is_transport_failure(staged_uri.scheme(), &err) {
@@ -516,6 +520,9 @@ impl Session {
             }
             Ok(())
         });
+        if uri.scheme() == fm_vfs::Scheme::Mtp {
+            self.phone_refresh.reads.insert(job, left);
+        }
         self.dirs.begin_load(uri.clone(), job);
         self.reads.insert(job, uri.clone());
         self.inflight.insert(uri, job);

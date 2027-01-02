@@ -13,6 +13,7 @@
 use std::cell::Cell;
 use std::collections::{BTreeSet, HashMap};
 use std::io::{Read, Write};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -261,13 +262,14 @@ impl Vfs for Polite {
             let _turn = turn.ok_or(FmError::Cancelled)?;
             // A phone stops half-way a folder when the user wants something: then it waits
             // for its turn again and goes on.
-            let gave_way = Cell::new(false);
+            let gave_way = AtomicBool::new(false);
             let stop = || {
-                gave_way.set(self.traffic.in_use(&self.server));
-                gave_way.get() || (self.ended)()
+                let wanted = self.traffic.in_use(&self.server);
+                gave_way.store(wanted, Ordering::Relaxed);
+                wanted || (self.ended)()
             };
             match self.vfs.read_dir_aside(uri, &stop) {
-                Err(FmError::Cancelled) if gave_way.get() => {}
+                Err(FmError::Cancelled) if gave_way.load(Ordering::Relaxed) => {}
                 listed => return listed,
             }
         }
@@ -302,7 +304,6 @@ impl Vfs for Polite {
 mod tests {
     use super::*;
     use fm_testkit::MemFs;
-    use std::sync::atomic::{AtomicBool, Ordering};
 
     fn uri(u: &str) -> VfsUri {
         VfsUri::parse(u).expect("uri")

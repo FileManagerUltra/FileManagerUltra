@@ -35,7 +35,7 @@
 - [x] 4.6 Content beside a phone pane: no second listing, previews stop when the pane moves on (`engine::phone_content`)
 - [x] 4.7 A pane waiting for its phone (charge only, disconnected for a moment, held by another program) opens by itself, like a locked one (checked against the fake phone; real phone open)
 - [x] 4.8 The tree is rooted at the phone a pane shows, under its name, and at local files again after it
-- [x] 4.9 Counts and background checks give way to the user, also inside a large folder (`Vfs::read_dir_aside`, 16 objects at a time; checked against a slow fake phone; to measure on the Pixel 7 over WPD)
+- [x] 4.9 Counts and background checks give way to the user, also inside a large folder (`Vfs::read_dir_aside`, 16 objects at a time), as do thumbnails; a folder the user left stops loading (`MtpFs::read_dir_until`). First version measured on the Pixel 7 over WPD: clicks during a count wait 106 ms (median), before up to 62 s; the rest to measure
 
 ## 5. ADB fast path (per D3)
 

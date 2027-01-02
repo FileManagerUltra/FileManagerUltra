@@ -7,6 +7,7 @@
 //! job uses the phone, and the pause after a check grows with the time it took.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -73,6 +74,8 @@ pub(crate) struct PhoneRefresh {
     plans: HashMap<VfsUri, Plan>,
     running: HashMap<JobId, VfsUri>,
     inbox: Arc<Mutex<HashMap<JobId, Checked>>>,
+    /// Listings under way, each with the flag that stops it.
+    pub(crate) reads: HashMap<JobId, Arc<AtomicBool>>,
 }
 
 impl PhoneRefresh {
@@ -116,8 +119,50 @@ impl Session {
         uris
     }
 
+    /// Stop listing phone folders no pane is in any more while a pane waits for a folder asked
+    /// for later. A tree that still shows such a folder asks again, now behind that one.
+    fn leave_phone_folders(&mut self) {
+        let reads = &self.reads;
+        self.phone_refresh
+            .reads
+            .retain(|job, _| reads.contains_key(job));
+        if self.phone_refresh.reads.len() < 2 {
+            return;
+        }
+        let at: Vec<VfsUri> = self
+            .layout
+            .panes()
+            .into_iter()
+            .filter_map(|p| self.layout.state(p))
+            .filter(|st| st.kind.is_files())
+            .map(|st| st.location.clone())
+            .collect();
+        let on_phone = |uri: &VfsUri| uri.scheme() == Scheme::Mtp;
+        let newest = self
+            .inflight
+            .iter()
+            .filter(|(uri, _)| on_phone(uri) && at.contains(uri))
+            .map(|(_, job)| *job)
+            .max();
+        let left: Vec<(VfsUri, JobId)> = self
+            .inflight
+            .iter()
+            .filter(|(uri, job)| on_phone(uri) && !at.contains(uri) && Some(**job) < newest)
+            .map(|(uri, job)| (uri.clone(), *job))
+            .collect();
+        for (uri, job) in left {
+            if let Some(stop) = self.phone_refresh.reads.remove(&job) {
+                stop.store(true, Ordering::Relaxed);
+            }
+            self.inflight.remove(&uri);
+            self.reads.remove(&job);
+            self.dirs.invalidate(&uri);
+        }
+    }
+
     /// Start the checks that are due.
     pub(crate) fn phone_tick(&mut self) {
+        self.leave_phone_folders();
         let shown = self.shown_phone_folders();
         self.phone_refresh.plans.retain(|u, _| shown.contains(u));
         if shown.is_empty() {

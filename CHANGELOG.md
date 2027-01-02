@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Connecting to a new SFTP server no longer gives up after 15 seconds while you are still comparing its fingerprint; you now have two minutes.
 - A phone is faster to browse with a Content pane open: Content no longer asks the phone for the same folder again, no longer downloads a photo twice to show it, and stops reading a file once you move on to another.
+- Leaving a large phone folder while it is still loading no longer keeps the next folder waiting, and thumbnails on a phone let your own actions go first.
 - Counting subfolders on a phone no longer keeps you waiting. Opening a folder or file always goes first, and the count goes on afterwards where it was. The count is now complete instead of stopping at a limit.
 
 ### Security

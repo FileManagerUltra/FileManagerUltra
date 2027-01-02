@@ -511,3 +511,57 @@ fn a_folder_opens_at_once_while_content_counts_a_large_one() {
     });
     assert!(infos(&dev) < FILES + 60, "asked again: {}", infos(&dev));
 }
+
+#[test]
+fn leaving_a_large_folder_while_it_loads_does_not_hold_up_the_next() {
+    use fm_fs_mtp::ops::op;
+    const FILES: usize = 400;
+    let dev = FakeDevice::new();
+    let big = dev.add_folder(0, "Big");
+    for n in 0..FILES {
+        dev.add_file(big, &format!("{n}.jpg"), b"jpeg");
+    }
+    let music = dev.add_folder(0, "Music");
+    dev.add_file(music, "a.mp3", b"mp3");
+    let mut s = Session::new().expect("session");
+    let fake = dev.clone();
+    let mtp = MtpFs::with_transport(Box::new(move |_| {
+        let slow = Slow(Box::new(fake.transport()), Duration::from_millis(5));
+        Ok(Box::new(slow) as Box<dyn Transport>)
+    }));
+    s.backends.register_mtp(Arc::new(mtp.list_in_parts()));
+    s.prefs.remote_poll_secs = 60;
+    let store = phone(&format!("/{STORE}"));
+    s.ensure_read(store.clone()).expect("read");
+    poll_until(&mut s, "storage", |s| s.dirs.state(&store).is_ready());
+    let pane = s.layout.focused();
+    let (big, music) = (
+        store.join("Big").expect("uri"),
+        store.join("Music").expect("uri"),
+    );
+    let infos = || {
+        let asked = dev.ops();
+        asked.iter().filter(|o| **o == op::GET_OBJECT_INFO).count()
+    };
+    dev.clear_ops();
+    s.dispatch("nav.open", &json!(big.to_string()))
+        .expect("open");
+    poll_until(&mut s, "loading", |_| infos() > 40);
+    s.dispatch("nav.open", &json!(music.to_string()))
+        .expect("open");
+    let asked = Instant::now();
+    // The tree, which has Big expanded, asks for it again on every frame.
+    poll_until(&mut s, "Music", |s| {
+        let _ = s.ensure_read(big.clone());
+        s.dirs.state(&music).is_ready()
+    });
+    let waited = asked.elapsed();
+    assert!(waited < Duration::from_millis(600), "waited {waited:?}");
+    assert!(infos() < FILES / 2);
+    assert_eq!(names(&s, &music), ["a.mp3"]);
+    s.dispatch("nav.back", &json!({"pane": pane}))
+        .expect("back");
+    poll_until(&mut s, "Big", |s| s.dirs.state(&big).is_ready());
+    assert_eq!(names(&s, &big).len(), FILES);
+    assert!(infos() < FILES + 60, "asked again: {}", infos());
+}

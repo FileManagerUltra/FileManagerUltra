@@ -118,11 +118,17 @@ When a Files pane goes to a phone, its tree SHALL be rooted at that phone, label
 - **THEN** the tree shows the local folders with that folder in view
 
 ### Requirement: The user goes before background work on a phone
-Counting folders and the background checks of phone panes SHALL give way to what the user asks for on that phone (opening a folder or file, a file job): also while they list a large folder they SHALL leave the phone within about half a second, and SHALL go on afterwards without asking again for what they already know. They SHALL NOT occupy the queue the user's own listings wait in for longer than that.
+Counting folders, thumbnails and the background checks of phone panes SHALL give way to what the user asks for on that phone (opening a folder or file, a file job): also while they list a large folder they SHALL leave the phone within about half a second, and SHALL go on afterwards without asking again for what they already know. They SHALL NOT occupy the queue the user's own listings wait in for longer than that.
 
 #### Scenario: Folder opened during a count
 - **WHEN** Content counts a folder with subfolders and is listing one of 5 000 photos, and the user opens another folder
 - **THEN** that folder's listing starts within about half a second
+
+A folder the user leaves while it is still being listed SHALL NOT keep the next one waiting; opened again within ten minutes, its listing SHALL go on where it was on devices that list in parts (Windows).
+
+#### Scenario: Large folder left while it loads
+- **WHEN** the user opens a folder of 5 000 photos and, before it is listed, another folder
+- **THEN** the second folder is listed without waiting for the first
 
 #### Scenario: Count interrupted in a large folder
 - **WHEN** the count of a large folder is interrupted and goes on within ten minutes

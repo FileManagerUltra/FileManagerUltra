@@ -63,7 +63,23 @@ pub trait Vfs: Send + Sync {
     /// that answers one request at a time asks `stop` every moment; once it says so, the
     /// listing ends with [`FmError::Cancelled`], and asking again goes on where it ended.
     /// The default lists in one go.
-    fn read_dir_aside(&self, uri: &VfsUri, stop: &dyn Fn() -> bool) -> Result<Vec<Entry>, FmError> {
+    fn read_dir_aside(
+        &self,
+        uri: &VfsUri,
+        stop: &(dyn Fn() -> bool + Sync),
+    ) -> Result<Vec<Entry>, FmError> {
+        let _ = stop;
+        self.read_dir(uri)
+    }
+
+    /// [`read_dir`](Vfs::read_dir) for a pane. A backend that answers one request at a time
+    /// ends it with [`FmError::Cancelled`] soon after `stop` says the user went elsewhere.
+    /// The default lists in one go.
+    fn read_dir_until(
+        &self,
+        uri: &VfsUri,
+        stop: &(dyn Fn() -> bool + Sync),
+    ) -> Result<Vec<Entry>, FmError> {
         let _ = stop;
         self.read_dir(uri)
     }

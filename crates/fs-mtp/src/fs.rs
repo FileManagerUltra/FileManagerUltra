@@ -14,6 +14,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::io::{self, Cursor, Read, Write};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::thread::JoinHandle;
@@ -80,6 +81,9 @@ const FEW: usize = 16;
 /// user wants the phone: at most about a quarter of a second (8 to 15 ms an object on a Pixel
 /// 7 over Windows Portable Devices, where a folder of 5 000 photos takes over a minute).
 const ASIDE: usize = 16;
+/// How often a call that lists a folder's ids (5 s for a large one) looks whether it should
+/// still go on, on devices whose calls can be interrupted.
+const LOOK: Duration = Duration::from_millis(30);
 /// Interrupted background listings kept per phone, and how long they can go on.
 const PARTS: usize = 8;
 const PART_KEPT: Duration = Duration::from_secs(600);
@@ -225,6 +229,49 @@ struct Phone {
 }
 
 type Shared = Arc<Mutex<Phone>>;
+
+/// The phones (device keys) the user waits for: background calls let those go first. A plain
+/// lock does not, so a folder could wait for thumbnail after thumbnail.
+#[derive(Default)]
+struct Urgent(Mutex<HashMap<String, usize>>, Condvar);
+
+/// The user waits for a phone until this is dropped.
+struct Waiting<'a>(&'a Urgent, String);
+
+impl Urgent {
+    fn hold(&self, key: &str) -> Waiting<'_> {
+        *lock(&self.0).entry(key.to_owned()).or_default() += 1;
+        Waiting(self, key.to_owned())
+    }
+
+    /// Wait until the user wants nothing from phone `key`.
+    fn give_way(&self, key: &str) {
+        let mut g = lock(&self.0);
+        while g.contains_key(key) {
+            g = self.1.wait(g).unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+}
+
+impl Drop for Waiting<'_> {
+    fn drop(&mut self) {
+        let mut g = lock(&self.0.0);
+        if let Some(n) = g.get_mut(&self.1) {
+            *n = n.saturating_sub(1);
+            if *n == 0 {
+                g.remove(&self.1);
+            }
+        }
+        self.0.1.notify_all();
+    }
+}
+
+/// Who a call to the phone is for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum For {
+    User,
+    Background,
+}
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
@@ -410,6 +457,9 @@ pub struct MtpFs {
     released: Mutex<HashSet<String>>,
     /// What phones reported and no check has handled yet.
     changes: Arc<Changes>,
+    urgent: Urgent,
+    /// List every folder in parts, whatever the device prefers.
+    in_parts: bool,
 }
 
 /// Resets a phone by device key, and waits for it to come back.
@@ -572,6 +622,8 @@ impl MtpFs {
             reset: None,
             released: Mutex::new(HashSet::new()),
             changes: Arc::default(),
+            urgent: Urgent::default(),
+            in_parts: false,
             stale: Arc::new(Mutex::new(Stale::default())),
         }
     }
@@ -716,6 +768,12 @@ impl MtpFs {
         self
     }
 
+    /// List folders the user opens in parts too, as on Windows ([`Device::lists_in_parts`]).
+    pub fn list_in_parts(mut self) -> Self {
+        self.in_parts = true;
+        self
+    }
+
     /// How often [`MtpFs::check`] reads a folder in full (default one minute).
     pub fn full_check_every(mut self, every: Duration) -> Self {
         self.full_every = every;
@@ -737,14 +795,18 @@ impl MtpFs {
     /// lists the folder in full when there are many of them, or when the last listing is
     /// old; that gives way to the user like [`Vfs::read_dir_aside`]. A folder that is gone is
     /// looked up once more by name.
-    pub fn check(&self, uri: &VfsUri, stop: &dyn Fn() -> bool) -> Result<Vec<Entry>, FmError> {
+    pub fn check(
+        &self,
+        uri: &VfsUri,
+        stop: &(dyn Fn() -> bool + Sync),
+    ) -> Result<Vec<Entry>, FmError> {
         if segments(uri).is_empty() {
             return self.read_dir(uri);
         }
         if let Some(listed) = self.fast_read_dir(uri) {
             return listed;
         }
-        let known = self.with(uri, |p| {
+        let known = self.call(For::Background, uri, |p| {
             p.note_changed(self.changes.take(&p.key));
             match p.check(uri, self.full_every) {
                 Err(FmError::NotFound(_)) => {
@@ -756,12 +818,17 @@ impl MtpFs {
         })?;
         match known {
             Some(entries) => Ok(entries),
-            None => self.list_aside(uri, stop),
+            None => self.list_aside(uri, stop, For::Background),
         }
     }
 
     /// List `uri` a few objects at a time, leaving the phone to others in between.
-    fn list_aside(&self, uri: &VfsUri, stop: &dyn Fn() -> bool) -> Result<Vec<Entry>, FmError> {
+    fn list_aside(
+        &self,
+        uri: &VfsUri,
+        stop: &(dyn Fn() -> bool + Sync),
+        who: For,
+    ) -> Result<Vec<Entry>, FmError> {
         // Finding a folder needs the listings of those above it, which may be large too.
         let mut above = Vec::new();
         let mut cur = uri.parent();
@@ -769,34 +836,50 @@ impl MtpFs {
             cur = u.parent();
             above.push(u);
         }
-        let missing = self.with(uri, |p| {
+        let missing = self.call(who, uri, |p| {
             above.retain(|u| !p.folders.contains_key(u.path_str()));
             Ok(above)
         })?;
         for folder in missing.iter().rev() {
-            self.list_parts(folder, stop)?;
+            self.list_parts(folder, stop, who)?;
         }
-        self.list_parts(uri, stop)
+        self.list_parts(uri, stop, who)
     }
 
-    fn list_parts(&self, uri: &VfsUri, stop: &dyn Fn() -> bool) -> Result<Vec<Entry>, FmError> {
-        if stop() {
-            return Err(FmError::Cancelled);
-        }
-        let ids = self.with(uri, |p| {
-            p.note_changed(self.changes.take(&p.key));
-            p.begin_part(uri, self.full_every)
-        })?;
+    fn list_parts(
+        &self,
+        uri: &VfsUri,
+        stop: &(dyn Fn() -> bool + Sync),
+        who: For,
+    ) -> Result<Vec<Entry>, FmError> {
+        // The user gets what the phone has now, not what an earlier listing said.
+        let reuse = (who == For::Background).then_some(self.full_every);
+        let ids = loop {
+            if stop() {
+                return Err(FmError::Cancelled);
+            }
+            let begun = self.call(who, uri, |p| {
+                p.note_changed(self.changes.take(&p.key));
+                p.begin_part(uri, reuse, stop)
+            });
+            match begun {
+                // Interrupted for somebody who is gone again.
+                Err(FmError::Cancelled) => {}
+                other => break other?,
+            }
+        };
         loop {
-            let missing = self.with(uri, |p| Ok(p.missing(uri.path_str(), &ids)))?;
+            let missing = self.call(who, uri, |p| Ok(p.missing(uri.path_str(), &ids)))?;
             if missing.is_empty() {
-                return self.with(uri, |p| Ok(entries(uri, &p.end_part(uri.path_str(), &ids))));
+                return self.call(who, uri, |p| {
+                    Ok(entries(uri, &p.end_part(uri.path_str(), &ids)))
+                });
             }
             for some in missing.chunks(ASIDE) {
                 if stop() {
                     return Err(FmError::Cancelled);
                 }
-                self.with(uri, |p| p.read_part(uri.path_str(), some))?;
+                self.call(who, uri, |p| p.read_part(uri.path_str(), some))?;
             }
         }
     }
@@ -814,12 +897,30 @@ impl MtpFs {
         listed.ok().flatten()
     }
 
-    /// Run `f` on the phone; a disconnected phone is forgotten so the next use reconnects.
+    /// Run `f` on the phone for the user, before any background call that waits.
     fn with<R>(
         &self,
         uri: &VfsUri,
         f: impl FnOnce(&mut Phone) -> Result<R, FmError>,
     ) -> Result<R, FmError> {
+        self.call(For::User, uri, f)
+    }
+
+    /// Run `f` on the phone; a disconnected phone is forgotten so the next use reconnects.
+    fn call<R>(
+        &self,
+        who: For,
+        uri: &VfsUri,
+        f: impl FnOnce(&mut Phone) -> Result<R, FmError>,
+    ) -> Result<R, FmError> {
+        let key = uri.mtp_device().unwrap_or_default();
+        let _waiting = match who {
+            For::User => Some(self.urgent.hold(key)),
+            For::Background => {
+                self.urgent.give_way(key);
+                None
+            }
+        };
         let phone = self.phone(uri)?;
         let mut p = lock(&phone);
         if let Some(key) = uri.mtp_device() {
@@ -1096,8 +1197,20 @@ impl Phone {
 
     /// List a folder from the phone and remember it.
     fn list(&mut self, path: &str, at: &Folder) -> Result<Vec<Item>, FmError> {
+        self.list_until(path, at, &|| false)
+    }
+
+    fn list_until(
+        &mut self,
+        path: &str,
+        at: &Folder,
+        stop: &dyn Fn() -> bool,
+    ) -> Result<Vec<Item>, FmError> {
         let started = Instant::now();
-        let list = self.session.list(at.place()).map_err(|e| map(e, path))?;
+        let list = self
+            .session
+            .list_until(at.place(), stop)
+            .map_err(|e| map(e, path))?;
         if list.len() > MAX_DIR_ENTRIES {
             return Err(FmError::backend(
                 SCHEME,
@@ -1129,12 +1242,17 @@ impl Phone {
     }
 
     /// Start or go on with a background listing: the ids now in the folder. What an
-    /// interrupted one or a recent listing knows is not asked again.
-    fn begin_part(&mut self, uri: &VfsUri, full_every: Duration) -> Result<Vec<Id>, FmError> {
+    /// interrupted one knows is not asked again, nor what a listing younger than `reuse` does.
+    fn begin_part(
+        &mut self,
+        uri: &VfsUri,
+        reuse: Option<Duration>,
+        stop: &(dyn Fn() -> bool + Sync),
+    ) -> Result<Vec<Id>, FmError> {
         let at = self.folder(uri)?;
         let path = uri.path_str();
         let started = Instant::now();
-        let ids = self.session.ids(at.place()).map_err(|e| map(e, path))?;
+        let ids = self.ids_until(&at, stop).map_err(|e| map(e, path))?;
         if ids.len() > MAX_DIR_ENTRIES {
             return Err(FmError::backend(
                 SCHEME,
@@ -1144,7 +1262,9 @@ impl Phone {
         self.parts.retain(|_, p| p.at.elapsed() < PART_KEPT);
         if !self.parts.contains_key(path) {
             let recent = self.folders.get(path).filter(|l| {
-                !l.old && l.at.elapsed() < full_every.max(l.took.saturating_mul(FULL_SHARE))
+                reuse.is_some_and(|every| {
+                    !l.old && l.at.elapsed() < every.max(l.took.saturating_mul(FULL_SHARE))
+                })
             });
             let part = match recent {
                 Some(l) => Part {
@@ -1172,6 +1292,36 @@ impl Phone {
             self.parts.insert(path.to_owned(), part);
         }
         Ok(ids)
+    }
+
+    /// The ids in a folder; interrupted once `stop` says so, where the device can be.
+    fn ids_until(
+        &mut self,
+        at: &Folder,
+        stop: &(dyn Fn() -> bool + Sync),
+    ) -> Result<Vec<Id>, MtpError> {
+        let Some(interrupt) = self.interrupt.clone() else {
+            return self.session.ids(at.place());
+        };
+        let (call, done) = (Flight::default(), AtomicBool::new(false));
+        std::thread::scope(|s| {
+            let watcher = s.spawn(|| {
+                while !done.load(Ordering::Acquire) {
+                    std::thread::park_timeout(LOOK);
+                    if !done.load(Ordering::Acquire) && stop() {
+                        // Only while this very call runs: see `Flight`.
+                        call.abort(Some(&interrupt));
+                    }
+                }
+            });
+            let ids = {
+                let _call = call.enter();
+                self.session.ids(at.place())
+            };
+            done.store(true, Ordering::Release);
+            watcher.thread().unpark();
+            ids
+        })
     }
 
     /// Those of `ids` the background listing of `path` does not know yet.
@@ -1449,7 +1599,43 @@ impl Vfs for MtpFs {
         listed
     }
 
-    fn read_dir_aside(&self, uri: &VfsUri, stop: &dyn Fn() -> bool) -> Result<Vec<Entry>, FmError> {
+    /// The folder `uri` for a pane, always as the phone has it now. Ends with
+    /// [`FmError::Cancelled`] soon after `stop` says the user went elsewhere; where the
+    /// device lists in parts, asking again then goes on where it ended.
+    fn read_dir_until(
+        &self,
+        uri: &VfsUri,
+        stop: &(dyn Fn() -> bool + Sync),
+    ) -> Result<Vec<Entry>, FmError> {
+        if stop() {
+            return Err(FmError::Cancelled);
+        }
+        if segments(uri).is_empty() {
+            return self.read_dir(uri);
+        }
+        if let Some(listed) = self.fast_read_dir(uri) {
+            return listed;
+        }
+        let _waiting = self.urgent.hold(uri.mtp_device().unwrap_or_default());
+        let listed = self.with(uri, |p| {
+            if self.in_parts || p.session.lists_in_parts() {
+                return Ok(None);
+            }
+            let at = p.folder(uri)?;
+            let list = p.list_until(uri.path_str(), &at, stop)?;
+            Ok(Some(entries(uri, &list)))
+        })?;
+        match listed {
+            Some(entries) => Ok(entries),
+            None => self.list_aside(uri, stop, For::User),
+        }
+    }
+
+    fn read_dir_aside(
+        &self,
+        uri: &VfsUri,
+        stop: &(dyn Fn() -> bool + Sync),
+    ) -> Result<Vec<Entry>, FmError> {
         if segments(uri).is_empty() {
             return self.read_dir(uri);
         }
@@ -1458,7 +1644,7 @@ impl Vfs for MtpFs {
         }
         match self.listed_just_now(uri) {
             Some(entries) => Ok(entries),
-            None => self.list_aside(uri, stop),
+            None => self.list_aside(uri, stop, For::Background),
         }
     }
 
@@ -1731,7 +1917,7 @@ impl Vfs for MtpFs {
         if segments(uri).len() < 2 {
             return Ok(None);
         }
-        self.with(uri, |p| {
+        self.call(For::Background, uri, |p| {
             let o = p.object(uri)?;
             if o.is_dir() {
                 return Ok(None);
@@ -2310,7 +2496,7 @@ mod tests {
     /// A transport that stops answering until it is reset.
     struct Silent {
         inner: Box<dyn Transport>,
-        stuck: Arc<std::sync::atomic::AtomicBool>,
+        stuck: Arc<AtomicBool>,
     }
 
     impl Transport for Silent {
@@ -2318,7 +2504,7 @@ mod tests {
             self.inner.send(bytes, end)
         }
         fn receive(&mut self, buf: &mut [u8]) -> Result<usize, TransportError> {
-            if self.stuck.load(std::sync::atomic::Ordering::SeqCst) {
+            if self.stuck.load(Ordering::SeqCst) {
                 return Err(TransportError::Timeout);
             }
             self.inner.receive(buf)
@@ -2641,7 +2827,7 @@ mod tests {
 
     #[test]
     fn a_background_listing_gives_way_and_goes_on_where_it_was() {
-        use std::cell::Cell;
+        use std::sync::atomic::AtomicUsize;
         let dev = FakeDevice::new();
         let big = dev.add_folder(0, "Big");
         let inner = dev.add_folder(big, "Sent");
@@ -2654,11 +2840,8 @@ mod tests {
         fs.stat(&at).expect("the folder above is known");
         dev.clear_ops();
         // Wanted by the user after two parts.
-        let asked = Cell::new(0);
-        let stop = || {
-            asked.set(asked.get() + 1);
-            asked.get() > 3
-        };
+        let asked = AtomicUsize::new(0);
+        let stop = || asked.fetch_add(1, Ordering::SeqCst) >= 3;
         assert!(matches!(
             fs.read_dir_aside(&at, &stop),
             Err(FmError::Cancelled)
@@ -2688,6 +2871,92 @@ mod tests {
         let sent = at.join("Sent").expect("uri");
         assert_eq!(fs.read_dir_aside(&sent, &|| false).expect("list").len(), 1);
         assert_eq!(infos(&dev), 1);
+    }
+
+    #[test]
+    fn a_folder_the_user_left_goes_on_when_opened_again() {
+        use std::sync::atomic::AtomicUsize;
+        let dev = FakeDevice::new();
+        let big = dev.add_folder(0, "Big");
+        for i in 0..100 {
+            dev.add_file(big, &format!("{i:02}.jpg"), b"x");
+        }
+        let fs = fs(&dev).list_in_parts();
+        let at = at(&format!("{STORE}/Big"));
+        let asked = AtomicUsize::new(0);
+        let left = || asked.fetch_add(1, Ordering::SeqCst) >= 6;
+        assert!(matches!(
+            fs.read_dir_until(&at, &left),
+            Err(FmError::Cancelled)
+        ));
+        dev.clear_ops();
+        let all = fs.read_dir_until(&at, &|| false).expect("listing");
+        assert_eq!(all.len(), 100);
+        let infos = |dev: &FakeDevice| {
+            let asked = dev.ops();
+            asked.iter().filter(|o| **o == op::GET_OBJECT_INFO).count()
+        };
+        assert!(infos(&dev) < 100, "went on where it was");
+        // Refreshed by the user: everything is read again.
+        dev.clear_ops();
+        assert!(fs.read_dir_until(&at, &|| false).is_ok());
+        assert_eq!(infos(&dev), 100);
+    }
+
+    #[test]
+    fn a_listing_over_usb_stops_between_its_requests() {
+        use std::sync::atomic::AtomicUsize;
+        let dev = FakeDevice::new();
+        let big = dev.add_folder(0, "Big");
+        dev.add_file(big, "a.jpg", b"x");
+        let fs = fs(&dev);
+        let at = at(&format!("{STORE}/Big"));
+        fs.read_dir(&at).expect("connected");
+        dev.clear_ops();
+        let asked = AtomicUsize::new(0);
+        let left = || asked.fetch_add(1, Ordering::SeqCst) >= 2;
+        assert!(matches!(
+            fs.read_dir_until(&at, &left),
+            Err(FmError::Cancelled)
+        ));
+        assert_eq!(dev.ops(), [op::GET_OBJECT_PROP_LIST]);
+        assert_eq!(fs.read_dir(&at).expect("usable").len(), 1);
+    }
+
+    #[test]
+    fn a_background_call_waits_for_the_user() {
+        let dev = FakeDevice::new();
+        let photo = dev.add_file(0, "IMG.jpg", b"photo");
+        dev.set_thumb(photo, b"thumb");
+        let fs = Arc::new(fs(&dev));
+        let file = at(&format!("{STORE}/IMG.jpg"));
+        fs.stat(&file).expect("connected");
+        let waiting = fs.urgent.hold(file.mtp_device().expect("key"));
+        let (other, photo) = (Arc::clone(&fs), file.clone());
+        let thumb = std::thread::spawn(move || other.thumbnail(&photo));
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(!thumb.is_finished());
+        // The user's own calls go on meanwhile.
+        assert!(fs.stat(&file).is_ok());
+        assert!(!thumb.is_finished());
+        drop(waiting);
+        let got = thumb.join().expect("thread").ok().flatten();
+        assert_eq!(got.as_deref(), Some(&b"thumb"[..]));
+    }
+
+    #[test]
+    fn a_slow_list_of_ids_is_interrupted() {
+        let dev = Stalling::default();
+        lock(&dev.state.0).quiet_list = true;
+        let fs = stalling_fs(&dev).list_in_parts();
+        let began = Instant::now();
+        let left = || began.elapsed() > Duration::from_millis(150);
+        let listed = fs.read_dir_until(&at("/Internal"), &left);
+        assert!(matches!(listed, Err(FmError::Cancelled)), "{listed:?}");
+        assert!(began.elapsed() < Duration::from_secs(5));
+        assert_eq!(dev.counts().0, 1);
+        lock(&dev.state.0).quiet_list = false;
+        assert!(fs.read_dir(&at("/Internal")).is_ok(), "still usable");
     }
 
     #[test]
