@@ -111,6 +111,9 @@ pub enum OpRequest {
         name: String,
         size: Option<u64>,
     },
+    /// Copy files of a phone or server to a private temporary folder for another program that
+    /// they were dropped on, and tell it where they are.
+    HandOver(crate::drag_out::HandOver),
     /// Copy everything in the archive mounted at `root` into a new folder `name` (or
     /// `name (N)`) in `dest_dir` (add-archive-vfs).
     Extract {
@@ -202,7 +205,10 @@ impl OpRequest {
             | Self::Add { save: Some(_), .. } => {
                 return None;
             }
-            Self::OpenRemote { .. } | Self::WriteBytes { .. } | Self::ArchiveSave(_) => {
+            Self::OpenRemote { .. }
+            | Self::HandOver(_)
+            | Self::WriteBytes { .. }
+            | Self::ArchiveSave(_) => {
                 return None;
             }
             Self::Extract { .. } | Self::Compress { .. } | Self::Add { .. } | Self::Join { .. } => {
@@ -230,6 +236,9 @@ impl OpRequest {
             }
             Self::Chown { sources, .. } => format!("Change owner of {}", items(sources.len())),
             Self::OpenRemote { name, .. } => format!("Open {name}"),
+            Self::HandOver(order) => {
+                format!("Copy {} for another application", items(order.len()))
+            }
             Self::WriteBytes { dest, .. } => format!("Save {}", leaf(dest)),
             Self::Extract { name, .. } => format!("Extract to {name}"),
             Self::Compress {
@@ -268,6 +277,7 @@ impl OpRequest {
             Self::Rename { uri, .. } => Some(uri.clone()),
             Self::Undo(record) => undo_uris(record).into_iter().next(),
             Self::OpenRemote { uri, .. } => Some(uri.clone()),
+            Self::HandOver(order) => order.lane_uri(),
             Self::WriteBytes { dest, .. } => Some(dest.clone()),
             Self::Extract { root, .. } => Some(root.clone()),
             Self::Compress { target, .. } => Some(target.clone()),
@@ -294,6 +304,7 @@ impl OpRequest {
             Self::Rename { uri, .. } => vec![uri.clone()],
             Self::Undo(record) => undo_uris(record),
             Self::OpenRemote { uri, .. } => vec![uri.clone()],
+            Self::HandOver(order) => order.uris(),
             Self::WriteBytes { dest, .. } => vec![dest.clone()],
             Self::Extract { root, dest_dir, .. } => vec![root.clone(), dest_dir.clone()],
             Self::Compress {
@@ -344,7 +355,7 @@ impl OpRequest {
             }
             Self::Mkdir { parent, .. } | Self::NewFile { parent, .. } => add(Some(parent.clone())),
             Self::Rename { uri, .. } => add(uri.parent()),
-            Self::OpenRemote { .. } => {}
+            Self::OpenRemote { .. } | Self::HandOver(_) => {}
             Self::WriteBytes { dest, .. } => add(dest.parent()),
             Self::Extract { dest_dir, .. } => add(Some(dest_dir.clone())),
             Self::Compress { target, .. } => add(target.parent()),
@@ -704,6 +715,18 @@ fn run(
         )?;
         return crate::open_cmds::launch_default(&path);
     }
+    if let OpRequest::HandOver(order) = request {
+        let mut last_sent: Option<Instant> = None;
+        let mut on_progress = |p: Progress| {
+            let (done, total) = (p.bytes.done, p.bytes.total);
+            lock(shared).progress = p;
+            if last_sent.is_none_or(|t| t.elapsed() >= PROGRESS_EVERY) {
+                last_sent = Some(Instant::now());
+                ctx.report(done, total);
+            }
+        };
+        return order.run(backends, &|| ctx.is_cancelled(), &mut on_progress);
+    }
     if let OpRequest::Compress {
         sources,
         target,
@@ -969,7 +992,10 @@ fn run(
         } => crate::archive_ops::extract(
             backends, root, container, dest_dir, name, &mut octx, &mut ask,
         )?,
-        OpRequest::OpenRemote { .. } | OpRequest::Compress { .. } | OpRequest::ArchiveSave(_) => {
+        OpRequest::OpenRemote { .. }
+        | OpRequest::HandOver(_)
+        | OpRequest::Compress { .. }
+        | OpRequest::ArchiveSave(_) => {
             return Ok(());
         }
     };

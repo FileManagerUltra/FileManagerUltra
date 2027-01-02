@@ -5,18 +5,28 @@
 use std::path::PathBuf;
 
 use eframe::egui;
+#[cfg(not(windows))]
+use fm_dragout::later::Answer;
+#[cfg(windows)]
 use fm_dragout::remote::{Progress, RemoteItem};
 use fm_dragout::{DragError, DragOut, Outcome};
 use fm_engine::Session;
+#[cfg(not(windows))]
+use fm_engine::fileops::OpState;
 use fm_ui::dnd::DragPayload;
 
 #[derive(Default)]
 pub struct OutDrag {
-    active: Option<DragOut>,
+    /// The drag under way, and earlier drops that are still being served.
+    active: Vec<DragOut>,
+    /// Files on a phone or server that need a copy on this computer once they are dropped.
+    #[cfg(not(windows))]
+    later: Vec<Later>,
     /// The compositor owns the pointer during an OS drag, so egui never sees the button
     /// release and would ignore the next press. Inject it where the drag started.
     release_at: Option<egui::Pos2>,
     /// Files on a phone or server that other programs are still reading.
+    #[cfg(windows)]
     taken: Vec<Taken>,
     /// Native Wayland drag and drop on the window's connection (None under X11).
     #[cfg(target_os = "linux")]
@@ -24,10 +34,20 @@ pub struct OutDrag {
 }
 
 /// A drop of files from a phone or server.
+#[cfg(windows)]
 struct Taken {
     progress: Progress,
     files: usize,
     failed: bool,
+}
+
+/// A drag of files from a phone or server to a program that needs files with a path.
+#[cfg(not(windows))]
+struct Later {
+    answer: Answer,
+    sources: Vec<fm_vfs::VfsUri>,
+    /// The copy, once they were dropped.
+    job: Option<fm_engine::JobId>,
 }
 
 /// Files another application dropped on the window, with the pointer position in points.
@@ -46,17 +66,12 @@ fn local_paths(payload: &DragPayload) -> Vec<PathBuf> {
         .collect()
 }
 
-/// Blocks until the drag ends, like [`OutDrag::start_native`]; the files are read later.
-#[cfg(windows)]
-fn offer_remote(items: Vec<RemoteItem>, progress: Progress) -> Result<Outcome, DragError> {
-    fm_winout::drag_remote(items, progress)
-}
-
 #[cfg(not(windows))]
-fn offer_remote(_items: Vec<RemoteItem>, _progress: Progress) -> Result<Outcome, DragError> {
-    Err(DragError::Unsupported(
-        "only local files can be dragged out",
-    ))
+fn count(files: usize) -> String {
+    match files {
+        1 => "1 file".to_owned(),
+        n => format!("{n} files"),
+    }
 }
 
 impl OutDrag {
@@ -68,9 +83,9 @@ impl OutDrag {
             std::sync::Arc::new(move || ctx.request_repaint());
         let wl = fm_wayland::Dnd::new(cc, cc, wake).ok();
         Self {
-            active: None,
+            active: Vec::new(),
+            later: Vec::new(),
             release_at: None,
-            taken: Vec::new(),
             wl,
         }
     }
@@ -95,14 +110,17 @@ impl OutDrag {
     /// Call once per frame, before the panes draw. Returns files dropped by other apps.
     pub fn update(&mut self, ctx: &egui::Context, session: &mut Session) -> Vec<Incoming> {
         let incoming = self.poll_wayland(ctx, session);
-        if let Some(drag) = self.active.take() {
-            if !drag.is_finished() {
-                self.active = Some(drag);
-            } else {
-                Self::report(session, drag);
-            }
+        let (over, active): (Vec<_>, Vec<_>) = std::mem::take(&mut self.active)
+            .into_iter()
+            .partition(DragOut::is_finished);
+        self.active = active;
+        for drag in over {
+            self.report(session, drag);
         }
+        #[cfg(windows)]
         self.follow_taken(session);
+        #[cfg(not(windows))]
+        self.follow_later(session);
         self.start_if_leaving(ctx, session);
         incoming
     }
@@ -116,7 +134,10 @@ impl OutDrag {
         let mut incoming = Vec::new();
         for event in wl.poll() {
             match event {
-                fm_wayland::Event::DragEnded(fm_wayland::DragEnd::Dropped) => {
+                // `follow_later` tells about files that are still to be copied.
+                fm_wayland::Event::DragEnded(fm_wayland::DragEnd::Dropped)
+                    if self.later.is_empty() =>
+                {
                     session.info = Some((
                         "Dropped files into another application".to_string(),
                         std::time::Instant::now(),
@@ -140,9 +161,13 @@ impl OutDrag {
         Vec::new()
     }
 
-    fn report(session: &mut Session, drag: DragOut) {
+    fn report(&self, session: &mut Session, drag: DragOut) {
+        #[cfg(not(windows))]
+        let told = !self.later.is_empty();
+        #[cfg(windows)]
+        let told = false;
         match drag.finish() {
-            Ok(Outcome::Dropped) => {
+            Ok(Outcome::Dropped) if !told => {
                 session.info = Some((
                     "Dropped files into another application".to_string(),
                     std::time::Instant::now(),
@@ -154,6 +179,7 @@ impl OutDrag {
     }
 
     /// Say how the receivers of files from a phone or server got on.
+    #[cfg(windows)]
     fn follow_taken(&mut self, session: &mut Session) {
         self.taken.retain_mut(|t| {
             // Asked first: a failure just before the end must not be missed.
@@ -174,7 +200,99 @@ impl OutDrag {
         });
     }
 
+    /// Copy dropped files of a phone or server for their receiver, and say how that went.
+    #[cfg(not(windows))]
+    fn follow_later(&mut self, session: &mut Session) {
+        let say = |session: &mut Session, text: String| {
+            session.info = Some((text, std::time::Instant::now()));
+        };
+        self.later.retain_mut(|l| {
+            let Some(id) = l.job else {
+                if !l.answer.is_dropped() {
+                    return !l.answer.is_over();
+                }
+                let answer = l.answer.clone();
+                let files = count(l.sources.len());
+                match session.hand_over(&l.sources, move |paths| {
+                    answer.give(fm_dragout::uri_list(&paths).unwrap_or_default());
+                }) {
+                    Ok(id) => {
+                        l.job = Some(id);
+                        say(session, format!("Copying {files} for another application"));
+                    }
+                    Err(err) => session.notice = Some(err.to_string()),
+                }
+                return l.job.is_some();
+            };
+            let state = session.fileops.get(id).map(|job| job.state.clone());
+            match state {
+                Some(OpState::Running | OpState::Waiting) => {
+                    if !l.answer.is_wanted() {
+                        let _ = session.cancel_op(id);
+                        session.notice = Some(
+                            "The other application did not wait for the files, so copying them \
+                             was stopped. Copy them to a folder first."
+                                .to_owned(),
+                        );
+                        return false;
+                    }
+                    return true;
+                }
+                Some(OpState::Failed(why)) => {
+                    session.notice = Some(format!("Nothing was handed over: {why}"));
+                }
+                Some(OpState::Cancelled) => {}
+                Some(OpState::Finished) | None => {
+                    let files = count(l.sources.len());
+                    say(session, format!("Handed {files} to another application"));
+                }
+            }
+            false
+        });
+    }
+
+    /// Offer files on a phone or server. They are copied to this computer once they are
+    /// dropped; the receiver waits for that.
+    #[cfg(not(windows))]
+    fn start_remote(&mut self, ctx: &egui::Context, payload: &DragPayload, session: &mut Session) {
+        // Says now what cannot be dragged, rather than after the drop.
+        if let Err(err) = session.promise_files(&payload.sources) {
+            session.notice = Some(err.to_string());
+            return;
+        }
+        let wake = ctx.clone();
+        let answer = Answer::later(move || wake.request_repaint());
+        if let Err(err) = self.start_answered(answer.clone(), false) {
+            session.notice = Some(err.to_string());
+            return;
+        }
+        self.later.push(Later {
+            answer,
+            sources: payload.sources.clone(),
+            job: None,
+        });
+    }
+
+    /// Start the drag on the window system in use. It replaces one that was not dropped yet.
+    #[cfg(not(windows))]
+    fn start_answered(&mut self, answer: Answer, allow_move: bool) -> Result<(), DragError> {
+        #[cfg(target_os = "linux")]
+        if let Some(wl) = self.wl.as_mut() {
+            return wl
+                .start_drag(answer, allow_move)
+                .map_err(|e| DragError::System(e.0));
+        }
+        // X11 offers only Copy (XDND), so `allow_move` does not apply.
+        let _ = allow_move;
+        let drag = DragOut::start_answered(answer)?;
+        self.active.retain(DragOut::is_dropped);
+        self.active.push(drag);
+        Ok(())
+    }
+
     /// Offer files on a phone or server; they are read once they are dropped, and only copied.
+    /// Blocks until the drag ends, like [`OutDrag::start_native`].
+    #[cfg(windows)]
     fn start_remote(&mut self, ctx: &egui::Context, payload: &DragPayload, session: &mut Session) {
         let promised = match session.promise_files(&payload.sources) {
             Ok(files) => files,
@@ -197,7 +315,7 @@ impl OutDrag {
         let files = items.len();
         let ctx = ctx.clone();
         let progress = Progress::new(move || ctx.request_repaint());
-        match offer_remote(items, progress.clone()) {
+        match fm_winout::drag_remote(items, progress.clone()) {
             Ok(Outcome::Dropped) => self.taken.push(Taken {
                 progress,
                 files,
@@ -231,7 +349,7 @@ impl OutDrag {
         // Other applications copy; Shift held as the drag leaves the window allows a move.
         let allow_move = ctx.input(|i| i.modifiers.shift);
         let paths = local_paths(&payload);
-        if cfg!(windows) && paths.len() < payload.sources.len() {
+        if cfg!(any(windows, target_os = "linux")) && paths.len() < payload.sources.len() {
             self.start_remote(ctx, &payload, session);
             return;
         }
@@ -239,17 +357,6 @@ impl OutDrag {
             session.notice = Some(
                 DragError::BadPayload("only local files can be dragged out".into()).to_string(),
             );
-            return;
-        }
-        #[cfg(target_os = "linux")]
-        if let Some(wl) = self.wl.as_mut() {
-            let started = fm_dragout::uri_list(&paths).and_then(|list| {
-                wl.start_drag(list, allow_move)
-                    .map_err(|e| DragError::System(e.0))
-            });
-            if let Err(err) = started {
-                session.notice = Some(err.to_string());
-            }
             return;
         }
         self.start_native(paths, allow_move, session);
@@ -270,13 +377,12 @@ impl OutDrag {
         }
     }
 
-    /// A still-running earlier drag is replaced (dropping it cancels it).
-    /// X11 offers only Copy (XDND), so `allow_move` does not apply.
     #[cfg(not(windows))]
-    fn start_native(&mut self, paths: Vec<PathBuf>, _allow_move: bool, session: &mut Session) {
-        match DragOut::start(paths) {
-            Ok(drag) => self.active = Some(drag),
-            Err(err) => session.notice = Some(err.to_string()),
+    fn start_native(&mut self, paths: Vec<PathBuf>, allow_move: bool, session: &mut Session) {
+        let started = fm_dragout::uri_list(&paths)
+            .and_then(|list| self.start_answered(Answer::ready(list), allow_move));
+        if let Err(err) = started {
+            session.notice = Some(err.to_string());
         }
     }
 }

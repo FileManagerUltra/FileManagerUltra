@@ -21,8 +21,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
+use fm_dragout::later::{Answer, Reader};
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle};
 use wayland_client::globals::{GlobalListContents, registry_queue_init};
 use wayland_client::protocol::wl_data_device::{self, WlDataDevice};
@@ -38,7 +39,7 @@ use wayland_client::{
 };
 
 const URI_LIST: &str = "text/uri-list";
-/// A source the receiver never finishes is dropped after this.
+/// A source the receiver never finishes is dropped this long after it had the files.
 const SOURCE_LINGER: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -91,6 +92,9 @@ struct Dropped {
     bytes: Vec<u8>,
 }
 
+/// Drops being served at once, beside the drag that is under way.
+const MAX_SERVING: usize = 16;
+
 /// A running drag-out. Its `wl_data_source` lives on its own event queue, served by a thread
 /// (`fm-wayland-source`), so a receiver that asks for the files while the window draws no
 /// frames (pointer elsewhere, nothing animating) gets them at once rather than on the next
@@ -101,12 +105,12 @@ struct SourceRun {
     /// Set by the thread when it is done (finished, cancelled or abandoned).
     over: Arc<AtomicBool>,
     ends: Receiver<DragEnd>,
+    answer: Answer,
 }
 
 /// The source thread's own state.
 struct SourceState {
-    list: Arc<String>,
-    performed: Option<Instant>,
+    answer: Answer,
     done: bool,
     ends: Sender<DragEnd>,
     wake: Arc<dyn Fn() + Send + Sync>,
@@ -132,11 +136,15 @@ pub struct Dnd {
     device: WlDataDevice,
     _pointer: WlPointer,
     reads_rx: Receiver<Dropped>,
-    source: Option<SourceRun>,
+    /// The drag under way, and earlier drops whose receivers are not done.
+    sources: Vec<SourceRun>,
     wake: Arc<dyn Fn() + Send + Sync>,
     stop: Arc<AtomicBool>,
     /// A drag is running: the waker thread reads the socket itself and wakes quickly.
     live: Arc<AtomicBool>,
+    /// A drop is being served, possibly for minutes: the waker thread still reads the socket,
+    /// but wakes only when something came.
+    serving: Arc<AtomicBool>,
 }
 
 impl Dnd {
@@ -179,7 +187,9 @@ impl Dnd {
         queue.roundtrip(&mut state).map_err(err)?;
         let stop = Arc::new(AtomicBool::new(false));
         let live = Arc::new(AtomicBool::new(false));
-        spawn_waker(&conn, wake.clone(), stop.clone(), live.clone())?;
+        let serving = Arc::new(AtomicBool::new(false));
+        let flags = (stop.clone(), live.clone(), serving.clone());
+        spawn_waker(&conn, wake.clone(), flags)?;
         Ok(Self {
             conn,
             queue,
@@ -187,29 +197,33 @@ impl Dnd {
             device,
             _pointer: pointer,
             reads_rx,
-            source: None,
+            sources: Vec::new(),
             wake,
             stop,
             live,
+            serving,
         })
     }
 
-    /// Whether a drag started by [`Dnd::start_drag`] is still running.
+    /// Whether a drag started by [`Dnd::start_drag`] is under way (not dropped yet).
     pub fn drag_active(&self) -> bool {
-        self.source.is_some()
+        self.sources.iter().any(|run| !run.answer.is_dropped())
     }
 
-    /// Begin dragging the files in `uri_list` (RFC 2483). Must be called while the button
+    /// Begin dragging the files that `answer` lists (RFC 2483), now or after the drop. Must be called while the button
     /// that started the in-app drag is still held. The receiver may only copy, unless
     /// `allow_move` (the user held Shift): many file managers move a file that stays on the
     /// same disk when a source allows it.
-    pub fn start_drag(&mut self, uri_list: String, allow_move: bool) -> Result<(), Error> {
+    pub fn start_drag(&mut self, answer: Answer, allow_move: bool) -> Result<(), Error> {
         self.pump();
         let serial = self
             .state
             .press_serial
             .ok_or_else(|| Error("no mouse button press to start the drag from".into()))?;
         self.cancel();
+        if self.sources.len() >= MAX_SERVING {
+            return Err(Error("too many drops are still being handed over".into()));
+        }
         let queue = self.conn.new_event_queue::<SourceState>();
         let source = self.state.manager.create_data_source(&queue.handle(), ());
         source.offer(URI_LIST.to_string());
@@ -230,8 +244,7 @@ impl Dnd {
         let cancel = Arc::new(AtomicBool::new(false));
         let over = Arc::new(AtomicBool::new(false));
         let state = SourceState {
-            list: Arc::new(uri_list),
-            performed: None,
+            answer: answer.clone(),
             done: false,
             ends: tx,
             wake: self.wake.clone(),
@@ -248,16 +261,25 @@ impl Dnd {
             .name("fm-wayland-source".into())
             .spawn(move || serve_source(run, queue, source, state))
             .map_err(err)?;
-        self.source = Some(SourceRun { cancel, over, ends });
+        self.sources.push(SourceRun {
+            cancel,
+            over,
+            ends,
+            answer,
+        });
         self.state.dragging = true;
         Ok(())
     }
 
-    /// Abandon a running drag.
+    /// Abandon the drag under way. Earlier drops are still served.
     pub fn cancel(&mut self) {
-        if let Some(run) = self.source.take() {
-            run.cancel.store(true, Ordering::Relaxed);
-        }
+        self.sources.retain(|run| {
+            let dropped = run.answer.is_dropped();
+            if !dropped {
+                run.cancel.store(true, Ordering::Relaxed);
+            }
+            dropped
+        });
         self.state.dragging = false;
     }
 
@@ -278,28 +300,30 @@ impl Dnd {
         for read in self.reads_rx.try_iter() {
             self.state.finish_read(read);
         }
-        if let Some(run) = &self.source {
-            self.state
-                .events
-                .extend(run.ends.try_iter().map(Event::DragEnded));
-            if run.over.load(Ordering::Relaxed) {
-                self.source = None;
-            }
-        }
-        self.state.dragging = self.source.is_some();
+        let events = &mut self.state.events;
+        self.sources.retain(|run| {
+            // Asked first: an end reported just before it must not be missed.
+            let over = run.over.load(Ordering::Acquire);
+            events.extend(run.ends.try_iter().map(Event::DragEnded));
+            !over
+        });
+        self.state.dragging = self.drag_active();
         let _ = self.conn.flush();
         self.live.store(self.busy(), Ordering::Relaxed);
+        self.serving
+            .store(!self.sources.is_empty(), Ordering::Relaxed);
         std::mem::take(&mut self.state.events)
     }
 
     /// Something is in flight that needs frequent polling.
     pub fn busy(&self) -> bool {
-        self.source.is_some() || self.state.hover.is_some()
+        self.drag_active() || self.state.hover.is_some()
     }
 }
 
 impl Drop for Dnd {
     fn drop(&mut self) {
+        // Also ends the drops being served.
         self.stop.store(true, Ordering::Relaxed);
         self.cancel();
     }
@@ -309,8 +333,7 @@ impl Drop for Dnd {
 fn spawn_waker(
     conn: &Connection,
     wake: Arc<dyn Fn() + Send + Sync>,
-    stop: Arc<AtomicBool>,
-    live: Arc<AtomicBool>,
+    (stop, live, serving): (Arc<AtomicBool>, Arc<AtomicBool>, Arc<AtomicBool>),
 ) -> Result<(), Error> {
     use rustix::event::{PollFd, PollFlags, Timespec, poll};
     let conn = conn.clone();
@@ -335,6 +358,21 @@ fn spawn_waker(
                         let _ = guard.read();
                     }
                     wake();
+                    continue;
+                }
+                if serving.load(Ordering::Relaxed) {
+                    // Short enough to notice a new drag soon.
+                    let quiet = Timespec {
+                        tv_sec: 0,
+                        tv_nsec: 50_000_000,
+                    };
+                    if poll(&mut fds, Some(&quiet)).is_ok_and(|n| n > 0) {
+                        if let Some(guard) = conn.prepare_read() {
+                            let _ = guard.read();
+                        }
+                        wake();
+                        std::thread::sleep(Duration::from_millis(4));
+                    }
                     continue;
                 }
                 match poll(&mut fds, Some(&idle)) {
@@ -537,7 +575,7 @@ impl Dispatch<WlDataDevice, ()> for State {
 }
 
 /// Serve a drag-out until the receiver finishes or cancels it, the app abandons it, or it
-/// lingers past [`SOURCE_LINGER`] after the drop. Dispatches every few milliseconds; the
+/// lingers past [`SOURCE_LINGER`] after the receiver had both the drop and the files. Dispatches every few milliseconds; the
 /// waker thread (or winit) reads the socket into this queue.
 fn serve_source(
     (conn, cancel, over, stop): (
@@ -553,7 +591,10 @@ fn serve_source(
     while !state.done {
         let abandoned = cancel.load(Ordering::Relaxed)
             || stop.load(Ordering::Relaxed)
-            || state.performed.is_some_and(|t| t.elapsed() > SOURCE_LINGER);
+            || state
+                .answer
+                .settled_for()
+                .is_some_and(|t| t > SOURCE_LINGER);
         if abandoned || queue.dispatch_pending(&mut state).is_err() {
             if !state.done {
                 source.destroy();
@@ -566,7 +607,8 @@ fn serve_source(
         }
     }
     let _ = conn.flush();
-    over.store(true, Ordering::Relaxed);
+    over.store(true, Ordering::Release);
+    state.answer.end();
     (state.wake)();
 }
 
@@ -581,19 +623,21 @@ impl Dispatch<WlDataSource, ()> for SourceState {
     ) {
         match event {
             wl_data_source::Event::Send { mime_type, fd } => {
-                if mime_type == URI_LIST {
-                    send_list(state.list.clone(), fd);
+                if mime_type == URI_LIST
+                    && let Some(reader) = state.answer.reader()
+                {
+                    send_list(reader, fd);
                 }
             }
             wl_data_source::Event::DndDropPerformed => {
-                state.performed = Some(Instant::now());
+                state.answer.set_dropped();
                 let _ = state.ends.send(DragEnd::Dropped);
                 (state.wake)();
             }
             wl_data_source::Event::Cancelled => {
                 source.destroy();
                 state.done = true;
-                if state.performed.is_none() {
+                if !state.answer.is_dropped() {
                     let _ = state.ends.send(DragEnd::Cancelled);
                 }
             }
@@ -606,11 +650,76 @@ impl Dispatch<WlDataSource, ()> for SourceState {
     }
 }
 
-/// Write the list on its own thread so a slow receiver cannot stall the UI.
-fn send_list(list: Arc<String>, fd: OwnedFd) {
+/// Write the list on its own thread, as soon as there is one, so a slow receiver cannot stall
+/// the UI. A receiver that closes its end stops waiting.
+fn send_list(reader: Reader, fd: OwnedFd) {
     let _ = std::thread::Builder::new()
         .name("fm-wayland-send".into())
         .spawn(move || {
-            let _ = std::fs::File::from(fd).write_all(list.as_bytes());
+            loop {
+                if let Some(list) = reader.wait(Duration::from_millis(250)) {
+                    let _ = std::fs::File::from(fd).write_all(list.as_bytes());
+                    return;
+                }
+                if hung_up(&fd) {
+                    return;
+                }
+            }
         });
+}
+
+/// Whether the reading end of the pipe `fd` is closed.
+fn hung_up(fd: &OwnedFd) -> bool {
+    use rustix::event::{PollFd, PollFlags, Timespec, poll};
+    let mut fds = [PollFd::new(fd, PollFlags::empty())];
+    let now = Timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    poll(&mut fds, Some(&now)).is_ok()
+        && fds
+            .iter()
+            .any(|f| f.revents().intersects(PollFlags::ERR | PollFlags::NVAL))
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used)]
+mod tests {
+    use super::*;
+    use std::time::Instant;
+
+    fn pipe() -> (OwnedFd, OwnedFd) {
+        rustix::pipe::pipe_with(rustix::pipe::PipeFlags::CLOEXEC).expect("pipe")
+    }
+
+    #[test]
+    fn a_receiver_that_asks_early_reads_the_late_answer() {
+        let answer = Answer::later(|| {});
+        let (read, write) = pipe();
+        send_list(answer.reader().expect("reader"), write);
+        answer.set_dropped();
+        std::thread::sleep(Duration::from_millis(400));
+        answer.give("file:///a\r\n".into());
+        let mut got = String::new();
+        std::fs::File::from(read)
+            .read_to_string(&mut got)
+            .expect("read");
+        assert_eq!(got, "file:///a\r\n");
+    }
+
+    #[test]
+    fn a_receiver_that_leaves_is_no_longer_waited_for() {
+        let answer = Answer::later(|| {});
+        let (read, write) = pipe();
+        send_list(answer.reader().expect("reader"), write);
+        answer.set_dropped();
+        answer.end();
+        assert!(answer.is_wanted());
+        drop(read);
+        let end = Instant::now() + Duration::from_secs(10);
+        while answer.is_wanted() && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(!answer.is_wanted());
+    }
 }

@@ -26,6 +26,7 @@ fm-fs-sftp.workspace = true
 fm-fs-mtp.workspace = true
 fm-fs-smb.workspace = true
 fm-discovery.workspace = true
+fm-dragout.workspace = true
 fm-git.workspace = true
 fm-layout.workspace = true
 fm-ops.workspace = true

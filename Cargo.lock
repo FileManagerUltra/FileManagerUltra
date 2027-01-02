@@ -2554,6 +2554,7 @@ dependencies = [
  "fm-brand",
  "fm-content",
  "fm-discovery",
+ "fm-dragout",
  "fm-editor",
  "fm-fs-local",
  "fm-fs-mtp",
@@ -2783,6 +2784,7 @@ dependencies = [
 name = "fm-wayland"
 version = "0.7.0"
 dependencies = [
+ "fm-dragout",
  "raw-window-handle",
  "rustix 1.1.7",
  "wayland-backend",

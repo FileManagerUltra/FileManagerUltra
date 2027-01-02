@@ -21,6 +21,9 @@ todo = "deny"
 unreachable = "deny"
 dbg_macro = "warn"
 
+[dependencies]
+fm-dragout.workspace = true
+
 [target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
 raw-window-handle.workspace = true
 wayland-client.workspace = true

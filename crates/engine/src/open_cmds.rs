@@ -398,6 +398,21 @@ pub(crate) fn safe_file_name(name: &str) -> String {
 
 /// A new, uniquely named, owner-only folder in the system temp dir.
 pub(crate) fn private_temp_dir() -> Result<PathBuf, FmError> {
+    private_temp_dir_in(&std::env::temp_dir())
+}
+
+/// Where large temporary copies go: on Linux the usual folder is often kept in memory, which
+/// a few videos would fill.
+pub(crate) fn roomy_temp_dir() -> PathBuf {
+    let disk = Path::new("/var/tmp");
+    if cfg!(target_os = "linux") && disk.is_dir() {
+        disk.to_path_buf()
+    } else {
+        std::env::temp_dir()
+    }
+}
+
+pub(crate) fn private_temp_dir_in(base: &Path) -> Result<PathBuf, FmError> {
     use std::sync::atomic::{AtomicU32, Ordering};
     static SEQ: AtomicU32 = AtomicU32::new(0);
 
@@ -410,7 +425,7 @@ pub(crate) fn private_temp_dir() -> Result<PathBuf, FmError> {
         std::process::id(),
         SEQ.fetch_add(1, Ordering::Relaxed)
     );
-    let dir = std::env::temp_dir().join(name);
+    let dir = base.join(name);
     let builder = std::fs::DirBuilder::new();
     #[cfg(unix)]
     let builder = {
@@ -422,12 +437,21 @@ pub(crate) fn private_temp_dir() -> Result<PathBuf, FmError> {
     Ok(dir)
 }
 
-/// Remove the temp folders made by `file.open` on remote files. `own_only` (on quit) removes
+/// Remove the temp folders made by `file.open` on remote files and by drags to other programs. `own_only` (on quit) removes
 /// only this process's; at startup everything older than a day goes, so crashes and viewers
 /// still open from a recent session are left alone.
 pub fn sweep_open_temp(own_only: bool) {
+    let usual = std::env::temp_dir();
+    let roomy = roomy_temp_dir();
+    if roomy != usual {
+        sweep_temp_in(&roomy, own_only);
+    }
+    sweep_temp_in(&usual, own_only);
+}
+
+fn sweep_temp_in(base: &Path, own_only: bool) {
     let own = format!("fm-open-{}-", std::process::id());
-    let Ok(rd) = std::fs::read_dir(std::env::temp_dir()) else {
+    let Ok(rd) = std::fs::read_dir(base) else {
         return;
     };
     for e in rd.flatten() {

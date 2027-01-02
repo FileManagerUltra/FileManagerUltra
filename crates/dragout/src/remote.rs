@@ -46,18 +46,28 @@ pub fn checked(mut items: Vec<RemoteItem>) -> Result<Vec<RemoteItem>, DragError>
             "at most {MAX_PATHS} items can be dragged out at once"
         )));
     }
-    let mut taken = HashSet::new();
-    for item in &mut items {
-        let plain = safe_name(&item.name);
-        let mut name = plain.clone();
-        let mut n = 2;
-        while !taken.insert(name.to_lowercase()) {
-            name = numbered(&plain, n);
-            n += 1;
-        }
+    let names = unique_names(items.iter().map(|i| i.name.as_str()));
+    for (item, name) in items.iter_mut().zip(names) {
         item.name = name;
     }
     Ok(items)
+}
+
+/// [`safe_name`] of each, numbered where two would be the same in any case.
+pub fn unique_names<'a>(names: impl Iterator<Item = &'a str>) -> Vec<String> {
+    let mut taken = HashSet::new();
+    names
+        .map(|name| {
+            let plain = safe_name(name);
+            let mut name = plain.clone();
+            let mut n = 2;
+            while !taken.insert(name.to_lowercase()) {
+                name = numbered(&plain, n);
+                n += 1;
+            }
+            name
+        })
+        .collect()
 }
 
 fn split(name: &str) -> (&str, &str) {

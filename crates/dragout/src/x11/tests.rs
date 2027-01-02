@@ -188,7 +188,9 @@ fn delivers_the_uri_list_to_an_aware_window() {
         return;
     };
     let list = "file:///tmp/a%20b.png\r\n".to_string();
-    let source = Source::connect(list.clone()).expect("source").direct();
+    let source = Source::connect(Answer::ready(list.clone()))
+        .expect("source")
+        .direct();
     let outcome = source
         .run(&AtomicBool::new(false), &mut scripted(target.at, 25))
         .expect("run");
@@ -201,7 +203,7 @@ fn release_over_an_unaware_window_is_no_target() {
     let Some(target) = ready(false) else {
         return;
     };
-    let source = Source::connect("file:///x\r\n".into())
+    let source = Source::connect(Answer::ready("file:///x\r\n".into()))
         .expect("source")
         .direct();
     let outcome = source
@@ -215,7 +217,7 @@ fn a_cancelled_drag_ends_without_dropping() {
     let Some(target) = ready(true) else {
         return;
     };
-    let source = Source::connect("file:///x\r\n".into())
+    let source = Source::connect(Answer::ready("file:///x\r\n".into()))
         .expect("source")
         .direct();
     let outcome = source
@@ -229,11 +231,37 @@ fn a_drag_that_starts_with_the_button_up_does_nothing() {
     let Some(target) = ready(true) else {
         return;
     };
-    let source = Source::connect("file:///x\r\n".into())
+    let source = Source::connect(Answer::ready("file:///x\r\n".into()))
         .expect("source")
         .direct();
     let outcome = source
         .run(&AtomicBool::new(false), &mut scripted(target.at, 0))
         .expect("run");
     assert_eq!(outcome, Outcome::Cancelled);
+}
+
+#[test]
+fn a_receiver_gets_files_that_are_ready_only_after_the_drop() {
+    let Some(target) = ready(true) else {
+        return;
+    };
+    let list = "file:///tmp/later.mp4\r\n".to_string();
+    let answer = Answer::later(|| {});
+    let source = Source::connect(answer.clone()).expect("source").direct();
+    let (given, app) = (list.clone(), answer.clone());
+    let app = std::thread::spawn(move || {
+        let end = Instant::now() + Duration::from_secs(10);
+        while !app.is_dropped() && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        std::thread::sleep(Duration::from_millis(600));
+        app.give(given);
+    });
+    let outcome = source
+        .run(&AtomicBool::new(false), &mut scripted(target.at, 25))
+        .expect("run");
+    app.join().expect("app");
+    assert_eq!(outcome, Outcome::Dropped);
+    assert_eq!(target.received(), Some(list));
+    assert!(answer.is_over());
 }

@@ -6,6 +6,7 @@
 //! advertises `XdndAware` gets Enter / Position / Leave / Drop messages and answers with
 //! Status / Finished.
 
+use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
@@ -20,6 +21,7 @@ use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as _;
 use x11rb::{COPY_DEPTH_FROM_PARENT, CURRENT_TIME, NONE};
 
+use crate::later::Answer;
 use crate::{DragError, Outcome};
 
 x11rb::atom_manager! {
@@ -45,6 +47,8 @@ const STATUS_WAIT: Duration = Duration::from_millis(300);
 const REENTER_WAIT: Duration = Duration::from_millis(500);
 const FINISH_WAIT: Duration = Duration::from_secs(10);
 const MAX_DRAG: Duration = Duration::from_secs(300);
+/// Requests kept until the files are ready.
+const MAX_WAITING: usize = 32;
 const MAX_DEPTH: u32 = 6;
 const MAX_CHILDREN: usize = 512;
 
@@ -91,7 +95,9 @@ pub struct Source {
     win: Window,
     atoms: Atoms,
     uri_list: Atom,
-    list: String,
+    answer: Answer,
+    /// Receivers that asked before the files were ready.
+    waiting: RefCell<Vec<SelectionRequestEvent>>,
     time: u32,
     /// Under Xwayland, owning the drag selection makes the compositor start its own drag
     /// (which swallows the button state), so the selection is only claimed at drop time.
@@ -99,7 +105,7 @@ pub struct Source {
 }
 
 impl Source {
-    pub fn connect(list: String) -> Result<Self, DragError> {
+    pub fn connect(answer: Answer) -> Result<Self, DragError> {
         let (conn, screen) = RustConnection::connect(None)
             .map_err(|e| DragError::Unsupported(leak_reason(&e.to_string())))?;
         let root = conn
@@ -142,7 +148,8 @@ impl Source {
             win,
             atoms,
             uri_list,
-            list,
+            answer,
+            waiting: RefCell::default(),
             time: CURRENT_TIME,
             late_claim,
         };
@@ -202,6 +209,14 @@ impl Source {
     }
 
     pub fn run(self, cancel: &AtomicBool, pointer: &mut Pointer<'_>) -> Result<Outcome, DragError> {
+        let outcome = self.drive(cancel, pointer);
+        self.answer.end();
+        // Without a drop, whoever asked while hovering is told there is nothing.
+        self.serve_waiting();
+        outcome
+    }
+
+    fn drive(&self, cancel: &AtomicBool, pointer: &mut Pointer<'_>) -> Result<Outcome, DragError> {
         let started = Instant::now();
         if !pointer(&self.conn, self.root)?.down {
             return Ok(Outcome::Cancelled);
@@ -287,14 +302,20 @@ impl Source {
             self.leave(&mut cur);
             return Ok(Outcome::NoTarget);
         };
+        self.answer.set_dropped();
         self.send(
             target.win,
             self.atoms.XdndDrop,
             [self.win, 0, self.time, 0, 0],
         );
-        let end = Instant::now() + FINISH_WAIT;
-        while !finished && Instant::now() < end && !cancel.load(Ordering::Relaxed) {
+        while !cancel.load(Ordering::Relaxed)
+            && self.answer.settled_for().is_none_or(|t| t < FINISH_WAIT)
+        {
             self.pump(&mut cur, &mut finished)?;
+            self.serve_waiting();
+            if finished && self.waiting.borrow().is_empty() {
+                break;
+            }
             std::thread::sleep(Duration::from_millis(10));
         }
         Ok(Outcome::Dropped)
@@ -369,8 +390,27 @@ impl Source {
         Ok(())
     }
 
-    /// Answer a receiver asking for the dragged data.
+    /// Answer those who asked before the files were ready, once they are.
+    fn serve_waiting(&self) {
+        if self.answer.list().is_some() {
+            for request in self.waiting.take() {
+                self.serve(&request);
+            }
+        }
+    }
+
+    /// Answer a receiver asking for the dragged data, or remember it until there is an answer.
     fn serve(&self, r: &SelectionRequestEvent) {
+        let list = self.answer.list();
+        if list.is_none() && r.selection == self.atoms.XdndSelection && r.target == self.uri_list {
+            let mut waiting = self.waiting.borrow_mut();
+            if waiting.len() < MAX_WAITING {
+                waiting.push(*r);
+                return;
+            }
+        }
+        // An empty list: there is nothing to give.
+        let list = list.unwrap_or_default();
         let property = if r.property == NONE {
             r.target
         } else {
@@ -387,14 +427,14 @@ impl Source {
                         &[self.atoms.TARGETS, self.uri_list],
                     )
                     .is_ok()
-            } else if r.target == self.uri_list {
+            } else if r.target == self.uri_list && !list.is_empty() {
                 self.conn
                     .change_property8(
                         PropMode::REPLACE,
                         r.requestor,
                         property,
                         self.uri_list,
-                        self.list.as_bytes(),
+                        list.as_bytes(),
                     )
                     .is_ok()
             } else {

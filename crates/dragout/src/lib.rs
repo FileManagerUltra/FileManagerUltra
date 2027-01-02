@@ -14,6 +14,7 @@
 use std::fmt;
 use std::path::PathBuf;
 
+pub mod later;
 pub mod remote;
 mod uri;
 #[cfg(all(unix, not(target_os = "macos")))]
@@ -56,6 +57,7 @@ impl std::error::Error for DragError {}
 
 /// A running drag. Dropping it cancels the drag.
 pub struct DragOut {
+    answer: later::Answer,
     cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
     thread: Option<std::thread::JoinHandle<Result<Outcome, DragError>>>,
 }
@@ -64,27 +66,38 @@ impl DragOut {
     /// Begin dragging `paths` (absolute local paths) from the current pointer position.
     pub fn start(paths: Vec<PathBuf>) -> Result<Self, DragError> {
         let list = uri_list(&paths)?;
-        Self::spawn(list)
+        Self::start_answered(later::Answer::ready(list))
+    }
+
+    /// Begin dragging files whose list `answer` gives, possibly after the drop.
+    pub fn start_answered(answer: later::Answer) -> Result<Self, DragError> {
+        Self::spawn(answer)
+    }
+
+    /// The files were dropped; the drag may go on serving them.
+    pub fn is_dropped(&self) -> bool {
+        self.answer.is_dropped()
     }
 
     #[cfg(all(unix, not(target_os = "macos")))]
-    fn spawn(list: String) -> Result<Self, DragError> {
+    fn spawn(answer: later::Answer) -> Result<Self, DragError> {
         let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         // Connect on the caller's thread so "no X display" is reported synchronously.
-        let source = x11::Source::connect(list)?;
+        let source = x11::Source::connect(answer.clone())?;
         let flag = cancel.clone();
         let thread = std::thread::Builder::new()
             .name("fm-dragout".into())
             .spawn(move || source.run(&flag, &mut x11::real_pointer))
             .map_err(|e| DragError::System(e.to_string()))?;
         Ok(Self {
+            answer,
             cancel,
             thread: Some(thread),
         })
     }
 
     #[cfg(not(all(unix, not(target_os = "macos"))))]
-    fn spawn(_list: String) -> Result<Self, DragError> {
+    fn spawn(_answer: later::Answer) -> Result<Self, DragError> {
         Err(DragError::Unsupported("only X11 is implemented"))
     }
 

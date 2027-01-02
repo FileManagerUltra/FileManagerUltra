@@ -18,14 +18,17 @@
 
 - Only `text/uri-list` is understood everywhere, and it names files that must exist. On a drop, the app copies the items with the normal copy pipeline into an owner-only temporary folder, and answers the receiver once they are complete.
 - Cancelling the job, or a failure, answers with an empty list and a notice. No partial file is handed over.
-- The source linger (60 s on Wayland) starts when the list has been sent, not at the drop.
+- The source linger (60 s on Wayland, 10 s on X11) starts once there is both a drop and a list. A drag started meanwhile does not end it.
+- The copy stops when the receiver is gone: its source ended and every pipe it read from is closed.
+- Under Xwayland a receiver is entered again just before the drop, and one that refuses until it has the list cannot be served: the drag then ends without a drop.
 - Costs: the file is written twice and needs the space once more in the temporary folder. Free space is checked before the copy.
-- To prove first: some receivers ask for the list while hovering (GTK's preload). Before the drop nothing is copied, so the answer waits for the drop. Whether Files (Nautilus) and the desktop (the `ding` extension) on GNOME accept that, and how long they wait, has to be tried. If they do not wait, the fallback is a notice that offers to copy the files to a folder.
+- Receivers wait. Tried on GNOME 50 (Wayland) with a source that answers after 15 s: all seven answered drags delivered the file, four to the desktop folder and three to Documents in a Files window (Nautilus 50). Longer waits were not tried.
+- Requests may come before the drop: in five of the seven the list was asked for 0.2 to 0.3 s after the start (Files uses GTK's preload). The test could not tell when the button was released. Every request that comes before the drop is therefore kept open and answered after it, and all open requests get the same answer; a drag that is given up answers them with nothing.
 - Alternatives: a FUSE mount would give real paths without a second copy, but needs a system component and a new dependency. The XDS protocol exists on X11 only.
 
 ## D4. Temporary copies
 
-They reuse `open_cmds::private_temp_dir` (0700, removed on quit, older than a day at start). Receivers copy after they get the list and do not say when they are done, so copies stay until quit.
+They reuse the private folders of `open_cmds` (0700, removed on quit, older than a day at start), but in `/var/tmp`: `/tmp` is kept in memory on many systems, and a few videos would fill it. Receivers copy after they get the list and do not say when they are done, so copies stay until quit.
 
 ## D5. Priority
 
